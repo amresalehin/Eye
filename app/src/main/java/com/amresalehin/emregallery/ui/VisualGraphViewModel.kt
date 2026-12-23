@@ -8,7 +8,6 @@ import com.amresalehin.emregallery.pkm.GraphNodeKind
 import com.amresalehin.emregallery.pkm.GraphRelation
 import com.amresalehin.emregallery.pkm.GraphRelationType
 import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
-import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
 import com.amresalehin.emregallery.semantic.VisualGraphBounds
 import com.amresalehin.emregallery.semantic.VisualGraphEdge
@@ -91,7 +90,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         viewModelScope.launch {
-            KnowledgeGraphEvents.version.collectLatest {
+            store.version.collectLatest {
                 reloadFromStore(fitAfter = cachedEntities.isEmpty())
             }
         }

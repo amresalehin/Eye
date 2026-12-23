@@ -133,6 +133,8 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     private var searchJob: Job? = null
     private var debouncedUpdateJob: Job? = null
     private var neighborsJob: Job? = null
+    private var syncMediaJob: Job? = null
+    private var timeDepthJob: Job? = null
     @Volatile
     private var activeFocusedUri: String? = null
     @Volatile
@@ -218,28 +220,35 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun syncVisibleMedia(media: List<MediaItem>) {
-        val uriSet = media.mapTo(HashSet(media.size)) { it.uri }
-        val changed = uriSet != latestVisibleUris
-        latestVisibleUris = uriSet
-
-        val cached = lastLoadedSnapshot
-        if (!pendingRefreshOnResume && !_uiState.value.isLoading && cached != null) {
-            if (changed) {
-                val filtered = EmbeddingGraphEngine.filterSnapshotToUris(cached, uriSet)
-                _uiState.update {
-                    it.copy(
-                        nodes = filtered.nodes,
-                        edges = filtered.edges,
-                        clusters = filtered.clusters
-                    )
-                }
+        syncMediaJob?.cancel()
+        syncMediaJob = viewModelScope.launch {
+            val uriSet = withContext(Dispatchers.Default) {
+                media.mapTo(HashSet(media.size)) { it.uri }
             }
-            return
-        }
+            val changed = uriSet != latestVisibleUris
+            latestVisibleUris = uriSet
 
-        if (changed || _uiState.value.isLoading || pendingRefreshOnResume) {
-            pendingRefreshOnResume = false
-            refreshEmbeddingGraph(uriSet, forceRecompute = false)
+            val cached = lastLoadedSnapshot
+            if (!pendingRefreshOnResume && !_uiState.value.isLoading && cached != null) {
+                if (changed) {
+                    val filtered = withContext(Dispatchers.Default) {
+                        EmbeddingGraphEngine.filterSnapshotToUris(cached, uriSet)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            nodes = filtered.nodes,
+                            edges = filtered.edges,
+                            clusters = filtered.clusters
+                        )
+                    }
+                }
+                return@launch
+            }
+
+            if (changed || _uiState.value.isLoading || pendingRefreshOnResume) {
+                pendingRefreshOnResume = false
+                refreshEmbeddingGraph(uriSet, forceRecompute = false)
+            }
         }
     }
 
@@ -562,33 +571,40 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
         granularity: com.amresalehin.emregallery.semantic.TimeBucketGranularity =
             com.amresalehin.emregallery.semantic.TimeBucketGranularity.MONTH
     ) {
-        viewModelScope.launch {
-            val snap = withContext(Dispatchers.Default) {
-                val kg = com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
-                val entities = kg.getAllEntities(limit = 4000)
-                val relations = kg.getAllRelations(limit = 16000)
-                com.amresalehin.emregallery.semantic.TimeDepthGraphLayout.buildLayout(
-                    entities = entities,
-                    relations = relations,
-                    focusedNodeId = focusedNodeId,
-                    granularity = granularity
-                )
-            }
-            val graphNeighbors = if (!focusedNodeId.isNullOrBlank()) {
-                withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
-                        .getNeighborhood(listOf(focusedNodeId), maxDepth = 1, maxNodes = 24)
+        timeDepthJob?.cancel()
+        timeDepthJob = viewModelScope.launch {
+            try {
+                val snap = withContext(Dispatchers.Default) {
+                    val kg = com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
+                    val entities = kg.getAllEntities(limit = 2000)
+                    val relations = kg.getAllRelations(limit = 8000)
+                    com.amresalehin.emregallery.semantic.TimeDepthGraphLayout.buildLayout(
+                        entities = entities,
+                        relations = relations,
+                        focusedNodeId = focusedNodeId,
+                        granularity = granularity
+                    )
                 }
-            } else {
-                emptyList()
-            }
-            _uiState.update {
-                it.copy(
-                    spatialNodes = snap.nodes,
-                    spatialEdges = snap.edges,
-                    spatialBucketTargets = snap.bucketTargets,
-                    focusedGraphNeighbors = graphNeighbors
-                )
+                val graphNeighbors = if (!focusedNodeId.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) {
+                        com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
+                            .getNeighborhood(listOf(focusedNodeId), maxDepth = 1, maxNodes = 24)
+                    }
+                } else {
+                    emptyList()
+                }
+                _uiState.update {
+                    it.copy(
+                        spatialNodes = snap.nodes,
+                        spatialEdges = snap.edges,
+                        spatialBucketTargets = snap.bucketTargets,
+                        focusedGraphNeighbors = graphNeighbors
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep previous spatial graph state on unexpected I/O or layout failure
             }
         }
     }

@@ -316,9 +316,9 @@ fun VisualGraphScreen(
                     pathNodeIds = uiState.pathNodeIds,
                     searchMatchIds = remember(uiState.searchMatchIds) { uiState.searchMatchIds.toSet() },
                     showEdgeLabels = uiState.showEdgeLabels,
-                    camX = camX.value,
-                    camY = camY.value,
-                    camZoom = camZoom.value,
+                    camXProvider = { camX.value },
+                    camYProvider = { camY.value },
+                    camZoomProvider = { camZoom.value },
                     onSizeChanged = { canvasSize = it },
                     onPanAndZoom = { dxWorld, dyWorld, zoomFactor, pivotScreen ->
                         scope.launch {
@@ -1056,8 +1056,8 @@ private fun VisualNodeInspectorCard(
 ) {
     Card(
         shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1158,6 +1158,12 @@ private fun VisualNodeInspectorCard(
 }
 
 @Composable
+private data class ResolvedVisualEdge(
+    val edge: VisualGraphEdge,
+    val src: VisualGraphNode,
+    val dst: VisualGraphNode
+)
+
 private fun VisualGraphCanvas(
     nodes: List<VisualGraphNode>,
     edges: List<VisualGraphEdge>,
@@ -1165,9 +1171,9 @@ private fun VisualGraphCanvas(
     pathNodeIds: List<String>,
     searchMatchIds: Set<String>,
     showEdgeLabels: Boolean,
-    camX: Float,
-    camY: Float,
-    camZoom: Float,
+    camXProvider: () -> Float,
+    camYProvider: () -> Float,
+    camZoomProvider: () -> Float,
     onSizeChanged: (IntSize) -> Unit,
     onPanAndZoom: (dxWorld: Float, dyWorld: Float, zoomFactor: Float, pivotScreen: Offset) -> Unit,
     onSelectNode: (String?) -> Unit,
@@ -1179,27 +1185,56 @@ private fun VisualGraphCanvas(
     val densityPx = density.density
 
     val latestNodes by rememberUpdatedState(nodes)
-    val latestCamX by rememberUpdatedState(camX)
-    val latestCamY by rememberUpdatedState(camY)
-    val latestZoom by rememberUpdatedState(camZoom)
     val latestSelectedId by rememberUpdatedState(selectedNodeId)
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var lastTapTime by remember { mutableLongStateOf(0L) }
     var lastTapNodeId by remember { mutableStateOf<String?>(null) }
 
-    val nodeById = remember(nodes) { nodes.associateBy { it.id } }
-    val pathNodeSet = remember(pathNodeIds) { pathNodeIds.toSet() }
-    val pathEdgePairs = remember(pathNodeIds) {
-        val pairs = HashSet<String>()
-        for (i in 0 until pathNodeIds.size - 1) {
-            val a = pathNodeIds[i]
-            val b = pathNodeIds[i + 1]
-            pairs.add("$a|$b")
-            pairs.add("$b|$a")
+    val resolvedEdges = remember(nodes, edges) {
+        val byId = HashMap<String, VisualGraphNode>(nodes.size * 2)
+        for (n in nodes) byId[n.id] = n
+        val out = ArrayList<ResolvedVisualEdge>(edges.size)
+        for (e in edges) {
+            val src = byId[e.sourceId] ?: continue
+            val dst = byId[e.targetId] ?: continue
+            out.add(ResolvedVisualEdge(edge = e, src = src, dst = dst))
         }
-        pairs
+        out
     }
+    val pathNodeSet = remember(pathNodeIds) { pathNodeIds.toSet() }
+    val partitionedEdges = remember(resolvedEdges, selectedNodeId, pathNodeIds) {
+        val hasPath = pathNodeIds.size >= 2
+        val hasFocus = selectedNodeId != null
+        val pathPairs = if (hasPath) {
+            HashSet<String>(pathNodeIds.size * 2).apply {
+                for (i in 0 until pathNodeIds.size - 1) {
+                    val a = pathNodeIds[i]
+                    val b = pathNodeIds[i + 1]
+                    add("$a|$b")
+                    add("$b|$a")
+                }
+            }
+        } else {
+            emptySet()
+        }
+        val base = ArrayList<ResolvedVisualEdge>(resolvedEdges.size)
+        val highlighted = ArrayList<Pair<ResolvedVisualEdge, Boolean>>(32)
+        for (re in resolvedEdges) {
+            val isOnPath = hasPath && "${re.edge.sourceId}|${re.edge.targetId}" in pathPairs
+            val isFocusEdge = !hasPath && hasFocus &&
+                (re.edge.sourceId == selectedNodeId || re.edge.targetId == selectedNodeId)
+            if (isOnPath || isFocusEdge) {
+                highlighted.add(re to isOnPath)
+            } else {
+                base.add(re)
+            }
+        }
+        base to highlighted
+    }
+    val baseEdges = partitionedEdges.first
+    val highlightedEdges = partitionedEdges.second
+    val reusableArrowPath = remember { Path() }
     val focusedNeighborIds = remember(selectedNodeId, edges) {
         if (selectedNodeId == null) emptySet()
         else {
@@ -1259,16 +1294,19 @@ private fun VisualGraphCanvas(
         val w = viewportSize.width.toFloat()
         val h = viewportSize.height.toFloat()
         if (w <= 0f || h <= 0f) return null
-        val wx = latestCamX + (screenPos.x - w * 0.5f) / latestZoom
-        val wy = latestCamY + (screenPos.y - h * 0.5f) / latestZoom
+        val zoom = camZoomProvider()
+        val wx = camXProvider() + (screenPos.x - w * 0.5f) / zoom
+        val wy = camYProvider() + (screenPos.y - h * 0.5f) / zoom
         var best: VisualGraphNode? = null
-        var bestDist = Float.POSITIVE_INFINITY
-        val minTouchWorld = (22f * densityPx) / latestZoom.coerceAtLeast(0.25f)
+        var bestDistSq = Float.POSITIVE_INFINITY
+        val minTouchWorld = (22f * densityPx) / zoom.coerceAtLeast(0.25f)
         for (node in latestNodes) {
             val hitR = maxOf(node.radius * 1.25f, minTouchWorld)
-            val d = hypot(wx - node.x, wy - node.y)
-            if (d <= hitR && d < bestDist) {
-                bestDist = d
+            val dx = wx - node.x
+            val dy = wy - node.y
+            val dSq = dx * dx + dy * dy
+            if (dSq <= hitR * hitR && dSq < bestDistSq) {
+                bestDistSq = dSq
                 best = node
             }
         }
@@ -1300,7 +1338,7 @@ private fun VisualGraphCanvas(
                             val pan = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = true)
                             if (zoom != 1f || pan != Offset.Zero) {
-                                onPanAndZoom(pan.x / latestZoom, pan.y / latestZoom, zoom, centroid)
+                                val curZoom = camZoomProvider(); onPanAndZoom(pan.x / curZoom, pan.y / curZoom, zoom, centroid)
                                 event.changes.forEach { it.consume() }
                             }
                         } else {
@@ -1311,13 +1349,14 @@ private fun VisualGraphCanvas(
                                 if (draggingSelected && hitOnDown != null && !isMultiTouch) {
                                     val w = viewportSize.width.toFloat()
                                     val h = viewportSize.height.toFloat()
-                                    val wx = latestCamX + (change.position.x - w * 0.5f) / latestZoom
-                                    val wy = latestCamY + (change.position.y - h * 0.5f) / latestZoom
+                                    val curZoom = camZoomProvider()
+                                    val wx = camXProvider() + (change.position.x - w * 0.5f) / curZoom
+                                    val wy = camYProvider() + (change.position.y - h * 0.5f) / curZoom
                                     onDragNode(hitOnDown.id, wx, wy)
                                 } else {
                                     onPanAndZoom(
-                                        delta.x / latestZoom,
-                                        delta.y / latestZoom,
+                                        delta.x / camZoomProvider(),
+                                        delta.y / camZoomProvider(),
                                         1f,
                                         change.position
                                     )
@@ -1347,6 +1386,9 @@ private fun VisualGraphCanvas(
                 }
             }
     ) {
+        val camX = camXProvider()
+        val camY = camYProvider()
+        val camZoom = camZoomProvider()
         val w = size.width
         val h = size.height
         val halfW = w * 0.5f
@@ -1365,38 +1407,34 @@ private fun VisualGraphCanvas(
             dotColor = colorOutline.copy(alpha = 0.22f)
         )
 
-        // 1. Draw Edges
-        val highlightedEdges = ArrayList<Pair<VisualGraphEdge, Boolean>>(32)
-        for (edge in edges) {
-            val src = nodeById[edge.sourceId] ?: continue
-            val dst = nodeById[edge.targetId] ?: continue
-            val isOnPath = hasPath && "${edge.sourceId}|${edge.targetId}" in pathEdgePairs
-            val isFocusEdge = !hasPath && hasFocus && (edge.sourceId == selectedNodeId || edge.targetId == selectedNodeId)
-            if (isOnPath || isFocusEdge) {
-                highlightedEdges.add(edge to isOnPath)
-                continue
-            }
-            val x1 = worldToScreenX(src.x)
-            val y1 = worldToScreenY(src.y)
-            val x2 = worldToScreenX(dst.x)
-            val y2 = worldToScreenY(dst.y)
+        // 1. Draw Edges (pre-resolved endpoints: zero HashMap lookups & zero String allocations)
+        val baseEdgeColor = colorOutline.copy(alpha = if (hasPath || hasFocus) 0.10f else 0.32f)
+        val baseStrokeW = (1.1f * densityPx).coerceAtMost(2.2f)
+        for (i in baseEdges.indices) {
+            val re = baseEdges[i]
+            val x1 = worldToScreenX(re.src.x)
+            val y1 = worldToScreenY(re.src.y)
+            val x2 = worldToScreenX(re.dst.x)
+            val y2 = worldToScreenY(re.dst.y)
             if (maxOf(x1, x2) < -40f || minOf(x1, x2) > w + 40f ||
                 maxOf(y1, y2) < -40f || minOf(y1, y2) > h + 40f
             ) continue
 
-            val alpha = if (hasPath || hasFocus) 0.10f else 0.32f
             drawLine(
-                color = colorOutline.copy(alpha = alpha),
+                color = baseEdgeColor,
                 start = Offset(x1, y1),
                 end = Offset(x2, y2),
-                strokeWidth = (1.1f * densityPx).coerceAtMost(2.2f),
+                strokeWidth = baseStrokeW,
                 cap = StrokeCap.Round
             )
         }
 
-        for ((edge, isOnPath) in highlightedEdges) {
-            val src = nodeById[edge.sourceId] ?: continue
-            val dst = nodeById[edge.targetId] ?: continue
+        val focusEdgeColor = colorOnSurface.copy(alpha = 0.72f)
+        for (i in highlightedEdges.indices) {
+            val (re, isOnPath) = highlightedEdges[i]
+            val edge = re.edge
+            val src = re.src
+            val dst = re.dst
             val x1 = worldToScreenX(src.x)
             val y1 = worldToScreenY(src.y)
             val x2 = worldToScreenX(dst.x)
@@ -1404,13 +1442,14 @@ private fun VisualGraphCanvas(
             val dx = x2 - x1
             val dy = y2 - y1
             val dist = hypot(dx, dy).coerceAtLeast(1f)
-            val ux = dx / dist
-            val uy = dy / dist
+            val invDist = 1f / dist
+            val ux = dx * invDist
+            val uy = dy * invDist
             val endR = (dst.radius * camZoom).coerceIn(7f, 44f) + 3f * densityPx
             val endX = x2 - ux * endR
             val endY = y2 - uy * endR
 
-            val edgeColor = if (isOnPath) colorPrimary else colorOnSurface.copy(alpha = 0.72f)
+            val edgeColor = if (isOnPath) colorPrimary else focusEdgeColor
             val edgeWidth = (if (isOnPath) 2.6f else 1.8f) * densityPx
 
             drawLine(
@@ -1425,13 +1464,12 @@ private fun VisualGraphCanvas(
             val angle = atan2(dy, dx)
             val a1 = angle - 2.65f
             val a2 = angle + 2.65f
-            val arrowPath = Path().apply {
-                moveTo(endX, endY)
-                lineTo(endX + cos(a1) * arrowLen, endY + sin(a1) * arrowLen)
-                lineTo(endX + cos(a2) * arrowLen, endY + sin(a2) * arrowLen)
-                close()
-            }
-            drawPath(arrowPath, color = edgeColor)
+            reusableArrowPath.reset()
+            reusableArrowPath.moveTo(endX, endY)
+            reusableArrowPath.lineTo(endX + cos(a1) * arrowLen, endY + sin(a1) * arrowLen)
+            reusableArrowPath.lineTo(endX + cos(a2) * arrowLen, endY + sin(a2) * arrowLen)
+            reusableArrowPath.close()
+            drawPath(reusableArrowPath, color = edgeColor)
 
             if (showEdgeLabels && dist > 60f * densityPx) {
                 val mx = (x1 + endX) * 0.5f
@@ -1600,16 +1638,28 @@ private fun DrawScope.drawSubtleGrid(
     val startWorldY = kotlin.math.floor((camY - halfH / camZoom) / worldStep) * worldStep
     val endWorldY = camY + halfH / camZoom
 
+    val cols = (((endWorldX - startWorldX) / worldStep).toInt() + 2).coerceAtLeast(1)
+    val rows = (((endWorldY - startWorldY) / worldStep).toInt() + 2).coerceAtLeast(1)
+    val pts = ArrayList<Offset>(cols * rows)
     var wx = startWorldX
     while (wx <= endWorldX) {
         val sx = (wx - camX) * camZoom + halfW
         var wy = startWorldY
         while (wy <= endWorldY) {
             val sy = (wy - camY) * camZoom + halfH
-            drawCircle(color = dotColor, radius = 1.4f, center = Offset(sx, sy))
+            pts.add(Offset(sx, sy))
             wy += worldStep
         }
         wx += worldStep
+    }
+    if (pts.isNotEmpty()) {
+        drawPoints(
+            points = pts,
+            pointMode = androidx.compose.ui.graphics.PointMode.Points,
+            color = dotColor,
+            strokeWidth = 2.8f,
+            cap = StrokeCap.Round
+        )
     }
 }
 
@@ -1727,8 +1777,8 @@ private fun VisualPeerNodeRow(
 ) {
     Card(
         shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(26.dp))

@@ -59,12 +59,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine
 import com.amresalehin.emregallery.pkm.GraphNodeKind
 import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
-import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStats
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.VisualKnowledgeGraphEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -125,7 +126,7 @@ fun KnowledgeGraphIndexingCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val kgStore = remember(context) { KnowledgeGraphStore.getInstance(context.applicationContext) }
-    val kgVersion by KnowledgeGraphEvents.version.collectAsState()
+    val kgVersion by kgStore.version.collectAsState()
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }
@@ -135,9 +136,14 @@ fun KnowledgeGraphIndexingCard(
     var progressTotal by remember { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
+    var glinerInstalled by remember { mutableStateOf(false) }
 
     LaunchedEffect(kgVersion) {
-        stats = withContext(Dispatchers.IO) { kgStore.getGraphStats() }
+        val (loadedStats, hasGliner) = withContext(Dispatchers.IO) {
+            kgStore.getGraphStats() to GlinerOnnxNerEngine.isInstalled(context.applicationContext)
+        }
+        stats = loadedStats
+        glinerInstalled = hasGliner
     }
 
     val rawProgress = if (isRunning && progressTotal > 0) {
@@ -159,15 +165,21 @@ fun KnowledgeGraphIndexingCard(
             progressTotal = 0
             var addedTotal = 0
             try {
-                val mediaStore = MediaKnowledgeStore.getInstance(context.applicationContext)
-                val docs = mediaStore.listIndexedDocuments(onlyFilesAndNotes = true, limit = 500)
+                val appCtx = context.applicationContext
+                val modelId = SemanticIndexingSettings.getSelectedProfile(appCtx).knowledgeModelId
+                val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
+                val docs = mediaStore.listIndexedDocuments(
+                    modelId = modelId,
+                    onlyFilesAndNotes = true,
+                    limit = 500
+                )
                 progressTotal = docs.size
                 for (i in docs.indices) {
                     val doc = docs[i]
-                    val text = mediaStore.getDocumentFullText(doc.mediaUri)
+                    val text = mediaStore.getDocumentFullText(doc.mediaUri, modelId = modelId)
                     if (!text.isNullOrBlank()) {
                         addedTotal += KnowledgeGraphExtractor.ingestHeuristicTriples(
-                            context = context.applicationContext,
+                            context = appCtx,
                             sourceUri = doc.mediaUri,
                             docTitle = doc.title,
                             sourceText = text
@@ -175,11 +187,13 @@ fun KnowledgeGraphIndexingCard(
                     }
                     progressCurrent = i + 1
                 }
+                runModeLabel = "Linking similar"
+                val similarLinks = KnowledgeGraphExtractor.linkSemanticallySimilarDocuments(appCtx)
                 stats = kgStore.getGraphStats()
-                statusMessage = if (docs.isEmpty()) {
-                    "No indexed documents found"
-                } else {
-                    "Scanned ${docs.size} docs · $addedTotal links"
+                statusMessage = when {
+                    docs.isEmpty() -> "No indexed documents found"
+                    similarLinks > 0 -> "Scanned ${docs.size} docs · $addedTotal links · $similarLinks similar"
+                    else -> "Scanned ${docs.size} docs · $addedTotal links"
                 }
             } finally {
                 isRunning = false
@@ -199,8 +213,9 @@ fun KnowledgeGraphIndexingCard(
             var addedTotal = 0
             var llmHits = 0
             try {
+                val activeModelId = SemanticIndexingSettings.getSelectedProfile(context.applicationContext).knowledgeModelId
                 val docs = MediaKnowledgeStore.getInstance(context.applicationContext)
-                    .listIndexedDocuments(onlyFilesAndNotes = true, limit = limit)
+                    .listIndexedDocuments(modelId = activeModelId, onlyFilesAndNotes = true, limit = limit)
                 progressTotal = docs.size
                 for (i in docs.indices) {
                     val doc = docs[i]
@@ -218,6 +233,65 @@ fun KnowledgeGraphIndexingCard(
                     docs.isEmpty() -> "No indexed documents found"
                     llmHits > 0 -> "AI enriched $llmHits/${docs.size} · $addedTotal links"
                     else -> "Local pass on ${docs.size} docs · $addedTotal links"
+                }
+            } finally {
+                isRunning = false
+                runModeLabel = ""
+            }
+        }
+    }
+
+
+    fun startDeduplicate() {
+        if (isRunning) return
+        activeJob = scope.launch(Dispatchers.IO) {
+            isRunning = true
+            runModeLabel = "Deduplicating"
+            statusMessage = null
+            progressCurrent = 0
+            progressTotal = 0
+            try {
+                val merged = KnowledgeGraphExtractor.deduplicateEntitiesWithEmbeddings(
+                    context = context.applicationContext
+                )
+                stats = kgStore.getGraphStats()
+                statusMessage = if (merged > 0) {
+                    "Merged $merged duplicate entities"
+                } else {
+                    "No duplicate entities found"
+                }
+            } finally {
+                isRunning = false
+                runModeLabel = ""
+            }
+        }
+    }
+
+    fun toggleGlinerModel() {
+        if (isRunning) return
+        activeJob = scope.launch(Dispatchers.IO) {
+            if (glinerInstalled) {
+                GlinerOnnxNerEngine.deleteModel(context.applicationContext)
+                glinerInstalled = false
+                statusMessage = "Removed GLiNER model"
+                return@launch
+            }
+            isRunning = true
+            runModeLabel = "GLiNER"
+            statusMessage = null
+            progressCurrent = 0
+            progressTotal = 100
+            try {
+                val res = GlinerOnnxNerEngine.downloadModel(context.applicationContext) { dl, total ->
+                    if (total > 0L) {
+                        progressCurrent = ((dl * 100L) / total).toInt().coerceIn(0, 100)
+                    }
+                }
+                glinerInstalled = GlinerOnnxNerEngine.isInstalled(context.applicationContext)
+                statusMessage = if (res.isSuccess && glinerInstalled) {
+                    "GLiNER NER ready for offline indexing"
+                } else {
+                    res.exceptionOrNull()?.message ?: "GLiNER download failed"
                 }
             } finally {
                 isRunning = false
@@ -530,6 +604,66 @@ fun KnowledgeGraphIndexingCard(
                                 ) {
                                     Text(
                                         text = "AI Enrich (25)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { startDeduplicate() }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                ) {
+                                    Text(
+                                        text = "Dedupe",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (glinerInstalled) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
+                                contentColor = if (glinerInstalled) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { toggleGlinerModel() }
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                ) {
+                                    Text(
+                                        text = if (glinerInstalled) "GLiNER On" else "Get GLiNER",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,

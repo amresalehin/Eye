@@ -816,6 +816,181 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         return out
     }
 
+    private fun isDocumentUri(uri: String): Boolean =
+        uri.startsWith("note://") || uri.startsWith("file://") || uri.startsWith("web://")
+
+    private fun maxPairwiseChunkSim(
+        chunksA: Array<QuantizedVector>,
+        chunksB: Array<QuantizedVector>
+    ): Float {
+        var best = Float.NEGATIVE_INFINITY
+        for (i in chunksA.indices) {
+            val a = chunksA[i]
+            val dimA = a.dim
+            for (j in chunksB.indices) {
+                val b = chunksB[j]
+                if (dimA != b.dim) continue
+                val sim = SemanticVectorMath.dotProductQuantized(a, b)
+                if (sim > best) best = sim
+            }
+        }
+        return best
+    }
+
+    /**
+     * Finds the top-[topK] semantically similar indexed documents for a single [sourceUri]
+     * by comparing already-stored Int8 embeddings in memory (zero ONNX inference, fixed-size top-K).
+     */
+    fun findSimilarDocumentsForUri(
+        sourceUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        onlyFilesAndNotes: Boolean = true,
+        topK: Int = 3,
+        minSimilarity: Float = 0.60f
+    ): List<Pair<String, Float>> {
+        if (sourceUri.isBlank() || topK <= 0) return emptyList()
+        val chunksByUri = loadAllChunkVectors(modelId)
+        val rawSource = chunksByUri[sourceUri] ?: return emptyList()
+        if (rawSource.isEmpty()) return emptyList()
+        val srcCount = minOf(rawSource.size, 3)
+        val sourceVecs = Array(srcCount) { rawSource[it].embedding }
+
+        val topUris = arrayOfNulls<String>(topK)
+        val topSims = FloatArray(topK) { Float.NEGATIVE_INFINITY }
+        var filled = 0
+        var minTopSim = minSimilarity
+
+        for ((candidateUri, candidateChunks) in chunksByUri) {
+            if (candidateUri == sourceUri || candidateChunks.isEmpty()) continue
+            if (onlyFilesAndNotes && !isDocumentUri(candidateUri)) continue
+            val candCount = minOf(candidateChunks.size, 3)
+            var bestSim = Float.NEGATIVE_INFINITY
+            for (i in 0 until srcCount) {
+                val a = sourceVecs[i]
+                val dimA = a.dim
+                for (j in 0 until candCount) {
+                    val b = candidateChunks[j].embedding
+                    if (dimA != b.dim) continue
+                    val sim = SemanticVectorMath.dotProductQuantized(a, b)
+                    if (sim > bestSim) bestSim = sim
+                }
+            }
+            if (bestSim < minTopSim) continue
+            var pos = filled
+            while (pos > 0 && topSims[pos - 1] < bestSim) {
+                if (pos < topK) {
+                    topSims[pos] = topSims[pos - 1]
+                    topUris[pos] = topUris[pos - 1]
+                }
+                pos--
+            }
+            if (pos < topK) {
+                topSims[pos] = bestSim
+                topUris[pos] = candidateUri
+                if (filled < topK) filled++
+                if (filled == topK) {
+                    minTopSim = maxOf(minSimilarity, topSims[topK - 1])
+                }
+            }
+        }
+        if (filled == 0) return emptyList()
+        val out = ArrayList<Pair<String, Float>>(filled)
+        for (i in 0 until filled) {
+            val u = topUris[i] ?: continue
+            out.add(u to topSims[i])
+        }
+        return out
+    }
+
+    /**
+     * Computes top-[topK] cosine-similarity document pairs across up to [maxDocs] indexed
+     * documents using already-cached Int8 chunk embeddings (zero ONNX inference).
+     * Evaluates only the upper triangle (2x fewer dot products) with fixed-size primitive
+     * top-K slots per document. Returns deduplicated undirected pairs `(uriA, uriB, similarity)`.
+     */
+    fun findTopSimilarDocumentPairs(
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        onlyFilesAndNotes: Boolean = true,
+        topK: Int = 3,
+        minSimilarity: Float = 0.60f,
+        maxDocs: Int = 400
+    ): List<Triple<String, String, Float>> {
+        if (topK <= 0 || maxDocs <= 1) return emptyList()
+        val chunksByUri = loadAllChunkVectors(modelId)
+        if (chunksByUri.size < 2) return emptyList()
+
+        val uriList = ArrayList<String>(minOf(chunksByUri.size, maxDocs))
+        val vecList = ArrayList<Array<QuantizedVector>>(minOf(chunksByUri.size, maxDocs))
+        for ((uri, chunks) in chunksByUri) {
+            if (chunks.isEmpty()) continue
+            if (onlyFilesAndNotes && !isDocumentUri(uri)) continue
+            uriList.add(uri)
+            val cnt = minOf(chunks.size, 3)
+            vecList.add(Array(cnt) { chunks[it].embedding })
+            if (uriList.size >= maxDocs) break
+        }
+        val m = uriList.size
+        if (m < 2) return emptyList()
+
+        val uris = uriList.toTypedArray()
+        val vecs = vecList.toTypedArray()
+        val nbrIdx = IntArray(m * topK) { -1 }
+        val nbrSim = FloatArray(m * topK) { Float.NEGATIVE_INFINITY }
+        val nbrCount = IntArray(m)
+
+        fun offerNeighbor(owner: Int, other: Int, sim: Float) {
+            val baseOff = owner * topK
+            var count = nbrCount[owner]
+            if (count == topK && sim <= nbrSim[baseOff + topK - 1]) return
+            var pos = count
+            while (pos > 0 && nbrSim[baseOff + pos - 1] < sim) {
+                if (pos < topK) {
+                    nbrSim[baseOff + pos] = nbrSim[baseOff + pos - 1]
+                    nbrIdx[baseOff + pos] = nbrIdx[baseOff + pos - 1]
+                }
+                pos--
+            }
+            if (pos < topK) {
+                nbrSim[baseOff + pos] = sim
+                nbrIdx[baseOff + pos] = other
+                if (count < topK) nbrCount[owner] = count + 1
+            }
+        }
+
+        // Upper triangle only: exact 2x fewer Int8 dot products
+        for (i in 0 until m) {
+            val chunksA = vecs[i]
+            for (j in i + 1 until m) {
+                val sim = maxPairwiseChunkSim(chunksA, vecs[j])
+                if (sim >= minSimilarity) {
+                    offerNeighbor(i, j, sim)
+                    offerNeighbor(j, i, sim)
+                }
+            }
+        }
+
+        val seenPacked = HashSet<Long>(m * topK)
+        val result = ArrayList<Triple<String, String, Float>>(m * topK)
+        for (i in 0 until m) {
+            val baseOff = i * topK
+            val count = nbrCount[i]
+            for (k in 0 until count) {
+                val j = nbrIdx[baseOff + k]
+                if (j < 0) continue
+                val lo = if (i < j) i else j
+                val hi = if (i < j) j else i
+                val packed = (lo.toLong() shl 32) or (hi.toLong() and 0xFFFFFFFFL)
+                if (!seenPacked.add(packed)) continue
+                val uA = uris[i]
+                val uB = uris[j]
+                val (a, b) = if (uA < uB) uA to uB else uB to uA
+                result.add(Triple(a, b, nbrSim[baseOff + k]))
+            }
+        }
+        result.sortByDescending { it.third }
+        return result
+    }
+
     /**
      * Full-text lexical chunk search backed by SQLite FTS4 + BM25-style TF-IDF & exact-phrase
      * reranking over the entire indexed corpus (including full PDFs, DOCX, XLSX, PPTX, notes,

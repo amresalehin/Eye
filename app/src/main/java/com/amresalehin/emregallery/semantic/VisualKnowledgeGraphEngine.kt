@@ -101,7 +101,15 @@ object VisualKnowledgeGraphEngine {
         GraphRelationType.MEDIA_EMBED -> "embeds"
         GraphRelationType.MENTIONS_DATE -> "mentions date"
         GraphRelationType.TAGGED_WITH -> "tagged"
-        GraphRelationType.CO_OCCURS -> "related"
+        GraphRelationType.CO_OCCURS -> "co-occurs"
+        GraphRelationType.PART_OF -> "part of"
+        GraphRelationType.CAUSES -> "causes"
+        GraphRelationType.RELATES_TO -> "relates to"
+        GraphRelationType.AUTHORED_BY -> "authored by"
+        GraphRelationType.CONTRADICTS -> "contradicts"
+        GraphRelationType.DEPENDS_ON -> "depends on"
+        GraphRelationType.SUPPORTS -> "supports"
+        GraphRelationType.SIMILAR_TO -> "similar to"
     }
 
     fun formatKindLabel(kind: GraphNodeKind): String = when (kind) {
@@ -568,12 +576,22 @@ object VisualKnowledgeGraphEngine {
             else -> 42
         }
         val cellSize = 180f
-        val cellMap = HashMap<Long, MutableList<Int>>(n * 2)
+        val invCellSize = 1f / cellSize
+        val maxCellDistSq = cellSize * cellSize * 2.25f
+        // Preallocated flat spatial hash table (zero per-iteration ArrayList / Long boxing allocations)
+        var hashCap = 1024
+        while (hashCap < n * 2) hashCap = hashCap shl 1
+        val hashMask = hashCap - 1
+        val bucketHead = IntArray(hashCap) { -1 }
+        val nextNode = IntArray(n) { -1 }
+        val cellXArr = IntArray(n)
+        val cellYArr = IntArray(n)
+        val invIterations = 1f / iterations.toFloat()
 
         for (iter in 0 until iterations) {
             fx.fill(0f)
             fy.fill(0f)
-            val cooling = 1f - (iter.toFloat() / iterations.toFloat())
+            val cooling = 1f - (iter * invIterations)
             val maxStep = (42f * cooling).coerceAtLeast(1.8f)
 
             if (n <= 220) {
@@ -593,9 +611,9 @@ object VisualKnowledgeGraphEngine {
                         val dist = sqrt(distSq)
                         val minSep = ri + radii[j] + 34f
                         val overlapBoost = if (dist < minSep) 2.2f else 1f
-                        val force = (repulseStrength * overlapBoost) / (distSq + 60f)
-                        val ux = (dx / dist) * force
-                        val uy = (dy / dist) * force
+                        val scale = ((repulseStrength * overlapBoost) / (distSq + 60f)) / dist
+                        val ux = dx * scale
+                        val uy = dy * scale
                         fx[i] += ux
                         fy[i] += uy
                         fx[j] -= ux
@@ -603,44 +621,52 @@ object VisualKnowledgeGraphEngine {
                     }
                 }
             } else {
-                cellMap.clear()
+                bucketHead.fill(-1)
                 for (i in 0 until n) {
-                    val cx = kotlin.math.floor(xs[i] / cellSize).toInt()
-                    val cy = kotlin.math.floor(ys[i] / cellSize).toInt()
-                    val key = (cx.toLong() shl 32) xor (cy.toLong() and 0xFFFFFFFFL)
-                    cellMap.getOrPut(key) { ArrayList(4) }.add(i)
+                    val cx = kotlin.math.floor(xs[i] * invCellSize).toInt()
+                    val cy = kotlin.math.floor(ys[i] * invCellSize).toInt()
+                    cellXArr[i] = cx
+                    cellYArr[i] = cy
+                    val h = ((cx * 73856093) xor (cy * 19349663)) and hashMask
+                    nextNode[i] = bucketHead[h]
+                    bucketHead[h] = i
                 }
                 for (i in 0 until n) {
                     val xi = xs[i]
                     val yi = ys[i]
                     val ri = radii[i]
-                    val cx = kotlin.math.floor(xi / cellSize).toInt()
-                    val cy = kotlin.math.floor(yi / cellSize).toInt()
+                    val cx = cellXArr[i]
+                    val cy = cellYArr[i]
                     for (ox in -1..1) {
+                        val ncx = cx + ox
+                        val hx = ncx * 73856093
                         for (oy in -1..1) {
-                            val key = ((cx + ox).toLong() shl 32) xor ((cy + oy).toLong() and 0xFFFFFFFFL)
-                            val bucket = cellMap[key] ?: continue
-                            for (j in bucket) {
-                                if (j <= i) continue
-                                var dx = xi - xs[j]
-                                var dy = yi - ys[j]
-                                var distSq = dx * dx + dy * dy
-                                if (distSq < 1f) {
-                                    dx = 1f
-                                    dy = 0.5f
-                                    distSq = 1.25f
+                            val ncy = cy + oy
+                            var j = bucketHead[(hx xor (ncy * 19349663)) and hashMask]
+                            while (j != -1) {
+                                if (j > i && cellXArr[j] == ncx && cellYArr[j] == ncy) {
+                                    var dx = xi - xs[j]
+                                    var dy = yi - ys[j]
+                                    var distSq = dx * dx + dy * dy
+                                    if (distSq < 1f) {
+                                        dx = 1f
+                                        dy = 0.5f
+                                        distSq = 1.25f
+                                    }
+                                    if (distSq <= maxCellDistSq) {
+                                        val dist = sqrt(distSq)
+                                        val minSep = ri + radii[j] + 34f
+                                        val overlapBoost = if (dist < minSep) 2.4f else 1f
+                                        val scale = ((repulseStrength * overlapBoost) / (distSq + 80f)) / dist
+                                        val ux = dx * scale
+                                        val uy = dy * scale
+                                        fx[i] += ux
+                                        fy[i] += uy
+                                        fx[j] -= ux
+                                        fy[j] -= uy
+                                    }
                                 }
-                                if (distSq > cellSize * cellSize * 2.25f) continue
-                                val dist = sqrt(distSq)
-                                val minSep = ri + radii[j] + 34f
-                                val overlapBoost = if (dist < minSep) 2.4f else 1f
-                                val force = (repulseStrength * overlapBoost) / (distSq + 80f)
-                                val ux = (dx / dist) * force
-                                val uy = (dy / dist) * force
-                                fx[i] += ux
-                                fy[i] += uy
-                                fx[j] -= ux
-                                fy[j] -= uy
+                                j = nextNode[j]
                             }
                         }
                     }
@@ -650,14 +676,16 @@ object VisualKnowledgeGraphEngine {
             for (u in 0 until n) {
                 val xu = xs[u]
                 val yu = ys[u]
-                for (v in adj[u]) {
+                val neighbors = adj[u]
+                for (k in neighbors.indices) {
+                    val v = neighbors[k]
                     if (v <= u) continue
                     val dx = xs[v] - xu
                     val dy = ys[v] - yu
                     val dist = sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
-                    val disp = (dist - idealLen) * springStrength
-                    val ux = (dx / dist) * disp
-                    val uy = (dy / dist) * disp
+                    val scale = ((dist - idealLen) * springStrength) / dist
+                    val ux = dx * scale
+                    val uy = dy * scale
                     fx[u] += ux
                     fy[u] += uy
                     fx[v] -= ux
@@ -667,13 +695,15 @@ object VisualKnowledgeGraphEngine {
 
             for (i in 0 until n) {
                 val hubPull = 1f + min(degrees[i], 12) * 0.08f
-                fx[i] -= xs[i] * gravity * hubPull
-                fy[i] -= ys[i] * gravity * hubPull
-                val mag = sqrt(fx[i] * fx[i] + fy[i] * fy[i])
-                if (mag > 0.001f) {
-                    val step = min(mag, maxStep)
-                    xs[i] += (fx[i] / mag) * step
-                    ys[i] += (fy[i] / mag) * step
+                val gPull = gravity * hubPull
+                val fxi = fx[i] - xs[i] * gPull
+                val fyi = fy[i] - ys[i] * gPull
+                val magSq = fxi * fxi + fyi * fyi
+                if (magSq > 0.000001f) {
+                    val mag = sqrt(magSq)
+                    val stepScale = min(mag, maxStep) / mag
+                    xs[i] += fxi * stepScale
+                    ys[i] += fyi * stepScale
                 }
             }
         }

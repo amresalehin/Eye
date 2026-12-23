@@ -6,11 +6,17 @@ import com.amresalehin.emregallery.ai.CustomAiClient
 import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.semantic.SemanticModelProfile
+import com.amresalehin.emregallery.semantic.SemanticModelManager
+import com.amresalehin.emregallery.semantic.SemanticVectorMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
+import java.util.Locale
 
 data class ExtractedTriple(
     val subject: String,
@@ -28,15 +34,20 @@ data class GraphEnrichResult(
 )
 
 /**
- * Hybrid entity-and-relation extractor ported from `paulvisciano/knowledge-graph`'s
- * LightRAG extraction pipeline and extended with zero-latency deterministic concept
- * extraction + on-demand LLM enrichment using the app's configured AI provider.
+ * Hybrid entity-and-relation extractor combining:
+ * 1. Optional on-device GLiNER ONNX zero-shot NER (`GlinerOnnxNerEngine`) when installed.
+ * 2. Zero-latency deterministic structural extraction (headings, recurring phrases, ISO dates).
+ * 3. Multi-chunk LLM semantic triple extraction with rich typed relations (`part_of`, `causes`,
+ *    `relates_to`, `authored_by`, `contradicts`, `depends_on`, `supports`).
+ * 4. Embedding-based entity deduplication (`Multilingual-E5-Base` / `MiniLM`) to merge duplicate nodes.
  */
 object KnowledgeGraphExtractor {
 
     private val HEADING_REGEX = Regex("""(?m)^#{1,3}\s+([^\n#]{3,64})$""")
     private val TITLE_PHRASE_REGEX = Regex("""\b([A-Z][a-z]{2,}(?:\s+(?:of|and|the|in|for|on)?\s*[A-Z][a-z]{2,}){1,3})\b""")
     private val ISO_DATE_REGEX = Regex("""\b(19\d{2}|20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b""")
+    private val DEDUP_NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
+    private val DEDUP_WHITESPACE_REGEX = Regex("\\s+")
 
     private val STOP_PHRASES = setOf(
         "The", "This", "That", "These", "Those", "Table of Contents", "Introduction",
@@ -44,14 +55,49 @@ object KnowledgeGraphExtractor {
         "Note", "Notes", "Overview", "Details", "Example", "Examples"
     )
 
+    private val DEDUPLICABLE_KINDS = setOf(
+        GraphNodeKind.CONCEPT,
+        GraphNodeKind.PERSON,
+        GraphNodeKind.LOCATION,
+        GraphNodeKind.EVENT
+    )
+
     fun buildExtractionPrompt(sourceText: String, maxTriples: Int = 12): String = buildString {
-        appendLine("Extract up to $maxTriples factual entities and relationships from the text below.")
+        appendLine("Extract up to $maxTriples factual entities and semantic relationships from the text below.")
         appendLine("Return ONLY a compact JSON array of objects with keys:")
-        appendLine("  s (subject), sk (person|location|event|concept|date), r (features_person|taken_at|taken_on|appears_in|mentions_date|co_occurs), o (object), ok (person|location|event|concept|date), d (short note).")
-        appendLine("Do not invent facts. If nothing concrete exists, return [].")
+        appendLine("  s (subject), sk (person|location|event|concept|date),")
+        appendLine("  r (part_of|causes|relates_to|authored_by|contradicts|depends_on|supports|features_person|taken_at|taken_on|appears_in|mentions_date|co_occurs),")
+        appendLine("  o (object), ok (person|location|event|concept|date), d (short note).")
+        appendLine("Prefer canonical entity names and specific semantic relations over co_occurs. Do not invent facts. If nothing concrete exists, return [].")
         appendLine()
         appendLine("TEXT:")
         append(sourceText.take(2800))
+    }
+
+    /**
+     * Splits long documents into overlapping chunks so multi-page notes and PDFs are
+     * extracted across their full span rather than truncated at the first 2,800 characters.
+     */
+    fun splitIntoChunks(
+        sourceText: String,
+        chunkSize: Int = 2600,
+        overlap: Int = 240,
+        maxChunks: Int = 4
+    ): List<String> {
+        val clean = sourceText.trim()
+        if (clean.isEmpty()) return emptyList()
+        if (clean.length <= chunkSize) return listOf(clean)
+
+        val chunks = ArrayList<String>(maxChunks)
+        var start = 0
+        val step = (chunkSize - overlap).coerceAtLeast(500)
+        while (start < clean.length && chunks.size < maxChunks) {
+            val end = minOf(clean.length, start + chunkSize)
+            chunks.add(clean.substring(start, end))
+            if (end >= clean.length) break
+            start += step
+        }
+        return chunks
     }
 
     fun parseLlmJson(rawResponse: String): List<ExtractedTriple> {
@@ -89,7 +135,8 @@ object KnowledgeGraphExtractor {
     fun extractHeuristicTriples(
         docTitle: String,
         sourceText: String,
-        maxConcepts: Int = 8
+        maxConcepts: Int = 8,
+        includeTitlePhrases: Boolean = true
     ): List<ExtractedTriple> {
         val cleanTitle = docTitle.substringBeforeLast('.').trim()
         if (cleanTitle.length < 2 || sourceText.isBlank()) return emptyList()
@@ -109,20 +156,22 @@ object KnowledgeGraphExtractor {
             }
         }
 
-        // 2. Recurring multi-word proper noun phrases (e.g. "Sarkaria Commission", "Renal Physiology")
-        val phraseCounts = HashMap<String, Int>()
-        for (m in TITLE_PHRASE_REGEX.findAll(sample)) {
-            val phrase = m.groupValues[1].trim()
-            if (phrase.length in 5..44 &&
-                !phrase.equals(cleanTitle, ignoreCase = true) &&
-                phrase !in STOP_PHRASES
-            ) {
-                phraseCounts[phrase] = (phraseCounts[phrase] ?: 0) + 1
+        // 2. Recurring multi-word proper noun phrases (skipped when GLiNER neural NER is active)
+        if (includeTitlePhrases) {
+            val phraseCounts = HashMap<String, Int>()
+            for (m in TITLE_PHRASE_REGEX.findAll(sample)) {
+                val phrase = m.groupValues[1].trim()
+                if (phrase.length in 5..44 &&
+                    !phrase.equals(cleanTitle, ignoreCase = true) &&
+                    phrase !in STOP_PHRASES
+                ) {
+                    phraseCounts[phrase] = (phraseCounts[phrase] ?: 0) + 1
+                }
             }
-        }
-        for ((phrase, count) in phraseCounts) {
-            if (count >= 2) {
-                conceptScores[phrase] = (conceptScores[phrase] ?: 0) + count * 2
+            for ((phrase, count) in phraseCounts) {
+                if (count >= 2) {
+                    conceptScores[phrase] = (conceptScores[phrase] ?: 0) + count * 2
+                }
             }
         }
 
@@ -181,17 +230,76 @@ object KnowledgeGraphExtractor {
         return triples
     }
 
+    /**
+     * Offline extraction pass used during vault indexing and local rebuilds.
+     * Automatically upgrades to on-device GLiNER ONNX zero-shot NER whenever installed,
+     * blended with structural Markdown headings and ISO dates.
+     */
     fun ingestHeuristicTriples(
         context: Context,
         sourceUri: String,
         docTitle: String,
         sourceText: String
     ): Int {
-        val triples = extractHeuristicTriples(docTitle = docTitle, sourceText = sourceText)
-        if (triples.isEmpty()) return 0
+        val cleanTitle = docTitle.substringBeforeLast('.').trim()
+        val combined = ArrayList<ExtractedTriple>()
+
+        val hasGliner = GlinerOnnxNerEngine.isInstalled(context)
+        // 1. On-device GLiNER ONNX zero-shot NER if installed
+        if (cleanTitle.length >= 2 && hasGliner) {
+            val nerEntities = GlinerOnnxNerEngine.extractEntities(
+                context = context,
+                text = sourceText.take(4000),
+                maxEntities = 14
+            )
+            for (ent in nerEntities) {
+                if (ent.text.equals(cleanTitle, ignoreCase = true)) continue
+                val rel = when (ent.kind) {
+                    GraphNodeKind.PERSON -> GraphRelationType.FEATURES_PERSON
+                    GraphNodeKind.LOCATION -> GraphRelationType.TAKEN_AT
+                    else -> GraphRelationType.RELATES_TO
+                }
+                combined.add(
+                    ExtractedTriple(
+                        subject = cleanTitle,
+                        subjectKind = GraphNodeKind.CONCEPT,
+                        relation = rel,
+                        obj = ent.text,
+                        objectKind = ent.kind
+                    )
+                )
+            }
+            val coCap = minOf(nerEntities.size, 5)
+            for (i in 0 until coCap) {
+                for (j in i + 1 until coCap) {
+                    if (nerEntities[i].text.equals(nerEntities[j].text, ignoreCase = true)) continue
+                    combined.add(
+                        ExtractedTriple(
+                            subject = nerEntities[i].text,
+                            subjectKind = nerEntities[i].kind,
+                            relation = GraphRelationType.CO_OCCURS,
+                            obj = nerEntities[j].text,
+                            objectKind = nerEntities[j].kind
+                        )
+                    )
+                }
+            }
+        }
+
+        // 2. Structural Markdown headings + ISO dates (only use regex phrase fallback when GLiNER isn't installed)
+        combined.addAll(
+            extractHeuristicTriples(
+                docTitle = docTitle,
+                sourceText = sourceText,
+                includeTitlePhrases = !hasGliner
+            )
+        )
+
+        val deduped = deduplicateTriples(combined)
+        if (deduped.isEmpty()) return 0
         return KnowledgeGraphStore.getInstance(context).upsertExtractedTriples(
             sourceUri = sourceUri,
-            triples = triples
+            triples = deduped
         )
     }
 
@@ -200,7 +308,7 @@ object KnowledgeGraphExtractor {
         sourceUri: String,
         rawLlmResponse: String
     ): Int {
-        val triples = parseLlmJson(rawLlmResponse)
+        val triples = deduplicateTriples(parseLlmJson(rawLlmResponse))
         if (triples.isEmpty()) return 0
         return KnowledgeGraphStore.getInstance(context).upsertExtractedTriples(
             sourceUri = sourceUri,
@@ -209,9 +317,9 @@ object KnowledgeGraphExtractor {
     }
 
     /**
-     * Enriches a specific source URI in [KnowledgeGraphStore] using the user's configured
-     * AI provider (`AiFeatureSlot.ASK_EMRE`), falling back cleanly to heuristic extraction
-     * if no remote LLM is configured or reachable.
+     * Enriches a specific source URI in [KnowledgeGraphStore] using multi-chunk structured LLM
+     * extraction (`AiFeatureSlot.ASK_EMRE`), falling back cleanly to on-device GLiNER NER /
+     * heuristic extraction if no remote LLM is configured or reachable.
      */
     suspend fun enrichSource(
         context: Context,
@@ -233,34 +341,225 @@ object KnowledgeGraphExtractor {
             !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remoteConfig.baseUrl)
 
         if (cloudReady && remoteConfig != null) {
-            val prompt = buildExtractionPrompt(text, maxTriples = 14)
-            val sb = StringBuilder()
-            val result = runCatching {
-                CustomAiClient().streamChat(
-                    config = remoteConfig,
-                    messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                    systemPrompt = "You are a precise knowledge graph triple extractor. Output only valid JSON.",
-                    temperature = 0.1,
-                    maxTokens = 900,
-                    onDelta = { delta -> sb.append(delta) }
-                )
-            }.getOrNull()
+            val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = 4)
+            val allExtracted = ArrayList<ExtractedTriple>()
+            val client = CustomAiClient()
+            for (chunk in chunks) {
+                val prompt = buildExtractionPrompt(chunk, maxTriples = 12)
+                val sb = StringBuilder()
+                val result = runCatching {
+                    client.streamChat(
+                        config = remoteConfig,
+                        messages = listOf(AiChatMessage(role = "user", content = prompt)),
+                        systemPrompt = "You are a precise knowledge graph triple extractor. Output only valid JSON.",
+                        temperature = 0.1,
+                        maxTokens = 900,
+                        onDelta = { delta -> sb.append(delta) }
+                    )
+                }.getOrNull()
 
-            if (result != null && result.isSuccess) {
-                val raw = result.getOrNull().orEmpty().ifBlank { sb.toString() }
-                val count = ingestTriplesFromLlmJson(appCtx, sourceUri, raw)
+                if (result != null && result.isSuccess) {
+                    val raw = result.getOrNull().orEmpty().ifBlank { sb.toString() }
+                    allExtracted.addAll(parseLlmJson(raw))
+                }
+            }
+
+            val deduped = deduplicateTriples(allExtracted)
+            if (deduped.isNotEmpty()) {
+                val count = KnowledgeGraphStore.getInstance(appCtx).upsertExtractedTriples(
+                    sourceUri = sourceUri,
+                    triples = deduped
+                )
                 if (count > 0) {
-                    return@withContext GraphEnrichResult(count, true, "Added $count AI links")
+                    return@withContext GraphEnrichResult(
+                        triplesAdded = count,
+                        usedLlm = true,
+                        message = "Added $count AI links (${chunks.size} chunks)"
+                    )
                 }
             }
         }
 
-        val heuristicCount = ingestHeuristicTriples(appCtx, sourceUri, docTitle, text)
+        val localCount = ingestHeuristicTriples(appCtx, sourceUri, docTitle, text)
+        val engineLabel = if (GlinerOnnxNerEngine.isInstalled(appCtx)) "GLiNER" else "local"
         GraphEnrichResult(
-            triplesAdded = heuristicCount,
+            triplesAdded = localCount,
             usedLlm = false,
-            message = if (heuristicCount > 0) "Added $heuristicCount local links" else "No new concepts found"
+            message = if (localCount > 0) "Added $localCount $engineLabel links" else "No new concepts found"
         )
+    }
+
+    /**
+     * Merges near-duplicate entity nodes (same [GraphNodeKind]) using lexical normalization plus
+     * dense cosine similarity from the already-installed `Multilingual-E5-Base` or `MiniLM` model.
+     * Returns the number of duplicate entities merged.
+     */
+    suspend fun deduplicateEntitiesWithEmbeddings(
+        context: Context,
+        similarityThreshold: Float = 0.88f,
+        maxEntitiesPerKind: Int = 350
+    ): Int = withContext(Dispatchers.Default) {
+        val appCtx = context.applicationContext
+        val store = KnowledgeGraphStore.getInstance(appCtx)
+        val allEntities = store.getAllEntities(limit = 2500)
+        val allRelations = store.getAllRelations(limit = 12000)
+
+        val degreeById = HashMap<String, Int>(allEntities.size)
+        for (rel in allRelations) {
+            degreeById[rel.sourceId] = (degreeById[rel.sourceId] ?: 0) + 1
+            degreeById[rel.targetId] = (degreeById[rel.targetId] ?: 0) + 1
+        }
+
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val canEmbed = SemanticModelManager.isKnowledgeModelInstalled(appCtx, profile)
+
+        val aliasToCanonical = LinkedHashMap<String, String>()
+        val byKind = allEntities
+            .filter { it.kind in DEDUPLICABLE_KINDS && it.label.trim().length >= 3 }
+            .groupBy { it.kind }
+
+        for ((_, group) in byKind) {
+            if (group.size < 2) continue
+            // Sort canonical candidates first: higher degree, then cleaner/longer label
+            val sorted = group
+                .sortedWith(
+                    compareByDescending<GraphEntity> { degreeById[it.id] ?: 0 }
+                        .thenByDescending { it.label.length }
+                )
+                .take(maxEntitiesPerKind)
+
+            // Pass 1: Fast lexical stem/punctuation normalization
+            val lexicalCanonicalByNorm = HashMap<String, GraphEntity>(sorted.size)
+            val survivors = ArrayList<GraphEntity>(sorted.size)
+            for (entity in sorted) {
+                val norm = normalizeForDedup(entity.label)
+                if (norm.length < 3) continue
+                val existing = lexicalCanonicalByNorm[norm]
+                if (existing != null && existing.id != entity.id) {
+                    aliasToCanonical[entity.id] = existing.id
+                } else {
+                    lexicalCanonicalByNorm[norm] = entity
+                    survivors.add(entity)
+                }
+            }
+
+            // Pass 2: Dense E5-Base / MiniLM cosine similarity deduplication
+            if (canEmbed && survivors.size >= 2) {
+                val labels = survivors.map { it.label }
+                val vectors = MediaKnowledgeEmbedder.embedBatch(
+                    context = appCtx,
+                    texts = labels,
+                    profile = profile,
+                    batchSize = 8
+                )
+                val mergedIndices = BooleanArray(survivors.size)
+                for (i in survivors.indices) {
+                    if (mergedIndices[i]) continue
+                    val vecI = vectors[i] ?: continue
+                    val canonical = survivors[i]
+                    for (j in (i + 1) until survivors.size) {
+                        if (mergedIndices[j]) continue
+                        val vecJ = vectors[j] ?: continue
+                        val sim = SemanticVectorMath.dotProduct(vecI, vecJ)
+                        if (sim >= similarityThreshold) {
+                            mergedIndices[j] = true
+                            aliasToCanonical[survivors[j].id] = canonical.id
+                        }
+                    }
+                }
+            }
+        }
+
+        if (aliasToCanonical.isEmpty()) return@withContext 0
+        withContext(Dispatchers.IO) {
+            store.mergeEntities(aliasToCanonical)
+        }
+    }
+
+    /**
+     * Profile-calibrated cosine similarity threshold for automatic `SIMILAR_TO` document links.
+     * Multilingual-E5-Base embeddings occupy a narrower cosine cone (unrelated ~0.75, related >= 0.84),
+     * whereas all-MiniLM-L6-v2 spans a wider cosine range (related >= 0.58).
+     */
+    fun defaultDocumentSimilarityThreshold(profile: SemanticModelProfile): Float = when (profile) {
+        SemanticModelProfile.ACCURATE_MULTILINGUAL -> 0.84f
+        SemanticModelProfile.FAST -> 0.58f
+    }
+
+    /**
+     * Links a single freshly indexed note/file to its top-[topK] semantically closest documents
+     * using already-stored E5-Base / MiniLM chunk vectors (zero extra ONNX inference).
+     */
+    suspend fun linkSimilarDocumentsForUri(
+        context: Context,
+        sourceUri: String,
+        topK: Int = 3,
+        minSimilarity: Float? = null
+    ): Int = withContext(Dispatchers.Default) {
+        val appCtx = context.applicationContext
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val threshold = minSimilarity ?: defaultDocumentSimilarityThreshold(profile)
+        val matches = MediaKnowledgeStore.getInstance(appCtx).findSimilarDocumentsForUri(
+            sourceUri = sourceUri,
+            modelId = profile.knowledgeModelId,
+            onlyFilesAndNotes = true,
+            topK = topK,
+            minSimilarity = threshold
+        )
+        withContext(Dispatchers.IO) {
+            KnowledgeGraphStore.getInstance(appCtx).replaceDocumentSimilarityLinks(
+                sourceUri = sourceUri,
+                targets = matches
+            )
+        }
+    }
+
+    /**
+     * Batch-links semantically related notes, files, and web clips across the entire vault
+     * by computing top-[topK] cosine neighbors over stored E5-Base / MiniLM embeddings.
+     */
+    suspend fun linkSemanticallySimilarDocuments(
+        context: Context,
+        topK: Int = 3,
+        minSimilarity: Float? = null,
+        maxDocs: Int = 400
+    ): Int = withContext(Dispatchers.Default) {
+        val appCtx = context.applicationContext
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val threshold = minSimilarity ?: defaultDocumentSimilarityThreshold(profile)
+        val pairs = MediaKnowledgeStore.getInstance(appCtx).findTopSimilarDocumentPairs(
+            modelId = profile.knowledgeModelId,
+            onlyFilesAndNotes = true,
+            topK = topK,
+            minSimilarity = threshold,
+            maxDocs = maxDocs
+        )
+        withContext(Dispatchers.IO) {
+            KnowledgeGraphStore.getInstance(appCtx).replaceAllDocumentSimilarityLinks(pairs)
+        }
+    }
+
+    private fun normalizeForDedup(raw: String): String {
+        val cleaned = DEDUP_WHITESPACE_REGEX.replace(
+            DEDUP_NON_ALNUM_REGEX.replace(raw.lowercase(Locale.ROOT), " "),
+            " "
+        ).trim()
+        return if (cleaned.length > 4 && cleaned.endsWith("s") && !cleaned.endsWith("ss")) {
+            cleaned.dropLast(1)
+        } else {
+            cleaned
+        }
+    }
+
+    private fun deduplicateTriples(triples: List<ExtractedTriple>): List<ExtractedTriple> {
+        if (triples.size <= 1) return triples
+        val seen = LinkedHashSet<String>(triples.size)
+        val out = ArrayList<ExtractedTriple>(triples.size)
+        for (t in triples) {
+            val key = "${t.subject.lowercase(Locale.ROOT)}|${t.relation.wire}|${t.obj.lowercase(Locale.ROOT)}"
+            if (seen.add(key)) out.add(t)
+        }
+        return out
     }
 
     private fun resolveSourceText(context: Context, sourceUri: String): String? {
@@ -288,11 +587,19 @@ object KnowledgeGraphExtractor {
     }
 
     private fun parseRelation(raw: String?): GraphRelationType = when (raw?.trim()?.lowercase()) {
+        "part_of", "part of", "belongs_to" -> GraphRelationType.PART_OF
+        "causes", "leads_to", "triggers" -> GraphRelationType.CAUSES
+        "relates_to", "related_to", "associated_with" -> GraphRelationType.RELATES_TO
+        "authored_by", "created_by", "written_by" -> GraphRelationType.AUTHORED_BY
+        "contradicts", "opposes", "conflicts_with" -> GraphRelationType.CONTRADICTS
+        "depends_on", "requires" -> GraphRelationType.DEPENDS_ON
+        "supports", "proves", "confirms" -> GraphRelationType.SUPPORTS
         "features_person" -> GraphRelationType.FEATURES_PERSON
         "taken_at" -> GraphRelationType.TAKEN_AT
         "taken_on" -> GraphRelationType.TAKEN_ON
         "mentions_date" -> GraphRelationType.MENTIONS_DATE
         "co_occurs" -> GraphRelationType.CO_OCCURS
+        "similar_to", "similar to" -> GraphRelationType.SIMILAR_TO
         else -> GraphRelationType.APPEARS_IN
     }
 }

@@ -42,7 +42,15 @@ enum class GraphRelationType(val wire: String) {
     MEDIA_EMBED("media_embed"),
     MENTIONS_DATE("mentions_date"),
     TAGGED_WITH("tagged_with"),
-    CO_OCCURS("co_occurs");
+    CO_OCCURS("co_occurs"),
+    PART_OF("part_of"),
+    CAUSES("causes"),
+    RELATES_TO("relates_to"),
+    AUTHORED_BY("authored_by"),
+    CONTRADICTS("contradicts"),
+    DEPENDS_ON("depends_on"),
+    SUPPORTS("supports"),
+    SIMILAR_TO("similar_to");
 
     companion object {
         fun fromWire(value: String?): GraphRelationType =
@@ -673,6 +681,169 @@ class KnowledgeGraphStore private constructor(context: Context) :
             }
         }
         if (inserted > 0) KnowledgeGraphEvents.notifyChanged()
+        return inserted
+    }
+
+
+    /**
+     * Atomically merges duplicate entity IDs (`aliasId -> canonicalId`), re-pointing all
+     * incident relations to the canonical node, dropping self-loops, and removing the alias.
+     */
+    fun mergeEntities(aliasToCanonicalId: Map<String, String>): Int {
+        if (aliasToCanonicalId.isEmpty()) return 0
+        var merged = 0
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for ((aliasId, canonicalId) in aliasToCanonicalId) {
+                    if (aliasId.isBlank() || canonicalId.isBlank() || aliasId == canonicalId) continue
+                    // Re-point outgoing relations (ignore PK collisions)
+                    db.execSQL(
+                        """
+                        INSERT OR IGNORE INTO $TABLE_RELATIONS (source_id, target_id, relation_type, weight, description, updated_at)
+                        SELECT ?, target_id, relation_type, weight, description, updated_at
+                        FROM $TABLE_RELATIONS
+                        WHERE source_id = ? AND target_id != ?
+                        """.trimIndent(),
+                        arrayOf(canonicalId, aliasId, canonicalId)
+                    )
+                    // Re-point incoming relations (ignore PK collisions)
+                    db.execSQL(
+                        """
+                        INSERT OR IGNORE INTO $TABLE_RELATIONS (source_id, target_id, relation_type, weight, description, updated_at)
+                        SELECT source_id, ?, relation_type, weight, description, updated_at
+                        FROM $TABLE_RELATIONS
+                        WHERE target_id = ? AND source_id != ?
+                        """.trimIndent(),
+                        arrayOf(canonicalId, aliasId, canonicalId)
+                    )
+                    db.delete(TABLE_RELATIONS, "source_id = ? OR target_id = ?", arrayOf(aliasId, aliasId))
+                    val deleted = db.delete(TABLE_ENTITIES, "id = ?", arrayOf(aliasId))
+                    if (deleted > 0) merged++
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (merged > 0) KnowledgeGraphEvents.notifyChanged()
+        return merged
+    }
+
+    /**
+     * Replaces outgoing/undirected `SIMILAR_TO` edges for a single [sourceUri] with its
+     * top-k embedding-similar documents. Only links to documents that already exist in `kg_entities`.
+     */
+    fun replaceDocumentSimilarityLinks(
+        sourceUri: String,
+        targets: List<Pair<String, Float>>
+    ): Int {
+        val cleanSource = sourceUri.trim()
+        if (cleanSource.isBlank()) return 0
+        val now = System.currentTimeMillis()
+        var inserted = 0
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                if (getEntityByIdTx(db, cleanSource) == null) {
+                    db.setTransactionSuccessful()
+                    return@runCatching
+                }
+                db.delete(
+                    TABLE_RELATIONS,
+                    "(source_id = ? OR target_id = ?) AND relation_type = ?",
+                    arrayOf(cleanSource, cleanSource, GraphRelationType.SIMILAR_TO.wire)
+                )
+                for ((rawTarget, sim) in targets) {
+                    val cleanTarget = rawTarget.trim()
+                    if (cleanTarget.isBlank() || cleanTarget == cleanSource) continue
+                    if (getEntityByIdTx(db, cleanTarget) == null) continue
+                    val (a, b) = if (cleanSource < cleanTarget) cleanSource to cleanTarget else cleanTarget to cleanSource
+                    val pct = (sim * 100f).toInt().coerceIn(1, 100)
+                    upsertRelationTx(
+                        db = db,
+                        sourceId = a,
+                        targetId = b,
+                        type = GraphRelationType.SIMILAR_TO,
+                        weight = sim.coerceIn(0.1f, 1.0f),
+                        description = "$pct% semantic match",
+                        now = now
+                    )
+                    inserted++
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (inserted > 0) KnowledgeGraphEvents.notifyChanged()
+        return inserted
+    }
+
+    /**
+     * Batch-replaces all `SIMILAR_TO` document edges across the graph from precomputed
+     * embedding cosine pairs `(uriA, uriB, similarity)`. Skips any URI not present in `kg_entities`.
+     */
+    fun replaceAllDocumentSimilarityLinks(
+        edges: List<Triple<String, String, Float>>
+    ): Int {
+        val now = System.currentTimeMillis()
+        var inserted = 0
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                db.delete(
+                    TABLE_RELATIONS,
+                    "relation_type = ?",
+                    arrayOf(GraphRelationType.SIMILAR_TO.wire)
+                )
+                val existingIds = HashSet<String>()
+                db.rawQuery("SELECT id FROM $TABLE_ENTITIES", null).use { c ->
+                    while (c.moveToNext()) {
+                        existingIds.add(c.getString(0))
+                    }
+                }
+                val stmt = db.compileStatement(
+                    """
+                    INSERT INTO $TABLE_RELATIONS (source_id, target_id, relation_type, weight, description, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(source_id, target_id, relation_type) DO UPDATE SET
+                        weight = MAX(weight, excluded.weight),
+                        description = CASE WHEN excluded.description != '' THEN excluded.description ELSE description END,
+                        updated_at = excluded.updated_at
+                    """.trimIndent()
+                )
+                try {
+                    val relWire = GraphRelationType.SIMILAR_TO.wire
+                    for ((rawA, rawB, sim) in edges) {
+                        val aTrim = rawA.trim()
+                        val bTrim = rawB.trim()
+                        if (aTrim.isBlank() || bTrim.isBlank() || aTrim == bTrim) continue
+                        if (aTrim !in existingIds || bTrim !in existingIds) continue
+                        val (a, b) = if (aTrim < bTrim) aTrim to bTrim else bTrim to aTrim
+                        val pct = (sim * 100f).toInt().coerceIn(1, 100)
+                        stmt.clearBindings()
+                        stmt.bindString(1, a)
+                        stmt.bindString(2, b)
+                        stmt.bindString(3, relWire)
+                        stmt.bindDouble(4, sim.coerceIn(0.1f, 1.0f).toDouble())
+                        stmt.bindString(5, "$pct% semantic match")
+                        stmt.bindLong(6, now)
+                        stmt.executeInsert()
+                        inserted++
+                    }
+                } finally {
+                    stmt.close()
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        KnowledgeGraphEvents.notifyChanged()
         return inserted
     }
 

@@ -426,6 +426,12 @@ object UnifiedKnowledgeIndexer {
                 sourceText = extractedText
             )
         }
+        runCatching {
+            KnowledgeGraphExtractor.linkSimilarDocumentsForUri(
+                context = appCtx,
+                sourceUri = canonicalUri
+            )
+        }
         fastFingerprintCache[fpKey] = currentFp
         return true
     }

@@ -118,7 +118,9 @@ internal object ConstellationUnderlayRenderer {
         clusterAccent: (Int) -> Color
     ) {
         val w = size.width; val h = size.height
-        if (w <= 0f || h <= 0f) return
+        if (w <= 0f || h <= 0f || !w.isFinite() || !h.isFinite() ||
+            !yawRad.isFinite() || !pitchRad.isFinite() || !scale.isFinite()
+        ) return
         val cx = w * 0.5f; val cy = h * 0.5f
         val dollyDist = EmbeddingGraphEngine.dollyDistanceForScale(scale)
         val fovZoom = EmbeddingGraphEngine.dollyFovZoomForScale(scale)
@@ -153,6 +155,7 @@ internal object ConstellationUnderlayRenderer {
             val maxGlowR = (min(w, h) * 0.52f).coerceAtLeast(1f)
             val minGlowR = min(48f, maxGlowR)
             val glowR = (focal * 0.24f * invZ * sizeBoost).coerceIn(minGlowR, maxGlowR)
+            if (!sx.isFinite() || !sy.isFinite() || !glowR.isFinite() || glowR <= 1f) continue
             if (sx + glowR < 0f || sx - glowR > w || sy + glowR < 0f || sy - glowR > h) continue
 
             val accent = clusterAccent(clusterIds[c])
@@ -185,7 +188,8 @@ internal object ConstellationUnderlayRenderer {
                 val camZ = loop.ys[idx] * sinP + rz1 * cosP + dollyDist
                 if (s > 0) {
                     clipAndProjectSegment3D(prevRx, prevRy, prevZ, rx, ry, camZ, cx, cy, focal) { ax, ay, bx, by ->
-                        if (!((ax < -80f && bx < -80f) || (ax > w + 80f && bx > w + 80f) ||
+                        if (ax.isFinite() && ay.isFinite() && bx.isFinite() && by.isFinite() &&
+                            !((ax < -80f && bx < -80f) || (ax > w + 80f && bx > w + 80f) ||
                                 (ay < -80f && by < -80f) || (ay > h + 80f && by > h + 80f))
                         ) {
                             drawLine(lineColor, Offset(ax, ay), Offset(bx, by), strokeWidth = strokeW)

@@ -223,9 +223,9 @@ private fun getDisplayRotation(context: Context): Int = runCatching {
 }.getOrDefault(Surface.ROTATION_0)
 
 private const val EMBEDDING_ZOOM_STEP = 1.35f
-private const val MAX_RENDERED_THUMBNAIL_NODES = 110
-private const val MAX_RENDERED_NODES_3D = 900
-private const val MAX_RENDERED_EDGES_PER_FRAME = 700
+private const val MAX_RENDERED_THUMBNAIL_NODES = 36
+private const val MAX_RENDERED_NODES_3D = 600
+private const val MAX_RENDERED_EDGES_PER_FRAME = 400
 
 private val CLUSTER_ACCENT_PALETTE = listOf(
     Color(0xFF7C6CF0),
@@ -360,10 +360,15 @@ fun ConstellationScreen(
     val initialView = remember(context) { loadSavedConstellationView(context) }
     var selectedClusterId by remember { mutableStateOf<Int?>(null) }
     var focusedUri by remember { mutableStateOf<String?>(null) }
-    val scaleAnim = remember { Animatable(initialView.scale) }
-    val yawAnim = remember { Animatable(initialView.yawRad) }
+    val safeInitScale = if (initialView.scale.isFinite()) initialView.scale.coerceIn(0.45f, 8f) else 1f
+    val safeInitYaw = if (initialView.yawRad.isFinite()) initialView.yawRad else 0f
+    val safeInitPitch = if (initialView.pitchRad.isFinite()) {
+        initialView.pitchRad.coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD)
+    } else 0f
+    val scaleAnim = remember { Animatable(safeInitScale) }
+    val yawAnim = remember { Animatable(safeInitYaw) }
     val pitchAnim = remember {
-        Animatable(initialView.pitchRad.coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD)).apply {
+        Animatable(safeInitPitch).apply {
             updateBounds(lowerBound = -MAX_PITCH_RAD, upperBound = MAX_PITCH_RAD)
         }
     }
@@ -516,6 +521,7 @@ fun ConstellationScreen(
                 var listenerActive = false
                 val listener = object : SensorEventListener {
                     override fun onSensorChanged(event: SensorEvent) {
+                        if (event.values == null || event.values.size < 2) return
                         if (currentIsUserTouching) {
                             lastTimestampNs = event.timestamp
                             return
@@ -524,19 +530,23 @@ fun ConstellationScreen(
                             lastTimestampNs = event.timestamp
                             return
                         }
-                        val dt = ((event.timestamp - lastTimestampNs) * 1e-9f).coerceIn(0f, 0.05f)
+                        val elapsedNs = event.timestamp - lastTimestampNs
+                        // Throttle to ~40Hz max to avoid main-thread recomposition storms on high-rate IMUs
+                        if (elapsedNs < 24_000_000L) return
+                        val dt = (elapsedNs * 1e-9f).coerceIn(0f, 0.06f)
                         lastTimestampNs = event.timestamp
                         if (dt <= 0f) return
 
                         val rawX = event.values[0]
                         val rawY = event.values[1]
+                        if (!rawX.isFinite() || !rawY.isFinite()) return
                         val (pitchRate, yawRate) = when (getDisplayRotation(context)) {
                             Surface.ROTATION_90 -> -rawY to rawX
                             Surface.ROTATION_180 -> -rawX to -rawY
                             Surface.ROTATION_270 -> rawY to -rawX
                             else -> rawX to rawY
                         }
-                        val deadzone = 0.015f
+                        val deadzone = 0.018f
                         val effectiveYaw = if (abs(yawRate) > deadzone) yawRate else 0f
                         val effectivePitch = if (abs(pitchRate) > deadzone) pitchRate else 0f
                         if (effectiveYaw == 0f && effectivePitch == 0f) return
@@ -545,7 +555,8 @@ fun ConstellationScreen(
                         val gain = (1.15f / fovZoom).coerceIn(0.25f, 1.35f)
                         val dYaw = -effectiveYaw * dt * gain
                         val dPitch = -effectivePitch * dt * gain
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        if (!dYaw.isFinite() || !dPitch.isFinite()) return
+                        scope.launch {
                             yawAnim.snapTo(yawAnim.value + dYaw)
                             pitchAnim.snapTo((pitchAnim.value + dPitch).coerceIn(-MAX_PITCH_RAD, MAX_PITCH_RAD))
                         }
@@ -557,7 +568,7 @@ fun ConstellationScreen(
                 fun startListening() {
                     if (!listenerActive) {
                         lastTimestampNs = 0L
-                        sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_GAME)
+                        sensorManager.registerListener(listener, gyroSensor, SensorManager.SENSOR_DELAY_UI)
                         listenerActive = true
                     }
                 }
@@ -763,13 +774,14 @@ fun ConstellationScreen(
     }
 
     var viewportVisibleUris by remember(visibleNodes) { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(visibleNodes, visibleShellCoords, yawRad, pitchRad, scale, canvasSize) {
+    LaunchedEffect(visibleNodes, visibleShellCoords, yawRad, pitchRad, scale, canvasSize, graphExpanded, isUserTouchingCanvas) {
+        if (graphExpanded || isUserTouchingCanvas) return@LaunchedEffect
         if (visibleNodes.isEmpty() || canvasSize.width <= 0 || canvasSize.height <= 0) {
             viewportVisibleUris = null
             return@LaunchedEffect
         }
         if (viewportVisibleUris != null) {
-            delay(110L)
+            delay(280L)
         }
         val (xs, ys, zs) = visibleShellCoords
         val w = canvasSize.width.toFloat()
@@ -808,8 +820,9 @@ fun ConstellationScreen(
                 i++
             }
             matched.sortBy { it.second }
-            val result = ArrayList<String>(matched.size)
-            for (k in matched.indices) {
+            val cap = min(matched.size, 240)
+            val result = ArrayList<String>(cap)
+            for (k in 0 until cap) {
                 result.add(visibleNodes[matched[k].first].uri)
             }
             result
@@ -1697,7 +1710,7 @@ private fun EmbeddingGraphCanvasCard(
                 val sx = buffers3D.screenX[i]
                 val sy = buffers3D.screenY[i]
                 val baseDp = if (nodes3D[i].uri == focusedUri) 52f else 36f
-                val rPx = (baseDp * buffers3D.scale[i]).coerceIn(4f, 420f) * 0.5f * densityPxPerDp + 16f
+                val rPx = (baseDp * buffers3D.scale[i]).coerceIn(12f, 120f) * 0.5f * densityPxPerDp + 16f
                 if (sx in -rPx..(w + rPx) && sy in -rPx..(h + rPx)) {
                     candidates.add(i)
                 }
@@ -1719,7 +1732,7 @@ private fun EmbeddingGraphCanvasCard(
                 screenYOf = { buffers3D.screenY[it] },
                 radiusPxOf = { idx ->
                     val baseDp = if (nodes3D[idx].uri == focusedUri) 52f else 36f
-                    (baseDp * buffers3D.scale[idx]).coerceIn(4f, 420f) * 0.5f * densityPxPerDp
+                    (baseDp * buffers3D.scale[idx]).coerceIn(12f, 120f) * 0.5f * densityPxPerDp
                 }
             )
             // Painter's algorithm: draw farthest first (larger camZ), closest on top
@@ -2058,9 +2071,13 @@ private fun EmbeddingGraphCanvasCard(
                             if (!buffers3D.visible[i3]) continue
                             val sx = buffers3D.screenX[i3]
                             val sy = buffers3D.screenY[i3]
+                            if (!sx.isFinite() || !sy.isFinite()) continue
                             val baseDp = if (isFocused) 52f else 36f
-                            val diameterDpVal = (baseDp * buffers3D.scale[i3]).coerceIn(4f, 420f)
+                            val rawScale = buffers3D.scale[i3]
+                            if (!rawScale.isFinite()) continue
+                            val diameterDpVal = (baseDp * rawScale).coerceIn(12f, 120f)
                             val camZ = buffers3D.depth[i3]
+                            if (!camZ.isFinite()) continue
                             // Smoothly dissolve right before near-plane so flying past a planet never pops
                             val nearFade = ((camZ - EmbeddingGraphEngine.INTERIOR_NEAR_PLANE) / 0.12f).coerceIn(0f, 1f)
                             val farFade = (1.0f - (camZ - 0.45f) * 0.24f).coerceIn(0.30f, 1f)
@@ -2094,7 +2111,7 @@ private fun EmbeddingGraphCanvasCard(
                                             width = if (isFocused) 2.5.dp else 1.5.dp,
                                             color = if (isFocused || isHighlighted) ringColor else surfaceColor
                                         ),
-                                        shadowElevation = if (isFocused) 5.dp else 1.5.dp,
+                                        shadowElevation = if (isFocused) 4.dp else 0.dp,
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         AsyncImage(
@@ -2190,6 +2207,7 @@ private fun EmbeddingGraphCanvasCard(
                         kept
                     }
                     for ((sNode, proj) in entityPills) {
+                        if (!proj.screenX.isFinite() || !proj.screenY.isFinite()) continue
                         val accent = when (sNode.kind) {
                             com.amresalehin.emregallery.pkm.GraphNodeKind.PERSON -> MaterialTheme.colorScheme.primary
                             com.amresalehin.emregallery.pkm.GraphNodeKind.LOCATION -> MaterialTheme.colorScheme.tertiary

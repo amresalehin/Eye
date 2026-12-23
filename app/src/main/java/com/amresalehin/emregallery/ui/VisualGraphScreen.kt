@@ -131,6 +131,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.amresalehin.emregallery.AskEmreIntent
 import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.pkm.GraphNodeKind
+import com.amresalehin.emregallery.pkm.GraphRelationType
 import com.amresalehin.emregallery.pkm.KnowledgeUri
 import com.amresalehin.emregallery.semantic.VisualGraphEdge
 import com.amresalehin.emregallery.semantic.VisualGraphLayout

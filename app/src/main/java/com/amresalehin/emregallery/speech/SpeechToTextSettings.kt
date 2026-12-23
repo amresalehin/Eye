@@ -33,7 +33,7 @@ enum class WhisperModelTier(
         sizeLabel = "65 MB",
         subdir = "models/whisper_tiny_q8",
         encoderUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/encoder_model_quantized.onnx",
-        decoderUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/decoder_model_quantized.onnx",
+        decoderUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/decoder_model_merged_quantized.onnx",
         tokenizerUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/tokenizer.json",
         minEncoderBytes = 8_000_000L,
         minDecoderBytes = 20_000_000L
@@ -44,7 +44,7 @@ enum class WhisperModelTier(
         sizeLabel = "115 MB",
         subdir = "models/whisper_base_q8",
         encoderUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/onnx/encoder_model_quantized.onnx",
-        decoderUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/onnx/decoder_model_quantized.onnx",
+        decoderUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/onnx/decoder_model_merged_quantized.onnx",
         tokenizerUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/tokenizer.json",
         minEncoderBytes = 18_000_000L,
         minDecoderBytes = 40_000_000L
@@ -55,7 +55,7 @@ enum class WhisperModelTier(
         sizeLabel = "245 MB",
         subdir = "models/whisper_small_q8",
         encoderUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/encoder_model_quantized.onnx",
-        decoderUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/decoder_model_quantized.onnx",
+        decoderUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/decoder_model_merged_quantized.onnx",
         tokenizerUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/tokenizer.json",
         minEncoderBytes = 75_000_000L,
         minDecoderBytes = 140_000_000L
@@ -100,6 +100,7 @@ data class SpeechToTextConfig(
     val whisperTier: WhisperModelTier = WhisperModelTier.TINY_MULTILINGUAL,
     val autoTranscribeVaultAudio: Boolean = true,
     val autoStopOnSilence: Boolean = true,
+    val enableSpeakerDiarization: Boolean = true,
     val cloudEndpointOverride: String = "",
     val cloudApiKeyOverride: String = "",
     val cloudModelOverride: String = ""
@@ -112,6 +113,7 @@ object SpeechToTextSettings {
     private const val KEY_WHISPER_TIER = "whisper_tier"
     private const val KEY_AUTO_VAULT_AUDIO = "auto_vault_audio"
     private const val KEY_AUTO_STOP_SILENCE = "auto_stop_silence"
+    private const val KEY_SPEAKER_DIARIZATION = "speaker_diarization"
     private const val KEY_CLOUD_ENDPOINT = "cloud_endpoint"
     private const val KEY_CLOUD_API_KEY = "cloud_api_key"
     private const val KEY_CLOUD_MODEL = "cloud_model"
@@ -130,6 +132,7 @@ object SpeechToTextSettings {
             whisperTier = WhisperModelTier.fromId(prefs.getString(KEY_WHISPER_TIER, null)),
             autoTranscribeVaultAudio = prefs.getBoolean(KEY_AUTO_VAULT_AUDIO, true),
             autoStopOnSilence = prefs.getBoolean(KEY_AUTO_STOP_SILENCE, true),
+            enableSpeakerDiarization = prefs.getBoolean(KEY_SPEAKER_DIARIZATION, true),
             cloudEndpointOverride = prefs.getString(KEY_CLOUD_ENDPOINT, "").orEmpty(),
             cloudApiKeyOverride = prefs.getString(KEY_CLOUD_API_KEY, "").orEmpty(),
             cloudModelOverride = prefs.getString(KEY_CLOUD_MODEL, "").orEmpty()

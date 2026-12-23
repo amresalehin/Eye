@@ -177,7 +177,7 @@ object SpeechToTextEngine {
             if (ext in setOf("mp3", "m4a", "wav", "ogg", "flac", "webm") && file.length() <= 20L * 1024L * 1024L &&
                 !cloudCfg.baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true)
             ) {
-                return@withContext transcribeFileWithCloud(file, cloudCfg, lang)
+                return@withContext transcribeFileWithCloud(file, cloudCfg, lang, diarize = cfg.enableSpeakerDiarization)
             }
             val pcm = WhisperOnnxEngine.decodeMediaToPcm16k(file, maxDurationSeconds = 1800)
             if (pcm.isNotEmpty()) {
@@ -192,7 +192,7 @@ object SpeechToTextEngine {
                     val tmpWav = File(appCtx.cacheDir, "stt_file_${System.nanoTime()}.wav")
                     try {
                         writePcm16kToWav(slice, tmpWav)
-                        val res = transcribeFileWithCloud(tmpWav, cloudCfg, lang)
+                        val res = transcribeFileWithCloud(tmpWav, cloudCfg, lang, diarize = cfg.enableSpeakerDiarization)
                         lastEngine = res.engineUsed
                         if (res.text.isNotBlank()) {
                             if (out.isNotEmpty()) out.append("\n")
@@ -219,11 +219,12 @@ object SpeechToTextEngine {
     private fun transcribeFileWithCloud(
         audioFile: File,
         config: AiConfig,
-        language: SpeechLanguage
+        language: SpeechLanguage,
+        diarize: Boolean = false
     ): SpeechTranscriptResult {
         val base = config.baseUrl.trim().trimEnd('/')
         if (base.contains("generativelanguage.googleapis.com", ignoreCase = true)) {
-            return transcribeWithGeminiNativeAudio(audioFile, config, language)
+            return transcribeWithGeminiNativeAudio(audioFile, config, language, diarize = diarize)
         }
         return transcribeWithOpenAiCompatibleWhisper(audioFile, config, language)
     }
@@ -283,7 +284,8 @@ object SpeechToTextEngine {
     private fun transcribeWithGeminiNativeAudio(
         audioFile: File,
         config: AiConfig,
-        language: SpeechLanguage
+        language: SpeechLanguage,
+        diarize: Boolean = false
     ): SpeechTranscriptResult = runCatching {
         val model = config.modelId.ifBlank { "gemini-2.5-flash" }
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${config.apiKey.trim()}"
@@ -293,7 +295,12 @@ object SpeechToTextEngine {
         } else {
             "Detect the spoken language automatically (including multilingual or code-switched speech). "
         }
-        val prompt = "${langHint}Transcribe the audio accurately in its original script and language. Output ONLY the transcript text with no commentary."
+        val speakerHint = if (diarize) {
+            "If multiple speakers are present, label speaker turns concisely as 'Speaker 1:', 'Speaker 2:', etc. on new lines. If only one speaker is present, omit speaker labels. "
+        } else {
+            ""
+        }
+        val prompt = "${langHint}${speakerHint}Transcribe the audio accurately in its original script and language. Output ONLY the transcript text with no commentary."
         val payload = JSONObject().put(
             "contents",
             JSONArray().put(
@@ -498,6 +505,18 @@ object SpeechToTextEngine {
                 }
             }, "EmreLivePcmRecorder").apply { start() }
             return true
+        }
+
+        fun snapshotPcm16k(): FloatArray {
+            val bytes = synchronized(pcmOut) { pcmOut.toByteArray() }
+            if (bytes.size < 2) return FloatArray(0)
+            val count = bytes.size / 2
+            val floats = FloatArray(count)
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until count) {
+                floats[i] = (bb.short / 32768f).coerceIn(-1f, 1f)
+            }
+            return floats
         }
 
         fun stopAndGetPcm16k(): FloatArray {

@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.speech
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
 import android.content.Context
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -55,7 +56,8 @@ object WhisperOnnxEngine {
     private const val MAX_DECODE_TOKENS = 192
 
     private const val ENCODER_FILE = "encoder_model_quantized.onnx"
-    private const val DECODER_FILE = "decoder_model_quantized.onnx"
+    private const val DECODER_FILE = "decoder_model_merged_quantized.onnx"
+    private const val LEGACY_DECODER_FILE = "decoder_model_quantized.onnx"
     private const val TOKENIZER_FILE = "tokenizer.json"
 
     private const val TOKEN_SOT = 50258
@@ -81,13 +83,20 @@ object WhisperOnnxEngine {
     fun getModelDir(context: Context, tier: WhisperModelTier): File =
         File(context.applicationContext.filesDir, tier.subdir)
 
+    private fun resolveDecoderFile(dir: File): File? {
+        val merged = File(dir, DECODER_FILE)
+        if (merged.exists() && merged.length() > 0L) return merged
+        val legacy = File(dir, LEGACY_DECODER_FILE)
+        return if (legacy.exists() && legacy.length() > 0L) legacy else null
+    }
+
     fun isInstalled(context: Context, tier: WhisperModelTier = SpeechToTextSettings.current(context).whisperTier): Boolean {
         val dir = getModelDir(context, tier)
         val enc = File(dir, ENCODER_FILE)
-        val dec = File(dir, DECODER_FILE)
+        val dec = resolveDecoderFile(dir)
         val tok = File(dir, TOKENIZER_FILE)
         return enc.exists() && enc.length() >= tier.minEncoderBytes &&
-            dec.exists() && dec.length() >= tier.minDecoderBytes &&
+            dec != null && dec.length() >= tier.minDecoderBytes &&
             tok.exists() && tok.length() >= 100_000L
     }
 
@@ -463,9 +472,9 @@ object WhisperOnnxEngine {
         close()
         val dir = getModelDir(context, tier)
         val encFile = File(dir, ENCODER_FILE)
-        val decFile = File(dir, DECODER_FILE)
+        val decFile = resolveDecoderFile(dir) ?: return null
         val tokFile = File(dir, TOKENIZER_FILE)
-        if (!encFile.exists() || !decFile.exists() || !tokFile.exists()) return null
+        if (!encFile.exists() || !tokFile.exists()) return null
 
         val env = OrtEnvironment.getEnvironment()
         val opts = OrtSession.SessionOptions().apply {
@@ -504,6 +513,7 @@ object WhisperOnnxEngine {
             val decInputNames = dec.inputNames
             val idsName = decInputNames.firstOrNull { it.contains("input_ids") } ?: "input_ids"
             val hiddenName = decInputNames.firstOrNull { it.contains("encoder_hidden") } ?: "encoder_hidden_states"
+            val useCacheName = decInputNames.firstOrNull { it == "use_cache_branch" }
 
             val prompt = ArrayList<Int>(4)
             prompt.add(vocab.sotId)
@@ -511,11 +521,15 @@ object WhisperOnnxEngine {
                 vocab.specialTokens["<|${language.isoCode}|>"]
             } else {
                 // Proper 1-step Whisper Auto-Language Detection over language token range
-                detectLanguageToken(env, dec, idsName, hiddenName, hiddenTensor, vocab)
+                detectLanguageToken(env, dec, idsName, hiddenName, useCacheName, hiddenTensor, vocab)
             }
             if (langTok != null) prompt.add(langTok)
             prompt.add(vocab.transcribeId)
             prompt.add(vocab.noTimestampsId)
+
+            if (useCacheName != null) {
+                return runCachedDecoderLoop(env, dec, idsName, hiddenName, useCacheName, hiddenTensor, prompt, vocab)
+            }
 
             val generated = ArrayList<Int>(MAX_DECODE_TOKENS)
             val seq = ArrayList<Long>(prompt.size + MAX_DECODE_TOKENS)
@@ -535,7 +549,6 @@ object WhisperOnnxEngine {
                     dec.run(inputs).use { decOut ->
                         val nextId = extractArgMaxLastToken(decOut[0].value)
                         if (nextId < 0 || nextId == vocab.eotId) return decodeTokens(generated, vocab)
-                        // Guard against 1-token and 2..5-token n-gram repetition loops
                         if (isRepetitionLoop(generated, nextId)) {
                             return decodeTokens(generated, vocab)
                         }
@@ -574,26 +587,154 @@ object WhisperOnnxEngine {
         return bestIdx
     }
 
+    /**
+     * Fast O(N) KV-cached decoding loop for `decoder_model_merged_quantized.onnx` (3x-5x faster).
+     * Prefills the prompt once (`use_cache_branch = false`), then feeds 1 token per step with
+     * cached decoder & encoder key/value tensors (`use_cache_branch = true`).
+     */
+    private fun runCachedDecoderLoop(
+        env: OrtEnvironment,
+        dec: OrtSession,
+        idsName: String,
+        hiddenName: String,
+        useCacheName: String,
+        hiddenTensor: OnnxTensor,
+        prompt: List<Int>,
+        vocab: WhisperVocab
+    ): String {
+        val generated = ArrayList<Int>(MAX_DECODE_TOKENS)
+        val pastNames = dec.inputNames.filter { it.startsWith("past_key_values.") }
+        val outputNames = dec.outputNames.toList()
+        val emptyPast = createEmptyPastTensors(env, dec, pastNames)
+        val falseBranch = OnnxTensor.createTensor(env, booleanArrayOf(false))
+        val trueBranch = OnnxTensor.createTensor(env, booleanArrayOf(true))
+
+        var prevResult: OrtSession.Result? = null
+        var prefillResult: OrtSession.Result? = null
+        var nextToken = -1
+
+        try {
+            // Step 0: Prefill prompt with use_cache_branch = false
+            val promptArr = LongArray(prompt.size) { prompt[it].toLong() }
+            val promptTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(promptArr), longArrayOf(1L, promptArr.size.toLong()))
+            try {
+                val inputs = HashMap<String, OnnxTensor>(pastNames.size + 3)
+                inputs[idsName] = promptTensor
+                inputs[hiddenName] = hiddenTensor
+                inputs[useCacheName] = falseBranch
+                for ((k, v) in emptyPast) inputs[k] = v
+                prefillResult = dec.run(inputs)
+                nextToken = extractArgMaxLastToken(prefillResult[0].value)
+            } finally {
+                promptTensor.close()
+            }
+
+            if (nextToken < 0 || nextToken == vocab.eotId) {
+                return decodeTokens(generated, vocab)
+            }
+            if (nextToken < vocab.eotId) generated.add(nextToken)
+
+            // Map present.* output indices to past_key_values.* input names
+            val outIndexByPastName = HashMap<String, Int>(pastNames.size)
+            for (idx in outputNames.indices) {
+                val outName = outputNames[idx]
+                if (outName.startsWith("present.")) {
+                    val pastKey = "past_key_values." + outName.removePrefix("present.")
+                    outIndexByPastName[pastKey] = idx
+                }
+            }
+
+            // Steps 1..N: Single-token decode with KV-cache reuse
+            for (step in 1 until MAX_DECODE_TOKENS) {
+                val singleTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(nextToken.toLong())), longArrayOf(1L, 1L))
+                val stepResult: OrtSession.Result
+                try {
+                    val inputs = HashMap<String, OnnxTensor>(pastNames.size + 3)
+                    inputs[idsName] = singleTensor
+                    inputs[hiddenName] = hiddenTensor
+                    inputs[useCacheName] = trueBranch
+                    val decSrc = prevResult ?: prefillResult!!
+                    for (pName in pastNames) {
+                        val outIdx = outIndexByPastName[pName]
+                        val srcRes = if (pName.contains(".encoder.")) prefillResult!! else decSrc
+                        val cached = if (outIdx != null) srcRes[outIdx] as? OnnxTensor else null
+                        inputs[pName] = cached ?: emptyPast[pName]!!
+                    }
+                    stepResult = dec.run(inputs)
+                } finally {
+                    singleTensor.close()
+                }
+                val cand = extractArgMaxLastToken(stepResult[0].value)
+                runCatching { prevResult?.close() }
+                prevResult = stepResult
+
+                if (cand < 0 || cand == vocab.eotId || isRepetitionLoop(generated, cand)) {
+                    break
+                }
+                if (cand < vocab.eotId) generated.add(cand)
+                nextToken = cand
+            }
+            return decodeTokens(generated, vocab)
+        } finally {
+            runCatching { prevResult?.close() }
+            runCatching { prefillResult?.close() }
+            runCatching { falseBranch.close() }
+            runCatching { trueBranch.close() }
+            for (t in emptyPast.values) runCatching { t.close() }
+        }
+    }
+
+    private fun createEmptyPastTensors(
+        env: OrtEnvironment,
+        dec: OrtSession,
+        pastNames: List<String>
+    ): Map<String, OnnxTensor> {
+        val map = HashMap<String, OnnxTensor>(pastNames.size)
+        val inputInfo = dec.inputInfo
+        for (name in pastNames) {
+            val ti = inputInfo[name]?.info as? TensorInfo
+            val rawShape = ti?.shape ?: longArrayOf(1L, 6L, 0L, 64L)
+            val shape = LongArray(rawShape.size) { idx ->
+                when {
+                    idx == 0 -> 1L
+                    idx == 2 -> 0L
+                    rawShape[idx] > 0L -> rawShape[idx]
+                    idx == 1 -> 6L
+                    else -> 64L
+                }
+            }
+            map[name] = OnnxTensor.createTensor(env, FloatBuffer.allocate(0), shape)
+        }
+        return map
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun detectLanguageToken(
         env: OrtEnvironment,
         dec: OrtSession,
         idsName: String,
         hiddenName: String,
+        useCacheName: String?,
         hiddenTensor: OnnxTensor,
         vocab: WhisperVocab
     ): Int? {
         val sotArr = longArrayOf(vocab.sotId.toLong())
         val sotTensor = OnnxTensor.createTensor(env, LongBuffer.wrap(sotArr), longArrayOf(1L, 1L))
+        val pastNames = if (useCacheName != null) dec.inputNames.filter { it.startsWith("past_key_values.") } else emptyList()
+        val emptyPast = if (useCacheName != null) createEmptyPastTensors(env, dec, pastNames) else emptyMap()
+        val falseBranch = if (useCacheName != null) OnnxTensor.createTensor(env, booleanArrayOf(false)) else null
         return try {
-            val inputs = HashMap<String, OnnxTensor>(2)
+            val inputs = HashMap<String, OnnxTensor>(pastNames.size + 3)
             inputs[idsName] = sotTensor
             inputs[hiddenName] = hiddenTensor
+            if (useCacheName != null && falseBranch != null) {
+                inputs[useCacheName] = falseBranch
+                for ((k, v) in emptyPast) inputs[k] = v
+            }
             dec.run(inputs).use { decOut ->
                 val arr3d = decOut[0].value as? Array<Array<FloatArray>> ?: return@use null
                 if (arr3d.isEmpty() || arr3d[0].isEmpty()) return@use null
                 val logits = arr3d[0][0]
-                // Whisper language tokens occupy (sotId + 1)..(transcribeId - 1) [50259..50358]
                 val startId = (vocab.sotId + 1).coerceAtLeast(0)
                 val endId = (vocab.transcribeId - 1).coerceAtMost(logits.lastIndex)
                 var bestId = -1
@@ -611,6 +752,8 @@ object WhisperOnnxEngine {
             vocab.specialTokens["<|en|>"]
         } finally {
             sotTensor.close()
+            runCatching { falseBranch?.close() }
+            for (t in emptyPast.values) runCatching { t.close() }
         }
     }
 

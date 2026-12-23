@@ -1740,6 +1740,45 @@ private fun TextEditorContent(
                 IconButton(onClick = { showSearchBar = !showSearchBar }, modifier = Modifier.size(38.dp)) {
                     Icon(Icons.Outlined.Search, contentDescription = "Find in file", modifier = Modifier.size(20.dp))
                 }
+                if (canEditInline) {
+                    val editorVoice = rememberVoiceInputController(
+                        onPartialResult = {},
+                        onFinalResult = { spoken ->
+                            val clean = spoken.trim()
+                            if (clean.isNotEmpty()) {
+                                content = when {
+                                    content.isEmpty() -> clean
+                                    content.last().isWhitespace() -> content + clean
+                                    else -> "$content $clean"
+                                }
+                            }
+                        },
+                        onError = { err -> onShowMessage(err) }
+                    )
+                    IconButton(
+                        onClick = editorVoice.toggleListening,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        if (editorVoice.isTranscribing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            Icon(
+                                imageVector = EmreMicIcon,
+                                contentDescription = if (editorVoice.isListening) "Stop dictation" else "Dictate",
+                                tint = if (editorVoice.isListening) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
                 if (isCsv) {
                     IconButton(onClick = { showCsvTable = !showCsvTable }, modifier = Modifier.size(38.dp)) {
                         Icon(

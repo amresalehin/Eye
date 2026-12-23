@@ -35,6 +35,8 @@ import com.amresalehin.emregallery.speech.SpeechToTextSettings
 import com.amresalehin.emregallery.speech.WhisperOnnxEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -118,6 +120,7 @@ fun rememberVoiceInputController(
     var activePcmMode by remember { mutableStateOf(false) }
     val pcmRecorder = remember { SpeechToTextEngine.LivePcmRecorder() }
     var transcribeJob by remember { mutableStateOf<Job?>(null) }
+    var interimJob by remember { mutableStateOf<Job?>(null) }
 
     val fallbackLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -149,6 +152,8 @@ fun rememberVoiceInputController(
         }
 
     fun destroyRecognizer() {
+        interimJob?.cancel()
+        interimJob = null
         transcribeJob?.cancel()
         transcribeJob = null
         if (activePcmMode) {
@@ -165,6 +170,8 @@ fun rememberVoiceInputController(
 
     fun stopPcmAndTranscribe(ctx: Context) {
         if (!activePcmMode) return
+        interimJob?.cancel()
+        interimJob = null
         activePcmMode = false
         isListening = false
         rmsDb = 0f
@@ -202,6 +209,37 @@ fun rememberVoiceInputController(
         if (started) {
             activePcmMode = true
             isListening = true
+            // Live interim word preview when Local Whisper ONNX is active (zero cloud cost)
+            val cfg = SpeechToTextSettings.current(ctx.applicationContext)
+            val installedTier = WhisperOnnxEngine.anyTierInstalled(ctx.applicationContext)
+            if (installedTier != null && cfg.engineMode != SpeechEngineMode.CLOUD) {
+                interimJob?.cancel()
+                interimJob = scope.launch(Dispatchers.IO) {
+                    var lastLen = 0
+                    while (isActive && activePcmMode) {
+                        delay(2_000L)
+                        if (!activePcmMode) break
+                        val snap = pcmRecorder.snapshotPcm16k()
+                        if (snap.size > lastLen + WhisperOnnxEngine.SAMPLE_RATE && snap.size <= WhisperOnnxEngine.SAMPLE_RATE * 25) {
+                            lastLen = snap.size
+                            val trimmed = SpeechToTextEngine.trimSilence(snap)
+                            if (trimmed.size >= WhisperOnnxEngine.SAMPLE_RATE / 2) {
+                                val partial = WhisperOnnxEngine.transcribePcm16k(
+                                    context = ctx.applicationContext,
+                                    pcm16k = trimmed,
+                                    language = cfg.language,
+                                    tier = cfg.whisperTier
+                                )
+                                if (partial.isNotBlank() && activePcmMode) {
+                                    withContext(Dispatchers.Main) {
+                                        if (activePcmMode) currentOnPartial(partial)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             return true
         }
         currentOnError("Unable to access microphone")

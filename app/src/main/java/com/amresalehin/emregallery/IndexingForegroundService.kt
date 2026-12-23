@@ -214,6 +214,7 @@ class IndexingForegroundService : Service() {
                 markAutoTask(applicationContext, t, false)
                 markTaskUnfinished(applicationContext, t, false)
                 removePendingResumeTask(applicationContext, t)
+                if (t == TASK_VISUAL_GRAPH) clearVisualGraphMode(applicationContext)
                 pauseSignalFor(t).value = false
                 updateState(task = t, running = false, paused = false, error = "Cancelled")
             }
@@ -253,7 +254,7 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
-                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE, TASK_SPEECH).forEach { t ->
+                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE, TASK_SPEECH, TASK_VISUAL_GRAPH).forEach { t ->
                     updateState(task = t, running = false, paused = false, error = null)
                 }
                 stopServiceIfIdle()
@@ -274,6 +275,7 @@ class IndexingForegroundService : Service() {
             ACTION_DOWNLOAD_SEMANTIC_MODEL -> TASK_SEMANTIC_MODEL
             ACTION_START_KNOWLEDGE -> TASK_KNOWLEDGE
             ACTION_START_SPEECH -> TASK_SPEECH
+            ACTION_START_VISUAL_GRAPH -> TASK_VISUAL_GRAPH
             else -> return START_NOT_STICKY
         }
         val title = taskDisplayName(taskKey)
@@ -292,7 +294,7 @@ class IndexingForegroundService : Service() {
         pauseSignalFor(taskKey).value = false
         updateState(task = taskKey, running = true, paused = false, error = null)
         if (taskKey in RESUMABLE_TASKS) {
-            if (taskKey != TASK_SPEECH) markAutoTask(applicationContext, taskKey, true)
+            if (taskKey != TASK_SPEECH && taskKey != TASK_VISUAL_GRAPH) markAutoTask(applicationContext, taskKey, true)
             markTaskUnfinished(applicationContext, taskKey, true)
             removePendingResumeTask(applicationContext, taskKey)
         }
@@ -348,13 +350,26 @@ class IndexingForegroundService : Service() {
                             retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true
                         )
                     }
+                    ACTION_START_VISUAL_GRAPH -> {
+                        finalError = runVisualGraph(
+                            mode = intent?.getStringExtra(EXTRA_VISUAL_GRAPH_MODE)
+                                ?: getVisualGraphMode(applicationContext)
+                        )
+                    }
+                }
+                if (taskKey == TASK_VISUAL_GRAPH && finalError == null) {
+                    clearVisualGraphMode(applicationContext)
                 }
                 if (taskKey in RESUMABLE_TASKS && finalError == null) {
                     markTaskUnfinished(applicationContext, taskKey, false)
                 }
                 updateState(task = taskKey, running = false, paused = false, error = finalError)
             } catch (cancelled: CancellationException) {
-                if (!timedOutTasks.remove(taskKey) && cancelled.message != TIMEOUT_CANCEL_REASON) {
+                val wasTimedOut = timedOutTasks.remove(taskKey) || cancelled.message == TIMEOUT_CANCEL_REASON
+                if (taskKey == TASK_VISUAL_GRAPH && !wasTimedOut) {
+                    clearVisualGraphMode(applicationContext)
+                }
+                if (!wasTimedOut) {
                     updateState(task = taskKey, running = false, paused = false, error = "Cancelled")
                 }
                 throw cancelled
@@ -398,6 +413,7 @@ class IndexingForegroundService : Service() {
         TASK_SEMANTIC_MODEL -> "CLIP Model"
         TASK_KNOWLEDGE -> "Knowledge"
         TASK_SPEECH -> "Speech to Text"
+        TASK_VISUAL_GRAPH -> "Visual Graph"
         else -> "Indexing"
     }
 
@@ -1442,6 +1458,234 @@ class IndexingForegroundService : Service() {
         return null
     }
 
+    private suspend fun runVisualGraph(mode: String): String? {
+        val appCtx = applicationContext
+        val extractor = com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
+
+        return try {
+            when (mode) {
+                VISUAL_GRAPH_MODE_REBUILD -> {
+                    val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+                    val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
+                    val docs = withContext(Dispatchers.IO) {
+                        mediaStore.listIndexedDocuments(
+                            modelId = profile.knowledgeModelId,
+                            onlyFilesAndNotes = true,
+                            limit = 500
+                        )
+                    }
+                    updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        paused = false,
+                        processed = 0,
+                        total = docs.size,
+                        stage = "Rebuilding",
+                        currentItemName = "",
+                        error = null
+                    )
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
+                    var addedTotal = 0
+                    for ((index, doc) in docs.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        awaitResume(TASK_VISUAL_GRAPH)
+                        val text = withContext(Dispatchers.IO) {
+                            mediaStore.getDocumentFullText(doc.mediaUri, modelId = profile.knowledgeModelId)
+                        }
+                        if (!text.isNullOrBlank()) {
+                            addedTotal += withContext(Dispatchers.Default) {
+                                extractor.ingestHeuristicTriples(
+                                    context = appCtx,
+                                    sourceUri = doc.mediaUri,
+                                    docTitle = doc.title,
+                                    sourceText = text
+                                )
+                            }
+                        }
+                        val processed = index + 1
+                        updateState(
+                            task = TASK_VISUAL_GRAPH,
+                            running = true,
+                            paused = pauseSignalFor(TASK_VISUAL_GRAPH).value,
+                            processed = processed,
+                            total = docs.size,
+                            stage = "Rebuilding",
+                            currentItemName = doc.title,
+                            currentItemStatus = "${addedTotal} links"
+                        )
+                        postProgress(
+                            TASK_VISUAL_GRAPH,
+                            "Visual Graph",
+                            "${doc.title} · ${processed}/${docs.size}",
+                            processed,
+                            docs.size
+                        )
+                    }
+
+                    updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        paused = pauseSignalFor(TASK_VISUAL_GRAPH).value,
+                        processed = docs.size,
+                        total = docs.size,
+                        stage = "Linking similar documents",
+                        currentItemName = ""
+                    )
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Linking similar documents…", -1, 0, force = true)
+                    awaitResume(TASK_VISUAL_GRAPH)
+                    val similarLinks = extractor.linkSemanticallySimilarDocuments(appCtx)
+                    com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
+                    val summary = "${addedTotal} extracted · ${similarLinks} similar"
+                    updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        processed = docs.size,
+                        total = docs.size,
+                        stage = "Rebuild complete",
+                        currentItemStatus = summary
+                    )
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", summary, docs.size, docs.size, force = true)
+                    null
+                }
+
+                VISUAL_GRAPH_MODE_ENRICH -> {
+                    val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+                    val docs = withContext(Dispatchers.IO) {
+                        MediaKnowledgeStore.getInstance(appCtx).listIndexedDocuments(
+                            modelId = profile.knowledgeModelId,
+                            onlyFilesAndNotes = true,
+                            limit = 25
+                        )
+                    }
+                    updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        paused = false,
+                        processed = 0,
+                        total = docs.size,
+                        stage = "AI enriching",
+                        error = null
+                    )
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
+                    var addedTotal = 0
+                    var llmHits = 0
+                    for ((index, doc) in docs.withIndex()) {
+                        currentCoroutineContext().ensureActive()
+                        awaitResume(TASK_VISUAL_GRAPH)
+                        val result = extractor.enrichSource(
+                            context = appCtx,
+                            sourceUri = doc.mediaUri,
+                            docTitle = doc.title,
+                            beforeEachChunk = { awaitResume(TASK_VISUAL_GRAPH) }
+                        )
+                        addedTotal += result.triplesAdded
+                        if (result.usedLlm) llmHits++
+                        val processed = index + 1
+                        updateState(
+                            task = TASK_VISUAL_GRAPH,
+                            running = true,
+                            paused = pauseSignalFor(TASK_VISUAL_GRAPH).value,
+                            processed = processed,
+                            total = docs.size,
+                            stage = "AI enriching",
+                            currentItemName = doc.title,
+                            currentItemStatus = result.message
+                        )
+                        postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "${doc.title} · ${processed}/${docs.size}", processed, docs.size)
+                    }
+                    com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
+                    val summary = if (llmHits > 0) "AI enriched ${llmHits}/${docs.size} · ${addedTotal} links"
+                        else "Local pass on ${docs.size} · ${addedTotal} links"
+                    updateState(task = TASK_VISUAL_GRAPH, processed = docs.size, total = docs.size, stage = "Enrichment complete", currentItemStatus = summary)
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", summary, docs.size, docs.size, force = true)
+                    null
+                }
+
+                VISUAL_GRAPH_MODE_DEDUPE -> {
+                    updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        paused = false,
+                        processed = 0,
+                        total = 1,
+                        stage = "Deduplicating",
+                        error = null
+                    )
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Deduplicating entities…", 0, 1, force = true)
+                    val merged = extractor.deduplicateEntitiesWithEmbeddings(
+                        context = appCtx,
+                        beforeEachBatch = { awaitResume(TASK_VISUAL_GRAPH) },
+                        onProgress = { processed, total ->
+                            updateState(
+                                task = TASK_VISUAL_GRAPH,
+                                running = true,
+                                paused = pauseSignalFor(TASK_VISUAL_GRAPH).value,
+                                processed = processed,
+                                total = total,
+                                stage = "Deduplicating"
+                            )
+                            postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Comparing entities · ${processed}/${total}", processed, total)
+                        }
+                    )
+                    com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
+                    updateState(task = TASK_VISUAL_GRAPH, running = true, stage = "Deduplication complete", currentItemStatus = "Merged ${merged} duplicates")
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Merged ${merged} duplicates", 1, 1, force = true)
+                    null
+                }
+
+                VISUAL_GRAPH_MODE_GLINER_DOWNLOAD -> {
+                    updateState(
+                        task = TASK_VISUAL_GRAPH,
+                        running = true,
+                        paused = false,
+                        processed = 0,
+                        total = 100,
+                        stage = "Downloading GLiNER",
+                        error = null
+                    )
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Downloading GLiNER…", 0, 100, force = true)
+                    val result = com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.downloadModel(
+                        context = appCtx,
+                        awaitIfResumed = { awaitResume(TASK_VISUAL_GRAPH) },
+                        onProgress = { downloaded, totalBytes ->
+                            val pct = if (totalBytes > 0L) {
+                                ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            } else 0
+                            updateState(
+                                task = TASK_VISUAL_GRAPH,
+                                running = true,
+                                paused = pauseSignalFor(TASK_VISUAL_GRAPH).value,
+                                processed = pct,
+                                total = 100,
+                                stage = "Downloading GLiNER",
+                                bytes = downloaded,
+                                bytesTotal = totalBytes
+                            )
+                            val sizeText = if (totalBytes > 0L) {
+                                "${AppNotifications.formatCompactBytes(downloaded)} / ${AppNotifications.formatCompactBytes(totalBytes)}"
+                            } else {
+                                AppNotifications.formatCompactBytes(downloaded)
+                            }
+                            postProgress(TASK_VISUAL_GRAPH, "Visual Graph", sizeText, pct, 100)
+                        }
+                    )
+                    val error = result.exceptionOrNull()
+                    if (error != null) throw error
+                    updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 100, total = 100, stage = "GLiNER ready")
+                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "GLiNER ready", 100, 100, force = true)
+                    null
+                }
+
+                else -> "Unknown Visual Graph operation: $mode"
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            android.util.Log.w("IndexingService", "Visual Graph operation failed: ${error.message}", error)
+            error.localizedMessage?.takeIf { it.isNotBlank() } ?: "Visual Graph operation failed"
+        }
+    }
+
     private suspend fun runKnowledge(rescanAll: Boolean): String? {
         val appCtx = applicationContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
@@ -2105,6 +2349,11 @@ class IndexingForegroundService : Service() {
         const val TASK_SEMANTIC_MODEL = "semantic_model"
         const val TASK_KNOWLEDGE = "knowledge"
         const val TASK_SPEECH = "speech"
+        const val TASK_VISUAL_GRAPH = "visual_graph"
+        const val VISUAL_GRAPH_MODE_REBUILD = "rebuild"
+        const val VISUAL_GRAPH_MODE_ENRICH = "enrich"
+        const val VISUAL_GRAPH_MODE_DEDUPE = "dedupe"
+        const val VISUAL_GRAPH_MODE_GLINER_DOWNLOAD = "gliner_download"
         private const val CHANNEL_ID = AppNotifications.CHANNEL_INDEXING
         private const val NOTIFICATION_ID = AppNotifications.INDEXING_NOTIFICATION_ID
         private const val NOTIFICATION_THROTTLE_MS = 450L
@@ -2120,6 +2369,7 @@ class IndexingForegroundService : Service() {
         private const val ACTION_DOWNLOAD_SEMANTIC_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_SEMANTIC_MODEL"
         private const val ACTION_START_KNOWLEDGE = "com.amresalehin.emregallery.indexing.START_KNOWLEDGE"
         private const val ACTION_START_SPEECH = "com.amresalehin.emregallery.indexing.START_SPEECH"
+        private const val ACTION_START_VISUAL_GRAPH = "com.amresalehin.emregallery.indexing.START_VISUAL_GRAPH"
         private const val ACTION_PAUSE = "com.amresalehin.emregallery.indexing.PAUSE"
         private const val ACTION_RESUME = "com.amresalehin.emregallery.indexing.RESUME"
         private const val ACTION_CANCEL = "com.amresalehin.emregallery.indexing.CANCEL"
@@ -2130,6 +2380,8 @@ class IndexingForegroundService : Service() {
         private const val EXTRA_RESCAN_ALL = "rescan_all"
         private const val EXTRA_MODEL = "ocr_model"
         private const val EXTRA_FORCE = "force"
+        private const val EXTRA_VISUAL_GRAPH_MODE = "visual_graph_mode"
+        private const val KEY_VISUAL_GRAPH_MODE = "visual_graph_mode"
         const val EXTRA_ENGINE_ID = "engine_id"
         const val EXTRA_RETRY_FAILED_ONLY = "retry_failed_only"
         const val EXTRA_FOLDERS = "face_indexing_folders"
@@ -2245,6 +2497,39 @@ class IndexingForegroundService : Service() {
                 putExtra(EXTRA_RETRY_FAILED_ONLY, retryFailedOnly)
             }
 
+        fun startVisualGraph(context: Context, mode: String? = null) {
+            val appCtx = context.applicationContext
+            if (mode != null) {
+                appCtx.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_VISUAL_GRAPH_MODE, mode)
+                    .apply()
+            }
+            val selectedMode = getVisualGraphMode(appCtx)
+            command(appCtx, ACTION_START_VISUAL_GRAPH) {
+                putExtra(EXTRA_VISUAL_GRAPH_MODE, selectedMode)
+            }
+        }
+
+        fun getVisualGraphMode(context: Context): String =
+            context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_VISUAL_GRAPH_MODE, VISUAL_GRAPH_MODE_REBUILD)
+                ?.takeIf {
+                    it in setOf(
+                        VISUAL_GRAPH_MODE_REBUILD,
+                        VISUAL_GRAPH_MODE_ENRICH,
+                        VISUAL_GRAPH_MODE_DEDUPE,
+                        VISUAL_GRAPH_MODE_GLINER_DOWNLOAD
+                    )
+                } ?: VISUAL_GRAPH_MODE_REBUILD
+
+        private fun clearVisualGraphMode(context: Context) {
+            context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_VISUAL_GRAPH_MODE)
+                .apply()
+        }
+
         fun downloadSemanticModel(
             context: Context,
             force: Boolean = false
@@ -2276,7 +2561,7 @@ class IndexingForegroundService : Service() {
         private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
         private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"
         private const val KEY_UNFINISHED_TASKS = "unfinished_active_tasks"
-        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC, TASK_SPEECH)
+        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC, TASK_SPEECH, TASK_VISUAL_GRAPH)
         private val taskPrefsLock = Any()
 
         fun markTaskUnfinished(context: Context, task: String, unfinished: Boolean) {

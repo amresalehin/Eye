@@ -1649,7 +1649,7 @@ class IndexingForegroundService : Service() {
                         com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.deleteModel(appCtx)
                     }
                     if (!removed) "Could not remove GLiNER model" else {
-                        updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "GLiNER removed")
+                        updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "GLiNER removed", currentItemStatus = "GLiNER model removed")
                         postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "GLiNER model removed", 1, 1, force = true)
                         null
                     }
@@ -1693,7 +1693,7 @@ class IndexingForegroundService : Service() {
                     )
                     val error = result.exceptionOrNull()
                     if (error != null) throw error
-                    updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 100, total = 100, stage = "GLiNER ready")
+                    updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 100, total = 100, stage = "GLiNER ready", currentItemStatus = "GLiNER NER ready for offline indexing")
                     postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "GLiNER ready", 100, 100, force = true)
                     null
                 }

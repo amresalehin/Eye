@@ -509,20 +509,6 @@ fun SpeechIndexingCard(
                             color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                            Text("Auto-transcribe new audio",style=MaterialTheme.typography.bodyMedium,
-                                fontWeight=FontWeight.Medium)
-                            Text("Include audio during automatic vault indexing",
-                                style=MaterialTheme.typography.bodySmall,
-                                color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(checked=config.autoTranscribeVaultAudio,
-                            onCheckedChange={SpeechToTextSettings.setAutoTranscribeVaultAudio(context,it)},
-                            enabled=!isRunning,modifier=Modifier.testTag("speech_auto_transcribe_switch"))
-                    }
-
                     if(config.engineMode==SpeechEngineMode.CLOUD && !cloudReady) {
                         Text("Cloud speech recognition requires an AI provider configuration.",
                             style=MaterialTheme.typography.bodySmall,

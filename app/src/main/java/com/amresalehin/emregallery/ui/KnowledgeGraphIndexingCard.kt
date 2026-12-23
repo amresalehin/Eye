@@ -64,6 +64,7 @@ import com.amresalehin.emregallery.pkm.GraphNodeKind
 import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStats
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
+import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.semantic.VisualKnowledgeGraphEngine
@@ -126,7 +127,7 @@ fun KnowledgeGraphIndexingCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val kgStore = remember(context) { KnowledgeGraphStore.getInstance(context.applicationContext) }
-    val kgVersion by kgStore.version.collectAsState()
+    val kgVersion by KnowledgeGraphEvents.version.collectAsState()
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }

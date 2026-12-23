@@ -324,7 +324,8 @@ object KnowledgeGraphExtractor {
     suspend fun enrichSource(
         context: Context,
         sourceUri: String,
-        docTitle: String
+        docTitle: String,
+        beforeEachChunk: suspend () -> Unit = {}
     ): GraphEnrichResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val text = resolveSourceText(appCtx, sourceUri)
@@ -347,6 +348,7 @@ object KnowledgeGraphExtractor {
             val client = CustomAiClient()
             val cleanTitle = docTitle.trim().take(80)
             for (idx in chunks.indices) {
+                beforeEachChunk()
                 val chunk = chunks[idx]
                 // Cross-chunk context carryover so pronouns in chunks 2..N resolve cleanly
                 val contextualChunk = if (idx == 0) {
@@ -404,6 +406,7 @@ object KnowledgeGraphExtractor {
             }
         }
 
+        beforeEachChunk()
         val localCount = ingestHeuristicTriples(appCtx, sourceUri, docTitle, text)
         val engineLabel = if (GlinerOnnxNerEngine.isInstalled(appCtx)) "GLiNER" else "local"
         GraphEnrichResult(
@@ -421,7 +424,9 @@ object KnowledgeGraphExtractor {
     suspend fun deduplicateEntitiesWithEmbeddings(
         context: Context,
         similarityThreshold: Float = 0.88f,
-        maxEntitiesPerKind: Int = 350
+        maxEntitiesPerKind: Int = 350,
+        beforeEachBatch: suspend () -> Unit = {},
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): Int = withContext(Dispatchers.Default) {
         val appCtx = context.applicationContext
         val store = KnowledgeGraphStore.getInstance(appCtx)
@@ -441,6 +446,11 @@ object KnowledgeGraphExtractor {
         val byKind = allEntities
             .filter { it.kind in DEDUPLICABLE_KINDS && it.label.trim().length >= 3 }
             .groupBy { it.kind }
+        val totalEntities = byKind.values
+            .filter { it.size >= 2 }
+            .sumOf { minOf(it.size, maxEntitiesPerKind) }
+            .coerceAtLeast(1)
+        var processedEntities = 0
 
         for ((_, group) in byKind) {
             if (group.size < 2) continue
@@ -456,6 +466,7 @@ object KnowledgeGraphExtractor {
             val lexicalCanonicalByNorm = HashMap<String, GraphEntity>(sorted.size)
             val survivors = ArrayList<GraphEntity>(sorted.size)
             for (entity in sorted) {
+                beforeEachBatch()
                 val norm = normalizeForDedup(entity.label)
                 if (norm.length < 3) continue
                 val existing = lexicalCanonicalByNorm[norm]
@@ -465,10 +476,13 @@ object KnowledgeGraphExtractor {
                     lexicalCanonicalByNorm[norm] = entity
                     survivors.add(entity)
                 }
+                processedEntities++
+                onProgress(processedEntities, totalEntities)
             }
 
             // Pass 2: Dense E5-Base / MiniLM cosine similarity deduplication
             if (canEmbed && survivors.size >= 2) {
+                beforeEachBatch()
                 val labels = survivors.map { it.label }
                 val vectors = MediaKnowledgeEmbedder.embedBatch(
                     context = appCtx,
@@ -478,6 +492,7 @@ object KnowledgeGraphExtractor {
                 )
                 val mergedIndices = BooleanArray(survivors.size)
                 for (i in survivors.indices) {
+                    beforeEachBatch()
                     if (mergedIndices[i]) continue
                     val vecI = vectors[i] ?: continue
                     val canonical = survivors[i]

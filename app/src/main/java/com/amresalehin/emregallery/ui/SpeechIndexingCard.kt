@@ -156,12 +156,9 @@ fun SpeechIndexingCard(
     val isRunning = speechIsRunning || isModelOperationRunning
     val displayProgressCurrent = if (speechIsRunning) speechTask?.processed ?: 0 else progressCurrent
     val displayProgressTotal = if (speechIsRunning) speechTask?.total ?: 0 else progressTotal
-    val displayStatusMessage = when {
-        speechTask?.error?.isNotBlank() == true -> speechTask.error
-        statusMessage != null -> statusMessage
-        speechTask?.currentItemStatus?.isNotBlank() == true -> speechTask.currentItemStatus
-        else -> null
-    }
+    val displayStatusMessage = speechTask?.error?.takeIf { it.isNotBlank() }
+        ?: statusMessage
+        ?: speechTask?.currentItemStatus?.takeIf { it.isNotBlank() }
 
     LaunchedEffect(Unit) { SpeechToTextSettings.load(context) }
     LaunchedEffect(context) {
@@ -229,12 +226,11 @@ fun SpeechIndexingCard(
     val hasCompletedRun = (
         speechTask?.currentItemStatus?.startsWith("Indexed ") == true ||
             speechTask?.currentItemStatus?.startsWith("Retried ") == true ||
-            speechTask?.currentItemStatus == "No audio files in selected folders" ||
-            statusMessage?.startsWith("Whisper model") == true
+            speechTask?.currentItemStatus == "No audio files in selected folders"
         )
     val headerActionLabel = when {
-        isRunning -> if (displayProgressTotal > 0) "$displayProgressCurrent/$displayProgressTotal"
-            else if (speechIsRunning && speechTask?.paused == true) "Paused" else runModeLabel
+        isRunning -> if (speechIsRunning && speechTask?.paused == true) "Paused"
+            else if (displayProgressTotal > 0) "$displayProgressCurrent/$displayProgressTotal" else runModeLabel
         needsCloudConfiguration -> "Configure"
         needsModelDownload -> "Download"
         failedAudioFiles.isNotEmpty() && engineReady -> "Retry (${failedAudioFiles.size})"

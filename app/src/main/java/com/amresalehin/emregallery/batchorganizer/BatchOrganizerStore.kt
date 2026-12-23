@@ -326,7 +326,10 @@ object BatchOrganizerStore {
         put("id", p.id)
         put("name", p.name)
         put("actionType", p.actionType.name)
+        put("sourceType", p.sourceType.name)
         put("sourceFolders", JSONArray(p.sourceFolders))
+        put("smbSourceRemoteName", p.smbSourceRemoteName)
+        put("smbSourceRemotePath", p.smbSourceRemotePath)
         put("filter", serializeFilter(p.filter))
         put("renameConfig", serializeRenameConfig(p.renameConfig))
         put("organizeConfig", serializeOrganizeConfig(p.organizeConfig))
@@ -346,7 +349,10 @@ object BatchOrganizerStore {
         id = o.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
         name = o.optString("name", "Preset"),
         actionType = enumOrDefault(o.optString("actionType"), BatchActionType.RENAME),
+        sourceType = enumOrDefault(o.optString("sourceType"), BatchSourceType.LOCAL),
         sourceFolders = o.optJSONArray("sourceFolders").toStringList(),
+        smbSourceRemoteName = o.optString("smbSourceRemoteName", ""),
+        smbSourceRemotePath = o.optString("smbSourceRemotePath", ""),
         filter = o.optJSONObject("filter")?.let(::parseFilter) ?: BatchFileFilter(),
         renameConfig = o.optJSONObject("renameConfig")?.let(::parseRenameConfig) ?: BatchRenameConfig(),
         organizeConfig = o.optJSONObject("organizeConfig")?.let(::parseOrganizeConfig) ?: BatchOrganizeConfig(),

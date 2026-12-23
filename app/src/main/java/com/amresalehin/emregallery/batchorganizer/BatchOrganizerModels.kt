@@ -68,6 +68,11 @@ enum class CollisionPolicy(val label: String) {
     OVERWRITE("Overwrite")
 }
 
+enum class BatchSourceType(val label: String) {
+    LOCAL("Local / SD"),
+    SMB_REMOTE("SMB / NAS")
+}
+
 enum class DestinationStorageType(val label: String) {
     LOCAL_OR_SD("Local / SD Card"),
     SMB_REMOTE("SMB / NAS")
@@ -241,7 +246,10 @@ data class BatchPreset(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val actionType: BatchActionType,
+    val sourceType: BatchSourceType = BatchSourceType.LOCAL,
     val sourceFolders: List<String> = emptyList(),
+    val smbSourceRemoteName: String = "",
+    val smbSourceRemotePath: String = "",
     val filter: BatchFileFilter = BatchFileFilter(),
     val renameConfig: BatchRenameConfig = BatchRenameConfig(),
     val organizeConfig: BatchOrganizeConfig = BatchOrganizeConfig(),

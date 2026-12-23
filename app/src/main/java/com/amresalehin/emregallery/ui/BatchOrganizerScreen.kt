@@ -11,28 +11,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileMove
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SortByAlpha
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
@@ -127,7 +122,7 @@ fun BatchOrganizerScreen(
                 onShowMessage("Deleted ${paths.size} files")
             },
             onBack = { activeDuplicateMode = null },
-            onRefreshExplorer = { onFilesChanged() },
+            onRefreshExplorer = { _ -> onFilesChanged() },
             onMessage = onShowMessage,
             screenTitle = if (dupMode == KrokietScanMode.SIMILAR_IMAGES) "Similar Images" else "Duplicates",
             allowedModes = listOf(dupMode),
@@ -142,8 +137,9 @@ fun BatchOrganizerScreen(
             listOfNotNull(request.initialFolder)
         } else emptyList()
 
-        if (preset.sourceFolders.isEmpty() && fallbackFolders.isEmpty() && explicitPaths.isEmpty()) {
-            onShowMessage("Add at least one folder to this preset")
+        val hasSmbSource = preset.sourceType == BatchSourceType.SMB_REMOTE && preset.smbSourceRemoteName.isNotBlank()
+        if (!hasSmbSource && preset.sourceFolders.isEmpty() && fallbackFolders.isEmpty() && explicitPaths.isEmpty()) {
+            onShowMessage("Add a source folder or SMB remote")
             editingPreset = preset
             return
         }
@@ -177,8 +173,9 @@ fun BatchOrganizerScreen(
         val fallbackFolders = if (preset.sourceFolders.isEmpty() && explicitPaths.isEmpty()) {
             listOfNotNull(request.initialFolder)
         } else emptyList()
-        if (preset.sourceFolders.isEmpty() && fallbackFolders.isEmpty() && explicitPaths.isEmpty()) {
-            onShowMessage("Add at least one folder to preview")
+        val hasSmbSource = preset.sourceType == BatchSourceType.SMB_REMOTE && preset.smbSourceRemoteName.isNotBlank()
+        if (!hasSmbSource && preset.sourceFolders.isEmpty() && fallbackFolders.isEmpty() && explicitPaths.isEmpty()) {
+            onShowMessage("Add a source folder or SMB remote")
             editingPreset = preset
             return
         }
@@ -214,7 +211,7 @@ fun BatchOrganizerScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
                 actions = {
@@ -434,7 +431,7 @@ fun BatchOrganizerScreen(
                         listOf(
                             Triple<BatchActionType?, String, ImageVector>(null, "Duplicates", Icons.Default.ContentCopy),
                             Triple<BatchActionType?, String, ImageVector>(null, "Similar", Icons.Default.PhotoLibrary),
-                            Triple(BatchActionType.MANUAL_REVIEW, "Manual Review", Icons.Default.Edit),
+                            Triple(BatchActionType.MANUAL_REVIEW, "Manual Review", Icons.Outlined.Edit),
                             Triple(BatchActionType.EXIF_EDIT, "EXIF Editor", Icons.Outlined.Tune),
                             Triple(BatchActionType.DATE_SHIFT, "Shift Date", Icons.Default.Schedule),
                             Triple(BatchActionType.DATE_SET_INCREMENT, "Set Date", Icons.Default.CalendarMonth),
@@ -690,9 +687,15 @@ private fun PresetCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val folderCount = preset.sourceFolders.size
+                val sourceBadge = when {
+                    preset.sourceType == BatchSourceType.SMB_REMOTE && preset.smbSourceRemoteName.isNotBlank() ->
+                        " · SMB:${preset.smbSourceRemoteName}"
+                    preset.sourceFolders.isNotEmpty() ->
+                        " · ${preset.sourceFolders.size} folder${if (preset.sourceFolders.size == 1) "" else "s"}"
+                    else -> ""
+                }
                 Text(
-                    text = "${preset.actionType.shortLabel}" + if (folderCount > 0) " · $folderCount folder${if (folderCount == 1) "" else "s"}" else "",
+                    text = "${preset.actionType.shortLabel}$sourceBadge",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -701,7 +704,7 @@ private fun PresetCard(
                 Icon(Icons.Default.Visibility, contentDescription = "Preview", modifier = Modifier.size(18.dp))
             }
             IconButton(onClick = onRun, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Run", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.PlayArrow, contentDescription = "Run", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                 Icon(Icons.Outlined.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
@@ -746,7 +749,7 @@ private fun WorkflowCard(
                 )
             }
             IconButton(onClick = onRunNow, modifier = Modifier.size(36.dp)) {
-                Icon(Icons.Default.PlayArrow, contentDescription = "Run", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.PlayArrow, contentDescription = "Run", modifier = Modifier.size(20.dp))
             }
             Switch(checked = workflow.enabled, onCheckedChange = onToggle)
             IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {

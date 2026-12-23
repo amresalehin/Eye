@@ -23,17 +23,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -74,7 +71,10 @@ internal fun BatchPresetEditorDialog(
 
     var name by remember { mutableStateOf(initialPreset.name) }
     var actionType by remember { mutableStateOf(initialPreset.actionType) }
+    var sourceType by remember { mutableStateOf(initialPreset.sourceType) }
     var sourceFolders by remember { mutableStateOf(initialPreset.sourceFolders) }
+    var smbSourceRemoteName by remember { mutableStateOf(initialPreset.smbSourceRemoteName) }
+    var smbSourceRemotePath by remember { mutableStateOf(initialPreset.smbSourceRemotePath) }
     var filter by remember { mutableStateOf(initialPreset.filter) }
     var renameConfig by remember { mutableStateOf(initialPreset.renameConfig) }
     var organizeConfig by remember { mutableStateOf(initialPreset.organizeConfig) }
@@ -88,7 +88,7 @@ internal fun BatchPresetEditorDialog(
     var optimizeConfig by remember { mutableStateOf(initialPreset.optimizeConfig) }
 
     var folderPickerTarget by remember { mutableStateOf<String?>(null) }
-    var showAddSmbDialog by remember { mutableStateOf(false) }
+    var smbDialogTarget by remember { mutableStateOf<String?>(null) }
     var showAddConditionDialog by remember { mutableStateOf(false) }
     var smbRemotes by remember { mutableStateOf<List<RcloneRemote>>(emptyList()) }
 
@@ -107,8 +107,8 @@ internal fun BatchPresetEditorDialog(
         }
     }
 
-    LaunchedEffect(actionType, showAddSmbDialog) {
-        if (actionType == BatchActionType.MOVE_COPY) {
+    LaunchedEffect(sourceType, actionType, smbDialogTarget) {
+        if (sourceType == BatchSourceType.SMB_REMOTE || actionType == BatchActionType.MOVE_COPY) {
             RcloneEngine.listRemotes(context).onSuccess { list ->
                 smbRemotes = list
             }
@@ -118,7 +118,10 @@ internal fun BatchPresetEditorDialog(
     fun buildPreset(): BatchPreset = initialPreset.copy(
         name = name.trim().ifBlank { actionType.label },
         actionType = actionType,
+        sourceType = sourceType,
         sourceFolders = sourceFolders,
+        smbSourceRemoteName = smbSourceRemoteName.trim(),
+        smbSourceRemotePath = smbSourceRemotePath.trim(),
         filter = filter,
         renameConfig = renameConfig,
         organizeConfig = organizeConfig,
@@ -191,50 +194,107 @@ internal fun BatchPresetEditorDialog(
                     }
                 }
 
-                // Source Folders
+                // Source (Local / SD or SMB / NAS)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    SectionHeader("Folders")
-                    TextButton(onClick = { folderPickerTarget = "source" }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add folder")
+                    SectionHeader("Source")
+                    if (sourceType == BatchSourceType.LOCAL) {
+                        TextButton(onClick = { folderPickerTarget = "source" }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add folder")
+                        }
+                    } else {
+                        TextButton(onClick = { smbDialogTarget = "source" }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Add SMB")
+                        }
                     }
                 }
-                if (sourceFolders.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        sourceFolders.forEach { path ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BatchSourceType.entries.forEach { st ->
+                        BatchChoicePill(
+                            label = st.label,
+                            selected = sourceType == st,
+                            onClick = { sourceType = st }
+                        )
+                    }
+                }
+                if (sourceType == BatchSourceType.LOCAL) {
+                    if (sourceFolders.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sourceFolders.forEach { path ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow
                                 ) {
-                                    Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = path.removePrefix(defaultRoot).ifBlank { "/" },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = { sourceFolders = sourceFolders - path },
-                                        modifier = Modifier.size(28.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = path.removePrefix(defaultRoot).ifBlank { "/" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { sourceFolders = sourceFolders - path },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+                } else {
+                    if (smbRemotes.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            smbRemotes.forEach { remote ->
+                                BatchChoicePill(
+                                    label = remote.name,
+                                    selected = smbSourceRemoteName == remote.name,
+                                    onClick = { smbSourceRemoteName = remote.name }
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = smbSourceRemoteName,
+                            onValueChange = { smbSourceRemoteName = it },
+                            label = { Text("Remote") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = smbSourceRemotePath,
+                            onValueChange = { smbSourceRemotePath = it },
+                            label = { Text("Folder") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
 
@@ -415,7 +475,7 @@ internal fun BatchPresetEditorDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("SMB / Remote", style = MaterialTheme.typography.labelLarge)
-                                TextButton(onClick = { showAddSmbDialog = true }) {
+                                TextButton(onClick = { smbDialogTarget = "dest" }) {
                                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Add SMB")
@@ -778,7 +838,8 @@ internal fun BatchPresetEditorDialog(
         )
     }
 
-    if (showAddSmbDialog) {
+    if (smbDialogTarget != null) {
+        val target = smbDialogTarget
         AddSmbRemoteDialog(
             onCreate = { remoteName, host, user, pass, share ->
                 scope.launch {
@@ -788,14 +849,19 @@ internal fun BatchPresetEditorDialog(
                         if (pass.isNotBlank()) put("pass", pass)
                     }
                     RcloneEngine.createRemote(context, remoteName, "smb", params)
-                    moveConfig = moveConfig.copy(
-                        smbRemoteName = remoteName,
-                        smbRemotePath = share
-                    )
-                    showAddSmbDialog = false
+                    if (target == "source") {
+                        smbSourceRemoteName = remoteName
+                        smbSourceRemotePath = share
+                    } else {
+                        moveConfig = moveConfig.copy(
+                            smbRemoteName = remoteName,
+                            smbRemotePath = share
+                        )
+                    }
+                    smbDialogTarget = null
                 }
             },
-            onDismiss = { showAddSmbDialog = false }
+            onDismiss = { smbDialogTarget = null }
         )
     }
 }
@@ -841,7 +907,7 @@ internal fun BatchPreviewDialog(
                             enabled = changedCount > 0,
                             shape = CircleShape
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("Run")
                         }

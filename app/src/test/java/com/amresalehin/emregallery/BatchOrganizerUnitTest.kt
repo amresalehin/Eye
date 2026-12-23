@@ -3,12 +3,14 @@ package com.amresalehin.emregallery
 import com.amresalehin.emregallery.batchorganizer.*
 import org.junit.Assert.*
 import org.junit.Test
-import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.Calendar
 import java.util.TimeZone
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class BatchOrganizerUnitTest {
 
     @Test
@@ -303,5 +305,14 @@ class BatchOrganizerUnitTest {
             )
         )
         assertTrue(BatchOrganizerEngine.needsExifExtraction(conditionalMove))
+    }
+
+    @Test
+    fun parseIsoModTimeMillis_parsesUtcAndOffsetFormats() {
+        val utc = BatchOrganizerEngine.parseIsoModTimeMillis("2026-10-15T14:22:01.123456Z")
+        val offset = BatchOrganizerEngine.parseIsoModTimeMillis("2026-10-15T19:52:01+05:30")
+        assertTrue(utc > 0L)
+        assertEquals(utc, offset)
+        assertEquals(0L, BatchOrganizerEngine.parseIsoModTimeMillis(""))
     }
 }

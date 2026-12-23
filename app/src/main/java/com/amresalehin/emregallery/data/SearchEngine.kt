@@ -1354,7 +1354,7 @@ class SearchEngine(private val context: Context) {
         val activeSemanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
         val preFilteredVectorCandidateUris: Set<String>? = if (
             includeHeavyEnrichment &&
-            (searchSettings.includeVisualSemantic || searchSettings.includeKnowledgeSemantic) &&
+            (searchSettings.includeVisualSemantic || searchSettings.includeKnowledgeSemantic || searchSettings.includeAudioTranscripts) &&
             (freeText.isNotBlank() || semanticQuery.isNotBlank())
         ) {
             var seq = media.asSequence().filterNot { it.isTrashed }
@@ -1429,7 +1429,11 @@ class SearchEngine(private val context: Context) {
                                     minSimilarity = activeSemanticProfile.visionMinSimilarity,
                                     limit = Int.MAX_VALUE,
                                     modelId = activeSemanticProfile.visionModelId
-                                ).associate { it.mediaUri to it.similarity }
+                                ).filter { hit ->
+                                    val ext = hit.mediaUri.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                                    val isAudio = ext in com.amresalehin.emregallery.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
+                                    if (isAudio) searchSettings.includeAudioTranscripts else searchSettings.includeKnowledgeSemantic
+                                }.associate { it.mediaUri to it.similarity }
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -1445,7 +1449,7 @@ class SearchEngine(private val context: Context) {
                 }
                 val knowledge = async(Dispatchers.IO) {
                     val kbQuery = semanticQuery.ifBlank { freeText }
-                    if (!searchSettings.includeKnowledgeSemantic || !includeHeavyEnrichment || kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
+                    if ((!searchSettings.includeKnowledgeSemantic && !searchSettings.includeAudioTranscripts) || !includeHeavyEnrichment || kbQuery.isBlank() || !SemanticModelManager.isKnowledgeModelInstalled(context, activeSemanticProfile)) {
                         emptyMap()
                     } else {
                         try {

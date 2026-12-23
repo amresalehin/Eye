@@ -82,6 +82,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -971,6 +972,32 @@ fun WebClipBookmarksScreen(
                                 )
                             }
 
+                            val bookmarksVoice = rememberVoiceInputController(
+                                onPartialResult = { partial -> searchQuery = partial },
+                                onFinalResult = { finalText -> searchQuery = finalText },
+                                onError = {}
+                            )
+                            IconButton(
+                                onClick = bookmarksVoice.toggleListening,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("bookmarks_search_voice_button")
+                            ) {
+                                if (bookmarksVoice.isTranscribing) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = EmreMicIcon,
+                                        contentDescription = if (bookmarksVoice.isListening) "Stop listening" else "Voice search",
+                                        tint = if (bookmarksVoice.isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                             if (isSearchFocused || searchQuery.isNotEmpty()) {
                                 if (omnibarUrl != null) {
                                     Surface(

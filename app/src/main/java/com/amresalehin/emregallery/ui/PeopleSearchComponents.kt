@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.face.PersonMediaIndex
 import com.amresalehin.emregallery.face.PersonSummary
@@ -156,6 +157,32 @@ internal fun PeopleSheetSearchField(
                     keyboardActions = KeyboardActions(onSearch = {}),
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+            val peopleVoice = rememberVoiceInputController(
+                onPartialResult = { partial -> onValueChange(partial) },
+                onFinalResult = { finalText -> onValueChange(finalText) },
+                onError = {}
+            )
+            IconButton(
+                onClick = peopleVoice.toggleListening,
+                modifier = Modifier
+                    .size(28.dp)
+                    .testTag("people_search_voice_button")
+            ) {
+                if (peopleVoice.isTranscribing) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(14.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = EmreMicIcon,
+                        contentDescription = if (peopleVoice.isListening) "Stop listening" else "Voice search",
+                        tint = if (peopleVoice.isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
             if (value.isNotEmpty()) {
                 IconButton(

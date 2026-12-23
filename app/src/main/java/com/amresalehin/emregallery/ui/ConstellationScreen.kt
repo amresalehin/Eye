@@ -1306,6 +1306,35 @@ private fun EmbeddingGraphTopBar(
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
+                val voiceController = rememberVoiceInputController(
+                    onPartialResult = { partial -> onQueryChange(partial) },
+                    onFinalResult = { finalText ->
+                        onQueryChange(finalText)
+                        if (finalText.isNotBlank()) onSearchSubmit()
+                    },
+                    onError = {}
+                )
+                IconButton(
+                    onClick = voiceController.toggleListening,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("constellation_search_voice_button")
+                ) {
+                    if (voiceController.isTranscribing) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = EmreMicIcon,
+                            contentDescription = if (voiceController.isListening) "Stop listening" else "Voice search",
+                            tint = if (voiceController.isListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 if (isSearching) {
                     CircularProgressIndicator(
                         strokeWidth = 2.dp,

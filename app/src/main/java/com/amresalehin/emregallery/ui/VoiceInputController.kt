@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -26,6 +28,15 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.amresalehin.emregallery.speech.SpeechEngineMode
+import com.amresalehin.emregallery.speech.SpeechLanguage
+import com.amresalehin.emregallery.speech.SpeechToTextEngine
+import com.amresalehin.emregallery.speech.SpeechToTextSettings
+import com.amresalehin.emregallery.speech.WhisperOnnxEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 val EmreMicIcon: ImageVector by lazy {
@@ -64,7 +75,8 @@ class VoiceInputController(
     val isListening: Boolean,
     val rmsDb: Float,
     val toggleListening: () -> Unit,
-    val stopListening: () -> Unit
+    val stopListening: () -> Unit,
+    val isTranscribing: Boolean = false
 )
 
 internal fun speechErrorMessage(errorCode: Int): String? = when (errorCode) {
@@ -78,6 +90,15 @@ internal fun speechErrorMessage(errorCode: Int): String? = when (errorCode) {
     else -> "Voice input error ($errorCode)"
 }
 
+/**
+ * Unified multilingual voice input controller used across Ask Emre, Emre Assist Overlay,
+ * Gallery Search, and the Visual Knowledge Graph.
+ *
+ * Routes automatically based on [SpeechToTextSettings]:
+ * - **Local Whisper ONNX** (99+ languages, 100% offline) when installed in `LOCAL` or `AUTO` mode
+ * - **Cloud STT** (OpenAI/Groq Whisper or Google Gemini native audio) in `CLOUD` or `AUTO` mode
+ * - **Multilingual Android SpeechRecognizer** (preferring on-device recognizer on API 31+ in `LOCAL` mode)
+ */
 @Composable
 fun rememberVoiceInputController(
     onPartialResult: (String) -> Unit,
@@ -85,13 +106,18 @@ fun rememberVoiceInputController(
     onError: (String) -> Unit
 ): VoiceInputController {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val currentOnPartial by rememberUpdatedState(onPartialResult)
     val currentOnFinal by rememberUpdatedState(onFinalResult)
     val currentOnError by rememberUpdatedState(onError)
 
     var isListening by remember { mutableStateOf(false) }
+    var isTranscribing by remember { mutableStateOf(false) }
     var rmsDb by remember { mutableFloatStateOf(0f) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var activePcmMode by remember { mutableStateOf(false) }
+    val pcmRecorder = remember { SpeechToTextEngine.LivePcmRecorder() }
+    var transcribeJob by remember { mutableStateOf<Job?>(null) }
 
     val fallbackLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -109,26 +135,101 @@ fun rememberVoiceInputController(
         }
     }
 
-    fun buildRecognizerIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-    }
+    fun buildRecognizerIntent(language: SpeechLanguage, preferOffline: Boolean): Intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            val tag = language.bcp47Tag.ifBlank { Locale.getDefault().toLanguageTag() }
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
+            if (preferOffline) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
 
     fun destroyRecognizer() {
+        transcribeJob?.cancel()
+        transcribeJob = null
+        if (activePcmMode) {
+            pcmRecorder.cancel()
+            activePcmMode = false
+        }
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
         isListening = false
+        isTranscribing = false
         rmsDb = 0f
     }
 
+    fun stopPcmAndTranscribe(ctx: Context) {
+        if (!activePcmMode) return
+        activePcmMode = false
+        isListening = false
+        rmsDb = 0f
+        isTranscribing = true
+        transcribeJob?.cancel()
+        transcribeJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val pcm = pcmRecorder.stopAndGetPcm16k()
+                SpeechToTextEngine.transcribePcm16k(ctx.applicationContext, pcm)
+            }
+            isTranscribing = false
+            if (result.text.isNotBlank()) {
+                currentOnFinal(result.text)
+            } else {
+                currentOnError(result.error ?: "Didn't catch that — try speaking again")
+            }
+        }
+    }
+
+    fun startPcmCapture(ctx: Context): Boolean {
+        val started = pcmRecorder.start { db ->
+            scope.launch(Dispatchers.Main) {
+                if (activePcmMode) rmsDb = db
+            }
+        }
+        if (started) {
+            activePcmMode = true
+            isListening = true
+            return true
+        }
+        currentOnError("Unable to access microphone")
+        return false
+    }
+
     fun startNativeOrFallback(ctx: Context) {
-        if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
+        val sttCfg = SpeechToTextSettings.current(ctx.applicationContext)
+        val hasLocalWhisper = WhisperOnnxEngine.anyTierInstalled(ctx.applicationContext) != null
+        val hasCloudStt = SpeechToTextEngine.isCloudSttConfigured(ctx.applicationContext)
+
+        val shouldUsePcmEngine = when (sttCfg.engineMode) {
+            SpeechEngineMode.CLOUD -> {
+                if (!hasCloudStt) {
+                    currentOnError("Configure a Cloud AI key in AI Settings to use Cloud STT")
+                    return
+                }
+                true
+            }
+            SpeechEngineMode.LOCAL -> hasLocalWhisper
+            SpeechEngineMode.AUTO -> hasLocalWhisper || hasCloudStt
+        }
+
+        if (shouldUsePcmEngine) {
+            startPcmCapture(ctx)
+            return
+        }
+
+        val preferOffline = sttCfg.engineMode == SpeechEngineMode.LOCAL
+        val useOnDeviceRecognizer = preferOffline &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)
+
+        if (!useOnDeviceRecognizer && !SpeechRecognizer.isRecognitionAvailable(ctx)) {
             runCatching {
                 isListening = true
-                fallbackLauncher.launch(buildRecognizerIntent())
+                fallbackLauncher.launch(buildRecognizerIntent(sttCfg.language, preferOffline))
             }.onFailure {
                 isListening = false
                 currentOnError("Voice recognition is unavailable on this device")
@@ -136,7 +237,13 @@ fun rememberVoiceInputController(
             return
         }
 
-        val sr = recognizer ?: SpeechRecognizer.createSpeechRecognizer(ctx).also { created ->
+        // Recreate recognizer so on-device vs standard mode matches current settings
+        runCatching { recognizer?.destroy() }
+        val sr = (if (useOnDeviceRecognizer && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(ctx)
+        }).also { created ->
             created.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) { isListening = true }
                 override fun onBeginningOfSpeech() = Unit
@@ -174,7 +281,7 @@ fun rememberVoiceInputController(
 
         runCatching {
             isListening = true
-            sr.startListening(buildRecognizerIntent())
+            sr.startListening(buildRecognizerIntent(sttCfg.language, preferOffline))
         }.onFailure {
             isListening = false
             rmsDb = 0f
@@ -196,14 +303,26 @@ fun rememberVoiceInputController(
         onDispose { destroyRecognizer() }
     }
 
+    fun stopActive() {
+        if (activePcmMode) {
+            stopPcmAndTranscribe(context)
+        } else if (isListening) {
+            runCatching { recognizer?.stopListening() }
+            isListening = false
+            rmsDb = 0f
+        }
+    }
+
     return VoiceInputController(
         isListening = isListening,
         rmsDb = rmsDb,
+        isTranscribing = isTranscribing,
         toggleListening = {
+            if (isTranscribing) {
+                return@VoiceInputController
+            }
             if (isListening) {
-                runCatching { recognizer?.stopListening() }
-                isListening = false
-                rmsDb = 0f
+                stopActive()
             } else {
                 val hasPermission = ContextCompat.checkSelfPermission(
                     context,
@@ -216,12 +335,6 @@ fun rememberVoiceInputController(
                 }
             }
         },
-        stopListening = {
-            if (isListening) {
-                runCatching { recognizer?.stopListening() }
-                isListening = false
-                rmsDb = 0f
-            }
-        }
+        stopListening = { stopActive() }
     )
 }

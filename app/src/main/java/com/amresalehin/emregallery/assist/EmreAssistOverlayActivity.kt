@@ -310,20 +310,32 @@ private fun EmreAssistOverlaySheet(
                     ) {
                         IconButton(
                             onClick = voice.toggleListening,
-                            enabled = !isStreaming,
+                            enabled = !isStreaming && !voice.isTranscribing,
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(
-                                imageVector = EmreMicIcon,
-                                contentDescription = if (voice.isListening) "Stop voice input" else "Voice input",
-                                tint = if (voice.isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (voice.isTranscribing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = EmreMicIcon,
+                                    contentDescription = if (voice.isListening) "Stop voice input" else "Voice input",
+                                    tint = if (voice.isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                         Box(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                             if (input.isEmpty()) {
                                 Text(
-                                    text = if (voice.isListening) "Listening…" else "Ask Emre anything…",
+                                    text = when {
+                                        voice.isListening -> "Listening…"
+                                        voice.isTranscribing -> "Transcribing…"
+                                        else -> "Ask Emre anything…"
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

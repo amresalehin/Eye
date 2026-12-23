@@ -7,6 +7,8 @@ import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.speech.SpeechToTextEngine
+import com.amresalehin.emregallery.speech.SpeechToTextSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -103,7 +105,7 @@ object UnifiedKnowledgeIndexer {
         "json", "yaml", "yml", "xml", "html", "htm", "xhtml", "org",
         "tex", "bib", "srt", "vtt", "ini", "toml", "conf", "ics", "vcf",
         "kt", "java", "py", "js", "ts", "tsx", "c", "cpp", "h", "rs", "go", "sql", "sh"
-    )
+    ) + SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
 
     fun isIgnoredDirectoryName(
         name: String,
@@ -315,18 +317,28 @@ object UnifiedKnowledgeIndexer {
         if (!decision.shouldIndex) return false
         val currentFp = fastFingerprint(file)
 
-        var extractedText = runCatching {
-            val entry = FileEntry(
-                path = file.absolutePath,
-                name = file.name,
-                isDirectory = false,
-                sizeBytes = file.length(),
-                lastModifiedMillis = file.lastModified(),
-                extension = ext,
-                mimeType = "text/plain"
-            )
-            FileContentSearchEngine.extractSearchableText(entry)
-        }.getOrNull().orEmpty()
+        var extractedText = if (ext in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS) {
+            if (SpeechToTextSettings.current(appCtx).autoTranscribeVaultAudio) {
+                runCatching {
+                    SpeechToTextEngine.transcribeAudioFile(appCtx, file).text
+                }.getOrDefault("")
+            } else {
+                ""
+            }
+        } else {
+            runCatching {
+                val entry = FileEntry(
+                    path = file.absolutePath,
+                    name = file.name,
+                    isDirectory = false,
+                    sizeBytes = file.length(),
+                    lastModifiedMillis = file.lastModified(),
+                    extension = ext,
+                    mimeType = "text/plain"
+                )
+                FileContentSearchEngine.extractSearchableText(entry)
+            }.getOrNull().orEmpty()
+        }
 
         // Scanned-PDF OCR fallback when embedded PDF text streams are empty or near-empty.
         if (ext == "pdf") {

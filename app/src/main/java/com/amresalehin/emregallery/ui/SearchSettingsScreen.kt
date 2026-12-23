@@ -443,6 +443,13 @@ private fun SearchSourceTilesGrid(
             selected = settings.includeAlbumsAndTags,
             testTag = "search_source_albums_tags",
             onClick = { onUpdate { it.copy(includeAlbumsAndTags = !it.includeAlbumsAndTags) } }
+        ),
+        SearchSourceOption(
+            label = "Audio",
+            icon = Icons.Outlined.Audiotrack,
+            selected = settings.includeAudioTranscripts,
+            testTag = "search_source_audio",
+            onClick = { onUpdate { it.copy(includeAudioTranscripts = !it.includeAudioTranscripts) } }
         )
     )
 

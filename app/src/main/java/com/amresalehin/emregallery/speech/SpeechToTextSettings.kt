@@ -1,0 +1,154 @@
+package com.amresalehin.emregallery.speech
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class SpeechEngineMode(val id: String, val label: String) {
+    AUTO("auto", "Auto"),
+    LOCAL("local", "Local"),
+    CLOUD("cloud", "Cloud");
+
+    companion object {
+        fun fromId(raw: String?): SpeechEngineMode =
+            entries.firstOrNull { it.id == raw } ?: AUTO
+    }
+}
+
+enum class WhisperModelTier(
+    val id: String,
+    val shortLabel: String,
+    val sizeLabel: String,
+    val subdir: String,
+    val encoderUrl: String,
+    val decoderUrl: String,
+    val tokenizerUrl: String,
+    val minEncoderBytes: Long,
+    val minDecoderBytes: Long
+) {
+    TINY_MULTILINGUAL(
+        id = "whisper_tiny_q8",
+        shortLabel = "Tiny (65 MB)",
+        sizeLabel = "65 MB",
+        subdir = "models/whisper_tiny_q8",
+        encoderUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/encoder_model_quantized.onnx",
+        decoderUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/decoder_model_quantized.onnx",
+        tokenizerUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/tokenizer.json",
+        minEncoderBytes = 8_000_000L,
+        minDecoderBytes = 20_000_000L
+    ),
+    BASE_MULTILINGUAL(
+        id = "whisper_base_q8",
+        shortLabel = "Base (115 MB)",
+        sizeLabel = "115 MB",
+        subdir = "models/whisper_base_q8",
+        encoderUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/onnx/encoder_model_quantized.onnx",
+        decoderUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/onnx/decoder_model_quantized.onnx",
+        tokenizerUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/tokenizer.json",
+        minEncoderBytes = 18_000_000L,
+        minDecoderBytes = 40_000_000L
+    );
+
+    companion object {
+        fun fromId(raw: String?): WhisperModelTier =
+            entries.firstOrNull { it.id == raw } ?: TINY_MULTILINGUAL
+    }
+}
+
+enum class SpeechLanguage(
+    val isoCode: String,
+    val bcp47Tag: String,
+    val label: String
+) {
+    AUTO("", "", "Auto"),
+    ENGLISH("en", "en-US", "English"),
+    HINDI("hi", "hi-IN", "हिन्दी"),
+    BENGALI("bn", "bn-IN", "বাংলা"),
+    ARABIC("ar", "ar-SA", "العربية"),
+    SPANISH("es", "es-ES", "Español"),
+    FRENCH("fr", "fr-FR", "Français"),
+    GERMAN("de", "de-DE", "Deutsch"),
+    JAPANESE("ja", "ja-JP", "日本語"),
+    KOREAN("ko", "ko-KR", "한국어"),
+    CHINESE("zh", "zh-CN", "中文"),
+    URDU("ur", "ur-PK", "اردو"),
+    TAMIL("ta", "ta-IN", "தமிழ்"),
+    PORTUGUESE("pt", "pt-BR", "Português"),
+    RUSSIAN("ru", "ru-RU", "Русский");
+
+    companion object {
+        fun fromIso(raw: String?): SpeechLanguage =
+            entries.firstOrNull { it.isoCode.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+data class SpeechToTextConfig(
+    val engineMode: SpeechEngineMode = SpeechEngineMode.AUTO,
+    val language: SpeechLanguage = SpeechLanguage.AUTO,
+    val whisperTier: WhisperModelTier = WhisperModelTier.TINY_MULTILINGUAL,
+    val autoTranscribeVaultAudio: Boolean = true,
+    val cloudEndpointOverride: String = "",
+    val cloudApiKeyOverride: String = "",
+    val cloudModelOverride: String = ""
+)
+
+object SpeechToTextSettings {
+    private const val PREFS_NAME = "speech_to_text_prefs"
+    private const val KEY_ENGINE_MODE = "engine_mode"
+    private const val KEY_LANGUAGE = "language_iso"
+    private const val KEY_WHISPER_TIER = "whisper_tier"
+    private const val KEY_AUTO_VAULT_AUDIO = "auto_vault_audio"
+    private const val KEY_CLOUD_ENDPOINT = "cloud_endpoint"
+    private const val KEY_CLOUD_API_KEY = "cloud_api_key"
+    private const val KEY_CLOUD_MODEL = "cloud_model"
+
+    private val _state = MutableStateFlow(SpeechToTextConfig())
+    val state: StateFlow<SpeechToTextConfig> = _state.asStateFlow()
+
+    @Volatile
+    private var loaded = false
+
+    fun load(context: Context): SpeechToTextConfig {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cfg = SpeechToTextConfig(
+            engineMode = SpeechEngineMode.fromId(prefs.getString(KEY_ENGINE_MODE, null)),
+            language = SpeechLanguage.fromIso(prefs.getString(KEY_LANGUAGE, "")),
+            whisperTier = WhisperModelTier.fromId(prefs.getString(KEY_WHISPER_TIER, null)),
+            autoTranscribeVaultAudio = prefs.getBoolean(KEY_AUTO_VAULT_AUDIO, true),
+            cloudEndpointOverride = prefs.getString(KEY_CLOUD_ENDPOINT, "").orEmpty(),
+            cloudApiKeyOverride = prefs.getString(KEY_CLOUD_API_KEY, "").orEmpty(),
+            cloudModelOverride = prefs.getString(KEY_CLOUD_MODEL, "").orEmpty()
+        )
+        _state.value = cfg
+        loaded = true
+        return cfg
+    }
+
+    fun current(context: Context): SpeechToTextConfig =
+        if (loaded) _state.value else load(context)
+
+    fun setEngineMode(context: Context, mode: SpeechEngineMode) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_ENGINE_MODE, mode.id).apply()
+        _state.value = current(context).copy(engineMode = mode)
+    }
+
+    fun setLanguage(context: Context, language: SpeechLanguage) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_LANGUAGE, language.isoCode).apply()
+        _state.value = current(context).copy(language = language)
+    }
+
+    fun setWhisperTier(context: Context, tier: WhisperModelTier) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_WHISPER_TIER, tier.id).apply()
+        _state.value = current(context).copy(whisperTier = tier)
+    }
+
+    fun setAutoTranscribeVaultAudio(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_AUTO_VAULT_AUDIO, enabled).apply()
+        _state.value = current(context).copy(autoTranscribeVaultAudio = enabled)
+    }
+}

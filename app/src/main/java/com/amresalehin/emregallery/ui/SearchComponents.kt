@@ -115,6 +115,14 @@ fun SearchBarCapsule(
     val textColor = searchPrimaryTextColor(isDark)
     val secondaryText = searchSecondaryTextColor(isDark)
     val dividerCol = searchDividerColor(isDark)
+    val voiceController = rememberVoiceInputController(
+        onPartialResult = { partial -> onQueryChange(partial) },
+        onFinalResult = { finalText ->
+            onQueryChange(finalText)
+            if (finalText.isNotBlank()) onSearchSubmit(finalText.trim())
+        },
+        onError = {}
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -244,6 +252,29 @@ fun SearchBarCapsule(
                 }
             }
 
+
+            // Multilingual Voice Search (Local Whisper ONNX / Cloud / On-device)
+            IconButton(
+                onClick = voiceController.toggleListening,
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("search_voice_button")
+            ) {
+                if (voiceController.isTranscribing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = textColor
+                    )
+                } else {
+                    Icon(
+                        imageVector = EmreMicIcon,
+                        contentDescription = if (voiceController.isListening) "Stop listening" else "Voice search",
+                        tint = if (voiceController.isListening) MaterialTheme.colorScheme.primary else secondaryText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
 
             // Keep Search options reachable before a query is submitted as well as in results.
             // This opens the existing options sheet without changing or submitting the query.

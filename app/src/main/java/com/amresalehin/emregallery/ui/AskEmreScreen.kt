@@ -278,10 +278,10 @@ fun AskEmreScreen(
 
     var composerText by rememberSaveable { mutableStateOf("") }
     var useVaultContext by rememberSaveable {
-        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, false))
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, true))
     }
     var showBottomNavBar by rememberSaveable {
-        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, true))
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
     }
     var reviewRequestsBeforeSend by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_REVIEW_REQUESTS_KEY, false))
@@ -1003,11 +1003,13 @@ fun AskEmreScreen(
             onValueChange = { composerText = it },
             placeholder = when {
                 voiceInput.isListening -> "Listening…"
+                voiceInput.isTranscribing -> "Transcribing…"
                 effectiveVaultGrounding -> "Message Emre…"
                 else -> "Message Emre…"
             },
             isStreaming = isStreaming,
             isListening = voiceInput.isListening,
+            isTranscribing = voiceInput.isTranscribing,
             bottomPadding = composerBottomPadding,
             onAttach = {
                 attachmentPicker.launch(
@@ -2496,6 +2498,7 @@ private fun AskEmreChatComposer(
     placeholder: String,
     isStreaming: Boolean,
     isListening: Boolean = false,
+    isTranscribing: Boolean = false,
     bottomPadding: Dp,
     onAttach: () -> Unit,
     onToggleVoice: () -> Unit = {},
@@ -2570,15 +2573,23 @@ private fun AskEmreChatComposer(
 
             IconButton(
                 onClick = onToggleVoice,
-                enabled = !isStreaming,
+                enabled = !isStreaming && !isTranscribing,
                 modifier = Modifier.size(38.dp)
             ) {
-                Icon(
-                    imageVector = EmreMicIcon,
-                    contentDescription = if (isListening) "Stop voice input" else "Voice input",
-                    tint = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (isTranscribing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                } else {
+                    Icon(
+                        imageVector = EmreMicIcon,
+                        contentDescription = if (isListening) "Stop voice input" else "Voice input",
+                        tint = if (isListening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Spacer(Modifier.width(4.dp))

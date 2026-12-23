@@ -18,13 +18,14 @@ data class SearchSettings(
     val includeOcrText: Boolean = true,
     val includeAiMetadata: Boolean = true,
     val includeVisualSemantic: Boolean = true,
-    val includeKnowledgeSemantic: Boolean = false,
+    val includeKnowledgeSemantic: Boolean = true,
     val includePeopleAndFaces: Boolean = true,
     val includeVideoFaces: Boolean = true,
     val includePlaces: Boolean = true,
     val includeNotes: Boolean = true,
     val includeColors: Boolean = true,
     val includeAlbumsAndTags: Boolean = true,
+    val includeAudioTranscripts: Boolean = true,
 
     // Matching & intelligence
     val fuzzyMatchingEnabled: Boolean = true,
@@ -56,6 +57,7 @@ object SearchSettingsStore {
     private const val KEY_NOTES = "include_notes"
     private const val KEY_COLORS = "include_colors"
     private const val KEY_ALBUMS_TAGS = "include_albums_tags"
+    private const val KEY_AUDIO_TRANSCRIPTS = "include_audio_transcripts"
 
     private const val KEY_FUZZY = "fuzzy_matching_enabled"
     private const val KEY_NL_PARSING = "nl_parsing_enabled"
@@ -116,13 +118,14 @@ object SearchSettingsStore {
             includeOcrText = p.getBoolean(KEY_OCR, true),
             includeAiMetadata = p.getBoolean(KEY_AI_METADATA, true),
             includeVisualSemantic = p.getBoolean(KEY_VISUAL_SEMANTIC, true),
-            includeKnowledgeSemantic = p.getBoolean(KEY_KNOWLEDGE_SEMANTIC, false),
+            includeKnowledgeSemantic = p.getBoolean(KEY_KNOWLEDGE_SEMANTIC, true),
             includePeopleAndFaces = p.getBoolean(KEY_PEOPLE_FACES, true),
             includeVideoFaces = p.getBoolean(KEY_VIDEO_FACES, true),
             includePlaces = p.getBoolean(KEY_PLACES, true),
             includeNotes = p.getBoolean(KEY_NOTES, true),
             includeColors = p.getBoolean(KEY_COLORS, true),
             includeAlbumsAndTags = p.getBoolean(KEY_ALBUMS_TAGS, true),
+            includeAudioTranscripts = p.getBoolean(KEY_AUDIO_TRANSCRIPTS, true),
             fuzzyMatchingEnabled = p.getBoolean(KEY_FUZZY, true),
             naturalLanguageParsingEnabled = p.getBoolean(KEY_NL_PARSING, true),
             showMatchBadges = p.getBoolean(KEY_MATCH_BADGES, true),
@@ -146,6 +149,7 @@ object SearchSettingsStore {
             .putBoolean(KEY_NOTES, s.includeNotes)
             .putBoolean(KEY_COLORS, s.includeColors)
             .putBoolean(KEY_ALBUMS_TAGS, s.includeAlbumsAndTags)
+            .putBoolean(KEY_AUDIO_TRANSCRIPTS, s.includeAudioTranscripts)
             .putBoolean(KEY_FUZZY, s.fuzzyMatchingEnabled)
             .putBoolean(KEY_NL_PARSING, s.naturalLanguageParsingEnabled)
             .putBoolean(KEY_MATCH_BADGES, s.showMatchBadges)

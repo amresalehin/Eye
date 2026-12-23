@@ -1,0 +1,434 @@
+package com.amresalehin.emregallery.speech
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.util.Base64
+import com.amresalehin.emregallery.data.preferences.AiConfig
+import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.log10
+import kotlin.math.sqrt
+
+data class SpeechTranscriptResult(
+    val text: String,
+    val engineUsed: String,
+    val error: String? = null
+)
+
+/**
+ * Unified multilingual Speech-to-Text engine supporting:
+ * 1. **On-device Multilingual Whisper ONNX** (`WhisperOnnxEngine`) — 99+ languages, 100% offline
+ * 2. **Cloud STT** — OpenAI / Groq / self-hosted Whisper (`/audio/transcriptions`) AND
+ *    Google Gemini native audio (`inlineData` `audio/wav`) reusing your configured AI provider
+ * 3. **Live 16 kHz Mono PCM Mic Recorder** (`LivePcmRecorder`) with real-time RMS dB metering
+ */
+object SpeechToTextEngine {
+
+    val SUPPORTED_AUDIO_EXTENSIONS: Set<String> = setOf(
+        "mp3", "m4a", "wav", "ogg", "opus", "flac", "aac", "amr", "3gp"
+    )
+
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun isCloudSttConfigured(context: Context): Boolean = resolveCloudConfig(context) != null
+
+    private fun resolveCloudConfig(context: Context): AiConfig? {
+        val sttCfg = SpeechToTextSettings.current(context)
+        if (sttCfg.cloudEndpointOverride.isNotBlank() && sttCfg.cloudApiKeyOverride.isNotBlank()) {
+            return AiConfig(
+                enabled = true,
+                baseUrl = sttCfg.cloudEndpointOverride.trim(),
+                apiKey = sttCfg.cloudApiKeyOverride.trim(),
+                modelId = sttCfg.cloudModelOverride.trim()
+            )
+        }
+        val remote = runCatching {
+            AiPreferencesManager(context.applicationContext).currentConfigFor(AiFeatureSlot.ASK_EMRE)
+        }.getOrNull() ?: return null
+        if (!remote.enabled || remote.apiKey.isBlank() || remote.baseUrl.isBlank()) return null
+        if (LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remote.baseUrl)) return null
+        return remote
+    }
+
+    /**
+     * Transcribes live 16 kHz mono float PCM from [LivePcmRecorder] using the active
+     * [SpeechEngineMode] (`AUTO`, `LOCAL`, `CLOUD`) and [SpeechLanguage].
+     */
+    suspend fun transcribePcm16k(
+        context: Context,
+        pcm16k: FloatArray,
+        languageOverride: SpeechLanguage? = null,
+        modeOverride: SpeechEngineMode? = null
+    ): SpeechTranscriptResult = withContext(Dispatchers.IO) {
+        if (pcm16k.size < WhisperOnnxEngine.SAMPLE_RATE / 5) {
+            return@withContext SpeechTranscriptResult("", "none", "No speech detected")
+        }
+        val appCtx = context.applicationContext
+        val cfg = SpeechToTextSettings.current(appCtx)
+        val lang = languageOverride ?: cfg.language
+        val mode = modeOverride ?: cfg.engineMode
+
+        // 1. Local Whisper ONNX when LOCAL or AUTO (if installed)
+        if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
+            if (WhisperOnnxEngine.anyTierInstalled(appCtx) != null) {
+                val localText = WhisperOnnxEngine.transcribePcm16k(appCtx, pcm16k, lang, cfg.whisperTier)
+                if (localText.isNotBlank()) {
+                    return@withContext SpeechTranscriptResult(localText, "Whisper Local")
+                }
+            }
+            if (mode == SpeechEngineMode.LOCAL) {
+                return@withContext SpeechTranscriptResult("", "Whisper Local", "Local Whisper model not installed or returned empty")
+            }
+        }
+
+        // 2. Cloud STT (OpenAI / Groq Whisper or Gemini native audio)
+        if (mode == SpeechEngineMode.CLOUD || mode == SpeechEngineMode.AUTO) {
+            val cloudCfg = resolveCloudConfig(appCtx)
+            if (cloudCfg != null) {
+                val wavFile = File(appCtx.cacheDir, "stt_live_${System.nanoTime()}.wav")
+                try {
+                    writePcm16kToWav(pcm16k, wavFile)
+                    val res = transcribeFileWithCloud(wavFile, cloudCfg, lang)
+                    if (res.text.isNotBlank()) return@withContext res
+                    if (mode == SpeechEngineMode.CLOUD) return@withContext res
+                } finally {
+                    runCatching { if (wavFile.exists()) wavFile.delete() }
+                }
+            } else if (mode == SpeechEngineMode.CLOUD) {
+                return@withContext SpeechTranscriptResult("", "Cloud STT", "Configure an AI API key in Settings for Cloud STT")
+            }
+        }
+
+        SpeechTranscriptResult("", "none", "No speech engine produced a transcript")
+    }
+
+    /**
+     * Transcribes an audio or video file on disk into searchable, timestamped text for
+     * `UnifiedKnowledgeIndexer`, `MediaKnowledgeStore`, and the Visual Knowledge Graph.
+     */
+    suspend fun transcribeAudioFile(
+        context: Context,
+        file: File,
+        languageOverride: SpeechLanguage? = null
+    ): SpeechTranscriptResult = withContext(Dispatchers.IO) {
+        if (!file.exists() || !file.isFile) {
+            return@withContext SpeechTranscriptResult("", "none", "File not found")
+        }
+        val appCtx = context.applicationContext
+        val cfg = SpeechToTextSettings.current(appCtx)
+        val lang = languageOverride ?: cfg.language
+        val mode = cfg.engineMode
+
+        // Prefer local Whisper ONNX if installed and allowed
+        if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
+            if (WhisperOnnxEngine.anyTierInstalled(appCtx) != null) {
+                val pcm = WhisperOnnxEngine.decodeMediaToPcm16k(file, maxDurationSeconds = 600)
+                if (pcm.isNotEmpty()) {
+                    val text = WhisperOnnxEngine.transcribePcm16k(
+                        context = appCtx,
+                        pcm16k = pcm,
+                        language = lang,
+                        tier = cfg.whisperTier,
+                        includeTimestamps = true
+                    )
+                    if (text.isNotBlank()) {
+                        return@withContext SpeechTranscriptResult(text, "Whisper Local")
+                    }
+                }
+            }
+            if (mode == SpeechEngineMode.LOCAL) {
+                return@withContext SpeechTranscriptResult("", "Whisper Local", "Install Whisper model in Indexing → Speech")
+            }
+        }
+
+        // Cloud STT fallback or explicit CLOUD mode
+        val cloudCfg = resolveCloudConfig(appCtx)
+        if (cloudCfg != null && (mode == SpeechEngineMode.CLOUD || mode == SpeechEngineMode.AUTO)) {
+            // Re-encode large or non-WAV files to compact 16 kHz mono WAV when needed (<= 24 MB)
+            val ext = file.extension.lowercase()
+            if (ext in setOf("mp3", "m4a", "wav", "ogg", "flac", "webm") && file.length() <= 20L * 1024L * 1024L &&
+                !cloudCfg.baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true)
+            ) {
+                return@withContext transcribeFileWithCloud(file, cloudCfg, lang)
+            }
+            val pcm = WhisperOnnxEngine.decodeMediaToPcm16k(file, maxDurationSeconds = 300)
+            if (pcm.isNotEmpty()) {
+                val tmpWav = File(appCtx.cacheDir, "stt_file_${System.nanoTime()}.wav")
+                try {
+                    writePcm16kToWav(pcm, tmpWav)
+                    return@withContext transcribeFileWithCloud(tmpWav, cloudCfg, lang)
+                } finally {
+                    runCatching { if (tmpWav.exists()) tmpWav.delete() }
+                }
+            }
+        }
+
+        SpeechTranscriptResult("", "none", "No local Whisper model or cloud API configured")
+    }
+
+    private fun transcribeFileWithCloud(
+        audioFile: File,
+        config: AiConfig,
+        language: SpeechLanguage
+    ): SpeechTranscriptResult {
+        val base = config.baseUrl.trim().trimEnd('/')
+        if (base.contains("generativelanguage.googleapis.com", ignoreCase = true)) {
+            return transcribeWithGeminiNativeAudio(audioFile, config, language)
+        }
+        return transcribeWithOpenAiCompatibleWhisper(audioFile, config, language)
+    }
+
+    private fun transcribeWithOpenAiCompatibleWhisper(
+        audioFile: File,
+        config: AiConfig,
+        language: SpeechLanguage
+    ): SpeechTranscriptResult = runCatching {
+        val base = config.baseUrl.trim().trimEnd('/')
+        val url = when {
+            base.endsWith("/audio/transcriptions") -> base
+            base.endsWith("/v1") -> "$base/audio/transcriptions"
+            base.contains("/openai/v1") -> "$base/audio/transcriptions"
+            else -> "$base/v1/audio/transcriptions"
+        }
+        val sttModel = when {
+            config.modelId.contains("whisper", ignoreCase = true) ||
+                config.modelId.contains("transcribe", ignoreCase = true) -> config.modelId
+            base.contains("groq.com", ignoreCase = true) -> "whisper-large-v3-turbo"
+            else -> "whisper-1"
+        }
+        val mime = when (audioFile.extension.lowercase()) {
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "ogg", "opus" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "webm" -> "audio/webm"
+            else -> "audio/wav"
+        }
+        val bodyBuilder = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", audioFile.name, audioFile.asRequestBody(mime.toMediaType()))
+            .addFormDataPart("model", sttModel)
+            .addFormDataPart("response_format", "json")
+        if (language.isoCode.isNotEmpty()) {
+            bodyBuilder.addFormDataPart("language", language.isoCode)
+        }
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${config.apiKey.trim()}")
+            .post(bodyBuilder.build())
+            .build()
+        httpClient.newCall(request).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return SpeechTranscriptResult("", "Cloud Whisper", "HTTP ${resp.code}: ${raw.take(120)}")
+            }
+            val text = runCatching { JSONObject(raw).optString("text", "") }.getOrDefault(raw).trim()
+            SpeechTranscriptResult(text, "Cloud Whisper")
+        }
+    }.getOrElse { e ->
+        SpeechTranscriptResult("", "Cloud Whisper", e.message ?: "Cloud transcription failed")
+    }
+
+    private fun transcribeWithGeminiNativeAudio(
+        audioFile: File,
+        config: AiConfig,
+        language: SpeechLanguage
+    ): SpeechTranscriptResult = runCatching {
+        val model = config.modelId.ifBlank { "gemini-2.5-flash" }
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${config.apiKey.trim()}"
+        val b64 = Base64.encodeToString(audioFile.readBytes(), Base64.NO_WRAP)
+        val langHint = if (language.isoCode.isNotEmpty()) {
+            "The spoken language is ${language.label} (${language.isoCode}). "
+        } else {
+            "Detect the spoken language automatically (including multilingual or code-switched speech). "
+        }
+        val prompt = "${langHint}Transcribe the audio accurately in its original script and language. Output ONLY the transcript text with no commentary."
+        val payload = JSONObject().put(
+            "contents",
+            JSONArray().put(
+                JSONObject().put(
+                    "parts",
+                    JSONArray()
+                        .put(JSONObject().put("text", prompt))
+                        .put(
+                            JSONObject().put(
+                                "inlineData",
+                                JSONObject()
+                                    .put("mimeType", "audio/wav")
+                                    .put("data", b64)
+                            )
+                        )
+                )
+            )
+        )
+        val req = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return SpeechTranscriptResult("", "Gemini Audio", "HTTP ${resp.code}: ${raw.take(120)}")
+            }
+            val text = JSONObject(raw)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text", "")
+                .orEmpty()
+                .trim()
+            SpeechTranscriptResult(text, "Gemini Audio")
+        }
+    }.getOrElse { e ->
+        SpeechTranscriptResult("", "Gemini Audio", e.message ?: "Gemini audio transcription failed")
+    }
+
+    fun writePcm16kToWav(pcm16k: FloatArray, outFile: File) {
+        val dataBytes = pcm16k.size * 2
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray())
+            putInt(36 + dataBytes)
+            put("WAVE".toByteArray())
+            put("fmt ".toByteArray())
+            putInt(16)
+            putShort(1) // PCM
+            putShort(1) // Mono
+            putInt(WhisperOnnxEngine.SAMPLE_RATE)
+            putInt(WhisperOnnxEngine.SAMPLE_RATE * 2)
+            putShort(2)
+            putShort(16)
+            put("data".toByteArray())
+            putInt(dataBytes)
+        }.array()
+        FileOutputStream(outFile).use { fos ->
+            fos.write(header)
+            val buf = ByteBuffer.allocate(8192).order(ByteOrder.LITTLE_ENDIAN)
+            for (s in pcm16k) {
+                val v = (s.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                if (buf.remaining() < 2) {
+                    fos.write(buf.array(), 0, buf.position())
+                    buf.clear()
+                }
+                buf.putShort(v)
+            }
+            if (buf.position() > 0) {
+                fos.write(buf.array(), 0, buf.position())
+            }
+        }
+    }
+
+    /**
+     * Lightweight 16 kHz mono PCM microphone recorder for live dictation into Local Whisper or Cloud STT.
+     */
+    class LivePcmRecorder {
+        private val recording = AtomicBoolean(false)
+        private var worker: Thread? = null
+        private val pcmOut = ByteArrayOutputStream(65_536)
+
+        @SuppressLint("MissingPermission")
+        fun start(onRmsDb: (Float) -> Unit): Boolean {
+            if (!recording.compareAndSet(false, true)) return false
+            pcmOut.reset()
+            val minBuf = AudioRecord.getMinBufferSize(
+                WhisperOnnxEngine.SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(4096)
+            val recorder = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    WhisperOnnxEngine.SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2
+                )
+            }.getOrNull()
+            if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { recorder?.release() }
+                recording.set(false)
+                return false
+            }
+            worker = Thread({
+                val buf = ShortArray(1024)
+                val byteBuf = ByteBuffer.allocate(buf.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                try {
+                    recorder.startRecording()
+                    while (recording.get()) {
+                        val read = recorder.read(buf, 0, buf.size)
+                        if (read > 0) {
+                            var sumSq = 0.0
+                            byteBuf.clear()
+                            for (i in 0 until read) {
+                                val s = buf[i]
+                                sumSq += s.toDouble() * s.toDouble()
+                                byteBuf.putShort(s)
+                            }
+                            synchronized(pcmOut) {
+                                pcmOut.write(byteBuf.array(), 0, read * 2)
+                            }
+                            val rms = sqrt(sumSq / read) / 32768.0
+                            val db = if (rms > 1e-5) (20.0 * log10(rms) + 60.0).toFloat().coerceIn(0f, 60f) else 0f
+                            onRmsDb(db / 6f)
+                        }
+                    }
+                } finally {
+                    runCatching { recorder.stop() }
+                    runCatching { recorder.release() }
+                    onRmsDb(0f)
+                }
+            }, "EmreLivePcmRecorder").apply { start() }
+            return true
+        }
+
+        fun stopAndGetPcm16k(): FloatArray {
+            recording.set(false)
+            runCatching { worker?.join(1500L) }
+            worker = null
+            val bytes = synchronized(pcmOut) { pcmOut.toByteArray() }
+            if (bytes.size < 2) return FloatArray(0)
+            val count = bytes.size / 2
+            val floats = FloatArray(count)
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until count) {
+                floats[i] = (bb.short / 32768f).coerceIn(-1f, 1f)
+            }
+            return floats
+        }
+
+        fun cancel() {
+            recording.set(false)
+            runCatching { worker?.join(500L) }
+            worker = null
+            synchronized(pcmOut) { pcmOut.reset() }
+        }
+    }
+}

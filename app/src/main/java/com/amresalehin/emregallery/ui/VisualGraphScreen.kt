@@ -764,6 +764,11 @@ private fun VisualFloatingTopBar(
     modifier: Modifier = Modifier
 ) {
     val focusRequester = remember { FocusRequester() }
+    val voiceController = rememberVoiceInputController(
+        onPartialResult = { partial -> onQueryChange(partial) },
+        onFinalResult = { finalText -> onQueryChange(finalText) },
+        onError = {}
+    )
     LaunchedEffect(searchExpanded) {
         if (searchExpanded) {
             runCatching { focusRequester.requestFocus() }
@@ -857,6 +862,32 @@ private fun VisualFloatingTopBar(
                             contentDescription = "Next match",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = voiceController.toggleListening,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("visual_search_voice_button")
+                ) {
+                    if (voiceController.isTranscribing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else {
+                        Icon(
+                            imageVector = EmreMicIcon,
+                            contentDescription = if (voiceController.isListening) "Stop listening" else "Voice search",
+                            tint = if (voiceController.isListening) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }

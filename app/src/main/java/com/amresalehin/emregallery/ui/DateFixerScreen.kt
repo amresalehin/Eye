@@ -11,13 +11,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
@@ -120,11 +120,17 @@ fun DateFixerScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Text(
                         text = "Date Fixer",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -141,7 +147,7 @@ fun DateFixerScreen(
                         }
                     }
                     IconButton(onClick = { showFilterDialog = true }) {
-                        Icon(Icons.Default.FilterList, contentDescription = "Filters")
+                        Icon(Icons.Outlined.Tune, contentDescription = "Filters")
                     }
                 }
             )
@@ -155,7 +161,9 @@ fun DateFixerScreen(
             if (isBusy) {
                 LinearProgressIndicator(
                     progress = { busyProgress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                 )
                 if (busyLabel.isNotBlank()) {
                     Text(
@@ -597,7 +605,10 @@ private fun FolderSelectorSection(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
-            TextButton(onClick = onAddFolder) {
+            TextButton(
+                onClick = onAddFolder,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+            ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Add")
@@ -638,7 +649,7 @@ private fun FolderSelectorSection(
                         label = label,
                         selected = false,
                         onClick = { onQuickAddFolder(path) },
-                        leadingIcon = Icons.Default.Folder
+                        leadingIcon = Icons.Outlined.Folder
                     )
                 }
             }
@@ -685,7 +696,7 @@ private fun AssistantTabContent(
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface
                 )
             ) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Scan")
             }
@@ -728,10 +739,14 @@ private fun AssistantTabContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    Button(
                         onClick = { onPreviewReport(report) },
                         modifier = Modifier.weight(1f).height(44.dp),
-                        shape = CircleShape
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
                     ) {
                         Text("Preview (${report.totalFiles})")
                     }
@@ -822,7 +837,7 @@ private fun ToolsTabContent(
                     label = types.ifEmpty { "None" },
                     selected = false,
                     onClick = onOpenFilters,
-                    leadingIcon = Icons.Default.FilterList
+                    leadingIcon = Icons.Outlined.Tune
                 )
             }
         }
@@ -869,7 +884,7 @@ private fun ArchivesTabContent(
                     modifier = Modifier.fillMaxWidth().padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Archive, contentDescription = null)
+                    Icon(Icons.Outlined.Archive, contentDescription = null)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Archive or Folder", style = MaterialTheme.typography.labelMedium)
@@ -1026,7 +1041,10 @@ private fun HistoryTabContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
-                TextButton(onClick = onClearAll) {
+                TextButton(
+                    onClick = onClearAll,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+                ) {
                     Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Clear")

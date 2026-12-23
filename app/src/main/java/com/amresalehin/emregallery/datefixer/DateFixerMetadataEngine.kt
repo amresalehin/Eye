@@ -387,6 +387,7 @@ object DateFixerMetadataEngine {
     /**
      * Batched MediaStore update + single MediaScannerConnection.scanFile() call for entire run.
      */
+    @Suppress("DEPRECATION")
     fun syncMediaStoreBatch(context: Context, items: List<MediaStoreSyncItem>) {
         if (items.isEmpty()) return
         runCatching {
@@ -413,6 +414,7 @@ object DateFixerMetadataEngine {
         }
     }
 
+    @Suppress("DEPRECATION")
     fun syncMediaStoreTimestamps(
         context: Context,
         file: File,
@@ -566,9 +568,10 @@ object DateFixerMetadataEngine {
             val gpsUtc = gpsDir?.gpsDate?.time?.takeIf { it in MIN_VALID_EPOCH_MS..MAX_VALID_EPOCH_MS }
 
             val subIfd = metadata.getFirstDirectoryOfType(ExifSubIFDDirectory::class.java)
-            val offset = subIfd?.getString(ExifSubIFDDirectory.TAG_TIME_ZONE_ORIGINAL)
-                ?: subIfd?.getString(ExifSubIFDDirectory.TAG_TIME_ZONE_DIGITIZED)
-                ?: subIfd?.getString(ExifSubIFDDirectory.TAG_TIME_ZONE)
+            // EXIF 2.31 OffsetTime tags: 0x9011 (OffsetTimeOriginal), 0x9012 (OffsetTimeDigitized), 0x9010 (OffsetTime)
+            val offset = subIfd?.getString(0x9011)
+                ?: subIfd?.getString(0x9012)
+                ?: subIfd?.getString(0x9010)
             val rawOrig = subIfd?.getString(ExifSubIFDDirectory.TAG_DATETIME_ORIGINAL)
                 ?: subIfd?.getString(ExifSubIFDDirectory.TAG_DATETIME_DIGITIZED)
             if (!rawOrig.isNullOrBlank() && !rawOrig.startsWith("0000:00:00")) {

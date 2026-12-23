@@ -287,7 +287,7 @@ class DateFixerUnitTest {
             context = context,
             paths = listOf(dir.absolutePath),
             filter = DateFixerFilterConfig(useExifTool = false, writeMetadataTags = false),
-            filenameConfig = FilenameParseConfig(writeMetadata = false)
+            filenameConfig = FilenameParseConfig(writeMetadata = false, timeZoneId = "UTC")
         )
         assertEquals(2, report.totalFiles)
         assertEquals(1, report.whatsappFixable)

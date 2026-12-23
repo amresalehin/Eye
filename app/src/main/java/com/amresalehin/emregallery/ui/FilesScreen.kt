@@ -111,7 +111,6 @@ fun FilesScreen(
     onNotifyMediaStoreChanged: () -> Unit,
     onOpenBatchOrganizer: () -> Unit = {},
     onOpenDateFixer: () -> Unit = {},
-    onOpenDateFixer: () -> Unit = {},
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {

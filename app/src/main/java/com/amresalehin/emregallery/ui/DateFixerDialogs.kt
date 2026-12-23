@@ -11,12 +11,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Deselect
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -240,7 +239,7 @@ internal fun DateFixerPreviewDialog(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = onApply,
@@ -297,6 +296,7 @@ private fun SingleFileDateEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = {
             Text(
                 text = item.displayName,
@@ -325,13 +325,18 @@ private fun SingleFileDateEditDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 enabled = parsed != null,
-                onClick = { parsed?.let { onSave(it, writeMeta) } }
+                onClick = { parsed?.let { onSave(it, writeMeta) } },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
             ) { Text("Save") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
         }
     )
 }
@@ -357,6 +362,7 @@ internal fun DateFixerFilterDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Filters & Engine") },
         text = {
             Column(
@@ -403,27 +409,34 @@ internal fun DateFixerFilterDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onSave(
-                    current.copy(
-                        includeImages = images,
-                        includeVideos = videos,
-                        includePdfs = pdfs,
-                        includeOtherFiles = others,
-                        recursive = recursive,
-                        includePattern = includePat.trim(),
-                        excludePattern = excludePat.trim(),
-                        minDeltaSeconds = minDeltaText.toLongOrNull() ?: 2L,
-                        onlyMissingExif = onlyMissingExif,
-                        useExifTool = useExifTool,
-                        writeMetadataTags = writeMeta,
-                        writeExifOffsetAndGpsTime = writeOffsetGps
+            Button(
+                onClick = {
+                    onSave(
+                        current.copy(
+                            includeImages = images,
+                            includeVideos = videos,
+                            includePdfs = pdfs,
+                            includeOtherFiles = others,
+                            recursive = recursive,
+                            includePattern = includePat.trim(),
+                            excludePattern = excludePat.trim(),
+                            minDeltaSeconds = minDeltaText.toLongOrNull() ?: 2L,
+                            onlyMissingExif = onlyMissingExif,
+                            useExifTool = useExifTool,
+                            writeMetadataTags = writeMeta,
+                            writeExifOffsetAndGpsTime = writeOffsetGps
+                        )
                     )
+                },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
                 )
-            }) { Text("Save") }
+            ) { Text("Save") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
         }
     )
 }
@@ -473,6 +486,7 @@ internal fun DateFixerFilenameConfigDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Parse from Filename") },
         text = {
             Column(
@@ -594,7 +608,7 @@ internal fun DateFixerFilenameConfigDialog(
             ) { Text("Preview") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
         }
     )
 }
@@ -619,6 +633,7 @@ internal fun DateFixerManualEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Edit Dates Manually") },
         text = {
             Column(
@@ -736,7 +751,7 @@ internal fun DateFixerManualEditDialog(
             ) { Text("Preview") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
         }
     )
 }
@@ -753,20 +768,20 @@ internal fun DateFixerUtcConfigDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("UTC Date Conversion") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                UtcConversionStrategy.entries.forEach { s ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { strategy = s }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = strategy == s, onClick = { strategy = s })
-                        Spacer(Modifier.width(8.dp))
-                        Text(s.label, style = MaterialTheme.typography.bodyMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    UtcConversionStrategy.entries.forEach { s ->
+                        DateFixerChoicePill(
+                            label = s.label,
+                            selected = strategy == s,
+                            onClick = { strategy = s }
+                        )
                     }
                 }
                 if (strategy == UtcConversionStrategy.AUTO || strategy == UtcConversionStrategy.MANUAL_TIMEZONE) {
@@ -800,7 +815,7 @@ internal fun DateFixerUtcConfigDialog(
             ) { Text("Preview") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
         }
     )
 }
@@ -816,6 +831,7 @@ internal fun DateFixerCreationOrderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Fix Creation Date Order") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -844,7 +860,7 @@ internal fun DateFixerCreationOrderDialog(
             ) { Text("Preview") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
         }
     )
 }
@@ -868,6 +884,7 @@ internal fun DateFixerArchivePickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Select Archive or Folder") },
         text = {
             Column(modifier = Modifier.heightIn(max = 420.dp)) {
@@ -889,7 +906,7 @@ internal fun DateFixerArchivePickerDialog(
                                     .padding(vertical = 8.dp, horizontal = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Text("..", style = MaterialTheme.typography.bodyMedium)
                             }
@@ -906,7 +923,7 @@ internal fun DateFixerArchivePickerDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.Archive,
+                                imageVector = if (entry.isDirectory) Icons.Outlined.Folder else Icons.Outlined.Archive,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -923,12 +940,17 @@ internal fun DateFixerArchivePickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSelect(currentDir.absolutePath) }) {
-                Text("Use Folder")
-            }
+            Button(
+                onClick = { onSelect(currentDir.absolutePath) },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
+            ) { Text("Use Folder") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) { Text("Cancel") }
         }
     )
 }

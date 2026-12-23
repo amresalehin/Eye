@@ -1637,9 +1637,10 @@ class IndexingForegroundService : Service() {
                         addAll(namedPeopleByUri[item.uri].orEmpty())
                         addAll(customPeopleMap[item.uri].orEmpty())
                     }
+                    val effectivePlace = com.amresalehin.emregallery.data.PlaceLocationResolver.getCachedEffectivePlace(applicationContext, item.uri, cachedLocationsForKnowledge)
                     val doc = MediaKnowledgeDocumentBuilder.build(
                         item = item,
-                        placeName = com.amresalehin.emregallery.data.PlaceLocationResolver.getCachedEffectivePlace(applicationContext, item.uri, cachedLocationsForKnowledge),
+                        placeName = effectivePlace,
                         peopleNames = people,
                         faceCount = faceCounts[item.uri] ?: 0,
                         albumNames = albumsByUri[item.uri].orEmpty(),
@@ -1690,6 +1691,34 @@ class IndexingForegroundService : Service() {
                                 chunkEmbeddings = chunkVecs,
                                 modelId = profile.knowledgeModelId
                             )
+                            runCatching {
+                                val kg = com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(applicationContext)
+                                val effectiveTs = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+                                val exifInfo = exifMap[item.uri]
+                                val aiInfo = aiAnalyses[item.uri]
+                                kg.upsertPhotoExifGraph(
+                                    mediaUri = item.uri,
+                                    displayName = item.name,
+                                    dateTakenMillis = effectiveTs,
+                                    placeName = effectivePlace,
+                                    cameraModel = exifInfo?.cameraDisplayName?.takeIf { it.isNotBlank() },
+                                    peopleNames = people
+                                )
+                                val visualConcepts = buildList {
+                                    addAll(customTagsMap[item.uri].orEmpty())
+                                    if (aiInfo != null && aiInfo.isCompleted) {
+                                        addAll(aiInfo.tags)
+                                        addAll(aiInfo.suggestedCollections)
+                                    }
+                                }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                                if (visualConcepts.isNotEmpty() || !aiInfo?.description.isNullOrBlank()) {
+                                    kg.linkVisualEntitiesToPhoto(
+                                        mediaUri = item.uri,
+                                        concepts = visualConcepts,
+                                        summaryDescription = aiInfo?.description
+                                    )
+                                }
+                            }
                             knowledgeOk = true
                         }
                     } else {

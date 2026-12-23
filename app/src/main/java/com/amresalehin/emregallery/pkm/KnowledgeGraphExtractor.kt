@@ -68,17 +68,10 @@ object KnowledgeGraphExtractor {
     ): Int {
         val triples = parseLlmJson(rawLlmResponse)
         if (triples.isEmpty()) return 0
-        val graph = KnowledgeGraphStore.getInstance(context)
-        val concepts = LinkedHashSet<String>()
-        for (t in triples) {
-            concepts.add(t.subject)
-            concepts.add(t.obj)
-        }
-        graph.linkVisualEntitiesToPhoto(
-            mediaUri = sourceUri,
-            concepts = concepts
+        return KnowledgeGraphStore.getInstance(context).upsertExtractedTriples(
+            sourceUri = sourceUri,
+            triples = triples
         )
-        return triples.size
     }
 
     private fun parseKind(raw: String?): GraphNodeKind = when (raw?.trim()?.lowercase()) {

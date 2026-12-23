@@ -442,7 +442,7 @@ fun ConstellationScreen(
         viewModel.refreshTimeDepthGraph()
         com.amresalehin.emregallery.pkm.ConstellationNavigationEvents.requests.collect { req ->
             if (req != null) {
-                viewModel.navigateToTimeExpression(req.targetExpression)
+                viewModel.navigateToTarget(req.targetExpression)
                 com.amresalehin.emregallery.pkm.ConstellationNavigationEvents.consume()
             }
         }
@@ -970,12 +970,25 @@ fun ConstellationScreen(
                 }
 
                 if (!drawerExpanded) {
+                val effectiveCanvasNodes = remember(visibleNodes, uiState.layoutMode, uiState.spatialNodes) {
+                    if (uiState.layoutMode != ConstellationLayoutMode.TIME_DEPTH_GRAPH || uiState.spatialNodes.isEmpty()) {
+                        visibleNodes
+                    } else {
+                        val spatialById = uiState.spatialNodes.associateBy { it.id }
+                        visibleNodes.map { node ->
+                            val sp = spatialById[node.uri]
+                            if (sp != null) node.copy(x = sp.x, y = sp.y, z = sp.z) else node
+                        }
+                    }
+                }
                 EmbeddingGraphCanvasCard(
-                    nodes = visibleNodes,
+                    nodes = effectiveCanvasNodes,
                     edges = visibleEdges,
                     clusters = if (selectedClusterId == null) uiState.clusters else uiState.clusters.filter { it.id == selectedClusterId },
                     layoutMode = uiState.layoutMode,
                     spatialNodes = uiState.spatialNodes,
+                    spatialEdges = uiState.spatialEdges,
+                    focusedSpatialNodeId = focusedSpatialNodeId,
                     onSelectSpatialNode = { spatialNode ->
                         val alreadyFocused = focusedSpatialNodeId == spatialNode.id
                         focusedSpatialNodeId = spatialNode.id
@@ -1519,6 +1532,8 @@ private fun EmbeddingGraphCanvasCard(
     clusters: List<EmbeddingCluster>,
     layoutMode: ConstellationLayoutMode = ConstellationLayoutMode.VISUAL_SIMILARITY,
     spatialNodes: List<com.amresalehin.emregallery.semantic.SpatialGraphNode> = emptyList(),
+    spatialEdges: List<com.amresalehin.emregallery.pkm.GraphRelation> = emptyList(),
+    focusedSpatialNodeId: String? = null,
     onSelectSpatialNode: (com.amresalehin.emregallery.semantic.SpatialGraphNode) -> Unit = {},
     dynamicClusterColors: Map<Int, Color>,
     isLoading: Boolean,
@@ -2093,6 +2108,45 @@ private fun EmbeddingGraphCanvasCard(
                     canvasSize.width > 0 &&
                     canvasSize.height > 0
                 ) {
+                    val spatialProjectedById = remember(spatialNodes, scale, yawRad, pitchRad, canvasSize) {
+                        val w = canvasSize.width.toFloat()
+                        val h = canvasSize.height.toFloat()
+                        val map = HashMap<String, ProjectedPoint3D>(spatialNodes.size)
+                        for (sNode in spatialNodes) {
+                            val proj = EmbeddingGraphEngine.project3D(
+                                x = sNode.x,
+                                y = sNode.y,
+                                z = sNode.z,
+                                yawRad = yawRad,
+                                pitchRad = pitchRad,
+                                scale = scale,
+                                viewportWidth = w,
+                                viewportHeight = h
+                            )
+                            if (proj.visible) map[sNode.id] = proj
+                        }
+                        map
+                    }
+                    if (spatialEdges.isNotEmpty()) {
+                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                            var drawn = 0
+                            for (edge in spatialEdges) {
+                                if (drawn >= 240) break
+                                val p1 = spatialProjectedById[edge.sourceId] ?: continue
+                                val p2 = spatialProjectedById[edge.targetId] ?: continue
+                                val isHighlighted = focusedSpatialNodeId != null &&
+                                    (edge.sourceId == focusedSpatialNodeId || edge.targetId == focusedSpatialNodeId)
+                                drawLine(
+                                    color = if (isHighlighted) primaryColor.copy(alpha = 0.65f)
+                                    else outlineColor.copy(alpha = 0.22f),
+                                    start = Offset(p1.screenX, p1.screenY),
+                                    end = Offset(p2.screenX, p2.screenY),
+                                    strokeWidth = if (isHighlighted) 2.2f else 1.1f
+                                )
+                                drawn++
+                            }
+                        }
+                    }
                     val entityPills = remember(spatialNodes, scale, yawRad, pitchRad, canvasSize) {
                         val w = canvasSize.width.toFloat()
                         val h = canvasSize.height.toFloat()

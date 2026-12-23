@@ -593,6 +593,52 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    /**
+     * Navigates the 3D Constellation to either a temporal expression ("last month", "August 2026")
+     * or a resolved knowledge-graph entity name/URI (person, location, note, concept).
+     */
+    fun navigateToTarget(expression: String) {
+        val trimmed = expression.trim()
+        if (trimmed.isEmpty()) return
+        val range = com.amresalehin.emregallery.pkm.TemporalQueryParser.scanDateRange(trimmed)
+        if (range != null) {
+            navigateToTimeExpression(trimmed)
+            return
+        }
+        viewModelScope.launch {
+            val kg = com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
+            val matched = withContext(Dispatchers.IO) { kg.findEntitiesByQuery(trimmed, limit = 1).firstOrNull() }
+                ?: return@launch
+            val snap = withContext(Dispatchers.Default) {
+                com.amresalehin.emregallery.semantic.TimeDepthGraphLayout.buildLayout(
+                    entities = kg.getAllEntities(limit = 4000),
+                    relations = kg.getAllRelations(limit = 16000),
+                    focusedNodeId = matched.id
+                )
+            }
+            val spatialMatch = snap.nodes.firstOrNull { it.id == matched.id } ?: return@launch
+            val neighbors = withContext(Dispatchers.IO) {
+                kg.getNeighborhood(listOf(matched.id), maxDepth = 1, maxNodes = 24)
+            }
+            _uiState.update {
+                it.copy(
+                    layoutMode = ConstellationLayoutMode.TIME_DEPTH_GRAPH,
+                    spatialNodes = snap.nodes,
+                    spatialEdges = snap.edges,
+                    spatialBucketTargets = snap.bucketTargets,
+                    focusedGraphNeighbors = neighbors,
+                    pendingCameraTarget = com.amresalehin.emregallery.semantic.TimeBucketCameraTarget(
+                        bucketKey = matched.label,
+                        centerX = spatialMatch.x,
+                        centerY = spatialMatch.y,
+                        centerZ = spatialMatch.z,
+                        matchingNodeCount = 1 + neighbors.size
+                    )
+                )
+            }
+        }
+    }
+
     fun navigateToTimeExpression(expression: String) {
         val range = com.amresalehin.emregallery.pkm.TemporalQueryParser.scanDateRange(expression) ?: return
         viewModelScope.launch {

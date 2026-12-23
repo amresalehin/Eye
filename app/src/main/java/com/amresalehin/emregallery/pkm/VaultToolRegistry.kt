@@ -678,11 +678,20 @@ object VaultToolRegistry {
                 }
             }
 
-            val neighbors = graph.getNeighborhood(listOf(q), maxDepth = depth, maxNodes = 25)
-            if (neighbors.isNotEmpty()) {
-                sb.appendLine("Connected entities (depth <= $depth):")
-                for (n in neighbors) {
-                    sb.appendLine("- [${n.entity.kind.wire}] ${n.entity.label} via ${n.relation.relationType.wire} (hop ${n.hopDepth})")
+            val matchedEntities = graph.findEntitiesByQuery(q, limit = 8)
+            if (matchedEntities.isNotEmpty()) {
+                sb.appendLine("Matched entities (${matchedEntities.size}):")
+                for (e in matchedEntities) {
+                    val desc = if (e.description.isNotBlank()) " — ${e.description.take(120)}" else ""
+                    sb.appendLine("- [${e.kind.wire}] ${e.label} (${e.id})$desc")
+                }
+                val seedIds = matchedEntities.map { it.id }
+                val neighbors = graph.getNeighborhood(seedIds, maxDepth = depth, maxNodes = 25)
+                if (neighbors.isNotEmpty()) {
+                    sb.appendLine("Connected entities (depth <= $depth):")
+                    for (n in neighbors) {
+                        sb.appendLine("- [${n.entity.kind.wire}] ${n.entity.label} (${n.entity.id}) via ${n.relation.relationType.wire} (hop ${n.hopDepth})")
+                    }
                 }
             }
 

@@ -560,6 +560,139 @@ class KnowledgeGraphStore private constructor(context: Context) :
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * Resolves a human-readable entity name, URI, or alias (e.g. "Kolkata", "Jui",
+     * "2026-06-27", or a raw `content://` / `note://` URI) to matching [GraphEntity] rows.
+     */
+    fun findEntitiesByQuery(query: String, limit: Int = 10): List<GraphEntity> {
+        val raw = query.trim()
+        if (raw.isEmpty()) return emptyList()
+        val norm = normalizeForMatching(raw)
+        val out = LinkedHashMap<String, GraphEntity>()
+        return runCatching {
+            val db = readableDatabase
+            // 1. Exact ID match
+            db.rawQuery(
+                "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES WHERE id = ? LIMIT 1",
+                arrayOf(raw)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val e = readEntity(c)
+                    out.putIfAbsent(e.id, e)
+                }
+            }
+            // 2. Exact normalized_key or case-insensitive label match
+            if (norm.isNotEmpty() && out.size < limit) {
+                db.rawQuery(
+                    "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES WHERE normalized_key = ? OR LOWER(label) = ? LIMIT ?",
+                    arrayOf(norm, raw.lowercase(Locale.ROOT), limit.toString())
+                ).use { c ->
+                    while (c.moveToNext() && out.size < limit) {
+                        val e = readEntity(c)
+                        out.putIfAbsent(e.id, e)
+                    }
+                }
+            }
+            // 3. Substring / prefix match on normalized_key or label
+            if (norm.length >= 2 && out.size < limit) {
+                val pattern = "%$norm%"
+                db.rawQuery(
+                    "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES WHERE normalized_key LIKE ? OR LOWER(label) LIKE ? ORDER BY timestamp_millis DESC LIMIT ?",
+                    arrayOf(pattern, "%${raw.lowercase(Locale.ROOT)}%", limit.toString())
+                ).use { c ->
+                    while (c.moveToNext() && out.size < limit) {
+                        val e = readEntity(c)
+                        out.putIfAbsent(e.id, e)
+                    }
+                }
+            }
+            out.values.toList()
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Persists structured LLM-extracted triples while preserving exact subject/object
+     * [GraphNodeKind] types, typed [GraphRelationType] edges, descriptions, and provenance
+     * links back to [sourceUri].
+     */
+    fun upsertExtractedTriples(
+        sourceUri: String,
+        triples: Collection<ExtractedTriple>
+    ): Int {
+        val cleanSource = sourceUri.trim()
+        if (cleanSource.isBlank() || triples.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        var inserted = 0
+
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (t in triples) {
+                    val subjId = resolveTypedTripleNodeTx(db, t.subject, t.subjectKind, now) ?: continue
+                    val objId = resolveTypedTripleNodeTx(db, t.obj, t.objectKind, now) ?: continue
+                    if (subjId == objId) continue
+
+                    // Preserve the exact extracted typed relation between subject and object
+                    upsertRelationTx(
+                        db = db,
+                        sourceId = subjId,
+                        targetId = objId,
+                        type = t.relation,
+                        weight = 0.9f,
+                        description = t.description,
+                        now = now
+                    )
+                    // Link both entities back to the source photo/note hub for provenance
+                    upsertRelationTx(db, subjId, cleanSource, GraphRelationType.APPEARS_IN, 0.8f, "", now)
+                    upsertRelationTx(db, objId, cleanSource, GraphRelationType.APPEARS_IN, 0.8f, "", now)
+                    inserted++
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (inserted > 0) KnowledgeGraphEvents.notifyChanged()
+        return inserted
+    }
+
+    private fun resolveTypedTripleNodeTx(
+        db: SQLiteDatabase,
+        rawLabel: String,
+        kind: GraphNodeKind,
+        now: Long
+    ): String? {
+        val trimmed = rawLabel.trim()
+        if (trimmed.length < 2) return null
+        if (kind == GraphNodeKind.DATE) {
+            val parsed = TemporalQueryParser.scanSingleDate(trimmed)
+            if (parsed != null) {
+                val dateId = dateNodeId(parsed)
+                upsertEntityTx(
+                    db,
+                    GraphEntity(
+                        id = dateId,
+                        kind = GraphNodeKind.DATE,
+                        label = parsed.toString(),
+                        normalizedKey = parsed.toString(),
+                        timestampMillis = parsed.atStartOfDay(java.time.ZoneId.systemDefault())
+                            .toInstant().toEpochMilli(),
+                        updatedAt = now
+                    )
+                )
+                return dateId
+            }
+        }
+        return resolveOrCreateEntityTx(
+            db = db,
+            kind = kind,
+            rawLabel = trimmed,
+            timestampMillis = 0L,
+            now = now
+        )
+    }
+
     fun getAllEntities(limit: Int = 5000): List<GraphEntity> = runCatching {
         val out = ArrayList<GraphEntity>()
         readableDatabase.rawQuery(

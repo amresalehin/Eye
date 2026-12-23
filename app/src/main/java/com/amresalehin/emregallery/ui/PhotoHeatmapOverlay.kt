@@ -454,7 +454,7 @@ class PhotoHeatmapOverlay(
             0.25f to Color.rgb(52, 168, 83),   // green
             0.50f to Color.rgb(251, 188, 4),   // yellow
             0.75f to Color.rgb(251, 140, 0),   // orange
-            1.00f to Color.rgb(234, 67, 53)    // red (hotspot core)
+            1.00f to Color.rgb(226, 82, 145)  // rose pink (hotspot core)
         )
         val RENDER_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "Emre-PhotoHeatmap").apply { isDaemon = true }

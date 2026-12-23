@@ -455,7 +455,8 @@ fun IndexingStatusScreen(
             // 5. Multilingual Speech-to-Text (Local Whisper ONNX & Cloud) Card
             SpeechIndexingCard(
                 cardBackground = cardBackground,
-                cardBorder = cardBorder
+                cardBorder = cardBorder,
+                onOpenAiSettings = onOpenAiSettings
             )
 
             Spacer(Modifier.navigationBarsPadding())

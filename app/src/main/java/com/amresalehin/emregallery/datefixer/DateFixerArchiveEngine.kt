@@ -11,16 +11,13 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.zip.ZipFile
 
-/**
- * Restores original capture dates (and optional GPS coordinates) from exported archives or
- * extracted folders of:
- * - Google Takeout (`.json`, `.supplemental-metadata.json`, `.suppl.json`, truncated 46-char names, `-edited`, `(N)`)
- * - Meta (Facebook & Instagram JSON exports: `your_photos.json`, `posts_*.json`, `media.json`, `stories.json`, `album/*.json`, `message_*.json`)
- * - Snapchat (`memories_history.json`, per-file JSON sidecars, plus filename date fallback per v3.10.0)
- *
- * Supports keeping original filenames (`keepOriginalFilename = true`, v3.11.0) or prefixing
- * with chronological `yyyyMMdd_HHmmss_` on extraction.
- */
+// Restores original capture dates (and optional GPS coordinates) from exported archives
+// or extracted folders of:
+// - Google Takeout (.json, .supplemental-metadata.json, .suppl.json, truncated 46-char names, -edited, (N))
+// - Meta (Facebook & Instagram JSON exports: your_photos.json, posts_*.json, media.json, stories.json, album/*.json, message_*.json)
+// - Snapchat (memories_history.json, per-file JSON sidecars, plus filename date fallback per v3.10.0)
+// Supports keeping original filenames (keepOriginalFilename = true, v3.11.0) or prefixing
+// with chronological yyyyMMdd_HHmmss_ on extraction.
 object DateFixerArchiveEngine {
 
     private const val MIN_VALID_EPOCH_MS = 631_152_000_000L

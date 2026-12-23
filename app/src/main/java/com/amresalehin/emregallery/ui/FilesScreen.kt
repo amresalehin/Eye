@@ -2718,6 +2718,7 @@ private fun FilesRootDashboard(
     onOpenConvert: () -> Unit,
     onOpenRclone: () -> Unit,
     onOpenBatchOrganizer: () -> Unit = {},
+    onOpenDateFixer: () -> Unit = {},
     vaultNoteCount: Int = 0,
     onOpenVault: () -> Unit = {},
     onOpenDailyNote: () -> Unit = {}

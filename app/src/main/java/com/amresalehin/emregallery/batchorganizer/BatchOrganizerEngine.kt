@@ -566,6 +566,9 @@ object BatchOrganizerEngine {
         }
 
         val replacements = linkedMapOf(
+            // Combined date tokens must be expanded before their component tokens.
+            "{YYYY-MM-DD}" to fmt("yyyy-MM-dd"),
+            "{YYYY-MM}" to fmt("yyyy-MM"),
             "{YYYY}" to fmt("yyyy"),
             "{YY}" to fmt("yy"),
             "{MM}" to fmt("MM"),
@@ -2422,7 +2425,7 @@ object BatchOrganizerEngine {
         )
 
         sendFinishedBroadcast(context, preset.actionType.name, preset.name, processed, failed)
-        result
+        return result
     }
 
     private fun sendFinishedBroadcast(

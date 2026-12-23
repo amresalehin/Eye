@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.KnowledgeUri
 import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
@@ -47,8 +48,6 @@ import com.amresalehin.emregallery.speech.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -139,11 +138,14 @@ fun SpeechIndexingCard(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val config by SpeechToTextSettings.state.collectAsState()
+    val serviceTaskStates by IndexingForegroundService.taskStates.collectAsState()
+    val speechTask = serviceTaskStates[IndexingForegroundService.TASK_SPEECH]
+    val speechIsRunning = speechTask?.running == true
     var expanded by rememberSaveable { mutableStateOf(false) }
     var whisperInstalled by remember { mutableStateOf(false) }
     var whisperAvailable by remember { mutableStateOf(false) }
     var cloudReady by remember { mutableStateOf(false) }
-    var isRunning by remember { mutableStateOf(false) }
+    var isModelOperationRunning by remember { mutableStateOf(false) }
     var runModeLabel by remember { mutableStateOf("") }
     var progressCurrent by remember { mutableIntStateOf(0) }
     var progressTotal by remember { mutableIntStateOf(0) }
@@ -151,6 +153,15 @@ fun SpeechIndexingCard(
     var activeJob by remember { mutableStateOf<Job?>(null) }
     var availableFolders by remember { mutableStateOf<List<File>>(emptyList()) }
     var failedAudioFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    val isRunning = speechIsRunning || isModelOperationRunning
+    val displayProgressCurrent = if (speechIsRunning) speechTask?.processed ?: 0 else progressCurrent
+    val displayProgressTotal = if (speechIsRunning) speechTask?.total ?: 0 else progressTotal
+    val displayStatusMessage = when {
+        speechTask?.error?.isNotBlank() == true -> speechTask.error
+        statusMessage != null -> statusMessage
+        speechTask?.currentItemStatus?.isNotBlank() == true -> speechTask.currentItemStatus
+        else -> null
+    }
 
     LaunchedEffect(Unit) { SpeechToTextSettings.load(context) }
     LaunchedEffect(context) {
@@ -184,6 +195,26 @@ fun SpeechIndexingCard(
     val selectedFolders = config.audioTranscriptionFolders
         .filter { path -> availableFolders.any { it.absolutePath == path } }.toSet()
     val allFoldersSelected = selectedFolders.isEmpty()
+
+    LaunchedEffect(availableFolders, selectedFolders, speechTask?.running, speechTask?.processed) {
+        if (speechIsRunning || availableFolders.isEmpty()) return@LaunchedEffect
+        failedAudioFiles = withContext(Dispatchers.IO) {
+            val profile = SemanticIndexingSettings.getSelectedProfile(context)
+            val failedUris = runCatching {
+                MediaKnowledgeStore.getInstance(context).getFailedHashes(profile.knowledgeModelId).keys
+            }.getOrDefault(emptySet())
+            val roots = if (selectedFolders.isEmpty()) availableFolders
+                else availableFolders.filter { it.absolutePath in selectedFolders }
+            roots.asSequence().flatMap { root ->
+                root.walkTopDown()
+                    .onEnter { dir -> !UnifiedKnowledgeIndexer.isIgnoredDirectoryName(dir.name) }
+                    .filter { file -> file.isFile &&
+                        file.extension.lowercase() in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS }
+            }.distinctBy { it.absolutePath }.filter { file ->
+                KnowledgeUri.forFile(file.absolutePath) in failedUris
+            }.toList()
+        }
+    }
     val engineReady = when (config.engineMode) {
         SpeechEngineMode.AUTO -> whisperAvailable || cloudReady
         SpeechEngineMode.LOCAL -> whisperAvailable
@@ -195,13 +226,15 @@ fun SpeechIndexingCard(
         config.engineMode == SpeechEngineMode.LOCAL ||
             (config.engineMode == SpeechEngineMode.AUTO && !cloudReady)
         )
-    val hasCompletedRun = statusMessage?.let { message ->
-        message.startsWith("Indexed ") ||
-            message == "No audio files in selected folders" ||
-            message.startsWith("Retried ")
-    } == true
+    val hasCompletedRun = (
+        speechTask?.currentItemStatus?.startsWith("Indexed ") == true ||
+            speechTask?.currentItemStatus?.startsWith("Retried ") == true ||
+            speechTask?.currentItemStatus == "No audio files in selected folders" ||
+            statusMessage?.startsWith("Whisper model") == true
+        )
     val headerActionLabel = when {
-        isRunning -> if (progressTotal > 0) "$progressCurrent/$progressTotal" else runModeLabel
+        isRunning -> if (displayProgressTotal > 0) "$displayProgressCurrent/$displayProgressTotal"
+            else if (speechIsRunning && speechTask?.paused == true) "Paused" else runModeLabel
         needsCloudConfiguration -> "Configure"
         needsModelDownload -> "Download"
         failedAudioFiles.isNotEmpty() && engineReady -> "Retry (${failedAudioFiles.size})"
@@ -213,8 +246,8 @@ fun SpeechIndexingCard(
         failedAudioFiles.isNotEmpty() && engineReady -> true
         else -> engineReady && availableFolders.isNotEmpty()
     }
-    val progress = if (isRunning && progressTotal > 0)
-        (progressCurrent.toFloat() / progressTotal.toFloat()).coerceIn(0f, 1f) else 0f
+    val progress = if (isRunning && displayProgressTotal > 0)
+        (displayProgressCurrent.toFloat() / displayProgressTotal.toFloat()).coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(progress, label="speech_progress")
     val chevronRotation by animateFloatAsState(if (expanded) 180f else 0f, label="speech_chevron")
 
@@ -222,7 +255,7 @@ fun SpeechIndexingCard(
         if (isRunning || config.engineMode == SpeechEngineMode.CLOUD) return
         val tier = config.whisperTier
         activeJob = scope.launch(Dispatchers.IO) {
-            isRunning = true
+            isModelOperationRunning = true
             runModeLabel = if (whisperInstalled) "Removing model" else "Downloading model"
             statusMessage = null; progressCurrent = 0; progressTotal = 100
             try {
@@ -246,114 +279,27 @@ fun SpeechIndexingCard(
             } catch (error: Exception) {
                 statusMessage = error.message ?: "Model operation failed"
             } finally {
-                isRunning = false; runModeLabel = ""; activeJob = null
+                isModelOperationRunning = false; runModeLabel = ""; activeJob = null
             }
         }
     }
 
     fun transcribeSelectedAudio(rescanAll: Boolean = false) {
         if (isRunning || availableFolders.isEmpty()) return
-        val roots = if (selectedFolders.isEmpty()) availableFolders
-            else availableFolders.filter { it.absolutePath in selectedFolders }
-        activeJob = scope.launch(Dispatchers.IO) {
-            isRunning = true; runModeLabel = "Transcribing"; statusMessage = null
-            progressCurrent = 0; progressTotal = 0
-            try {
-                val vaultRoot = KnowledgeVaultManager.resolveVaultRoot(context)
-                val audioFiles = roots.asSequence().flatMap { root ->
-                    root.walkTopDown()
-                        .onEnter { dir -> !UnifiedKnowledgeIndexer.isIgnoredDirectoryName(dir.name) }
-                        .filter { file -> file.isFile &&
-                            file.extension.lowercase() in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS }
-                }.distinctBy { it.absolutePath }.toList()
-                progressTotal = audioFiles.size
-                if (audioFiles.isEmpty()) {
-                    statusMessage = "No audio files in selected folders"
-                } else {
-                    var indexed = 0; var skipped = 0; var failed = 0
-                    val exceptionPaths = mutableSetOf<String>()
-                    audioFiles.forEachIndexed { index, file ->
-                        currentCoroutineContext().ensureActive()
-                        try {
-                            val inVault = UnifiedKnowledgeIndexer.isPathInsideRoot(
-                                file.absolutePath, vaultRoot.absolutePath)
-                            val didIndex = UnifiedKnowledgeIndexer.indexSingleFile(
-                                context=context, file=file, isVaultRoot=inVault,
-                                forceAudioTranscription=true, rescanAll=rescanAll)
-                            if (didIndex) indexed++ else skipped++
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) { failed++; exceptionPaths += file.absolutePath }
-                        progressCurrent = index + 1
-                    }
-                    val profile = SemanticIndexingSettings.getSelectedProfile(context)
-                    val failedUris = runCatching {
-                        MediaKnowledgeStore.getInstance(context).getFailedHashes(profile.knowledgeModelId).keys
-                    }.getOrDefault(emptySet())
-                    failedAudioFiles = audioFiles.filter { file ->
-                        KnowledgeUri.forFile(file.absolutePath) in failedUris || file.absolutePath in exceptionPaths
-                    }
-                    val reportedFailed = maxOf(failed, failedAudioFiles.size)
-                    val reportedSkipped = (skipped - failedAudioFiles.size).coerceAtLeast(0)
-                    statusMessage = "Indexed " + indexed + " of " + audioFiles.size +
-                        (if (reportedSkipped > 0) " · " + reportedSkipped + " unchanged/skipped" else "") +
-                        (if (reportedFailed > 0) " · " + reportedFailed + " failed" else "")
-                }
-            } catch (cancelled: CancellationException) {
-                statusMessage = "Stopped · processed " + progressCurrent + " of " + progressTotal
-                throw cancelled
-            } catch (error: Exception) {
-                statusMessage = error.message ?: "Audio transcription failed"
-            } finally {
-                isRunning = false; runModeLabel = ""; activeJob = null
-            }
-        }
+        statusMessage = null
+        IndexingForegroundService.startSpeechTranscription(
+            context = context,
+            rescanAll = rescanAll
+        )
     }
 
     fun retryFailedAudio() {
         if (isRunning || failedAudioFiles.isEmpty()) return
-        val retryFiles = failedAudioFiles
-        activeJob = scope.launch(Dispatchers.IO) {
-            isRunning = true; runModeLabel = "Retrying"; statusMessage = null
-            progressCurrent = 0; progressTotal = retryFiles.size
-            val exceptionPaths = mutableSetOf<String>()
-            try {
-                val vaultRoot = KnowledgeVaultManager.resolveVaultRoot(context)
-                var retried = 0
-                retryFiles.forEachIndexed { index, file ->
-                    currentCoroutineContext().ensureActive()
-                    try {
-                        val inVault = UnifiedKnowledgeIndexer.isPathInsideRoot(file.absolutePath, vaultRoot.absolutePath)
-                        if (UnifiedKnowledgeIndexer.indexSingleFile(
-                                context = context, file = file, isVaultRoot = inVault,
-                                forceAudioTranscription = true, rescanAll = true
-                            )
-                        ) retried++
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        exceptionPaths += file.absolutePath
-                    }
-                    progressCurrent = index + 1
-                }
-                val profile = SemanticIndexingSettings.getSelectedProfile(context)
-                val failedUris = runCatching {
-                    MediaKnowledgeStore.getInstance(context).getFailedHashes(profile.knowledgeModelId).keys
-                }.getOrDefault(emptySet())
-                failedAudioFiles = retryFiles.filter { file ->
-                    KnowledgeUri.forFile(file.absolutePath) in failedUris || file.absolutePath in exceptionPaths
-                }
-                statusMessage = "Retried " + retryFiles.size + " failed files · indexed " + retried +
-                    (if (failedAudioFiles.isNotEmpty()) " · " + failedAudioFiles.size + " still failing" else "")
-            } catch (cancelled: CancellationException) {
-                statusMessage = "Retry stopped · processed " + progressCurrent + " of " + progressTotal
-                throw cancelled
-            } catch (error: Exception) {
-                statusMessage = error.message ?: "Retry failed"
-            } finally {
-                isRunning = false; runModeLabel = ""; activeJob = null
-            }
-        }
+        statusMessage = null
+        IndexingForegroundService.startSpeechTranscription(
+            context = context,
+            retryFailedOnly = true
+        )
     }
 
     fun toggleFolder(path: String) {
@@ -389,7 +335,14 @@ fun SpeechIndexingCard(
                         color=MaterialTheme.colorScheme.onSurface),
                     maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                 if (isRunning) {
-                    IconButton(onClick={ activeJob?.cancel(); statusMessage="Stopping…" },
+                    IconButton(onClick={
+                        if (speechIsRunning) {
+                            IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SPEECH)
+                        } else {
+                            activeJob?.cancel()
+                            statusMessage = "Stopping…"
+                        }
+                    },
                         modifier=Modifier.size(34.dp).testTag("speech_stop_button")) {
                         Icon(Icons.Outlined.Close,"Stop",tint=MaterialTheme.colorScheme.error,
                             modifier=Modifier.size(18.dp))
@@ -467,7 +420,7 @@ fun SpeechIndexingCard(
                 Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterStart) {
                     HorizontalDivider(thickness=1.dp,
                         color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=0.25f))
-                    if (isRunning && progressTotal<=0) {
+                    if (isRunning && displayProgressTotal<=0) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp),
                             color=MaterialTheme.colorScheme.primary,trackColor=Color.Transparent)
                     } else if (isRunning) {
@@ -477,10 +430,10 @@ fun SpeechIndexingCard(
                     }
                 }
             }
-            if (!isRunning && !statusMessage.isNullOrBlank()) {
-                Text(statusMessage.orEmpty(),style=MaterialTheme.typography.bodySmall,
-                    color=if(statusMessage.orEmpty().contains("failed",true) ||
-                        statusMessage.orEmpty().contains("could not",true))
+            if (!isRunning && !displayStatusMessage.isNullOrBlank()) {
+                Text(displayStatusMessage.orEmpty(),style=MaterialTheme.typography.bodySmall,
+                    color=if(displayStatusMessage.orEmpty().contains("failed",true) ||
+                        displayStatusMessage.orEmpty().contains("could not",true))
                         MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines=2,overflow=TextOverflow.Ellipsis,
                     modifier=Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=8.dp))
@@ -572,7 +525,14 @@ fun SpeechIndexingCard(
                                 add(
                                     IndexingCardAction(
                                         label = "Stop",
-                                        onClick = { activeJob?.cancel(); statusMessage = "Stopping…" },
+                                        onClick = {
+                                            if (speechIsRunning) {
+                                                IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SPEECH)
+                                            } else {
+                                                activeJob?.cancel()
+                                                statusMessage = "Stopping…"
+                                            }
+                                        },
                                         isDestructive = true,
                                         leadingIcon = Icons.Default.Stop,
                                         testTag = "speech_action_stop"

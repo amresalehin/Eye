@@ -2130,8 +2130,8 @@ private fun EmbeddingGraphCanvasCard(
                                 yawRad = yawRad,
                                 pitchRad = pitchRad,
                                 scale = scale,
-                                viewportWidth = w,
-                                viewportHeight = h
+                                canvasWidth = w,
+                                canvasHeight = h
                             )
                             if (proj.visible) map[sNode.id] = proj
                         }

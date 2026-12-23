@@ -33,6 +33,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.pkm.KnowledgeVaultManager
+import com.amresalehin.emregallery.pkm.KnowledgeUri
+import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
 import com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.speech.*
 import kotlinx.coroutines.CancellationException
@@ -89,6 +92,7 @@ fun SpeechIndexingCard(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     var availableFolders by remember { mutableStateOf<List<File>>(emptyList()) }
+    var failedAudioFiles by remember { mutableStateOf<List<File>>(emptyList()) }
 
     LaunchedEffect(Unit) { SpeechToTextSettings.load(context) }
     LaunchedEffect(context) {
@@ -184,6 +188,7 @@ fun SpeechIndexingCard(
                     statusMessage = "No audio files in selected folders"
                 } else {
                     var indexed = 0; var skipped = 0; var failed = 0
+                    val exceptionPaths = mutableSetOf<String>()
                     audioFiles.forEachIndexed { index, file ->
                         currentCoroutineContext().ensureActive()
                         try {
@@ -195,8 +200,15 @@ fun SpeechIndexingCard(
                             if (didIndex) indexed++ else skipped++
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (_: Exception) { failed++ }
+                        } catch (_: Exception) { failed++; exceptionPaths += file.absolutePath }
                         progressCurrent = index + 1
+                    }
+                    val profile = SemanticIndexingSettings.getSelectedProfile(context)
+                    val failedUris = runCatching {
+                        MediaKnowledgeStore.getInstance(context).getFailedHashes(profile.knowledgeModelId).keys
+                    }.getOrDefault(emptySet())
+                    failedAudioFiles = audioFiles.filter { file ->
+                        KnowledgeUri.forFile(file.absolutePath) in failedUris || file.absolutePath in exceptionPaths
                     }
                     statusMessage = "Indexed " + indexed + " of " + audioFiles.size +
                         (if (skipped > 0) " · " + skipped + " unchanged/skipped" else "") +
@@ -207,6 +219,52 @@ fun SpeechIndexingCard(
                 throw cancelled
             } catch (error: Exception) {
                 statusMessage = error.message ?: "Audio transcription failed"
+            } finally {
+                isRunning = false; runModeLabel = ""; activeJob = null
+            }
+        }
+    }
+
+    fun retryFailedAudio() {
+        if (isRunning || failedAudioFiles.isEmpty()) return
+        val retryFiles = failedAudioFiles
+        activeJob = scope.launch(Dispatchers.IO) {
+            isRunning = true; runModeLabel = "Retrying"; statusMessage = null
+            progressCurrent = 0; progressTotal = retryFiles.size
+            val exceptionPaths = mutableSetOf<String>()
+            try {
+                val vaultRoot = KnowledgeVaultManager.resolveVaultRoot(context)
+                var retried = 0
+                retryFiles.forEachIndexed { index, file ->
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        val inVault = UnifiedKnowledgeIndexer.isPathInsideRoot(file.absolutePath, vaultRoot.absolutePath)
+                        if (UnifiedKnowledgeIndexer.indexSingleFile(
+                                context = context, file = file, isVaultRoot = inVault,
+                                forceAudioTranscription = true, rescanAll = true
+                            )
+                        ) retried++
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        exceptionPaths += file.absolutePath
+                    }
+                    progressCurrent = index + 1
+                }
+                val profile = SemanticIndexingSettings.getSelectedProfile(context)
+                val failedUris = runCatching {
+                    MediaKnowledgeStore.getInstance(context).getFailedHashes(profile.knowledgeModelId).keys
+                }.getOrDefault(emptySet())
+                failedAudioFiles = retryFiles.filter { file ->
+                    KnowledgeUri.forFile(file.absolutePath) in failedUris || file.absolutePath in exceptionPaths
+                }
+                statusMessage = "Retried " + retryFiles.size + " failed files · indexed " + retried +
+                    if (failedAudioFiles.isNotEmpty()) " · " + failedAudioFiles.size + " still failing" else ""
+            } catch (cancelled: CancellationException) {
+                statusMessage = "Retry stopped · processed " + progressCurrent + " of " + progressTotal
+                throw cancelled
+            } catch (error: Exception) {
+                statusMessage = error.message ?: "Retry failed"
             } finally {
                 isRunning = false; runModeLabel = ""; activeJob = null
             }
@@ -400,6 +458,14 @@ fun SpeechIndexingCard(
                             color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
 
+                    if (failedAudioFiles.isNotEmpty()) {
+                        SpeechActionPill(
+                            "Retry failed (" + failedAudioFiles.size + ")",
+                            enabled = !isRunning && engineReady,
+                            onClick = { retryFailedAudio() }
+                        )
+                    }
+
                     CenteredScrollablePillRow(rowModifier=Modifier.testTag("speech_actions_row"),
                         spacing=6.dp,outlinedRow=true) {
                         if(config.engineMode!=SpeechEngineMode.CLOUD) {
@@ -410,7 +476,7 @@ fun SpeechIndexingCard(
                             SpeechActionPill("Configure AI",enabled=!isRunning && onOpenAiSettings!=null,
                                 onClick={onOpenAiSettings?.invoke()})
                         }
-                        SpeechActionPill("Transcribe",enabled=!isRunning && availableFolders.isNotEmpty(),
+                        SpeechActionPill("Transcribe",enabled=!isRunning && engineReady && availableFolders.isNotEmpty(),
                             onClick={transcribeSelectedAudio()})
                     }
                 }

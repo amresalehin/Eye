@@ -292,7 +292,7 @@ class IndexingForegroundService : Service() {
         pauseSignalFor(taskKey).value = false
         updateState(task = taskKey, running = true, paused = false, error = null)
         if (taskKey in RESUMABLE_TASKS) {
-            markAutoTask(applicationContext, taskKey, true)
+            if (taskKey != TASK_SPEECH) markAutoTask(applicationContext, taskKey, true)
             markTaskUnfinished(applicationContext, taskKey, true)
             removePendingResumeTask(applicationContext, taskKey)
         }

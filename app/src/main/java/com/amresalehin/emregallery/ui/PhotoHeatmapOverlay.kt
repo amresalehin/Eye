@@ -447,12 +447,14 @@ class PhotoHeatmapOverlay(
         const val ALPHA_START = 0.02f
         const val ALPHA_FULL = 0.55f
         const val MAX_HEAT_ALPHA = 185f
+        // Google Photos-inspired density progression: purple -> green -> yellow -> orange -> red.
+        // Google does not publish official overlay HEX values; these are close visual approximations.
         val COLOR_STOPS = listOf(
-            0.00f to Color.rgb(251, 207, 232), // cotton candy pink (sparse)
-            0.25f to Color.rgb(240, 171, 252), // soft lilac
-            0.50f to Color.rgb(196, 181, 253), // lavender
-            0.75f to Color.rgb(165, 180, 252), // periwinkle
-            1.00f to Color.rgb(147, 197, 253)  // powder blue (hotspot core)
+            0.00f to Color.rgb(156, 39, 176),  // purple (sparse)
+            0.25f to Color.rgb(52, 168, 83),   // green
+            0.50f to Color.rgb(251, 188, 4),   // yellow
+            0.75f to Color.rgb(251, 140, 0),   // orange
+            1.00f to Color.rgb(234, 67, 53)    // red (hotspot core)
         )
         val RENDER_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "Emre-PhotoHeatmap").apply { isDaemon = true }

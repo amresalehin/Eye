@@ -249,7 +249,8 @@ object UnifiedKnowledgeIndexer {
     suspend fun indexSingleFile(
         context: Context,
         file: File,
-        isVaultRoot: Boolean? = null
+        isVaultRoot: Boolean? = null,
+        forceAudioTranscription: Boolean = false
     ): Boolean {
         if (!file.exists() || !file.isFile) return false
         val appCtx = context.applicationContext
@@ -274,7 +275,8 @@ object UnifiedKnowledgeIndexer {
             maxFileSizeBytes = tuning.maxFileSizeBytes,
             maxChunksPerFile = tuning.maxChunksPerFile,
             chunkWordLimitOverride = tuning.chunkWordLimit,
-            chunkWordOverlapOverride = tuning.chunkWordOverlap
+            chunkWordOverlapOverride = tuning.chunkWordOverlap,
+            forceAudioTranscription = forceAudioTranscription
         )
     }
 
@@ -293,7 +295,8 @@ object UnifiedKnowledgeIndexer {
         maxChunksPerFile: Int,
         chunkWordLimitOverride: Int = 0,
         chunkWordOverlapOverride: Int = KnowledgeIndexingSettings.DEFAULT_CHUNK_WORD_OVERLAP,
-        rescanAll: Boolean = false
+        rescanAll: Boolean = false,
+        forceAudioTranscription: Boolean = false
     ): Boolean {
         val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
         val canonicalUri = if (isVaultRoot && (ext == "md" || ext == "markdown")) {
@@ -318,7 +321,7 @@ object UnifiedKnowledgeIndexer {
         val currentFp = fastFingerprint(file)
 
         var extractedText = if (ext in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS) {
-            if (SpeechToTextSettings.current(appCtx).autoTranscribeVaultAudio) {
+            if (SpeechToTextSettings.current(appCtx).autoTranscribeVaultAudio || forceAudioTranscription) {
                 runCatching {
                     SpeechToTextEngine.transcribeAudioFile(appCtx, file).text
                 }.getOrDefault("")

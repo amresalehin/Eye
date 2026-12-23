@@ -512,6 +512,20 @@ fun GalleryDestinationHost(
             )
         }
 
+        Destination.BATCH_ORGANIZER -> {
+            val batchRequest = navState.batchOrganizerRequest
+                ?: com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest()
+            BatchOrganizerScreen(
+                request = batchRequest,
+                onBack = onBack,
+                onShowMessage = { actions.showMessage(it) },
+                onFilesChanged = {
+                    viewModel.refreshMedia(userInitiated = true)
+                    viewModel.navigation.notifyFilesChanged()
+                }
+            )
+        }
+
         Destination.VIDEO_EDITOR -> {
             val videoRequest = navState.videoEditorRequest ?: VideoEditorRequest()
             VideoEditorScreen(
@@ -804,6 +818,7 @@ private fun PersistentFilesHost(
             onOpenMediaInViewer = onOpenInViewer,
             onOpenFileInViewer = { entry, mode -> viewModel.navigation.openFileInViewer(entry, mode) },
             onNotifyMediaStoreChanged = { viewModel.refreshMedia() },
+            onOpenBatchOrganizer = { viewModel.navigation.openBatchOrganizer() },
             onShowMessage = { actions.showMessage(it) },
             onBack = onBack
         )

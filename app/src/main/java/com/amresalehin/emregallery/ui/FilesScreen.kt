@@ -109,6 +109,7 @@ fun FilesScreen(
     onOpenMediaInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
     onNotifyMediaStoreChanged: () -> Unit,
+    onOpenBatchOrganizer: () -> Unit = {},
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -1561,6 +1562,7 @@ fun FilesScreen(
                                     onOpenRclone = {
                                         activeToolScreen = FileExplorerToolScreen.RCLONE
                                     },
+                                    onOpenBatchOrganizer = onOpenBatchOrganizer,
                                     vaultNoteCount = vaultNoteCount,
                                     onOpenVault = {
                                         scope.launch {
@@ -2713,6 +2715,7 @@ private fun FilesRootDashboard(
     onOpenTree: () -> Unit,
     onOpenConvert: () -> Unit,
     onOpenRclone: () -> Unit,
+    onOpenBatchOrganizer: () -> Unit = {},
     vaultNoteCount: Int = 0,
     onOpenVault: () -> Unit = {},
     onOpenDailyNote: () -> Unit = {}
@@ -3006,7 +3009,8 @@ private fun FilesRootDashboard(
                 onOpenCleaner = onOpenCleaner,
                 onOpenAppManager = onOpenAppManager,
                 onOpenTree = onOpenTree,
-                onOpenConvert = onOpenConvert
+                onOpenConvert = onOpenConvert,
+                onOpenBatchOrganizer = onOpenBatchOrganizer
             )
         }
     }

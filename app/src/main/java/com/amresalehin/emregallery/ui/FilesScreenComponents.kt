@@ -643,6 +643,7 @@ fun FilesQuickToolsRow(
     onOpenAppManager: () -> Unit,
     onOpenTree: () -> Unit,
     onOpenConvert: () -> Unit,
+    onOpenBatchOrganizer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -653,7 +654,8 @@ fun FilesQuickToolsRow(
         FilesQuickToolTile("Cleaner", "Big, empty, temp & broken", Icons.Default.DeleteSweep, onOpenCleaner, "files_tool_cleaner"),
         FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
         FilesQuickToolTile("Tree", "Disk space analyzer", Icons.Default.AutoAwesomeMosaic, onOpenTree, "files_tool_tree"),
-        FilesQuickToolTile("Convert", "Format converter", Icons.Default.CompareArrows, onOpenConvert, "files_tool_convert")
+        FilesQuickToolTile("Convert", "Format converter", Icons.Default.CompareArrows, onOpenConvert, "files_tool_convert"),
+        FilesQuickToolTile("Batch Organizer", "Rename, rules & EXIF", Icons.Default.DriveFileMove, onOpenBatchOrganizer, "files_tool_batch_organizer")
     )
 
     Column(

@@ -197,6 +197,9 @@ class GalleryApplication : Application() {
                     enqueueCatchUp = false
                 )
             }
+            runCatching {
+                com.amresalehin.emregallery.batchorganizer.BatchWorkflowScheduler.syncAll(this@GalleryApplication)
+            }
         }
     }
 

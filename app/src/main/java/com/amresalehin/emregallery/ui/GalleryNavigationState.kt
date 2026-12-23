@@ -6,6 +6,7 @@ import com.amresalehin.emregallery.data.SearchFilterState
 import com.amresalehin.emregallery.data.StoryGroup
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.capcraft.VideoEditorRequest
+import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxRequest
 import com.amresalehin.emregallery.imagetoolbox.ImageToolboxTool
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +38,8 @@ class GalleryNavigationController {
         newInboxInitialStack: MediaInboxStack? = null,
         newFileViewerRequest: FileViewerRequest? = if (dest == Destination.FILE_VIEWER) s.fileViewerRequest else null,
         newImageToolboxRequest: ImageToolboxRequest? = if (dest == Destination.IMAGE_TOOLBOX) s.imageToolboxRequest else null,
-        newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null
+        newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null,
+        newBatchOrganizerRequest: BatchOrganizerRequest? = if (dest == Destination.BATCH_ORGANIZER) s.batchOrganizerRequest else null
     ): GalleryNavigationState {
         val updatedBackStack = if (rememberPrevious && s.destination != dest) {
             s.backStack + NavBackStackEntry(
@@ -55,7 +57,8 @@ class GalleryNavigationController {
                 isDeviceFolderCollection = s.isDeviceFolderCollection,
                 fileViewerRequest = s.fileViewerRequest,
                 imageToolboxRequest = s.imageToolboxRequest,
-                videoEditorRequest = s.videoEditorRequest
+                videoEditorRequest = s.videoEditorRequest,
+                batchOrganizerRequest = s.batchOrganizerRequest
             )
         } else {
             s.backStack
@@ -86,7 +89,8 @@ class GalleryNavigationController {
             inboxInitialStack = newInboxInitialStack,
             fileViewerRequest = newFileViewerRequest,
             imageToolboxRequest = newImageToolboxRequest,
-            videoEditorRequest = newVideoEditorRequest
+            videoEditorRequest = newVideoEditorRequest,
+            batchOrganizerRequest = newBatchOrganizerRequest
         )
     }
 
@@ -204,6 +208,17 @@ class GalleryNavigationController {
         }
     }
 
+    fun openBatchOrganizer(request: BatchOrganizerRequest = BatchOrganizerRequest()) {
+        _state.update { s ->
+            applyNavigation(
+                s = s,
+                dest = Destination.BATCH_ORGANIZER,
+                rememberPrevious = true,
+                newBatchOrganizerRequest = request
+            )
+        }
+    }
+
     fun notifyFilesChanged() {
         _state.update { it.copy(filesRefreshNonce = it.filesRefreshNonce + 1) }
     }
@@ -267,6 +282,7 @@ class GalleryNavigationController {
                     fileViewerRequest = entry.fileViewerRequest,
                     imageToolboxRequest = entry.imageToolboxRequest,
                     videoEditorRequest = entry.videoEditorRequest,
+                    batchOrganizerRequest = entry.batchOrganizerRequest,
                     previousDestination = remaining.lastOrNull()?.destination ?: Destination.HOME
                 )
             }
@@ -391,6 +407,7 @@ class GalleryNavigationController {
                 "Bookmarks" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BOOKMARKS)
                 "Image Toolbox" -> applyNavigation(s, Destination.IMAGE_TOOLBOX, newImageToolboxRequest = ImageToolboxRequest())
                 "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
+                "Batch Organizer" -> applyNavigation(s, Destination.BATCH_ORGANIZER, newBatchOrganizerRequest = BatchOrganizerRequest())
                 "Favourites" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.FAVOURITES)
                 "Bin" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BIN)
                 "Videos" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.VIDEOS)
@@ -564,7 +581,8 @@ class GalleryNavigationController {
                     isDeviceFolderCollection = s.isDeviceFolderCollection,
                     fileViewerRequest = s.fileViewerRequest,
                     imageToolboxRequest = s.imageToolboxRequest,
-                    videoEditorRequest = s.videoEditorRequest
+                    videoEditorRequest = s.videoEditorRequest,
+                    batchOrganizerRequest = s.batchOrganizerRequest
                 )
             } else {
                 s.backStack
@@ -642,7 +660,8 @@ class GalleryNavigationController {
             Destination.MAP,
             Destination.CONSTELLATION,
             Destination.IMAGE_TOOLBOX,
-            Destination.VIDEO_EDITOR
+            Destination.VIDEO_EDITOR,
+            Destination.BATCH_ORGANIZER
         )
 
         val SETTINGS_SUB_DESTINATIONS = setOf(

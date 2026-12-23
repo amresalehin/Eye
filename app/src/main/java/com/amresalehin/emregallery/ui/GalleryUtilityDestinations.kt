@@ -90,6 +90,7 @@ fun GalleryUtilityDestinationHost(
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
                         "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
                         "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
+                        "Batch Organizer" -> viewModel.navigation.openBatchOrganizer()
                         "Search" -> viewModel.navigation.navigateTo(Destination.SEARCH_SETTINGS)
                         "Storage & Clear Data" -> viewModel.navigation.navigateTo(Destination.STORAGE_DATA)
                         "About" -> viewModel.navigation.navigateTo(Destination.ABOUT)

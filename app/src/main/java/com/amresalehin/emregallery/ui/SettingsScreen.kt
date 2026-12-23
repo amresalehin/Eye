@@ -107,6 +107,12 @@ fun SettingsScreen(
                 keywords = listOf("Metadata & Sidecars", "EXIF", "XMP", "IPTC", "C2PA", "Sidecar", "GPS", "ExifTool")
             ),
             SettingsTileEntry(
+                title = "Batch Organizer",
+                routeKey = "Batch Organizer",
+                icon = Icons.Default.DriveFileMove,
+                keywords = listOf("Batch Organizer", "Rename", "Organize", "Workflow", "Watcher", "Automation", "EXIF", "GPX", "SMB", "Tasker", "WebP")
+            ),
+            SettingsTileEntry(
                 title = "Storage",
                 routeKey = "Storage & Clear Data",
                 icon = Icons.Default.DeleteSweep,

@@ -74,6 +74,9 @@ class IndexingResumeWorker(
                     IndexingForegroundService.TASK_KNOWLEDGE -> {
                         IndexingForegroundService.startKnowledge(applicationContext, rescanAll = false)
                     }
+                    IndexingForegroundService.TASK_SPEECH -> {
+                        IndexingForegroundService.startSpeechTranscription(applicationContext, rescanAll = false)
+                    }
                 }
                 remaining.remove(task)
             }

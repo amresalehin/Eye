@@ -50,6 +50,7 @@ import com.amresalehin.emregallery.datefixer.*
 import com.amresalehin.emregallery.metadata.RealExifToolBridge
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.TimeZone
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -177,11 +178,20 @@ fun DateFixerScreen(
             .testTag("date_fixer_screen"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
+            val screenTitle = if (request.standaloneMode) {
+                when (request.initialMode) {
+                    DateFixerMode.ARCHIVE -> "Archive Restore"
+                    DateFixerMode.UTC_CONVERSION -> "UTC Converter"
+                    else -> activeTab.label
+                }
+            } else {
+                "Date Fixer"
+            }
             FileToolFloatingTopBar(
-                title = "Date Fixer",
+                title = screenTitle,
                 onBack = onBack,
                 actions = {
-                    if (undoBatches.isNotEmpty()) {
+                    if (!request.standaloneMode && undoBatches.isNotEmpty()) {
                         IconButton(onClick = { activeTab = DateFixerTab.HISTORY }) {
                             Icon(
                                 Icons.Outlined.Restore,
@@ -201,14 +211,16 @@ fun DateFixerScreen(
             )
         },
         bottomBar = {
-            DateFixerBottomNavigationBar(
-                activeTab = activeTab,
-                historyCount = undoBatches.size,
-                onSelectTab = { activeTab = it },
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            )
+            if (!request.standaloneMode) {
+                DateFixerBottomNavigationBar(
+                    activeTab = activeTab,
+                    historyCount = undoBatches.size,
+                    onSelectTab = { activeTab = it },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
         }
     ) { innerPadding ->
         Column(
@@ -233,7 +245,37 @@ fun DateFixerScreen(
                 }
             }
 
-            when (activeTab) {
+            if (request.standaloneMode && request.initialMode == DateFixerMode.UTC_CONVERSION) {
+                StandaloneUtcConverterContent(
+                    selectedPaths = selectedPaths,
+                    storageRoot = storageRoot,
+                    initial = UtcConversionConfig(useExifTool = filterConfig.useExifTool),
+                    onAddFolder = { showFolderPicker = true },
+                    onQuickAddFolder = { path ->
+                        if (path !in selectedPaths) selectedPaths = selectedPaths + path
+                    },
+                    onRemoveFolder = { path -> selectedPaths = selectedPaths - path },
+                    onRunPreview = { cfg ->
+                        if (selectedPaths.isEmpty()) {
+                            onShowMessage("Select a folder first")
+                            return@StandaloneUtcConverterContent
+                        }
+                        runWithProgress("Computing UTC dates...") { onProg ->
+                            val items = DateFixerEngine.previewUtcConversion(
+                                context = context,
+                                paths = selectedPaths,
+                                filter = filterConfig,
+                                config = cfg,
+                                onProgress = onProg
+                            )
+                            previewMode = DateFixerMode.UTC_CONVERSION
+                            previewTitle = "UTC Conversion"
+                            previewArchiveConfig = null
+                            previewItems = items
+                        }
+                    }
+                )
+            } else when (activeTab) {
                 DateFixerTab.ASSISTANT -> {
                     AssistantTabContent(
                         selectedPaths = selectedPaths,
@@ -1356,6 +1398,109 @@ private fun ToolTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+@Composable
+private fun StandaloneUtcConverterContent(
+    selectedPaths: List<String>,
+    storageRoot: String,
+    initial: UtcConversionConfig,
+    onAddFolder: () -> Unit,
+    onQuickAddFolder: (String) -> Unit,
+    onRemoveFolder: (String) -> Unit,
+    onRunPreview: (UtcConversionConfig) -> Unit
+) {
+    var strategy by remember(initial) { mutableStateOf(initial.strategy) }
+    var tzId by remember(initial) { mutableStateOf(initial.fallbackTimeZoneId.ifBlank { TimeZone.getDefault().id }) }
+    var updateOffset by remember(initial) { mutableStateOf(initial.updateExifOffsetTag) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            FolderSelectorSection(
+                selectedPaths = selectedPaths,
+                storageRoot = storageRoot,
+                onAddFolder = onAddFolder,
+                onQuickAddFolder = onQuickAddFolder,
+                onRemoveFolder = onRemoveFolder
+            )
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 2.dp,
+                shadowElevation = 3.5.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Strategy",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = UtcConversionStrategy.entries,
+                        selectedOption = strategy,
+                        labelFor = { it.label },
+                        onSelect = { strategy = it }
+                    )
+                    if (strategy == UtcConversionStrategy.AUTO || strategy == UtcConversionStrategy.MANUAL_TIMEZONE) {
+                        FileToolTextField(
+                            value = tzId,
+                            onValueChange = { tzId = it },
+                            label = { Text("Timezone (e.g. Asia/Kolkata, UTC)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Update EXIF offset tag",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Switch(checked = updateOffset, onCheckedChange = { updateOffset = it })
+                    }
+                }
+            }
+        }
+        item {
+            Button(
+                onClick = {
+                    onRunPreview(
+                        initial.copy(
+                            strategy = strategy,
+                            fallbackTimeZoneId = tzId.trim(),
+                            updateExifOffsetTag = updateOffset
+                        )
+                    )
+                },
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Outlined.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Preview UTC Conversion")
+            }
         }
     }
 }

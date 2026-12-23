@@ -54,6 +54,39 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Videocam
+import com.amresalehin.emregallery.files.ConvertCategory
+import com.amresalehin.emregallery.files.KrokietScanMode
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CompareArrows
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Visibility
+import com.amresalehin.emregallery.batchorganizer.BatchActionType
+import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emregallery.batchorganizer.BatchOrganizerTab
+import com.amresalehin.emregallery.datefixer.DateFixerMode
+import com.amresalehin.emregallery.datefixer.DateFixerRequest
+import com.amresalehin.emregallery.datefixer.DateFixerTab
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -638,27 +671,199 @@ private data class FilesQuickToolTile(
 
 @Composable
 fun FilesQuickToolsRow(
-    onOpenDuplicates: () -> Unit,
-    onOpenAlike: () -> Unit,
-    onOpenCleaner: () -> Unit,
+    onOpenScanTool: (KrokietScanMode) -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenTree: () -> Unit,
-    onOpenConvert: () -> Unit,
-    onOpenBatchOrganizer: () -> Unit = {},
-    onOpenDateFixer: () -> Unit = {},
+    onOpenConvertTool: (String, List<ConvertCategory>) -> Unit,
+    onOpenBatchOrganizer: (BatchOrganizerRequest) -> Unit = {},
+    onOpenDateFixer: (DateFixerRequest) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
     val tileTint = MaterialTheme.colorScheme.onSurface
     val tools = listOf(
-        FilesQuickToolTile("Duplicate", "Exact copies", Icons.Default.Layers, onOpenDuplicates, "files_tool_duplicates"),
-        FilesQuickToolTile("Alike", "Images, video & music", Icons.Default.PhotoLibrary, onOpenAlike, "files_tool_alike"),
-        FilesQuickToolTile("Cleaner", "Big, empty, temp & broken", Icons.Default.DeleteSweep, onOpenCleaner, "files_tool_cleaner"),
-        FilesQuickToolTile("App Manager", "Installed apps & APKs", Icons.Default.Apps, onOpenAppManager, "files_tool_app_manager"),
-        FilesQuickToolTile("Tree", "Disk space analyzer", Icons.Default.AutoAwesomeMosaic, onOpenTree, "files_tool_tree"),
-        FilesQuickToolTile("Convert", "Format converter", Icons.Default.CompareArrows, onOpenConvert, "files_tool_convert"),
-        FilesQuickToolTile("Batch Organizer", "Rename, rules & EXIF", Icons.Default.DriveFileMove, onOpenBatchOrganizer, "files_tool_batch_organizer"),
-        FilesQuickToolTile("Date Fixer", "EXIF, WhatsApp & archives", Icons.Default.Schedule, onOpenDateFixer, "files_tool_date_fixer")
+        FilesQuickToolTile(
+            "Duplicate",
+            "Exact copies",
+            Icons.Outlined.Layers,
+            { onOpenScanTool(KrokietScanMode.DUPLICATES) },
+            "files_tool_duplicates"
+        ),
+        FilesQuickToolTile(
+            "Similar Images",
+            "Perceptual photos",
+            Icons.Outlined.PhotoLibrary,
+            { onOpenScanTool(KrokietScanMode.SIMILAR_IMAGES) },
+            "files_tool_similar_images"
+        ),
+        FilesQuickToolTile(
+            "Similar Videos",
+            "Visual videos",
+            Icons.Outlined.Videocam,
+            { onOpenScanTool(KrokietScanMode.SIMILAR_VIDEOS) },
+            "files_tool_similar_videos"
+        ),
+        FilesQuickToolTile(
+            "Same Music",
+            "Duplicate audio",
+            Icons.Outlined.Audiotrack,
+            { onOpenScanTool(KrokietScanMode.SAME_MUSIC) },
+            "files_tool_same_music"
+        ),
+        FilesQuickToolTile(
+            "Big Files",
+            "Largest files",
+            Icons.Outlined.Storage,
+            { onOpenScanTool(KrokietScanMode.BIG_FILES) },
+            "files_tool_big_files"
+        ),
+        FilesQuickToolTile(
+            "Empty Files",
+            "Zero-byte files",
+            Icons.Outlined.HourglassEmpty,
+            { onOpenScanTool(KrokietScanMode.EMPTY_FILES) },
+            "files_tool_empty_files"
+        ),
+        FilesQuickToolTile(
+            "Temp Files",
+            "Cache & leftovers",
+            Icons.Outlined.CleaningServices,
+            { onOpenScanTool(KrokietScanMode.TEMPORARY_FILES) },
+            "files_tool_temp_files"
+        ),
+        FilesQuickToolTile(
+            "Bad Extensions",
+            "Mismatched types",
+            Icons.Outlined.Extension,
+            { onOpenScanTool(KrokietScanMode.BAD_EXTENSIONS) },
+            "files_tool_bad_extensions"
+        ),
+        FilesQuickToolTile(
+            "Broken Files",
+            "Corrupted media",
+            Icons.Outlined.BrokenImage,
+            { onOpenScanTool(KrokietScanMode.BROKEN_FILES) },
+            "files_tool_broken_files"
+        ),
+        FilesQuickToolTile(
+            "App Manager",
+            "Installed apps & APKs",
+            Icons.Outlined.Apps,
+            onOpenAppManager,
+            "files_tool_app_manager"
+        ),
+        FilesQuickToolTile(
+            "Tree",
+            "Disk space analyzer",
+            Icons.Outlined.AutoAwesomeMosaic,
+            onOpenTree,
+            "files_tool_tree"
+        ),
+        FilesQuickToolTile(
+            "PDF Tools",
+            "Merge, split & compress",
+            Icons.Outlined.PictureAsPdf,
+            { onOpenConvertTool("PDF Tools", listOf(ConvertCategory.PDF)) },
+            "files_tool_pdf_tools"
+        ),
+        FilesQuickToolTile(
+            "Image Converter",
+            "JPG, PNG, WebP & ICO",
+            Icons.Outlined.Image,
+            { onOpenConvertTool("Image Converter", listOf(ConvertCategory.IMAGE)) },
+            "files_tool_image_converter"
+        ),
+        FilesQuickToolTile(
+            "Media Extractor",
+            "MP4, M4A, WAV & frames",
+            Icons.Outlined.CompareArrows,
+            { onOpenConvertTool("Media Extractor", listOf(ConvertCategory.MEDIA)) },
+            "files_tool_media_extractor"
+        ),
+        FilesQuickToolTile(
+            "Doc Converter",
+            "DOCX, MD, HTML & SRT",
+            Icons.Outlined.Description,
+            { onOpenConvertTool("Doc Converter", listOf(ConvertCategory.DOCUMENT)) },
+            "files_tool_doc_converter"
+        ),
+        FilesQuickToolTile(
+            "Data & Archives",
+            "JSON, CSV, XML & ZIP",
+            Icons.Outlined.Archive,
+            { onOpenConvertTool("Data & Archives", listOf(ConvertCategory.DATA, ConvertCategory.ARCHIVE)) },
+            "files_tool_data_archives"
+        ),
+        FilesQuickToolTile(
+            "Batch Rename",
+            "Tokens & regex",
+            Icons.Outlined.TextFields,
+            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.RENAME, standaloneMode = true)) },
+            "files_tool_batch_rename"
+        ),
+        FilesQuickToolTile(
+            "Auto-Organize",
+            "Folders & SMB rules",
+            Icons.Outlined.DriveFileMove,
+            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.ORGANIZE, standaloneMode = true)) },
+            "files_tool_auto_organize"
+        ),
+        FilesQuickToolTile(
+            "EXIF Editor",
+            "Conditional metadata",
+            Icons.Outlined.Tune,
+            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.EXIF_EDIT, standaloneMode = true)) },
+            "files_tool_exif_editor"
+        ),
+        FilesQuickToolTile(
+            "GPX Geotag",
+            "GPS from GPX tracks",
+            Icons.Outlined.LocationOn,
+            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.GPX_GEOTAG, standaloneMode = true)) },
+            "files_tool_gpx_geotag"
+        ),
+        FilesQuickToolTile(
+            "Optimize Images",
+            "Resize & WebP",
+            Icons.Outlined.Photo,
+            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.OPTIMIZE_IMAGES, standaloneMode = true)) },
+            "files_tool_optimize_images"
+        ),
+        FilesQuickToolTile(
+            "Watchers",
+            "Auto folder rules",
+            Icons.Outlined.Visibility,
+            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTab = BatchOrganizerTab.WATCHERS, standaloneMode = true)) },
+            "files_tool_watchers"
+        ),
+        FilesQuickToolTile(
+            "Workflows",
+            "Chained actions",
+            Icons.Outlined.Bolt,
+            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTab = BatchOrganizerTab.WORKFLOWS, standaloneMode = true)) },
+            "files_tool_workflows"
+        ),
+        FilesQuickToolTile(
+            "Date Fixer",
+            "EXIF, filename & WhatsApp",
+            Icons.Outlined.Schedule,
+            { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.ASSISTANT)) },
+            "files_tool_date_fixer"
+        ),
+        FilesQuickToolTile(
+            "Archive Restore",
+            "Takeout, Meta & Snapchat",
+            Icons.Outlined.Archive,
+            { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.ARCHIVES, initialMode = DateFixerMode.ARCHIVE, standaloneMode = true)) },
+            "files_tool_archive_restore"
+        ),
+        FilesQuickToolTile(
+            "UTC Converter",
+            "Offsets & timezones",
+            Icons.Outlined.Language,
+            { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.TOOLS, initialMode = DateFixerMode.UTC_CONVERSION, standaloneMode = true)) },
+            "files_tool_utc_converter"
+        )
     )
 
     Column(

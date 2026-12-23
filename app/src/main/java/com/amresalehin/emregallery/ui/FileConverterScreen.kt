@@ -43,6 +43,11 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -130,11 +135,11 @@ private data class ConverterCategoryMeta(
 )
 
 private val ConverterCategories = listOf(
-    ConverterCategoryMeta(ConvertCategory.IMAGE, "Image converter", Icons.Default.Image),
-    ConverterCategoryMeta(ConvertCategory.PDF, "PDF converter", Icons.Default.PictureAsPdf),
-    ConverterCategoryMeta(ConvertCategory.MEDIA, "Audio & Video converter", Icons.Default.Audiotrack),
-    ConverterCategoryMeta(ConvertCategory.DOCUMENT, "Document converter", Icons.Default.Description),
-    ConverterCategoryMeta(ConvertCategory.DATA, "Data converter", Icons.Default.Storage),
+    ConverterCategoryMeta(ConvertCategory.IMAGE, "Image converter", Icons.Outlined.Image),
+    ConverterCategoryMeta(ConvertCategory.PDF, "PDF converter", Icons.Outlined.PictureAsPdf),
+    ConverterCategoryMeta(ConvertCategory.MEDIA, "Audio & Video converter", Icons.Outlined.Audiotrack),
+    ConverterCategoryMeta(ConvertCategory.DOCUMENT, "Document converter", Icons.Outlined.Description),
+    ConverterCategoryMeta(ConvertCategory.DATA, "Data converter", Icons.Outlined.Storage),
     ConverterCategoryMeta(ConvertCategory.ARCHIVE, "Archive converter", Icons.Outlined.Archive)
 )
 
@@ -144,6 +149,8 @@ fun FileConverterScreen(
     initialPaths: List<String>,
     showHidden: Boolean,
     isVisible: Boolean = true,
+    allowedCategories: List<ConvertCategory>? = null,
+    screenTitle: String = "File Converter",
     onOpenEntry: (FileEntry) -> Unit,
     onJumpToFolder: (String) -> Unit,
     onRefreshExplorer: (List<String>) -> Unit,
@@ -157,7 +164,20 @@ fun FileConverterScreen(
         mutableStateOf(initialPaths.filter { File(it).exists() }.distinct())
     }
     var recentSuggestions by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
-    var activeSubScreen by remember { mutableStateOf<ConverterSubScreen>(ConverterSubScreen.Hub) }
+    val isSingleCategoryStandalone = allowedCategories?.size == 1
+    val visibleCategories = remember(allowedCategories) {
+        if (allowedCategories.isNullOrEmpty()) ConverterCategories
+        else ConverterCategories.filter { it.category in allowedCategories }
+    }
+    var activeSubScreen by remember(allowedCategories) {
+        mutableStateOf<ConverterSubScreen>(
+            if (isSingleCategoryStandalone) {
+                ConverterSubScreen.Category(allowedCategories!!.first())
+            } else {
+                ConverterSubScreen.Hub
+            }
+        )
+    }
 
     // Format & Options State
     val compatibleTargets = remember(queuedPaths) {
@@ -217,7 +237,10 @@ fun FileConverterScreen(
     fun navigateBack() {
         when (val screen = activeSubScreen) {
             ConverterSubScreen.Hub -> onBack()
-            is ConverterSubScreen.Category -> activeSubScreen = ConverterSubScreen.Hub
+            is ConverterSubScreen.Category -> {
+                if (isSingleCategoryStandalone) onBack()
+                else activeSubScreen = ConverterSubScreen.Hub
+            }
             is ConverterSubScreen.Settings -> activeSubScreen = screen.returnTo
             is ConverterSubScreen.Queue -> activeSubScreen = screen.returnTo
             is ConverterSubScreen.Results -> activeSubScreen = screen.returnTo
@@ -225,8 +248,10 @@ fun FileConverterScreen(
         }
     }
 
+    val isAtRootSubScreen = activeSubScreen is ConverterSubScreen.Hub ||
+        (isSingleCategoryStandalone && activeSubScreen is ConverterSubScreen.Category)
     val isBackActive = isVisible && LocalScreenBackActive.current
-    BackHandler(enabled = isBackActive && activeSubScreen !is ConverterSubScreen.Hub) {
+    BackHandler(enabled = isBackActive && !isAtRootSubScreen) {
         navigateBack()
     }
 
@@ -311,8 +336,8 @@ fun FileConverterScreen(
     }
 
     val topTitle = when (val screen = activeSubScreen) {
-        ConverterSubScreen.Hub -> "File Converter"
-        is ConverterSubScreen.Category -> ConverterCategories.firstOrNull { it.category == screen.category }?.title ?: screen.category.label
+        ConverterSubScreen.Hub -> screenTitle
+        is ConverterSubScreen.Category -> if (isSingleCategoryStandalone) screenTitle else (ConverterCategories.firstOrNull { it.category == screen.category }?.title ?: screen.category.label)
         is ConverterSubScreen.Settings -> "Settings"
         is ConverterSubScreen.Queue -> "Selected files"
         is ConverterSubScreen.Results -> "Conversion results"
@@ -565,7 +590,7 @@ fun FileConverterScreen(
                         }
                     }
 
-                    items(ConverterCategories, key = { it.category.name }) { meta ->
+                    items(visibleCategories, key = { it.category.name }) { meta ->
                         val compatCount = if (queuedPaths.isEmpty()) {
                             0
                         } else {

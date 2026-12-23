@@ -1,6 +1,5 @@
 package com.amresalehin.emregallery.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -63,8 +62,7 @@ internal fun DateFixerPreviewDialog(
         visibleItems.any { it.canApply } && visibleItems.filter { it.canApply }.all { it.selected }
     }
 
-    BackHandler(onBack = onDismiss)
-
+    PredictiveBackSubScreenContainer(enabled = true, onBack = onDismiss) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -269,6 +267,7 @@ internal fun DateFixerPreviewDialog(
             }
         }
     }
+    }
 
     editingItem?.let { current ->
         SingleFileDateEditDialog(
@@ -317,7 +316,7 @@ private fun SingleFileDateEditDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                FileToolTextField(
                     value = dateText,
                     onValueChange = { dateText = it },
                     label = { Text("YYYY-MM-DD HH:mm:ss") },
@@ -387,21 +386,21 @@ internal fun DateFixerFilterDialog(
                     DateFixerChoicePill(label = "Other", selected = others, onClick = { others = !others })
                 }
 
-                OutlinedTextField(
+                FileToolTextField(
                     value = includePat,
                     onValueChange = { includePat = it },
                     label = { Text("Include (*.jpg, IMG_*, /regex/)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                FileToolTextField(
                     value = excludePat,
                     onValueChange = { excludePat = it },
                     label = { Text("Exclude (Screenshot*, *.tmp)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                FileToolTextField(
                     value = minDeltaText,
                     onValueChange = { minDeltaText = it.filter { ch -> ch.isDigit() } },
                     label = { Text("Min delta (seconds)") },
@@ -520,7 +519,7 @@ internal fun DateFixerFilenameConfigDialog(
                     }
                 }
 
-                OutlinedTextField(
+                FileToolTextField(
                     value = customFormat,
                     onValueChange = {
                         customFormat = it
@@ -532,7 +531,7 @@ internal fun DateFixerFilenameConfigDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                FileToolTextField(
                     value = customRegex,
                     onValueChange = { customRegex = it },
                     label = { Text("Custom regex") },
@@ -583,7 +582,7 @@ internal fun DateFixerFilenameConfigDialog(
                     }
                 }
 
-                OutlinedTextField(
+                FileToolTextField(
                     value = testSample,
                     onValueChange = { testSample = it },
                     label = { Text("Test filename") },
@@ -654,7 +653,7 @@ internal fun DateFixerManualEditDialog(
 
                 when (mode) {
                     ManualEditMode.SINGLE_DATE, ManualEditMode.INCREMENT_STEP -> {
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = dateText,
                             onValueChange = { dateText = it },
                             label = { Text("Start date (YYYY-MM-DD HH:mm:ss)") },
@@ -663,7 +662,7 @@ internal fun DateFixerManualEditDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
                         if (mode == ManualEditMode.INCREMENT_STEP) {
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = stepAmountText,
                                 onValueChange = { stepAmountText = it.filter { ch -> ch.isDigit() || ch == '-' } },
                                 label = { Text("Step amount") },
@@ -680,14 +679,14 @@ internal fun DateFixerManualEditDialog(
                     }
                     ManualEditMode.TIME_OFFSET -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = offDays,
                                 onValueChange = { offDays = it.filter { ch -> ch.isDigit() || ch == '-' } },
                                 label = { Text("Days") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = offHours,
                                 onValueChange = { offHours = it.filter { ch -> ch.isDigit() || ch == '-' } },
                                 label = { Text("Hours") },
@@ -696,14 +695,14 @@ internal fun DateFixerManualEditDialog(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = offMins,
                                 onValueChange = { offMins = it.filter { ch -> ch.isDigit() || ch == '-' } },
                                 label = { Text("Minutes") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = offSecs,
                                 onValueChange = { offSecs = it.filter { ch -> ch.isDigit() || ch == '-' } },
                                 label = { Text("Seconds") },
@@ -772,7 +771,7 @@ internal fun DateFixerUtcConfigDialog(
                     onSelect = { strategy = it }
                 )
                 if (strategy == UtcConversionStrategy.AUTO || strategy == UtcConversionStrategy.MANUAL_TIMEZONE) {
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = tzId,
                         onValueChange = { tzId = it },
                         label = { Text("Timezone (e.g. Asia/Kolkata, UTC)") },

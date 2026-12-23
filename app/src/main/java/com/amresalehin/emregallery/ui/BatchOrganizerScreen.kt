@@ -83,7 +83,20 @@ fun BatchOrganizerScreen(
     var activeTab by remember(request) { mutableStateOf(request.initialTab) }
     var activeDuplicateMode by remember { mutableStateOf<KrokietScanMode?>(null) }
 
-    var editingPreset by remember { mutableStateOf<BatchPreset?>(null) }
+    val isStandaloneTool = request.standaloneMode &&
+        request.initialTool != null &&
+        request.initialTool != BatchActionType.MANUAL_REVIEW
+    var editingPreset by remember(request) {
+        mutableStateOf(
+            if (isStandaloneTool) {
+                BatchPreset(
+                    name = request.initialTool!!.label,
+                    actionType = request.initialTool,
+                    sourceFolders = listOfNotNull(request.initialFolder)
+                )
+            } else null
+        )
+    }
     var previewPreset by remember { mutableStateOf<BatchPreset?>(null) }
     var previewItems by remember { mutableStateOf<List<BatchPreviewItem>>(emptyList()) }
     var manualReviewItems by remember { mutableStateOf<List<BatchPreviewItem>?>(null) }
@@ -109,7 +122,7 @@ fun BatchOrganizerScreen(
             } else {
                 manualReviewFolderPick = true
             }
-        } else {
+        } else if (editingPreset == null) {
             editingPreset = BatchPreset(
                 name = tool.label,
                 actionType = tool,
@@ -206,23 +219,6 @@ fun BatchOrganizerScreen(
         return
     }
 
-    editingPreset?.let { preset ->
-        BatchPresetEditorDialog(
-            initialPreset = preset,
-            onSave = { updated ->
-                BatchOrganizerStore.upsertPreset(context, updated)
-                editingPreset = null
-            },
-            onSaveAndPreview = { updated ->
-                BatchOrganizerStore.upsertPreset(context, updated)
-                editingPreset = null
-                openPreviewForPreset(updated)
-            },
-            onDismiss = { editingPreset = null }
-        )
-        return
-    }
-
     previewPreset?.let { preset ->
         BatchPreviewDialog(
             title = preset.name,
@@ -232,6 +228,43 @@ fun BatchOrganizerScreen(
                 runPresetWithProgress(preset)
             },
             onDismiss = { previewPreset = null }
+        )
+        return
+    }
+
+    editingPreset?.let { preset ->
+        BatchPresetEditorDialog(
+            initialPreset = preset,
+            titleOverride = if (isStandaloneTool) request.initialTool?.label else null,
+            lockActionType = isStandaloneTool,
+            enableBackHandler = !isStandaloneTool,
+            isBusy = isBusy,
+            busyProgress = busyProgress,
+            onSave = { updated ->
+                BatchOrganizerStore.upsertPreset(context, updated)
+                onShowMessage("Saved ${updated.name}")
+                if (isStandaloneTool) {
+                    onBack()
+                } else {
+                    editingPreset = null
+                }
+            },
+            onSaveAndPreview = { updated ->
+                BatchOrganizerStore.upsertPreset(context, updated)
+                if (isStandaloneTool) {
+                    editingPreset = updated
+                } else {
+                    editingPreset = null
+                }
+                openPreviewForPreset(updated)
+            },
+            onDismiss = {
+                if (isStandaloneTool) {
+                    onBack()
+                } else {
+                    editingPreset = null
+                }
+            }
         )
         return
     }
@@ -279,7 +312,7 @@ fun BatchOrganizerScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             FileToolFloatingTopBar(
-                title = "Batch Organizer",
+                title = if (request.standaloneMode) activeTab.label else "Batch Organizer",
                 onBack = onBack,
                 actions = {
                     if (undoBatches.isNotEmpty()) {
@@ -317,13 +350,15 @@ fun BatchOrganizerScreen(
             )
         },
         bottomBar = {
-            BatchOrganizerBottomNavigationBar(
-                activeTab = activeTab,
-                onSelectTab = { activeTab = it },
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            )
+            if (!request.standaloneMode) {
+                BatchOrganizerBottomNavigationBar(
+                    activeTab = activeTab,
+                    onSelectTab = { activeTab = it },
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
         },
         floatingActionButton = {
             when (activeTab) {

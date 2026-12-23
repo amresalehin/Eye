@@ -832,8 +832,8 @@ private fun PersistentFilesHost(
             onOpenMediaInViewer = onOpenInViewer,
             onOpenFileInViewer = { entry, mode -> viewModel.navigation.openFileInViewer(entry, mode) },
             onNotifyMediaStoreChanged = { viewModel.refreshMedia() },
-            onOpenBatchOrganizer = { viewModel.navigation.openBatchOrganizer() },
-            onOpenDateFixer = { viewModel.navigation.openDateFixer() },
+            onOpenBatchOrganizer = { viewModel.navigation.openBatchOrganizer(it) },
+            onOpenDateFixer = { viewModel.navigation.openDateFixer(it) },
             onShowMessage = { actions.showMessage(it) },
             onBack = onBack
         )

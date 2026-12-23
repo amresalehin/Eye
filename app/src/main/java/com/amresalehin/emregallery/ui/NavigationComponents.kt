@@ -32,6 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -399,8 +401,8 @@ fun SideNavigationDrawer(
                             Triple(Destination.CONSTELLATION, "Constellation", Icons.Outlined.AutoAwesome),
                             Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Outlined.Tune),
                             Triple(Destination.VIDEO_EDITOR, "Video Editor", Icons.Default.VideoLibrary),
-                            Triple(Destination.BATCH_ORGANIZER, "Batch Organizer", Icons.Default.DriveFileMove),
-                            Triple(Destination.DATE_FIXER, "Date Fixer", Icons.Default.Schedule)
+                            Triple(Destination.BATCH_ORGANIZER, "Batch Organizer", Icons.Outlined.DriveFileMove),
+                            Triple(Destination.DATE_FIXER, "Date Fixer", Icons.Outlined.Schedule)
                         ),
                         listOf(
                             Triple(Destination.LOCKED_FOLDER, "Locked folder", Icons.Outlined.Lock),

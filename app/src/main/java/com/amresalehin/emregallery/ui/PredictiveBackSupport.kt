@@ -1,6 +1,21 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
@@ -185,4 +200,66 @@ internal fun shouldInterceptPeopleBack(
         isMainSearchFocused ||
         searchQuery.isNotEmpty() ||
         isMainPhotoSearchActive
+}
+
+/**
+ * Wraps a full-screen sub-screen with native Android 14+ predictive back animation
+ * matching [GalleryApp]'s root predictive back physics.
+ * When [enabled] is false (for example, a standalone tool at destination root),
+ * back gestures pass through directly to the enclosing [GalleryApp] PredictiveBackHandler.
+ */
+@Composable
+internal fun PredictiveBackSubScreenContainer(
+    enabled: Boolean = true,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val isBackActive = LocalScreenBackActive.current && enabled
+    var isPredictiveBackActive by remember { mutableStateOf(false) }
+    val predictiveBackProgress = remember { Animatable(0f) }
+    var predictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+    PredictiveBackHandler(enabled = isBackActive) { progress: Flow<BackEventCompat> ->
+        var cancelled = false
+        try {
+            isPredictiveBackActive = true
+            progress.collect { backEvent ->
+                predictiveBackEdge = backEvent.swipeEdge
+                predictiveBackProgress.snapTo(backEvent.progress)
+            }
+            onBack()
+        } catch (e: CancellationException) {
+            cancelled = true
+            scope.launch {
+                try {
+                    predictiveBackProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
+                    )
+                } finally {
+                    isPredictiveBackActive = false
+                }
+            }
+            throw e
+        } finally {
+            if (!cancelled) {
+                isPredictiveBackActive = false
+                scope.launch { predictiveBackProgress.snapTo(0f) }
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .predictiveBackForegroundLayer(
+                active = isPredictiveBackActive,
+                progressProvider = { predictiveBackProgress.value },
+                edgeProvider = { predictiveBackEdge }
+            )
+    ) {
+        content()
+    }
 }

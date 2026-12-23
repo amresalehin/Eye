@@ -6,6 +6,13 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CancellationException
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -33,8 +40,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emregallery.datefixer.DateFixerRequest
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Videocam
+import com.amresalehin.emregallery.files.ConvertCategory
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -109,8 +129,8 @@ fun FilesScreen(
     onOpenMediaInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
     onNotifyMediaStoreChanged: () -> Unit,
-    onOpenBatchOrganizer: () -> Unit = {},
-    onOpenDateFixer: () -> Unit = {},
+    onOpenBatchOrganizer: (BatchOrganizerRequest) -> Unit = {},
+    onOpenDateFixer: (DateFixerRequest) -> Unit = {},
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -435,7 +455,10 @@ fun FilesScreen(
         }
     }
     var treeInitialRoot by remember { mutableStateOf<String?>(null) }
+    var activeScanMode by remember { mutableStateOf<KrokietScanMode?>(null) }
     var convertInitialPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var convertAllowedCategories by remember { mutableStateOf<List<ConvertCategory>?>(null) }
+    var convertScreenTitle by remember { mutableStateOf("File Converter") }
 
     var isBusyOperation by remember { mutableStateOf(false) }
 
@@ -970,11 +993,54 @@ fun FilesScreen(
         }
     }
 
+    // Native Android 14+ predictive back for full-screen File Explorer tool overlays
+    var isToolPredictiveBackActive by remember { mutableStateOf(false) }
+    val toolPredictiveBackProgress = remember { Animatable(0f) }
+    var toolPredictiveBackEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+
+    fun closeActiveToolScreen() {
+        activeScanMode = null
+        convertAllowedCategories = null
+        convertScreenTitle = "File Converter"
+        convertInitialPaths = emptyList()
+        treeInitialRoot = null
+        activeToolScreen = null
+    }
+
+    PredictiveBackHandler(enabled = isBackActive && activeToolScreen != null) { progress: Flow<BackEventCompat> ->
+        var cancelled = false
+        try {
+            isToolPredictiveBackActive = true
+            progress.collect { backEvent ->
+                toolPredictiveBackEdge = backEvent.swipeEdge
+                toolPredictiveBackProgress.snapTo(backEvent.progress)
+            }
+            closeActiveToolScreen()
+        } catch (e: CancellationException) {
+            cancelled = true
+            scope.launch {
+                try {
+                    toolPredictiveBackProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 500f)
+                    )
+                } finally {
+                    isToolPredictiveBackActive = false
+                }
+            }
+            throw e
+        } finally {
+            if (!cancelled) {
+                isToolPredictiveBackActive = false
+                scope.launch { toolPredictiveBackProgress.snapTo(0f) }
+            }
+        }
+    }
+
     // Gate BackHandler so Android 14–15 predictive back works natively when on landing page
     // and never intercepts back presses while ViewerScreen or FileViewerScreen is on top.
-    val shouldInterceptBack = isBackActive && (
-        activeToolScreen != null ||
-            showTabSwitcher ||
+    val shouldInterceptBack = isBackActive && activeToolScreen == null && (
+        showTabSwitcher ||
             isSelectionMode ||
             isSearchActive ||
             activeCategory != null ||
@@ -982,7 +1048,6 @@ fun FilesScreen(
         )
     BackHandler(enabled = shouldInterceptBack) {
         when {
-            activeToolScreen != null -> activeToolScreen = null
             showTabSwitcher -> showTabSwitcher = false
             isSelectionMode -> selectedPaths = emptySet()
             isSearchActive -> closeSearch()
@@ -1456,6 +1521,8 @@ fun FilesScreen(
                         },
                         onConvertFile = {
                             convertInitialPaths = listOf(entry.path)
+                            convertAllowedCategories = null
+                            convertScreenTitle = "File Converter"
                             activeToolScreen = FileExplorerToolScreen.CONVERT
                         },
                         onRename = { renameTarget = entry },
@@ -1546,9 +1613,10 @@ fun FilesScreen(
                                     onSelectVolume = { vol -> navigateToPath(vol.rootPath, vol.rootPath) },
                                     onSelectCategory = { cat -> updateActiveTab { it.copy(activeCategory = cat) } },
                                     onSelectBookmark = { bm -> navigateToPath(bm.path) },
-                                    onOpenDuplicates = { activeToolScreen = FileExplorerToolScreen.DUPLICATES },
-                                    onOpenAlike = { activeToolScreen = FileExplorerToolScreen.ALIKE },
-                                    onOpenCleaner = { activeToolScreen = FileExplorerToolScreen.CLEANER },
+                                    onOpenScanTool = { mode ->
+                                        activeScanMode = mode
+                                        activeToolScreen = FileExplorerToolScreen.DUPLICATES
+                                    },
                                     onOpenTrash = { activeToolScreen = FileExplorerToolScreen.BIN },
                                     onOpenAppManager = { activeToolScreen = FileExplorerToolScreen.APP_MANAGER },
                                     onOpenStorageAccess = { activeToolScreen = FileExplorerToolScreen.SAF },
@@ -1556,8 +1624,10 @@ fun FilesScreen(
                                         treeInitialRoot = null
                                         activeToolScreen = FileExplorerToolScreen.TREE
                                     },
-                                    onOpenConvert = {
+                                    onOpenConvertTool = { title, categories ->
                                         convertInitialPaths = emptyList()
+                                        convertScreenTitle = title
+                                        convertAllowedCategories = categories
                                         activeToolScreen = FileExplorerToolScreen.CONVERT
                                     },
                                     onOpenRclone = {
@@ -1869,51 +1939,66 @@ fun FilesScreen(
             )
         }
 
-        // Dedicated full-screen tool screens (Duplicate, Bin, SAF, App Manager)
+        // Dedicated full-screen tool screens (Duplicate, Bin, SAF, App Manager, Convert, Tree, Rclone)
         if (activeToolScreen != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
                     .zIndex(5f)
+                    .predictiveBackForegroundLayer(
+                        active = isToolPredictiveBackActive,
+                        progressProvider = { toolPredictiveBackProgress.value },
+                        edgeProvider = { toolPredictiveBackEdge }
+                    )
+                    .background(MaterialTheme.colorScheme.background)
             ) {
         CompositionLocalProvider(LocalScreenBackActive provides isBackActive) {
         when (activeToolScreen) {
             FileExplorerToolScreen.DUPLICATES,
             FileExplorerToolScreen.ALIKE,
             FileExplorerToolScreen.CLEANER -> {
-                val (toolTitle, toolModes, toolTag) = when (activeToolScreen) {
-                    FileExplorerToolScreen.ALIKE -> Triple(
-                        "Alike",
-                        listOf(
-                            KrokietScanMode.SIMILAR_IMAGES,
-                            KrokietScanMode.SIMILAR_VIDEOS,
-                            KrokietScanMode.SAME_MUSIC
-                        ),
-                        "files_tool_screen_alike"
+                val focusedMode = activeScanMode
+                val (toolTitle, toolModes, toolTag) = if (focusedMode != null) {
+                    Triple(
+                        focusedMode.label,
+                        listOf(focusedMode),
+                        "files_tool_screen_${focusedMode.name.lowercase()}"
                     )
-                    FileExplorerToolScreen.CLEANER -> Triple(
-                        "Cleaner",
-                        listOf(
-                            KrokietScanMode.BIG_FILES,
-                            KrokietScanMode.EMPTY_FILES,
-                            KrokietScanMode.TEMPORARY_FILES,
-                            KrokietScanMode.BAD_EXTENSIONS,
-                            KrokietScanMode.BROKEN_FILES
-                        ),
-                        "files_tool_screen_cleaner"
-                    )
-                    else -> Triple(
-                        "Duplicates",
-                        listOf(KrokietScanMode.DUPLICATES),
-                        "files_tool_screen_duplicates"
-                    )
+                } else {
+                    when (activeToolScreen) {
+                        FileExplorerToolScreen.ALIKE -> Triple(
+                            "Alike",
+                            listOf(
+                                KrokietScanMode.SIMILAR_IMAGES,
+                                KrokietScanMode.SIMILAR_VIDEOS,
+                                KrokietScanMode.SAME_MUSIC
+                            ),
+                            "files_tool_screen_alike"
+                        )
+                        FileExplorerToolScreen.CLEANER -> Triple(
+                            "Cleaner",
+                            listOf(
+                                KrokietScanMode.BIG_FILES,
+                                KrokietScanMode.EMPTY_FILES,
+                                KrokietScanMode.TEMPORARY_FILES,
+                                KrokietScanMode.BAD_EXTENSIONS,
+                                KrokietScanMode.BROKEN_FILES
+                            ),
+                            "files_tool_screen_cleaner"
+                        )
+                        else -> Triple(
+                            "Duplicates",
+                            listOf(KrokietScanMode.DUPLICATES),
+                            "files_tool_screen_duplicates"
+                        )
+                    }
                 }
                 DuplicateFinderScreen(
                     rootPath = toolScanRoot,
                     showHidden = showHidden,
                     screenTitle = toolTitle,
                     allowedModes = toolModes,
+                    initialMode = focusedMode ?: toolModes.first(),
                     screenTestTag = toolTag,
                     onDeletePaths = { paths ->
                         activeToolScreen = null
@@ -1939,7 +2024,10 @@ fun FilesScreen(
                     },
                     onRefreshExplorer = { affected -> triggerRefresh(affected) },
                     onMessage = onShowMessage,
-                    onBack = { activeToolScreen = null }
+                    onBack = {
+                        activeScanMode = null
+                        activeToolScreen = null
+                    }
                 )
             }
             FileExplorerToolScreen.BIN -> {
@@ -2028,6 +2116,8 @@ fun FilesScreen(
                     },
                     onConvertPaths = { paths ->
                         convertInitialPaths = paths
+                        convertAllowedCategories = null
+                        convertScreenTitle = "File Converter"
                         activeToolScreen = FileExplorerToolScreen.CONVERT
                     },
                     onRefreshExplorer = { affected -> triggerRefresh(affected) },
@@ -2044,11 +2134,17 @@ fun FilesScreen(
                     initialPaths = convertInitialPaths,
                     showHidden = showHidden,
                     isVisible = isBackActive,
+                    allowedCategories = convertAllowedCategories,
+                    screenTitle = convertScreenTitle,
                     onOpenEntry = { entry ->
+                        convertAllowedCategories = null
+                        convertScreenTitle = "File Converter"
                         activeToolScreen = null
                         openEntry(entry)
                     },
                     onJumpToFolder = { targetPath ->
+                        convertAllowedCategories = null
+                        convertScreenTitle = "File Converter"
                         activeToolScreen = null
                         navigateToPath(targetPath)
                     },
@@ -2056,6 +2152,8 @@ fun FilesScreen(
                     onMessage = onShowMessage,
                     onBack = {
                         convertInitialPaths = emptyList()
+                        convertAllowedCategories = null
+                        convertScreenTitle = "File Converter"
                         activeToolScreen = null
                     }
                 )
@@ -2708,17 +2806,15 @@ private fun FilesRootDashboard(
     onSelectVolume: (StorageVolumeInfo) -> Unit,
     onSelectCategory: (FileCategory) -> Unit,
     onSelectBookmark: (QuickBookmark) -> Unit,
-    onOpenDuplicates: () -> Unit,
-    onOpenAlike: () -> Unit,
-    onOpenCleaner: () -> Unit,
+    onOpenScanTool: (KrokietScanMode) -> Unit,
     onOpenTrash: () -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenStorageAccess: () -> Unit,
     onOpenTree: () -> Unit,
-    onOpenConvert: () -> Unit,
+    onOpenConvertTool: (String, List<ConvertCategory>) -> Unit,
     onOpenRclone: () -> Unit,
-    onOpenBatchOrganizer: () -> Unit = {},
-    onOpenDateFixer: () -> Unit = {},
+    onOpenBatchOrganizer: (BatchOrganizerRequest) -> Unit = {},
+    onOpenDateFixer: (DateFixerRequest) -> Unit = {},
     vaultNoteCount: Int = 0,
     onOpenVault: () -> Unit = {},
     onOpenDailyNote: () -> Unit = {}
@@ -2780,7 +2876,7 @@ private fun FilesRootDashboard(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Default.Storage,
+                                            imageVector = Icons.Outlined.Storage,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.size(22.dp)
@@ -2804,7 +2900,7 @@ private fun FilesRootDashboard(
                                     )
                                 }
                                 Icon(
-                                    imageVector = Icons.Default.ChevronRight,
+                                    imageVector = Icons.Outlined.KeyboardArrowRight,
                                     contentDescription = "Open ${vol.name}",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(22.dp)
@@ -2839,7 +2935,7 @@ private fun FilesRootDashboard(
                     CollectionTile(
                         title = "SAF",
                         count = if (mountedSafCount > 0) "$mountedSafCount mounted" else "Storage access",
-                        icon = Icons.Default.Shield,
+                        icon = Icons.Outlined.Shield,
                         iconTint = MaterialTheme.colorScheme.onSurface,
                         iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                         onClick = onOpenStorageAccess,
@@ -2919,7 +3015,7 @@ private fun FilesRootDashboard(
                             CollectionTile(
                                 title = bm.label,
                                 count = "Pinned folder",
-                                icon = Icons.Default.Star,
+                                icon = Icons.Outlined.Star,
                                 iconTint = MaterialTheme.colorScheme.onSurface,
                                 iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onSelectBookmark(bm) },
@@ -2937,14 +3033,14 @@ private fun FilesRootDashboard(
         // Smart Categories as 2-column Tiles matching AlbumsScreen's CollectionTile design
         val categories = remember {
             listOf(
-                Triple(FileCategory.RECENT, Icons.Default.History, "Last 7 days"),
-                Triple(FileCategory.DOCUMENTS, Icons.Default.Description, "PDF & office"),
-                Triple(FileCategory.IMAGES, Icons.Default.Image, "Photos & graphics"),
-                Triple(FileCategory.VIDEOS, Icons.Default.Videocam, "Clips & movies"),
-                Triple(FileCategory.AUDIO, Icons.Default.Audiotrack, "Music & voice"),
+                Triple(FileCategory.RECENT, Icons.Outlined.History, "Last 7 days"),
+                Triple(FileCategory.DOCUMENTS, Icons.Outlined.Description, "PDF & office"),
+                Triple(FileCategory.IMAGES, Icons.Outlined.Image, "Photos & graphics"),
+                Triple(FileCategory.VIDEOS, Icons.Outlined.Videocam, "Clips & movies"),
+                Triple(FileCategory.AUDIO, Icons.Outlined.Audiotrack, "Music & voice"),
                 Triple(FileCategory.ARCHIVES, Icons.Outlined.Archive, "ZIP & TAR"),
-                Triple(FileCategory.APKS, Icons.Default.Apps, "Installers"),
-                Triple(FileCategory.LARGE_FILES, Icons.Default.Storage, "Over 50 MB")
+                Triple(FileCategory.APKS, Icons.Outlined.Apps, "Installers"),
+                Triple(FileCategory.LARGE_FILES, Icons.Outlined.Storage, "Over 50 MB")
             )
         }
         Column(
@@ -3007,12 +3103,10 @@ private fun FilesRootDashboard(
                 modifier = Modifier.padding(horizontal = 2.dp)
             )
             FilesQuickToolsRow(
-                onOpenDuplicates = onOpenDuplicates,
-                onOpenAlike = onOpenAlike,
-                onOpenCleaner = onOpenCleaner,
+                onOpenScanTool = onOpenScanTool,
                 onOpenAppManager = onOpenAppManager,
                 onOpenTree = onOpenTree,
-                onOpenConvert = onOpenConvert,
+                onOpenConvertTool = onOpenConvertTool,
                 onOpenBatchOrganizer = onOpenBatchOrganizer,
                 onOpenDateFixer = onOpenDateFixer
             )

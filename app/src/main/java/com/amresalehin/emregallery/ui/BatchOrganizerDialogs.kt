@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Environment
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -31,6 +30,11 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +65,12 @@ internal fun BatchPresetEditorDialog(
     initialPreset: BatchPreset,
     onSave: (BatchPreset) -> Unit,
     onSaveAndPreview: (BatchPreset) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    titleOverride: String? = null,
+    lockActionType: Boolean = false,
+    enableBackHandler: Boolean = true,
+    isBusy: Boolean = false,
+    busyProgress: Float = 0f
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -133,14 +142,13 @@ internal fun BatchPresetEditorDialog(
         optimizeConfig = optimizeConfig
     )
 
-    BackHandler(onBack = onDismiss)
-
+    PredictiveBackSubScreenContainer(enabled = enableBackHandler, onBack = onDismiss) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             FileToolFloatingTopBar(
-                title = "Preset",
+                title = titleOverride ?: "Preset",
                 onBack = onDismiss,
                 actions = {
                     TextButton(
@@ -182,7 +190,15 @@ internal fun BatchPresetEditorDialog(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            OutlinedTextField(
+            if (isBusy) {
+                LinearProgressIndicator(
+                    progress = { busyProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+            }
+            FileToolTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Name") },
@@ -190,14 +206,16 @@ internal fun BatchPresetEditorDialog(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Action Type Picker
-            SectionHeader("Action")
-            FileToolScrollableChoicePillRow(
-                options = BatchActionType.entries.filter { it != BatchActionType.MANUAL_REVIEW },
-                selectedOption = actionType,
-                labelFor = { it.shortLabel },
-                onSelect = { actionType = it }
-            )
+            if (!lockActionType) {
+                // Action Type Picker
+                SectionHeader("Action")
+                FileToolScrollableChoicePillRow(
+                    options = BatchActionType.entries.filter { it != BatchActionType.MANUAL_REVIEW },
+                    selectedOption = actionType,
+                    labelFor = { it.shortLabel },
+                    onSelect = { actionType = it }
+                )
+            }
 
             // Source (Local / SD or SMB / NAS)
             Row(
@@ -275,14 +293,14 @@ internal fun BatchPresetEditorDialog(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = smbSourceRemoteName,
                         onValueChange = { smbSourceRemoteName = it },
                         label = { Text("Remote") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = smbSourceRemotePath,
                         onValueChange = { smbSourceRemotePath = it },
                         label = { Text("Folder") },
@@ -298,7 +316,7 @@ internal fun BatchPresetEditorDialog(
             when (actionType) {
                 BatchActionType.RENAME -> {
                     SectionHeader("Rename Format")
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = renameConfig.formatTemplate,
                         onValueChange = { renameConfig = renameConfig.copy(formatTemplate = it) },
                         label = { Text("Template") },
@@ -315,14 +333,14 @@ internal fun BatchPresetEditorDialog(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = renameConfig.prefix,
                             onValueChange = { renameConfig = renameConfig.copy(prefix = it) },
                             label = { Text("Prefix") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = renameConfig.suffix,
                             onValueChange = { renameConfig = renameConfig.copy(suffix = it) },
                             label = { Text("Suffix") },
@@ -331,14 +349,14 @@ internal fun BatchPresetEditorDialog(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = renameConfig.findText,
                             onValueChange = { renameConfig = renameConfig.copy(findText = it) },
                             label = { Text("Find") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = renameConfig.replaceText,
                             onValueChange = { renameConfig = renameConfig.copy(replaceText = it) },
                             label = { Text("Replace") },
@@ -357,7 +375,7 @@ internal fun BatchPresetEditorDialog(
                     }
                     if (renameConfig.useCounter) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = renameConfig.counterStart.toString(),
                                 onValueChange = { v ->
                                     v.toIntOrNull()?.let { renameConfig = renameConfig.copy(counterStart = it) }
@@ -367,7 +385,7 @@ internal fun BatchPresetEditorDialog(
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = renameConfig.counterPadDigits.toString(),
                                 onValueChange = { v ->
                                     v.toIntOrNull()?.let { renameConfig = renameConfig.copy(counterPadDigits = it.coerceIn(1, 8)) }
@@ -394,7 +412,7 @@ internal fun BatchPresetEditorDialog(
 
                 BatchActionType.ORGANIZE -> {
                     SectionHeader("Folder Template")
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = organizeConfig.folderTemplate,
                         onValueChange = { organizeConfig = organizeConfig.copy(folderTemplate = it) },
                         label = { Text("Subfolder pattern") },
@@ -412,7 +430,7 @@ internal fun BatchPresetEditorDialog(
                         onPick = { folderPickerTarget = "organize_dest" },
                         onClear = { organizeConfig = organizeConfig.copy(destinationRoot = "") }
                     )
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = organizeConfig.missingMetadataFallback,
                         onValueChange = { organizeConfig = organizeConfig.copy(missingMetadataFallback = it) },
                         label = { Text("Fallback folder") },
@@ -465,14 +483,14 @@ internal fun BatchPresetEditorDialog(
                                 onSelect = { moveConfig = moveConfig.copy(smbRemoteName = it.name) }
                             )
                         }
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = moveConfig.smbRemoteName,
                             onValueChange = { moveConfig = moveConfig.copy(smbRemoteName = it) },
                             label = { Text("Remote name") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = moveConfig.smbRemotePath,
                             onValueChange = { moveConfig = moveConfig.copy(smbRemotePath = it) },
                             label = { Text("Remote subfolder") },
@@ -489,14 +507,14 @@ internal fun BatchPresetEditorDialog(
                 BatchActionType.EXIF_EDIT -> {
                     SectionHeader("EXIF Fields")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = exifConfig.make.orEmpty(),
                             onValueChange = { exifConfig = exifConfig.copy(make = it.ifBlank { null }) },
                             label = { Text("Make") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = exifConfig.model.orEmpty(),
                             onValueChange = { exifConfig = exifConfig.copy(model = it.ifBlank { null }) },
                             label = { Text("Model") },
@@ -505,14 +523,14 @@ internal fun BatchPresetEditorDialog(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = exifConfig.artist.orEmpty(),
                             onValueChange = { exifConfig = exifConfig.copy(artist = it.ifBlank { null }) },
                             label = { Text("Artist") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = exifConfig.copyright.orEmpty(),
                             onValueChange = { exifConfig = exifConfig.copy(copyright = it.ifBlank { null }) },
                             label = { Text("Copyright") },
@@ -520,7 +538,7 @@ internal fun BatchPresetEditorDialog(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = exifConfig.description.orEmpty(),
                         onValueChange = { exifConfig = exifConfig.copy(description = it.ifBlank { null }) },
                         label = { Text("Description") },
@@ -559,7 +577,7 @@ internal fun BatchPresetEditorDialog(
                     var dateText by remember {
                         mutableStateOf(BatchOrganizerEngine.formatDisplayDate(dateSetConfig.baseEpochMillis))
                     }
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = dateText,
                         onValueChange = { txt ->
                             dateText = txt
@@ -596,14 +614,14 @@ internal fun BatchPresetEditorDialog(
                         BatchChoicePill(label = "Write mtime", selected = filenameDateConfig.writeFileModifiedDate, onClick = { filenameDateConfig = filenameDateConfig.copy(writeFileModifiedDate = !filenameDateConfig.writeFileModifiedDate) })
                         BatchChoicePill(label = "Only if missing", selected = filenameDateConfig.onlyIfExifMissing, onClick = { filenameDateConfig = filenameDateConfig.copy(onlyIfExifMissing = !filenameDateConfig.onlyIfExifMissing) })
                     }
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = filenameDateConfig.customRegex,
                         onValueChange = { filenameDateConfig = filenameDateConfig.copy(customRegex = it) },
                         label = { Text("Custom regex (optional)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = filenameDateConfig.customDateFormat,
                         onValueChange = { filenameDateConfig = filenameDateConfig.copy(customDateFormat = it) },
                         label = { Text("Custom format (e.g. yyyyMMdd_HHmmss)") },
@@ -621,7 +639,7 @@ internal fun BatchPresetEditorDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
+                        FileToolTextField(
                             value = gpxConfig.gpxFilePath.substringAfterLast('/'),
                             onValueChange = {},
                             readOnly = true,
@@ -709,7 +727,7 @@ internal fun BatchPresetEditorDialog(
                 BatchChoicePill(label = "Hidden", selected = filter.includeHidden, onClick = { filter = filter.copy(includeHidden = !filter.includeHidden) })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                FileToolTextField(
                     value = filter.includeKeywords.joinToString(", "),
                     onValueChange = { txt ->
                         filter = filter.copy(includeKeywords = txt.split(",").map { it.trim() }.filter { it.isNotEmpty() })
@@ -718,7 +736,7 @@ internal fun BatchPresetEditorDialog(
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedTextField(
+                FileToolTextField(
                     value = filter.excludeKeywords.joinToString(", "),
                     onValueChange = { txt ->
                         filter = filter.copy(excludeKeywords = txt.split(",").map { it.trim() }.filter { it.isNotEmpty() })
@@ -779,6 +797,7 @@ internal fun BatchPresetEditorDialog(
 
             Spacer(Modifier.height(24.dp))
         }
+    }
     }
 
     if (folderPickerTarget != null) {
@@ -846,8 +865,7 @@ internal fun BatchPreviewDialog(
     val changedCount = remember(items) { items.count { it.willChange } }
     val conflictCount = remember(items) { items.count { it.hasConflict } }
 
-    BackHandler(onBack = onDismiss)
-
+    PredictiveBackSubScreenContainer(enabled = true, onBack = onDismiss) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -953,6 +971,7 @@ internal fun BatchPreviewDialog(
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -967,8 +986,7 @@ internal fun ManualReviewDialog(
         editableItems.count { it.markedForDelete || (it.targetName.isNotBlank() && it.targetName != it.sourceName) }
     }
 
-    BackHandler(onBack = onDismiss)
-
+    PredictiveBackSubScreenContainer(enabled = true, onBack = onDismiss) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -1049,7 +1067,7 @@ internal fun ManualReviewDialog(
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            OutlinedTextField(
+                            FileToolTextField(
                                 value = item.targetName,
                                 onValueChange = { updated ->
                                     editableItems = editableItems.toMutableList().also { list ->
@@ -1082,6 +1100,7 @@ internal fun ManualReviewDialog(
             }
         }
     }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1097,8 +1116,7 @@ internal fun WorkflowEditorDialog(
     var schedule by remember { mutableStateOf(initialWorkflow.schedule) }
     var enabled by remember { mutableStateOf(initialWorkflow.enabled) }
 
-    BackHandler(onBack = onDismiss)
-
+    PredictiveBackSubScreenContainer(enabled = true, onBack = onDismiss) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -1149,7 +1167,7 @@ internal fun WorkflowEditorDialog(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            OutlinedTextField(
+            FileToolTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Workflow name") },
@@ -1274,6 +1292,7 @@ internal fun WorkflowEditorDialog(
             Spacer(Modifier.height(24.dp))
         }
     }
+    }
 }
 
 @Composable
@@ -1302,7 +1321,7 @@ internal fun WatcherEditorDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
+                FileToolTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Rule name") },
@@ -1498,7 +1517,7 @@ private fun ExifConditionDialog(
                     onSelect = { op = it }
                 )
                 if (op != ExifConditionOperator.EXISTS && op != ExifConditionOperator.MISSING) {
-                    OutlinedTextField(
+                    FileToolTextField(
                         value = value,
                         onValueChange = { value = it },
                         label = { Text("Value") },
@@ -1543,11 +1562,11 @@ private fun AddSmbRemoteDialog(
         title = { Text("Add SMB / NAS") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = remoteName, onValueChange = { remoteName = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host / IP") }, singleLine = true)
-                OutlinedTextField(value = share, onValueChange = { share = it }, label = { Text("Share / Path") }, singleLine = true)
-                OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("Username") }, singleLine = true)
-                OutlinedTextField(
+                FileToolTextField(value = remoteName, onValueChange = { remoteName = it }, label = { Text("Name") }, singleLine = true)
+                FileToolTextField(value = host, onValueChange = { host = it }, label = { Text("Host / IP") }, singleLine = true)
+                FileToolTextField(value = share, onValueChange = { share = it }, label = { Text("Share / Path") }, singleLine = true)
+                FileToolTextField(value = user, onValueChange = { user = it }, label = { Text("Username") }, singleLine = true)
+                FileToolTextField(
                     value = pass,
                     onValueChange = { pass = it },
                     label = { Text("Password") },
@@ -1610,7 +1629,7 @@ private fun FolderSelectField(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        OutlinedTextField(
+        FileToolTextField(
             value = path,
             onValueChange = {},
             readOnly = true,
@@ -1639,7 +1658,7 @@ private fun SignedIntField(
     onValueChange: (Int) -> Unit
 ) {
     var text by remember(value) { mutableStateOf(value.toString()) }
-    OutlinedTextField(
+    FileToolTextField(
         value = text,
         onValueChange = { raw ->
             text = raw
@@ -1704,4 +1723,51 @@ internal fun BatchChoicePill(
             )
         }
     }
+}
+
+@Composable
+internal fun FileToolTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    textStyle: TextStyle = LocalTextStyle.current,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        readOnly = readOnly,
+        textStyle = textStyle,
+        label = label,
+        placeholder = placeholder,
+        trailingIcon = trailingIcon,
+        supportingText = supportingText,
+        isError = isError,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        shape = RoundedCornerShape(22.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+        )
+    )
 }

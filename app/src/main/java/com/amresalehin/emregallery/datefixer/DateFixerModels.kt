@@ -8,7 +8,8 @@ import java.util.UUID
 data class DateFixerRequest(
     val initialPaths: List<String> = emptyList(),
     val initialTab: DateFixerTab = DateFixerTab.ASSISTANT,
-    val initialMode: DateFixerMode? = null
+    val initialMode: DateFixerMode? = null,
+    val standaloneMode: Boolean = false
 )
 
 enum class DateFixerTab(val label: String) {

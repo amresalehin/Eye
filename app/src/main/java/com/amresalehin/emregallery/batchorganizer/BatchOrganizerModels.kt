@@ -9,7 +9,8 @@ data class BatchOrganizerRequest(
     val initialPaths: List<String> = emptyList(),
     val initialFolder: String? = null,
     val initialTab: BatchOrganizerTab = BatchOrganizerTab.PRESETS,
-    val initialTool: BatchActionType? = null
+    val initialTool: BatchActionType? = null,
+    val standaloneMode: Boolean = false
 )
 
 enum class BatchOrganizerTab(val label: String) {

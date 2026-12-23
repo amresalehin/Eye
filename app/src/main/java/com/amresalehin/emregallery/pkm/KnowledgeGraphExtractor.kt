@@ -468,13 +468,14 @@ object KnowledgeGraphExtractor {
             for (entity in sorted) {
                 beforeEachBatch()
                 val norm = normalizeForDedup(entity.label)
-                if (norm.length < 3) continue
-                val existing = lexicalCanonicalByNorm[norm]
-                if (existing != null && existing.id != entity.id) {
-                    aliasToCanonical[entity.id] = existing.id
-                } else {
-                    lexicalCanonicalByNorm[norm] = entity
-                    survivors.add(entity)
+                if (norm.length >= 3) {
+                    val existing = lexicalCanonicalByNorm[norm]
+                    if (existing != null && existing.id != entity.id) {
+                        aliasToCanonical[entity.id] = existing.id
+                    } else {
+                        lexicalCanonicalByNorm[norm] = entity
+                        survivors.add(entity)
+                    }
                 }
                 processedEntities++
                 onProgress(processedEntities, totalEntities)

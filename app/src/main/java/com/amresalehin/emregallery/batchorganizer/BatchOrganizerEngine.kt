@@ -2422,7 +2422,7 @@ object BatchOrganizerEngine {
         )
 
         sendFinishedBroadcast(context, preset.actionType.name, preset.name, processed, failed)
-        result
+        return result
     }
 
     private fun sendFinishedBroadcast(

@@ -53,6 +53,26 @@ data class WebSearchHit(
     val snippet: String
 )
 
+data class ConstellationNavigationRequest(
+    val targetExpression: String,
+    val dateRange: TemporalDateRange? = null,
+    val entityId: String? = null,
+    val requestedAtMillis: Long = System.currentTimeMillis()
+)
+
+object ConstellationNavigationEvents {
+    private val _requests = kotlinx.coroutines.flow.MutableStateFlow<ConstellationNavigationRequest?>(null)
+    val requests: kotlinx.coroutines.flow.StateFlow<ConstellationNavigationRequest?> = _requests
+
+    fun requestNavigation(req: ConstellationNavigationRequest) {
+        _requests.value = req
+    }
+
+    fun consume() {
+        _requests.value = null
+    }
+}
+
 object VaultToolRegistry {
 
     private const val WEB_TIMEOUT_SECONDS = 12L
@@ -72,6 +92,8 @@ object VaultToolRegistry {
     private val cachedDefaultTools: List<VaultAgentTool> by lazy {
         listOf(
             VaultSearchTool(),
+            GraphQueryTool(),
+            NavigateKnowledgeGraphTool(),
             VaultReadFileTool(),
             VaultSaveNoteTool(),
             VaultAppendDailyNoteTool(),
@@ -620,6 +642,92 @@ object VaultToolRegistry {
                 content = "Prepared Android share confirmation chip.",
                 suggestedAction = action
             )
+        }
+    }
+
+    // 11. graph_query (ported from paulvisciano/knowledge-graph MCP query_knowledge_graph)
+    class GraphQueryTool : VaultAgentTool {
+        override val name = "graph_query"
+        override val description = "Query the local entity-and-relation knowledge graph by date range (e.g. 'last month', 'August 2026') or entity/URI neighborhood."
+        override val statusLabel = "Traversing knowledge graph…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("query", JSONObject().put("type", "string").put("description", "Date expression, entity name, or URI to traverse."))
+                .put("depth", JSONObject().put("type", "integer").put("description", "Hop depth 1 or 2 (default 1).")))
+            .put("required", JSONArray().put("query"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val q = args.optString("query").trim()
+            if (q.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: query")
+            val depth = args.optInt("depth", 1).coerceIn(1, 2)
+            val graph = KnowledgeGraphStore.getInstance(context)
+            val sb = StringBuilder()
+
+            val dateRange = TemporalQueryParser.scanDateRange(q)
+            if (dateRange != null) {
+                val items = graph.getContentEntitiesInDateRange(dateRange, limit = 25)
+                sb.appendLine("Date range ${dateRange.startDate}..${dateRange.endDate} (${items.size} items):")
+                for (item in items) {
+                    sb.appendLine("- [${item.kind.wire}] ${item.label} (${item.id})")
+                }
+            }
+
+            val neighbors = graph.getNeighborhood(listOf(q), maxDepth = depth, maxNodes = 25)
+            if (neighbors.isNotEmpty()) {
+                sb.appendLine("Connected entities (depth <= $depth):")
+                for (n in neighbors) {
+                    sb.appendLine("- [${n.entity.kind.wire}] ${n.entity.label} via ${n.relation.relationType.wire} (hop ${n.hopDepth})")
+                }
+            }
+
+            val resultText = sb.toString().trim()
+            return if (resultText.isEmpty()) {
+                ToolExecutionResult(true, "No matching graph entities found for '$q'.")
+            } else {
+                ToolExecutionResult(true, resultText)
+            }
+        }
+    }
+
+    // 12. navigate_knowledge_graph (ported from paulvisciano/knowledge-graph MCP navigate_knowledge_graph)
+    class NavigateKnowledgeGraphTool : VaultAgentTool {
+        override val name = "navigate_knowledge_graph"
+        override val description = "Fly the 3D Constellation camera to a time period (e.g. 'last month', 'August 2026', 'yesterday') or entity."
+        override val statusLabel = "Navigating 3D Constellation…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("target", JSONObject().put("type", "string").put("description", "Time expression or entity label/URI to navigate to.")))
+            .put("required", JSONArray().put("target"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val target = args.optString("target").trim()
+            if (target.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: target")
+            val range = TemporalQueryParser.scanDateRange(target)
+            ConstellationNavigationEvents.requestNavigation(
+                ConstellationNavigationRequest(
+                    targetExpression = target,
+                    dateRange = range,
+                    entityId = if (range == null) target else null
+                )
+            )
+            val detail = if (range != null) {
+                "Navigated Constellation to ${range.startDate}..${range.endDate} ('$target')."
+            } else {
+                "Requested Constellation navigation to entity '$target'."
+            }
+            return ToolExecutionResult(true, detail)
         }
     }
 }

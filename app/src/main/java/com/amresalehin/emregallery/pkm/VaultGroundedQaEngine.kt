@@ -1325,6 +1325,57 @@ object VaultGroundedQaEngine {
             coveredUris.add(hit.uri)
         }
 
+        // 3.5. Temporal + 1-Hop Knowledge Graph Expansion (ported from paulvisciano/knowledge-graph)
+        runCatching {
+            val kgStore = KnowledgeGraphStore.getInstance(appCtx)
+            val temporalRange = TemporalQueryParser.scanDateRange(query)
+            if (temporalRange != null) {
+                val temporalEntities = kgStore.getContentEntitiesInDateRange(temporalRange, limit = 24)
+                for (ent in temporalEntities) {
+                    if (ent.id in coveredUris) continue
+                    val fullText = store.getDocumentFullText(ent.id, profile.knowledgeModelId)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: ent.description.takeIf { it.isNotBlank() }
+                        ?: continue
+                    candidates.add(
+                        GroundedContextChunk(
+                            sourceUri = ent.id,
+                            title = ent.label.ifBlank { KnowledgeUri.displayLabel(ent.id) },
+                            text = fullText.take(1200),
+                            score = 0.22f + lexicalBoost(fullText, ent.label),
+                            chunkIndex = 0,
+                            sectionLabel = "Date: ${temporalRange.matchedExpression}"
+                        )
+                    )
+                    coveredUris.add(ent.id)
+                }
+            }
+
+            val seedUris = candidates.sortedByDescending { it.score }.take(6).map { it.sourceUri }.distinct()
+            if (seedUris.isNotEmpty()) {
+                val graphHits = kgStore.getNeighborhood(seedIds = seedUris, maxDepth = 1, maxNodes = 20)
+                for (hit in graphHits) {
+                    val uri = hit.entity.sourceUri.ifBlank { hit.entity.id }
+                    if (uri in coveredUris) continue
+                    val fullText = store.getDocumentFullText(uri, profile.knowledgeModelId)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: hit.entity.description.takeIf { it.isNotBlank() }
+                        ?: continue
+                    candidates.add(
+                        GroundedContextChunk(
+                            sourceUri = uri,
+                            title = hit.entity.label.ifBlank { KnowledgeUri.displayLabel(uri) },
+                            text = fullText.take(900),
+                            score = 0.14f + (hit.relation.weight * 0.04f) + lexicalBoost(fullText, hit.entity.label),
+                            chunkIndex = 0,
+                            sectionLabel = "Linked (${hit.relation.relationType.wire})"
+                        )
+                    )
+                    coveredUris.add(uri)
+                }
+            }
+        }
+
         // 4. Optional AnythingLLM Stage-2 Cross-Encoder Reranking (ms-marco-MiniLM-L-6-v2 ONNX / fallback)
         val rerankedCandidates = if (useReranker && candidates.size > 1) {
             val pool = candidates.sortedByDescending { it.score }.take((maxChunks * 4).coerceAtLeast(16))

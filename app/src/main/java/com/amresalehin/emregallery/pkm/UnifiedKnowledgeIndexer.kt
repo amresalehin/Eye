@@ -412,6 +412,12 @@ object UnifiedKnowledgeIndexer {
             fileFingerprint = currentFp,
             docTitle = file.name
         )
+        runCatching {
+            KnowledgeLinkStore.getInstance(appCtx).syncLinksFromText(
+                sourceUri = canonicalUri,
+                text = extractedText
+            )
+        }
         fastFingerprintCache[fpKey] = currentFp
         return true
     }
@@ -530,6 +536,9 @@ object UnifiedKnowledgeIndexer {
         }
         if (staleUris.isNotEmpty()) {
             store.deleteBatch(staleUris, modelId = null)
+            runCatching {
+                KnowledgeLinkStore.getInstance(appCtx).deleteSources(staleUris)
+            }
             fastFingerprintCache.clear()
         }
         return staleUris.size

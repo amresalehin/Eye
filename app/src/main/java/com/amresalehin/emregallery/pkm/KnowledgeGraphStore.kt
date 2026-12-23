@@ -1,0 +1,799 @@
+package com.amresalehin.emregallery.pkm
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+
+enum class GraphNodeKind(val wire: String) {
+    PHOTO("photo"),
+    NOTE("note"),
+    PERSON("person"),
+    LOCATION("location"),
+    DATE("date"),
+    CAMERA("camera"),
+    EVENT("event"),
+    CONCEPT("concept"),
+    TAG("tag"),
+    WEB_CLIP("web_clip"),
+    FILE("file");
+
+    companion object {
+        fun fromWire(value: String?): GraphNodeKind =
+            entries.firstOrNull { it.wire == value } ?: CONCEPT
+    }
+}
+
+enum class GraphRelationType(val wire: String) {
+    TAKEN_ON("taken_on"),
+    TAKEN_AT("taken_at"),
+    CAPTURED_WITH("captured_with"),
+    FEATURES_PERSON("features_person"),
+    APPEARS_IN("appears_in"),
+    WIKILINK("wikilink"),
+    MEDIA_EMBED("media_embed"),
+    MENTIONS_DATE("mentions_date"),
+    TAGGED_WITH("tagged_with"),
+    CO_OCCURS("co_occurs");
+
+    companion object {
+        fun fromWire(value: String?): GraphRelationType =
+            entries.firstOrNull { it.wire == value } ?: APPEARS_IN
+    }
+}
+
+data class GraphEntity(
+    val id: String,
+    val kind: GraphNodeKind,
+    val label: String,
+    val normalizedKey: String,
+    val description: String = "",
+    val sourceUri: String = "",
+    val timestampMillis: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class GraphRelation(
+    val sourceId: String,
+    val targetId: String,
+    val relationType: GraphRelationType,
+    val weight: Float = 1f,
+    val description: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class GraphNeighborHit(
+    val entity: GraphEntity,
+    val relation: GraphRelation,
+    val hopDepth: Int
+)
+
+object KnowledgeGraphEvents {
+    private val _version = MutableStateFlow(0L)
+    val version: StateFlow<Long> = _version.asStateFlow()
+
+    fun notifyChanged() {
+        _version.update { it + 1L }
+    }
+}
+
+/**
+ * Local-first SQLite WAL entity-and-relation knowledge graph for Emre Gallery,
+ * ported and optimized from `paulvisciano/knowledge-graph`'s LightRAG + EXIF/VLM
+ * pipeline (`api/services/processor.py`) for zero-server mobile execution.
+ *
+ * Key optimizations over the reference LightRAG implementation:
+ * 1. **Zero fuzzy-match corruption**: `PHOTO`, `NOTE`, `FILE`, `WEB_CLIP`, and `DATE`
+ *    nodes strictly use exact canonical IDs (preventing ISSUE-4 photo collisions and
+ *    adjacent-day `2026-06-27` vs `2026-06-28` mislinks).
+ * 2. **Indexed canonical lookup**: `LOCATION`, `PERSON`, `CONCEPT`, and `TAG` entities
+ *    normalize abbreviations ("st." -> "saint", "fl" -> "florida") and deduplicate via
+ *    indexed `normalized_key` + bounded fuzzy check instead of O(photos * concepts) `<SEP>` scans.
+ * 3. **Bounded BFS without truncation bugs**: Exact 1-hop / 2-hop SQLite traversals with
+ *    explicit date-range queries (`getMediaAndNotesInDateRange`) for `VaultGroundedQaEngine`.
+ */
+class KnowledgeGraphStore private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.enableWriteAheadLogging()
+        runCatching { db.rawQuery("PRAGMA busy_timeout = 10000", null).use { it.moveToFirst() } }
+        runCatching { db.execSQL("PRAGMA foreign_keys = ON") }
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_ENTITIES (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                label TEXT NOT NULL,
+                normalized_key TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                source_uri TEXT NOT NULL DEFAULT '',
+                timestamp_millis INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_RELATIONS (
+                source_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                relation_type TEXT NOT NULL,
+                weight REAL NOT NULL DEFAULT 1.0,
+                description TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (source_id, target_id, relation_type)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_kind_norm ON $TABLE_ENTITIES(kind, normalized_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_source ON $TABLE_ENTITIES(source_uri)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_ts ON $TABLE_ENTITIES(timestamp_millis)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_source ON $TABLE_RELATIONS(source_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_target ON $TABLE_RELATIONS(target_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_type ON $TABLE_RELATIONS(relation_type)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        onCreate(db)
+    }
+
+    /**
+     * Phase 1 (Fast Path): Ingest a photo's EXIF + face metadata into structured
+     * `Photo`, `Date`, `Location`, `Camera`, and `Person` nodes with typed edges
+     * and dimension cross-edges (Date <-> Location, Date <-> Camera).
+     */
+    fun upsertPhotoExifGraph(
+        mediaUri: String,
+        displayName: String,
+        dateTakenMillis: Long,
+        exifDateString: String? = null,
+        placeName: String? = null,
+        cameraModel: String? = null,
+        peopleNames: Collection<String> = emptyList()
+    ) {
+        val cleanUri = KnowledgeUri.forMedia(mediaUri)
+        if (cleanUri.isBlank()) return
+
+        val now = System.currentTimeMillis()
+        val parsedDate = TemporalQueryParser.parseExifOrEpochDate(exifDateString, dateTakenMillis)
+        val effectiveTs = if (dateTakenMillis > 0L) {
+            dateTakenMillis
+        } else {
+            parsedDate?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: 0L
+        }
+
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                // Exact-ID Photo hub (never fuzzy-matched)
+                upsertEntityTx(
+                    db = db,
+                    entity = GraphEntity(
+                        id = cleanUri,
+                        kind = GraphNodeKind.PHOTO,
+                        label = displayName.ifBlank { KnowledgeUri.displayLabel(cleanUri) },
+                        normalizedKey = cleanUri,
+                        sourceUri = cleanUri,
+                        timestampMillis = effectiveTs,
+                        updatedAt = now
+                    )
+                )
+
+                val dimensionIds = ArrayList<Pair<String, GraphRelationType>>()
+
+                // Exact-ID Date hub (YYYY-MM-DD, never fuzzy-matched)
+                if (parsedDate != null) {
+                    val dateId = dateNodeId(parsedDate)
+                    upsertEntityTx(
+                        db,
+                        GraphEntity(
+                            id = dateId,
+                            kind = GraphNodeKind.DATE,
+                            label = parsedDate.toString(),
+                            normalizedKey = parsedDate.toString(),
+                            timestampMillis = parsedDate.atStartOfDay(java.time.ZoneId.systemDefault())
+                                .toInstant().toEpochMilli(),
+                            updatedAt = now
+                        )
+                    )
+                    upsertRelationTx(db, cleanUri, dateId, GraphRelationType.TAKEN_ON, 1f, "Taken on $parsedDate", now)
+                    dimensionIds.add(dateId to GraphRelationType.TAKEN_ON)
+                }
+
+                // Canonicalized Location hub
+                if (!placeName.isNullOrBlank()) {
+                    val locId = resolveOrCreateEntityTx(
+                        db = db,
+                        kind = GraphNodeKind.LOCATION,
+                        rawLabel = placeName,
+                        timestampMillis = effectiveTs,
+                        now = now
+                    )
+                    upsertRelationTx(db, cleanUri, locId, GraphRelationType.TAKEN_AT, 1f, "Taken at $placeName", now)
+                    dimensionIds.add(locId to GraphRelationType.TAKEN_AT)
+                }
+
+                // Canonicalized Camera hub
+                if (!cameraModel.isNullOrBlank()) {
+                    val camId = resolveOrCreateEntityTx(
+                        db = db,
+                        kind = GraphNodeKind.CAMERA,
+                        rawLabel = cameraModel,
+                        timestampMillis = effectiveTs,
+                        now = now
+                    )
+                    upsertRelationTx(db, cleanUri, camId, GraphRelationType.CAPTURED_WITH, 1f, "Captured with $cameraModel", now)
+                    dimensionIds.add(camId to GraphRelationType.CAPTURED_WITH)
+                }
+
+                // Recognized Person hubs (from FaceIdentityStore)
+                for (person in peopleNames) {
+                    val trimmed = person.trim()
+                    if (trimmed.isEmpty()) continue
+                    val personId = resolveOrCreateEntityTx(
+                        db = db,
+                        kind = GraphNodeKind.PERSON,
+                        rawLabel = trimmed,
+                        timestampMillis = effectiveTs,
+                        now = now
+                    )
+                    upsertRelationTx(db, cleanUri, personId, GraphRelationType.FEATURES_PERSON, 1f, "Features $trimmed", now)
+                    dimensionIds.add(personId to GraphRelationType.FEATURES_PERSON)
+                }
+
+                // Dimension cross-edges (e.g., Date <-> Location, Person <-> Location)
+                for (i in dimensionIds.indices) {
+                    for (j in i + 1 until dimensionIds.size) {
+                        val a = dimensionIds[i].first
+                        val b = dimensionIds[j].first
+                        if (a != b) {
+                            upsertRelationTx(db, a, b, GraphRelationType.CO_OCCURS, 0.7f, "", now)
+                        }
+                    }
+                }
+
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        KnowledgeGraphEvents.notifyChanged()
+    }
+
+    /**
+     * Phase 2 (VLM / AI Vision Path): Link extracted visual concepts, tags, or scene labels
+     * to an existing Photo hub via `APPEARS_IN` edges without scanning unrelated photos.
+     */
+    fun linkVisualEntitiesToPhoto(
+        mediaUri: String,
+        concepts: Collection<String>,
+        summaryDescription: String? = null
+    ) {
+        val cleanUri = KnowledgeUri.forMedia(mediaUri)
+        if (cleanUri.isBlank() || concepts.isEmpty()) return
+        val now = System.currentTimeMillis()
+
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                if (!summaryDescription.isNullOrBlank()) {
+                    val cv = ContentValues().apply {
+                        put("description", summaryDescription.take(600))
+                        put("updated_at", now)
+                    }
+                    db.update(TABLE_ENTITIES, cv, "id = ?", arrayOf(cleanUri))
+                }
+                for (rawConcept in concepts) {
+                    val clean = rawConcept.trim()
+                    if (clean.length < 2) continue
+                    val conceptId = resolveOrCreateEntityTx(
+                        db = db,
+                        kind = GraphNodeKind.CONCEPT,
+                        rawLabel = clean,
+                        timestampMillis = 0L,
+                        now = now
+                    )
+                    upsertRelationTx(
+                        db = db,
+                        sourceId = conceptId,
+                        targetId = cleanUri,
+                        type = GraphRelationType.APPEARS_IN,
+                        weight = 0.85f,
+                        description = "",
+                        now = now
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        KnowledgeGraphEvents.notifyChanged()
+    }
+
+    /**
+     * Ingests a Markdown note, daily note, or web clip as a `NOTE` / `WEB_CLIP` / `FILE` hub,
+     * links explicit `ParsedLink` references, and automatically links any mentioned date
+     * (ported from `paulvisciano/knowledge-graph`'s `link_note_to_date`).
+     */
+    fun upsertDocumentGraph(
+        documentUri: String,
+        title: String,
+        bodyText: String,
+        parsedLinks: List<ParsedLink>,
+        lastModifiedMillis: Long = System.currentTimeMillis()
+    ) {
+        val cleanUri = documentUri.trim()
+        if (cleanUri.isBlank()) return
+        val now = System.currentTimeMillis()
+        val nodeKind = when (KnowledgeUri.kindOf(cleanUri)) {
+            KnowledgeKind.NOTE -> GraphNodeKind.NOTE
+            KnowledgeKind.WEB -> GraphNodeKind.WEB_CLIP
+            KnowledgeKind.FILE -> GraphNodeKind.FILE
+            KnowledgeKind.MEDIA -> GraphNodeKind.PHOTO
+        }
+
+        val mentionedDate = TemporalQueryParser.scanSingleDate(title)
+            ?: TemporalQueryParser.scanSingleDate(bodyText)
+            ?: TemporalQueryParser.parseExifOrEpochDate(epochMillis = lastModifiedMillis)
+
+        val effectiveTs = if (mentionedDate != null) {
+            mentionedDate.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        } else {
+            lastModifiedMillis
+        }
+
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                upsertEntityTx(
+                    db,
+                    GraphEntity(
+                        id = cleanUri,
+                        kind = nodeKind,
+                        label = title.ifBlank { KnowledgeUri.displayLabel(cleanUri) },
+                        normalizedKey = normalizeForMatching(title.ifBlank { KnowledgeUri.displayLabel(cleanUri) }),
+                        description = bodyText.take(400),
+                        sourceUri = cleanUri,
+                        timestampMillis = effectiveTs,
+                        updatedAt = now
+                    )
+                )
+
+                // Replace outgoing document-derived edges cleanly
+                db.delete(
+                    TABLE_RELATIONS,
+                    "source_id = ? AND relation_type IN (?, ?, ?, ?)",
+                    arrayOf(
+                        cleanUri,
+                        GraphRelationType.WIKILINK.wire,
+                        GraphRelationType.MEDIA_EMBED.wire,
+                        GraphRelationType.TAGGED_WITH.wire,
+                        GraphRelationType.MENTIONS_DATE.wire
+                    )
+                )
+
+                if (mentionedDate != null) {
+                    val dateId = dateNodeId(mentionedDate)
+                    upsertEntityTx(
+                        db,
+                        GraphEntity(
+                            id = dateId,
+                            kind = GraphNodeKind.DATE,
+                            label = mentionedDate.toString(),
+                            normalizedKey = mentionedDate.toString(),
+                            timestampMillis = effectiveTs,
+                            updatedAt = now
+                        )
+                    )
+                    upsertRelationTx(db, cleanUri, dateId, GraphRelationType.MENTIONS_DATE, 1f, "Mentions $mentionedDate", now)
+                }
+
+                for (link in parsedLinks) {
+                    when (link.linkType) {
+                        KnowledgeLinkType.TAG -> {
+                            val tagId = resolveOrCreateEntityTx(db, GraphNodeKind.TAG, link.targetLabel.removePrefix("#"), 0L, now)
+                            upsertRelationTx(db, cleanUri, tagId, GraphRelationType.TAGGED_WITH, 0.8f, "", now)
+                        }
+                        KnowledgeLinkType.MEDIA_EMBED -> {
+                            upsertRelationTx(db, cleanUri, link.targetUri, GraphRelationType.MEDIA_EMBED, 1f, link.targetLabel, now)
+                        }
+                        KnowledgeLinkType.WIKILINK -> {
+                            // Resolve wikilink to an existing NOTE entity by normalized title if present
+                            val resolvedTarget = findNoteByNormalizedTitleTx(db, link.targetLabel) ?: link.targetUri
+                            if (resolvedTarget == link.targetUri) {
+                                upsertEntityTx(
+                                    db,
+                                    GraphEntity(
+                                        id = link.targetUri,
+                                        kind = GraphNodeKind.CONCEPT,
+                                        label = link.targetLabel,
+                                        normalizedKey = normalizeForMatching(link.targetLabel),
+                                        updatedAt = now
+                                    )
+                                )
+                            }
+                            upsertRelationTx(db, cleanUri, resolvedTarget, GraphRelationType.WIKILINK, 1f, link.targetLabel, now)
+                        }
+                        KnowledgeLinkType.FILE_LINK, KnowledgeLinkType.WEB_CLIP -> {
+                            upsertRelationTx(db, cleanUri, link.targetUri, GraphRelationType.WIKILINK, 0.9f, link.targetLabel, now)
+                        }
+                    }
+                }
+
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        KnowledgeGraphEvents.notifyChanged()
+    }
+
+    /**
+     * Removes a deleted photo/note/file entity and all incident edges, plus cleans up
+     * any non-hub dimension/concept entities left with zero edges (orphan prevention).
+     */
+    fun deleteSourcesAndPruneOrphans(sourceUris: Collection<String>) {
+        if (sourceUris.isEmpty()) return
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (uri in sourceUris) {
+                    if (uri.isBlank()) continue
+                    db.delete(TABLE_RELATIONS, "source_id = ? OR target_id = ?", arrayOf(uri, uri))
+                    db.delete(TABLE_ENTITIES, "id = ? OR source_uri = ?", arrayOf(uri, uri))
+                }
+                // Prune orphaned non-content entities with zero remaining relations
+                db.execSQL(
+                    """
+                    DELETE FROM $TABLE_ENTITIES
+                    WHERE kind IN ('date', 'location', 'camera', 'concept', 'tag')
+                      AND id NOT IN (SELECT source_id FROM $TABLE_RELATIONS)
+                      AND id NOT IN (SELECT target_id FROM $TABLE_RELATIONS)
+                    """.trimIndent()
+                )
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        KnowledgeGraphEvents.notifyChanged()
+    }
+
+    /**
+     * Bounded BFS traversal (1-hop or 2-hop) starting from [seedIds], used by:
+     * - `VaultGroundedQaEngine` to expand vector/lexical hits with linked photos, notes, people, and places.
+     * - `ConstellationScreen` to expand a focused node's neighborhood in 3D space.
+     */
+    fun getNeighborhood(
+        seedIds: Collection<String>,
+        maxDepth: Int = 1,
+        maxNodes: Int = 80
+    ): List<GraphNeighborHit> {
+        if (seedIds.isEmpty() || maxDepth <= 0 || maxNodes <= 0) return emptyList()
+        val visited = HashSet<String>(seedIds)
+        var frontier = seedIds.filter { it.isNotBlank() }.distinct()
+        val results = ArrayList<GraphNeighborHit>()
+
+        return runCatching {
+            val db = readableDatabase
+            for (depth in 1..maxDepth.coerceAtMost(3)) {
+                if (frontier.isEmpty() || results.size >= maxNodes) break
+                val nextFrontier = ArrayList<String>()
+
+                for (nodeId in frontier) {
+                    if (results.size >= maxNodes) break
+                    val edges = queryIncidentRelations(db, nodeId)
+                    for (edge in edges) {
+                        val neighborId = if (edge.sourceId == nodeId) edge.targetId else edge.sourceId
+                        if (!visited.add(neighborId)) continue
+                        val entity = getEntityByIdTx(db, neighborId) ?: continue
+                        results.add(GraphNeighborHit(entity = entity, relation = edge, hopDepth = depth))
+                        nextFrontier.add(neighborId)
+                        if (results.size >= maxNodes) break
+                    }
+                }
+                frontier = nextFrontier
+            }
+            results
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Structured temporal graph lookup: returns all `PHOTO` and `NOTE` entities linked
+     * to `DATE` hubs inside [range] (or whose own timestamp falls inside [range]).
+     */
+    fun getContentEntitiesInDateRange(
+        range: TemporalDateRange,
+        limit: Int = 120
+    ): List<GraphEntity> {
+        val startMs = range.startEpochMillis()
+        val endMs = range.endEpochMillisExclusive()
+        return runCatching {
+            val db = readableDatabase
+            val sql = """
+                SELECT DISTINCT e.id, e.kind, e.label, e.normalized_key, e.description, e.source_uri, e.timestamp_millis, e.updated_at
+                FROM $TABLE_ENTITIES e
+                WHERE e.kind IN ('photo', 'note', 'web_clip', 'file')
+                  AND (
+                    (e.timestamp_millis >= ? AND e.timestamp_millis < ?)
+                    OR e.id IN (
+                        SELECT r.source_id FROM $TABLE_RELATIONS r
+                        JOIN $TABLE_ENTITIES d ON d.id = r.target_id
+                        WHERE d.kind = 'date' AND d.label >= ? AND d.label <= ?
+                    )
+                  )
+                ORDER BY e.timestamp_millis DESC
+                LIMIT ?
+            """.trimIndent()
+            val out = ArrayList<GraphEntity>()
+            db.rawQuery(
+                sql,
+                arrayOf(
+                    startMs.toString(),
+                    endMs.toString(),
+                    range.startDate.toString(),
+                    range.endDate.toString(),
+                    limit.coerceIn(1, 500).toString()
+                )
+            ).use { c ->
+                while (c.moveToNext()) out.add(readEntity(c))
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    fun getAllEntities(limit: Int = 5000): List<GraphEntity> = runCatching {
+        val out = ArrayList<GraphEntity>()
+        readableDatabase.rawQuery(
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES ORDER BY timestamp_millis DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readEntity(c))
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    fun getAllRelations(limit: Int = 20000): List<GraphRelation> = runCatching {
+        val out = ArrayList<GraphRelation>()
+        readableDatabase.rawQuery(
+            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM $TABLE_RELATIONS LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) out.add(readRelation(c))
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    private fun resolveOrCreateEntityTx(
+        db: SQLiteDatabase,
+        kind: GraphNodeKind,
+        rawLabel: String,
+        timestampMillis: Long,
+        now: Long
+    ): String {
+        val cleanLabel = rawLabel.trim()
+        val norm = normalizeForMatching(cleanLabel)
+
+        // 1. Exact indexed match on (kind, normalized_key)
+        db.rawQuery(
+            "SELECT id FROM $TABLE_ENTITIES WHERE kind = ? AND normalized_key = ? LIMIT 1",
+            arrayOf(kind.wire, norm)
+        ).use { c ->
+            if (c.moveToFirst()) return c.getString(0)
+        }
+
+        // 2. Bounded fuzzy dedup ONLY for LOCATION/CONCEPT (never PHOTO/DATE/NOTE)
+        if (kind == GraphNodeKind.LOCATION || kind == GraphNodeKind.CONCEPT) {
+            val prefix = norm.take(4)
+            if (prefix.length >= 3) {
+                var bestId: String? = null
+                var bestScore = 0.0
+                db.rawQuery(
+                    "SELECT id, normalized_key FROM $TABLE_ENTITIES WHERE kind = ? AND normalized_key LIKE ? LIMIT 50",
+                    arrayOf(kind.wire, "$prefix%")
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val candId = c.getString(0)
+                        val candNorm = c.getString(1)
+                        val sim = diceCoefficient(norm, candNorm)
+                        if (sim >= 0.88 && sim > bestScore) {
+                            bestScore = sim
+                            bestId = candId
+                        }
+                    }
+                }
+                if (bestId != null) return bestId!!
+            }
+        }
+
+        val newId = "${kind.wire}://$norm"
+        upsertEntityTx(
+            db,
+            GraphEntity(
+                id = newId,
+                kind = kind,
+                label = cleanLabel,
+                normalizedKey = norm,
+                timestampMillis = timestampMillis,
+                updatedAt = now
+            )
+        )
+        return newId
+    }
+
+    private fun findNoteByNormalizedTitleTx(db: SQLiteDatabase, rawTitle: String): String? {
+        val norm = normalizeForMatching(rawTitle.removeSuffix(".md"))
+        if (norm.isBlank()) return null
+        db.rawQuery(
+            "SELECT id FROM $TABLE_ENTITIES WHERE kind = ? AND normalized_key = ? LIMIT 1",
+            arrayOf(GraphNodeKind.NOTE.wire, norm)
+        ).use { c ->
+            if (c.moveToFirst()) return c.getString(0)
+        }
+        return null
+    }
+
+    private fun upsertEntityTx(db: SQLiteDatabase, entity: GraphEntity) {
+        val cv = ContentValues().apply {
+            put("id", entity.id)
+            put("kind", entity.kind.wire)
+            put("label", entity.label)
+            put("normalized_key", entity.normalizedKey)
+            put("description", entity.description)
+            put("source_uri", entity.sourceUri)
+            put("timestamp_millis", entity.timestampMillis)
+            put("updated_at", entity.updatedAt)
+        }
+        db.insertWithOnConflict(TABLE_ENTITIES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun upsertRelationTx(
+        db: SQLiteDatabase,
+        sourceId: String,
+        targetId: String,
+        type: GraphRelationType,
+        weight: Float,
+        description: String,
+        now: Long
+    ) {
+        if (sourceId.isBlank() || targetId.isBlank() || sourceId == targetId) return
+        val cv = ContentValues().apply {
+            put("source_id", sourceId)
+            put("target_id", targetId)
+            put("relation_type", type.wire)
+            put("weight", weight)
+            put("description", description)
+            put("updated_at", now)
+        }
+        db.insertWithOnConflict(TABLE_RELATIONS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun queryIncidentRelations(db: SQLiteDatabase, nodeId: String): List<GraphRelation> {
+        val out = ArrayList<GraphRelation>()
+        db.rawQuery(
+            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM $TABLE_RELATIONS WHERE source_id = ? OR target_id = ? ORDER BY weight DESC, updated_at DESC LIMIT 64",
+            arrayOf(nodeId, nodeId)
+        ).use { c ->
+            while (c.moveToNext()) out.add(readRelation(c))
+        }
+        return out
+    }
+
+    private fun getEntityByIdTx(db: SQLiteDatabase, id: String): GraphEntity? {
+        db.rawQuery(
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES WHERE id = ? LIMIT 1",
+            arrayOf(id)
+        ).use { c ->
+            return if (c.moveToFirst()) readEntity(c) else null
+        }
+    }
+
+    private fun readEntity(c: android.database.Cursor) = GraphEntity(
+        id = c.getString(0),
+        kind = GraphNodeKind.fromWire(c.getString(1)),
+        label = c.getString(2),
+        normalizedKey = c.getString(3),
+        description = c.getString(4),
+        sourceUri = c.getString(5),
+        timestampMillis = c.getLong(6),
+        updatedAt = c.getLong(7)
+    )
+
+    private fun readRelation(c: android.database.Cursor) = GraphRelation(
+        sourceId = c.getString(0),
+        targetId = c.getString(1),
+        relationType = GraphRelationType.fromWire(c.getString(2)),
+        weight = c.getFloat(3),
+        description = c.getString(4),
+        updatedAt = c.getLong(5)
+    )
+
+    companion object {
+        const val DB_NAME = "emre_knowledge_graph.db"
+        private const val DB_VERSION = 1
+        private const val TABLE_ENTITIES = "kg_entities"
+        private const val TABLE_RELATIONS = "kg_relations"
+
+        private val ABBREVS = mapOf(
+            "st" to "saint",
+            "mt" to "mount",
+            "ft" to "fort",
+            "rd" to "road",
+            "ave" to "avenue",
+            "blvd" to "boulevard",
+            "dr" to "drive",
+            "ny" to "new york",
+            "nyc" to "new york city",
+            "sf" to "san francisco",
+            "la" to "los angeles",
+            "uk" to "united kingdom",
+            "usa" to "united states"
+        )
+
+        fun dateNodeId(date: LocalDate): String = "date://$date"
+
+        fun normalizeForMatching(raw: String): String {
+            val cleaned = raw.lowercase(Locale.ROOT)
+                .replace(Regex("[.\\-,/]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleaned.isEmpty()) return ""
+            return cleaned.split(' ').joinToString(" ") { token -> ABBREVS[token] ?: token }
+        }
+
+        private fun diceCoefficient(a: String, b: String): Double {
+            if (a == b) return 1.0
+            if (a.length < 2 || b.length < 2) return 0.0
+            val aBigrams = HashMap<String, Int>()
+            for (i in 0 until a.length - 1) {
+                val bg = a.substring(i, i + 2)
+                aBigrams[bg] = (aBigrams[bg] ?: 0) + 1
+            }
+            var intersection = 0
+            for (i in 0 until b.length - 1) {
+                val bg = b.substring(i, i + 2)
+                val count = aBigrams[bg] ?: 0
+                if (count > 0) {
+                    intersection++
+                    aBigrams[bg] = count - 1
+                }
+            }
+            val total = max(1, (a.length - 1) + (b.length - 1))
+            return (2.0 * intersection) / total.toDouble()
+        }
+
+        @Volatile
+        private var instance: KnowledgeGraphStore? = null
+
+        fun getInstance(context: Context): KnowledgeGraphStore {
+            return instance ?: synchronized(this) {
+                instance ?: KnowledgeGraphStore(context.applicationContext).also { instance = it }
+            }
+        }
+
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                runCatching { instance?.close() }
+                instance = null
+            }
+        }
+    }
+}

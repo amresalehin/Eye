@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.File
 import java.util.Locale
 
 enum class KnowledgeLinkType(val wire: String) {
@@ -57,6 +58,11 @@ object WikilinkParser {
     private val TYPED_URI_REGEX = Regex("(?<![\\w/])((?:content|media|file|note|web)://[^\\s)\"'<>\\]]+)")
     private val INLINE_TAG_REGEX = Regex("(?<=^|[\\s(])#([\\p{L}\\p{N}_/-]{2,48})(?=$|[\\s),.;:!?])")
 
+    fun normalizeWikilinkUri(rawTitle: String): String {
+        val clean = rawTitle.trim().removeSuffix(".md").lowercase(Locale.ROOT)
+        return "wikilink://$clean"
+    }
+
     fun parseLinks(text: String): List<ParsedLink> {
         if (text.isBlank()) return emptyList()
         val seen = LinkedHashSet<String>()
@@ -66,7 +72,7 @@ object WikilinkParser {
             val rawTarget = match.groupValues[1].trim()
             if (rawTarget.isEmpty()) continue
             val alias = match.groupValues[2].trim().ifEmpty { rawTarget }
-            val normalizedTarget = "wikilink://${rawTarget.lowercase(Locale.ROOT)}"
+            val normalizedTarget = normalizeWikilinkUri(rawTarget)
             if (seen.add("w|$normalizedTarget")) {
                 results.add(
                     ParsedLink(
@@ -123,11 +129,17 @@ object WikilinkParser {
 }
 
 /**
- * Local-first SQLite WAL store for explicit bidirectional links and backlinks across
- * photos, videos, Markdown vault notes, local files, and clipped web pages.
+ * Upgraded drop-in replacement for `KnowledgeLinkStore`:
+ * - Fixes wikilink backlink URI mismatch (`getBacklinks` now matches both exact URI and
+ *   `wikilink://<note-stem>` for note/file URIs).
+ * - Adds batch `deleteSources(uris)` so `UnifiedKnowledgeIndexer.pruneStaleDocuments`
+ *   never leaks dangling edges.
+ * - Automatically mirrors document links + date mentions into [KnowledgeGraphStore].
  */
 class KnowledgeLinkStore private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    private val appContext: Context = context.applicationContext
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -156,7 +168,12 @@ class KnowledgeLinkStore private constructor(context: Context) :
         onCreate(db)
     }
 
-    fun syncLinksFromText(sourceUri: String, text: String, extraLinks: List<ParsedLink> = emptyList()) {
+    fun syncLinksFromText(
+        sourceUri: String,
+        text: String,
+        extraLinks: List<ParsedLink> = emptyList(),
+        mirrorToKnowledgeGraph: Boolean = true
+    ) {
         if (sourceUri.isBlank()) return
         val parsed = buildList {
             addAll(WikilinkParser.parseLinks(text))
@@ -183,6 +200,17 @@ class KnowledgeLinkStore private constructor(context: Context) :
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
+            }
+        }
+        if (mirrorToKnowledgeGraph) {
+            runCatching {
+                KnowledgeGraphStore.getInstance(appContext).upsertDocumentGraph(
+                    documentUri = sourceUri,
+                    title = KnowledgeUri.displayLabel(sourceUri),
+                    bodyText = text,
+                    parsedLinks = parsed,
+                    lastModifiedMillis = now
+                )
             }
         }
         KnowledgeLinkEvents.notifyChanged()
@@ -219,16 +247,54 @@ class KnowledgeLinkStore private constructor(context: Context) :
         return queryEdges(sql, args)
     }
 
+    /**
+     * Returns all backlinks pointing to [targetUri], including `[[wikilink]]` edges
+     * whose normalized target matches a note/file's filename stem.
+     */
     fun getBacklinks(targetUri: String): List<KnowledgeLinkEdge> {
         if (targetUri.isBlank()) return emptyList()
-        val sql = "SELECT source_uri, target_uri, target_label, link_type, updated_at FROM $TABLE_LINKS WHERE target_uri = ? ORDER BY updated_at DESC"
-        return queryEdges(sql, arrayOf(targetUri))
+        val localPath = KnowledgeUri.extractLocalPath(targetUri)
+        val stemAlias = localPath?.let { path ->
+            val stem = File(path).nameWithoutExtension
+            if (stem.isNotBlank()) WikilinkParser.normalizeWikilinkUri(stem) else null
+        }
+
+        return if (stemAlias != null && stemAlias != targetUri) {
+            val sql = """
+                SELECT source_uri, target_uri, target_label, link_type, updated_at
+                FROM $TABLE_LINKS
+                WHERE target_uri = ? OR target_uri = ?
+                ORDER BY updated_at DESC
+            """.trimIndent()
+            queryEdges(sql, arrayOf(targetUri, stemAlias))
+                .distinctBy { "${it.sourceUri}|${it.linkType.wire}" }
+        } else {
+            val sql = "SELECT source_uri, target_uri, target_label, link_type, updated_at FROM $TABLE_LINKS WHERE target_uri = ? ORDER BY updated_at DESC"
+            queryEdges(sql, arrayOf(targetUri))
+        }
     }
 
     fun deleteSource(sourceUri: String) {
-        if (sourceUri.isBlank()) return
+        deleteSources(listOf(sourceUri))
+    }
+
+    fun deleteSources(sourceUris: Collection<String>) {
+        val valid = sourceUris.filter { it.isNotBlank() }.distinct()
+        if (valid.isEmpty()) return
         runCatching {
-            writableDatabase.delete(TABLE_LINKS, "source_uri = ? OR target_uri = ?", arrayOf(sourceUri, sourceUri))
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (uri in valid) {
+                    db.delete(TABLE_LINKS, "source_uri = ? OR target_uri = ?", arrayOf(uri, uri))
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        runCatching {
+            KnowledgeGraphStore.getInstance(appContext).deleteSourcesAndPruneOrphans(valid)
         }
         KnowledgeLinkEvents.notifyChanged()
     }

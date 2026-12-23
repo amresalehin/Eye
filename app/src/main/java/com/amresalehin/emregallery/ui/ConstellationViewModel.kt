@@ -50,6 +50,11 @@ internal object ConstellationOverviewSnapshotCache {
     }
 }
 
+enum class ConstellationLayoutMode {
+    VISUAL_SIMILARITY,
+    TIME_DEPTH_GRAPH
+}
+
 data class SimilarPhotoNeighbor(
     val uri: String,
     val similarity: Float
@@ -71,7 +76,13 @@ data class ConstellationUiState(
     val searchQuery: String = "",
     val isSearching: Boolean = false,
     val searchMatchScores: Map<String, Float> = emptyMap(),
-    val focusedNeighbors: List<SimilarPhotoNeighbor> = emptyList()
+    val focusedNeighbors: List<SimilarPhotoNeighbor> = emptyList(),
+    val layoutMode: ConstellationLayoutMode = ConstellationLayoutMode.VISUAL_SIMILARITY,
+    val spatialNodes: List<com.amresalehin.emregallery.semantic.SpatialGraphNode> = emptyList(),
+    val spatialEdges: List<com.amresalehin.emregallery.pkm.GraphRelation> = emptyList(),
+    val spatialBucketTargets: Map<String, com.amresalehin.emregallery.semantic.TimeBucketCameraTarget> = emptyMap(),
+    val pendingCameraTarget: com.amresalehin.emregallery.semantic.TimeBucketCameraTarget? = null,
+    val focusedGraphNeighbors: List<com.amresalehin.emregallery.pkm.GraphNeighborHit> = emptyList()
 )
 
 class ConstellationViewModel(application: Application) : AndroidViewModel(application) {
@@ -534,6 +545,94 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
         } else {
             IndexingForegroundService.downloadSemanticModel(appCtx, force = false)
         }
+    }
+
+    fun setLayoutMode(
+        mode: ConstellationLayoutMode,
+        focusedNodeId: String? = activeFocusedUri
+    ) {
+        _uiState.update { it.copy(layoutMode = mode) }
+        if (mode == ConstellationLayoutMode.TIME_DEPTH_GRAPH) {
+            refreshTimeDepthGraph(focusedNodeId)
+        }
+    }
+
+    fun refreshTimeDepthGraph(
+        focusedNodeId: String? = activeFocusedUri,
+        granularity: com.amresalehin.emregallery.semantic.TimeBucketGranularity =
+            com.amresalehin.emregallery.semantic.TimeBucketGranularity.MONTH
+    ) {
+        viewModelScope.launch {
+            val snap = withContext(Dispatchers.Default) {
+                val kg = com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
+                val entities = kg.getAllEntities(limit = 4000)
+                val relations = kg.getAllRelations(limit = 16000)
+                com.amresalehin.emregallery.semantic.TimeDepthGraphLayout.buildLayout(
+                    entities = entities,
+                    relations = relations,
+                    focusedNodeId = focusedNodeId,
+                    granularity = granularity
+                )
+            }
+            val graphNeighbors = if (!focusedNodeId.isNullOrBlank()) {
+                withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
+                        .getNeighborhood(listOf(focusedNodeId), maxDepth = 1, maxNodes = 24)
+                }
+            } else {
+                emptyList()
+            }
+            _uiState.update {
+                it.copy(
+                    spatialNodes = snap.nodes,
+                    spatialEdges = snap.edges,
+                    spatialBucketTargets = snap.bucketTargets,
+                    focusedGraphNeighbors = graphNeighbors
+                )
+            }
+        }
+    }
+
+    fun navigateToTimeExpression(expression: String) {
+        val range = com.amresalehin.emregallery.pkm.TemporalQueryParser.scanDateRange(expression) ?: return
+        viewModelScope.launch {
+            if (_uiState.value.spatialBucketTargets.isEmpty()) {
+                val kg = com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(appCtx)
+                val snap = withContext(Dispatchers.Default) {
+                    com.amresalehin.emregallery.semantic.TimeDepthGraphLayout.buildLayout(
+                        entities = kg.getAllEntities(limit = 4000),
+                        relations = kg.getAllRelations(limit = 16000)
+                    )
+                }
+                val target = com.amresalehin.emregallery.semantic.TimeDepthGraphLayout.resolveCameraTarget(snap, range)
+                _uiState.update {
+                    it.copy(
+                        layoutMode = ConstellationLayoutMode.TIME_DEPTH_GRAPH,
+                        spatialNodes = snap.nodes,
+                        spatialEdges = snap.edges,
+                        spatialBucketTargets = snap.bucketTargets,
+                        pendingCameraTarget = target
+                    )
+                }
+            } else {
+                val current = com.amresalehin.emregallery.semantic.SpatialGraphSnapshot(
+                    nodes = _uiState.value.spatialNodes,
+                    edges = _uiState.value.spatialEdges,
+                    bucketTargets = _uiState.value.spatialBucketTargets
+                )
+                val target = com.amresalehin.emregallery.semantic.TimeDepthGraphLayout.resolveCameraTarget(current, range)
+                _uiState.update {
+                    it.copy(
+                        layoutMode = ConstellationLayoutMode.TIME_DEPTH_GRAPH,
+                        pendingCameraTarget = target
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumePendingCameraTarget() {
+        _uiState.update { it.copy(pendingCameraTarget = null) }
     }
 
     private fun progressPercent(processed: Int, total: Int): Int {

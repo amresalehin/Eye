@@ -425,6 +425,50 @@ fun ConstellationScreen(
         )
     }
 
+    fun slewToCoordinates3D(x: Float, y: Float, z: Float, targetScale: Float? = null) {
+        val sx = FloatArray(1); val sy = FloatArray(1); val sz = FloatArray(1)
+        EmbeddingGraphEngine.mapToInteriorShell(x, y, z, 0, sx, sy, sz)
+        animateCamera3D(
+            targetYaw = atan2(sx[0], sz[0]),
+            targetPitch = atan2(sy[0], hypot(sx[0], sz[0])),
+            targetScale = targetScale
+        )
+    }
+
+    var activeKnowledgeNoteFile by remember { mutableStateOf<java.io.File?>(null) }
+    var focusedSpatialNodeId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshTimeDepthGraph()
+        com.amresalehin.emregallery.pkm.ConstellationNavigationEvents.requests.collect { req ->
+            if (req != null) {
+                viewModel.navigateToTimeExpression(req.targetExpression)
+                com.amresalehin.emregallery.pkm.ConstellationNavigationEvents.consume()
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.nodes.isEmpty(), uiState.spatialNodes.isNotEmpty(), uiState.isLoading) {
+        if (uiState.nodes.isEmpty() &&
+            uiState.spatialNodes.isNotEmpty() &&
+            !uiState.isLoading &&
+            uiState.layoutMode == ConstellationLayoutMode.VISUAL_SIMILARITY
+        ) {
+            viewModel.setLayoutMode(ConstellationLayoutMode.TIME_DEPTH_GRAPH)
+        }
+    }
+
+    LaunchedEffect(uiState.pendingCameraTarget) {
+        val target = uiState.pendingCameraTarget ?: return@LaunchedEffect
+        slewToCoordinates3D(
+            x = target.centerX,
+            y = target.centerY,
+            z = target.centerZ,
+            targetScale = 2.2f
+        )
+        viewModel.consumePendingCameraTarget()
+    }
+
     fun stepZoom(factor: Float) {
         val target = (scaleAnim.targetValue * factor).coerceAtLeast(MIN_SAFE_SCALE)
         animateScale3D(target, durationMs = 220)
@@ -774,6 +818,8 @@ fun ConstellationScreen(
         visibleNodes,
         viewportVisibleUris,
         focusedUri,
+        focusedSpatialNodeId,
+        uiState.focusedGraphNeighbors,
         uiState.focusedNeighbors,
         searchActive,
         uiState.searchMatchScores,
@@ -788,6 +834,14 @@ fun ConstellationScreen(
                     if (n.uri != focusedUri) list.add(n.uri)
                 }
                 list
+            }
+            focusedSpatialNodeId != null && uiState.focusedGraphNeighbors.isNotEmpty() -> {
+                uiState.focusedGraphNeighbors
+                    .mapNotNull { hit ->
+                        val cand = hit.entity.sourceUri.ifBlank { hit.entity.id }
+                        if (cand in mediaByUri) cand else null
+                    }
+                    .distinct()
             }
             searchActive -> {
                 uiState.searchMatchScores.entries
@@ -832,6 +886,15 @@ fun ConstellationScreen(
             EmbeddingGraphTopBar(
                 query = uiState.searchQuery,
                 isSearching = uiState.isSearching,
+                layoutMode = uiState.layoutMode,
+                onToggleLayoutMode = {
+                    val next = if (uiState.layoutMode == ConstellationLayoutMode.VISUAL_SIMILARITY) {
+                        ConstellationLayoutMode.TIME_DEPTH_GRAPH
+                    } else {
+                        ConstellationLayoutMode.VISUAL_SIMILARITY
+                    }
+                    viewModel.setLayoutMode(next, focusedUri)
+                },
                 gyroEnabled = gyroEnabled,
                 yawRad = yawRad,
                 pitchRad = pitchRad,
@@ -873,7 +936,7 @@ fun ConstellationScreen(
             )
             }
 
-            if (uiState.nodes.isEmpty() && !uiState.isLoading && !uiState.isComputingLayout) {
+            if (uiState.nodes.isEmpty() && uiState.spatialNodes.isEmpty() && !uiState.isLoading && !uiState.isComputingLayout) {
                 EmbeddingEmptyState(
                     modelInstalled = uiState.modelInstalled,
                     profileName = uiState.activeProfile.displayName,
@@ -911,6 +974,57 @@ fun ConstellationScreen(
                     nodes = visibleNodes,
                     edges = visibleEdges,
                     clusters = if (selectedClusterId == null) uiState.clusters else uiState.clusters.filter { it.id == selectedClusterId },
+                    layoutMode = uiState.layoutMode,
+                    spatialNodes = uiState.spatialNodes,
+                    onSelectSpatialNode = { spatialNode ->
+                        val alreadyFocused = focusedSpatialNodeId == spatialNode.id
+                        focusedSpatialNodeId = spatialNode.id
+                        if (spatialNode.kind == com.amresalehin.emregallery.pkm.GraphNodeKind.PHOTO) {
+                            focusedUri = spatialNode.id
+                            viewModel.loadSimilarNeighbors(spatialNode.id)
+                        } else {
+                            focusedUri = null
+                            if (alreadyFocused) {
+                                val localPath = com.amresalehin.emregallery.pkm.KnowledgeUri.extractLocalPath(spatialNode.id)
+                                val webUrl = com.amresalehin.emregallery.pkm.KnowledgeUri.extractWebUrl(spatialNode.id)
+                                when {
+                                    !localPath.isNullOrBlank() -> {
+                                        val file = java.io.File(localPath)
+                                        if (file.exists()) {
+                                            if (isInAppEditableTextFile(file)) {
+                                                activeKnowledgeNoteFile = file
+                                            } else {
+                                                runCatching {
+                                                    val contentUri = androidx.core.content.FileProvider.getUriForFile(
+                                                        context,
+                                                        "${context.packageName}.fileprovider",
+                                                        file
+                                                    )
+                                                    val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                                        setDataAndType(contentUri, "*/*")
+                                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                    }
+                                                    context.startActivity(viewIntent)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    !webUrl.isNullOrBlank() -> {
+                                        runCatching {
+                                            context.startActivity(
+                                                android.content.Intent(
+                                                    android.content.Intent.ACTION_VIEW,
+                                                    android.net.Uri.parse(webUrl)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        viewModel.refreshTimeDepthGraph(focusedNodeId = spatialNode.id)
+                        slewToCoordinates3D(spatialNode.x, spatialNode.y, spatialNode.z, targetScale = 2.0f)
+                    },
                     dynamicClusterColors = dynamicClusterColors,
                     isLoading = uiState.isLoading || uiState.isComputingLayout,
                     focusedUri = focusedUri,
@@ -1061,12 +1175,22 @@ fun ConstellationScreen(
             }
         }
     }
+
+    activeKnowledgeNoteFile?.let { noteFile ->
+        InAppMarkdownNoteDialog(
+            file = noteFile,
+            onDismiss = { activeKnowledgeNoteFile = null },
+            onSaved = { viewModel.refreshTimeDepthGraph(focusedSpatialNodeId) }
+        )
+    }
 }
 
 @Composable
 private fun EmbeddingGraphTopBar(
     query: String,
     isSearching: Boolean,
+    layoutMode: ConstellationLayoutMode,
+    onToggleLayoutMode: () -> Unit,
     gyroEnabled: Boolean,
     yawRad: Float,
     pitchRad: Float,
@@ -1165,6 +1289,26 @@ private fun EmbeddingGraphTopBar(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+                val isTimeMode = layoutMode == ConstellationLayoutMode.TIME_DEPTH_GRAPH
+                Surface(
+                    shape = CircleShape,
+                    color = if (isTimeMode) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .padding(end = 2.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleLayoutMode)
+                        .testTag("embedding_graph_mode_toggle")
+                ) {
+                    Text(
+                        text = if (isTimeMode) "Time" else "Visual",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isTimeMode) MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
                 IconButton(
                     onClick = onToggleGyro,
@@ -1373,6 +1517,9 @@ private fun EmbeddingGraphCanvasCard(
     nodes: List<EmbeddingGraphNode>,
     edges: List<EmbeddingGraphEdge>,
     clusters: List<EmbeddingCluster>,
+    layoutMode: ConstellationLayoutMode = ConstellationLayoutMode.VISUAL_SIMILARITY,
+    spatialNodes: List<com.amresalehin.emregallery.semantic.SpatialGraphNode> = emptyList(),
+    onSelectSpatialNode: (com.amresalehin.emregallery.semantic.SpatialGraphNode) -> Unit = {},
     dynamicClusterColors: Map<Int, Color>,
     isLoading: Boolean,
     focusedUri: String?,
@@ -1935,6 +2082,83 @@ private fun EmbeddingGraphCanvasCard(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Native Material 3 entity pills for non-photo knowledge nodes in Time-Depth mode
+                if (layoutMode == ConstellationLayoutMode.TIME_DEPTH_GRAPH &&
+                    spatialNodes.isNotEmpty() &&
+                    canvasSize.width > 0 &&
+                    canvasSize.height > 0
+                ) {
+                    val entityPills = remember(spatialNodes, scale, yawRad, pitchRad, canvasSize) {
+                        val w = canvasSize.width.toFloat()
+                        val h = canvasSize.height.toFloat()
+                        val out = ArrayList<Pair<com.amresalehin.emregallery.semantic.SpatialGraphNode, ProjectedPoint3D>>()
+                        for (sNode in spatialNodes) {
+                            if (sNode.kind == com.amresalehin.emregallery.pkm.GraphNodeKind.PHOTO) continue
+                            val proj = EmbeddingGraphEngine.project3D(
+                                x = sNode.x,
+                                y = sNode.y,
+                                z = sNode.z,
+                                yawRad = yawRad,
+                                pitchRad = pitchRad,
+                                scale = scale,
+                                viewportWidth = w,
+                                viewportHeight = h
+                            )
+                            if (proj.visible && proj.screenX in 24f..(w - 24f) && proj.screenY in 24f..(h - 24f)) {
+                                out.add(sNode to proj)
+                            }
+                        }
+                        out.sortBy { it.second.depth }
+                        out.take(32)
+                    }
+                    for ((sNode, proj) in entityPills) {
+                        val accent = when (sNode.kind) {
+                            com.amresalehin.emregallery.pkm.GraphNodeKind.PERSON -> MaterialTheme.colorScheme.primary
+                            com.amresalehin.emregallery.pkm.GraphNodeKind.LOCATION -> MaterialTheme.colorScheme.tertiary
+                            com.amresalehin.emregallery.pkm.GraphNodeKind.DATE -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            ),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .offset {
+                                    androidx.compose.ui.unit.IntOffset(
+                                        (proj.screenX - 40f).roundToInt(),
+                                        (proj.screenY - 14f).roundToInt()
+                                    )
+                                }
+                                .clip(CircleShape)
+                                .clickable { onSelectSpatialNode(sNode) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                                Text(
+                                    text = sNode.label.take(18),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

@@ -1157,13 +1157,13 @@ private fun VisualNodeInspectorCard(
     }
 }
 
-@Composable
 private data class ResolvedVisualEdge(
     val edge: VisualGraphEdge,
     val src: VisualGraphNode,
     val dst: VisualGraphNode
 )
 
+@Composable
 private fun VisualGraphCanvas(
     nodes: List<VisualGraphNode>,
     edges: List<VisualGraphEdge>,

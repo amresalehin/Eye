@@ -259,7 +259,7 @@ fun SpeechIndexingCard(
                     KnowledgeUri.forFile(file.absolutePath) in failedUris || file.absolutePath in exceptionPaths
                 }
                 statusMessage = "Retried " + retryFiles.size + " failed files · indexed " + retried +
-                    if (failedAudioFiles.isNotEmpty()) " · " + failedAudioFiles.size + " still failing" else ""
+                    (if (failedAudioFiles.isNotEmpty()) " · " + failedAudioFiles.size + " still failing" else "")
             } catch (cancelled: CancellationException) {
                 statusMessage = "Retry stopped · processed " + progressCurrent + " of " + progressTotal
                 throw cancelled

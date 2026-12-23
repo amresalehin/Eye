@@ -448,11 +448,11 @@ class PhotoHeatmapOverlay(
         const val ALPHA_FULL = 0.55f
         const val MAX_HEAT_ALPHA = 185f
         val COLOR_STOPS = listOf(
-            0.00f to Color.rgb(218, 242, 240), // pale mist (sparse)
-            0.25f to Color.rgb(184, 230, 228), // light seafoam
-            0.50f to Color.rgb(152, 214, 226), // calm aqua sky
-            0.75f to Color.rgb(130, 192, 224), // soft cerulean
-            1.00f to Color.rgb(112, 164, 214)  // calm slate-sky (hotspot core)
+            0.00f to Color.rgb(251, 207, 232), // cotton candy pink (sparse)
+            0.25f to Color.rgb(240, 171, 252), // soft lilac
+            0.50f to Color.rgb(196, 181, 253), // lavender
+            0.75f to Color.rgb(165, 180, 252), // periwinkle
+            1.00f to Color.rgb(147, 197, 253)  // powder blue (hotspot core)
         )
         val RENDER_EXECUTOR = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "Emre-PhotoHeatmap").apply { isDaemon = true }

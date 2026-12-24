@@ -737,7 +737,13 @@ fun BackupRestoreScreen(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                                 Spacer(Modifier.width(10.dp))
-                                Text("Restoring ${(restoreProgress * 100f).roundToInt()}%")
+                                Text(
+                                    if (isInspecting) {
+                                        "Inspecting ${(restoreProgress * 100f).roundToInt()}%"
+                                    } else {
+                                        "Restoring ${(restoreProgress * 100f).roundToInt()}%"
+                                    }
+                                )
                             } else {
                                 Text("Import Backup")
                             }
@@ -985,10 +991,8 @@ fun BackupRestoreScreen(
                         }
                     }
 
-                    // Merge vs replace toggle when collections or AI metadata are selected
-                    if (BackupCategory.COLLECTIONS in uiState.pendingRestoreCategories ||
-                        BackupCategory.AI_METADATA in uiState.pendingRestoreCategories
-                    ) {
+                    // Merge vs replace toggle whenever any restore category is selected
+                    if (uiState.pendingRestoreCategories.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()

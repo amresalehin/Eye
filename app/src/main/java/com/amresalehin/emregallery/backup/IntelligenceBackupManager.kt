@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.ai.AiStoreEvents
 import com.amresalehin.emregallery.data.ExifMetadataCache
@@ -24,9 +25,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
@@ -48,6 +54,8 @@ object IntelligenceBackupManager {
     private const val CUSTOM_PLACES_ENTRY = "custom_places.json"
     private const val DATABASES_PREFIX = "databases/"
     private const val BUFFER_BYTES = 64 * 1024
+    private const val PROGRESS_EMIT_BYTES = 256L * 1024L
+    private const val MAX_TEXT_ENTRY_BYTES = 4 * 1024 * 1024
 
     private val operationMutex = Mutex()
     private val activeOperations = AtomicInteger(0)
@@ -132,15 +140,24 @@ object IntelligenceBackupManager {
                 throw t
             }
             try {
-                onProgress(BackupProgress("Preparing local databases…", 0.1f))
+                onProgress(BackupProgress("Preparing local databases…", 0.02f))
                 val stagedDbFiles = LinkedHashMap<String, File>()
                 val referencedUris = LinkedHashSet<String>()
 
-                // Create WAL-safe, self-contained SQLite snapshots of each selected database.
+                // Create WAL-safe, self-contained SQLite snapshots of each selected database,
+                // weighted by actual disk size so large databases accurately drive progress.
                 val dbNamesToExport = categories.flatMap { it.dbFileNames }.distinct()
-                for ((idx, dbName) in dbNamesToExport.withIndex()) {
+                val existingDbs = dbNamesToExport.mapNotNull { dbName ->
                     val liveDb = appCtx.getDatabasePath(dbName)
-                    if (!liveDb.isFile || liveDb.length() == 0L) continue
+                    if (liveDb.isFile && liveDb.length() > 0L) {
+                        Triple(dbName, liveDb, databaseDiskSize(appCtx, dbName).coerceAtLeast(1L))
+                    } else null
+                }
+                val totalSnapshotBytes = existingDbs.sumOf { it.third }.coerceAtLeast(1L)
+                var snapshottedBytes = 0L
+                for ((dbName, liveDb, dbWeightBytes) in existingDbs) {
+                    val startFrac = 0.02f + 0.33f * (snapshottedBytes.toFloat() / totalSnapshotBytes)
+                    onProgress(BackupProgress("Snapshotting $dbName…", startFrac))
                     val stagedDb = File(stagingDir, dbName)
                     snapshotDatabaseForExport(liveDb, stagedDb)
                     if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
@@ -149,13 +166,14 @@ object IntelligenceBackupManager {
                     }
                     stagedDbFiles[dbName] = stagedDb
                     referencedUris.addAll(BackupDatabaseRewriter.collectReferencedUris(stagedDb, dbName))
-                    val frac = 0.1f + 0.35f * ((idx + 1).toFloat() / dbNamesToExport.size.coerceAtLeast(1))
-                    onProgress(BackupProgress("Snapshotting $dbName…", frac))
+                    snapshottedBytes += dbWeightBytes
+                    val doneFrac = 0.02f + 0.33f * (snapshottedBytes.toFloat() / totalSnapshotBytes)
+                    onProgress(BackupProgress("Snapshotting $dbName…", doneFrac))
                 }
 
                 // Read user collections if selected.
                 val collectionsSnapshot = if (BackupCategory.COLLECTIONS in categories) {
-                    onProgress(BackupProgress("Reading albums & curation…", 0.5f))
+                    onProgress(BackupProgress("Reading albums & curation…", 0.36f))
                     val prefs = MediaCollectionsPreferencesManager(appCtx)
                     BackupCollectionsSnapshot(
                         favourites = prefs.favourites.first(),
@@ -179,7 +197,7 @@ object IntelligenceBackupManager {
                 } else null
 
                 // Build portable media fingerprints for all referenced URIs found in currentMedia.
-                onProgress(BackupProgress("Building portable media fingerprints…", 0.6f))
+                onProgress(BackupProgress("Building portable media fingerprints…", 0.39f))
                 val mediaByUri = currentMedia.associateBy { it.uri }
                 val fingerprints = LinkedHashMap<String, MediaFingerprint>(referencedUris.size)
                 for (uri in referencedUris) {
@@ -235,31 +253,57 @@ object IntelligenceBackupManager {
                     summaryCounts = summaryCounts
                 )
 
-                // Assemble plain ZIP into staging.
-                onProgress(BackupProgress("Compressing archive…", 0.72f))
+                // Assemble plain ZIP into staging with true byte-level compression progress.
+                onProgress(BackupProgress("Compressing archive…", 0.42f))
+                val manifestBytes = BackupJsonCodec.encodeManifest(manifest).toByteArray(Charsets.UTF_8)
+                val mediaManifestBytes = BackupJsonCodec.encodeMediaFingerprints(fingerprints).toByteArray(Charsets.UTF_8)
+                val collectionsBytes = collectionsSnapshot?.let { BackupJsonCodec.encodeCollections(it).toByteArray(Charsets.UTF_8) }
+                val customPlacesBytes = customPlacesJson?.toByteArray(Charsets.UTF_8)
+                val totalZipInputBytes = (
+                    manifestBytes.size.toLong() +
+                        mediaManifestBytes.size.toLong() +
+                        (collectionsBytes?.size?.toLong() ?: 0L) +
+                        (customPlacesBytes?.size?.toLong() ?: 0L) +
+                        stagedDbFiles.values.sumOf { it.length() }
+                    ).coerceAtLeast(1L)
+                var zippedBytes = 0L
+
                 val plainZipFile = File(stagingDir, "payload.zip")
                 ZipOutputStream(BufferedOutputStream(FileOutputStream(plainZipFile), BUFFER_BYTES)).use { zipOut ->
-                    writeTextZipEntry(zipOut, MANIFEST_ENTRY, BackupJsonCodec.encodeManifest(manifest))
-                    writeTextZipEntry(zipOut, MEDIA_MANIFEST_ENTRY, BackupJsonCodec.encodeMediaFingerprints(fingerprints))
-                    if (collectionsSnapshot != null) {
-                        writeTextZipEntry(zipOut, COLLECTIONS_ENTRY, BackupJsonCodec.encodeCollections(collectionsSnapshot))
+                    writeBytesZipEntry(zipOut, MANIFEST_ENTRY, manifestBytes)
+                    zippedBytes += manifestBytes.size
+                    writeBytesZipEntry(zipOut, MEDIA_MANIFEST_ENTRY, mediaManifestBytes)
+                    zippedBytes += mediaManifestBytes.size
+                    if (collectionsBytes != null) {
+                        writeBytesZipEntry(zipOut, COLLECTIONS_ENTRY, collectionsBytes)
+                        zippedBytes += collectionsBytes.size
                     }
-                    if (customPlacesJson != null) {
-                        writeTextZipEntry(zipOut, CUSTOM_PLACES_ENTRY, customPlacesJson)
+                    if (customPlacesBytes != null) {
+                        writeBytesZipEntry(zipOut, CUSTOM_PLACES_ENTRY, customPlacesBytes)
+                        zippedBytes += customPlacesBytes.size
                     }
                     for ((dbName, dbFile) in stagedDbFiles) {
-                        writeFileZipEntry(zipOut, "$DATABASES_PREFIX$dbName", dbFile)
+                        val baseZipped = zippedBytes
+                        writeFileZipEntry(zipOut, "$DATABASES_PREFIX$dbName", dbFile) { fileBytes ->
+                            val frac = 0.42f + 0.30f * ((baseZipped + fileBytes).toFloat() / totalZipInputBytes).coerceIn(0f, 1f)
+                            onProgress(BackupProgress("Compressing $dbName…", frac))
+                        }
+                        zippedBytes += dbFile.length()
                     }
                 }
 
-                // Stream plain or encrypted payload to destination SAF Uri.
-                onProgress(
-                    BackupProgress(
-                        if (encrypted) "Encrypting & writing backup…" else "Writing backup file…",
-                        0.88f
-                    )
-                )
-                val bytesWritten = writeOutputArchive(appCtx, outputUri, plainZipFile, options.passphrase)
+                // Stream plain or encrypted payload directly to destination SAF Uri with byte-level progress.
+                val writeStageLabel = if (encrypted) "Encrypting & writing backup…" else "Writing backup file…"
+                onProgress(BackupProgress(writeStageLabel, 0.72f))
+                val bytesWritten = writeOutputArchive(
+                    context = appCtx,
+                    outputUri = outputUri,
+                    plainZipFile = plainZipFile,
+                    passphrase = options.passphrase
+                ) { processed, total ->
+                    val frac = 0.72f + 0.27f * (processed.toFloat() / total.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                    onProgress(BackupProgress(writeStageLabel, frac))
+                }
                 onProgress(BackupProgress("Backup complete", 1f))
 
                 BackupExportResult(
@@ -299,14 +343,24 @@ object IntelligenceBackupManager {
             throw t
         }
         try {
-            onProgress(BackupProgress("Reading backup file…", 0.2f))
-            val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir)
+            onProgress(BackupProgress("Reading backup file…", 0.02f))
+            val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir) { copied, total ->
+                val ratio = if (total > 0L) (copied.toFloat() / total).coerceIn(0f, 1f) else 0.5f
+                onProgress(BackupProgress("Reading backup file…", 0.02f + 0.43f * ratio))
+            }
             val isEncrypted = IntelligenceBackupCrypto.isEncryptedFile(copiedInput)
             val plainZip = if (isEncrypted) {
                 if (passphrase.isNullOrEmpty()) throw BackupPassphraseRequiredException()
-                onProgress(BackupProgress("Decrypting backup…", 0.5f))
+                onProgress(BackupProgress("Unlocking encrypted backup…", 0.46f))
                 val decrypted = File(stagingDir, "decrypted.zip")
-                IntelligenceBackupCrypto.decryptFileToFile(copiedInput, decrypted, passphrase.toCharArray())
+                IntelligenceBackupCrypto.decryptFileToFile(
+                    encryptedFile = copiedInput,
+                    destPlainZipFile = decrypted,
+                    passphrase = passphrase.toCharArray()
+                ) { processed, total ->
+                    val frac = 0.48f + 0.40f * (processed.toFloat() / total.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                    onProgress(BackupProgress("Decrypting backup…", frac))
+                }
                 decrypted
             } else {
                 copiedInput
@@ -316,7 +370,7 @@ object IntelligenceBackupManager {
                 throw InvalidBackupArchiveException("Selected file is not a valid Emre Gallery backup (.emrebak).")
             }
 
-            onProgress(BackupProgress("Reading backup manifest…", 0.85f))
+            onProgress(BackupProgress("Reading backup manifest…", 0.90f))
             val manifestJson = readZipTextEntry(plainZip, MANIFEST_ENTRY)
                 ?: throw InvalidBackupArchiveException("Backup file is missing manifest.json.")
             val manifest = runCatching { BackupJsonCodec.decodeManifest(manifestJson) }
@@ -362,14 +416,24 @@ object IntelligenceBackupManager {
                 throw t
             }
             try {
-                onProgress(BackupProgress("Reading backup archive…", 0.1f))
-                val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir)
+                onProgress(BackupProgress("Reading backup archive…", 0.02f))
+                val copiedInput = copyInputToTempFile(appCtx, inputUri, stagingDir) { copied, total ->
+                    val ratio = if (total > 0L) (copied.toFloat() / total).coerceIn(0f, 1f) else 0.5f
+                    onProgress(BackupProgress("Reading backup archive…", 0.02f + 0.14f * ratio))
+                }
                 val isEncrypted = IntelligenceBackupCrypto.isEncryptedFile(copiedInput)
                 val plainZip = if (isEncrypted) {
                     if (passphrase.isNullOrEmpty()) throw BackupPassphraseRequiredException()
-                    onProgress(BackupProgress("Decrypting backup…", 0.2f))
+                    onProgress(BackupProgress("Unlocking encrypted backup…", 0.17f))
                     val decrypted = File(stagingDir, "decrypted.zip")
-                    IntelligenceBackupCrypto.decryptFileToFile(copiedInput, decrypted, passphrase.toCharArray())
+                    IntelligenceBackupCrypto.decryptFileToFile(
+                        encryptedFile = copiedInput,
+                        destPlainZipFile = decrypted,
+                        passphrase = passphrase.toCharArray()
+                    ) { processed, total ->
+                        val frac = 0.18f + 0.14f * (processed.toFloat() / total.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                        onProgress(BackupProgress("Decrypting backup…", frac))
+                    }
                     decrypted
                 } else {
                     copiedInput
@@ -379,10 +443,15 @@ object IntelligenceBackupManager {
                     throw InvalidBackupArchiveException("Selected file is not a valid Emre Gallery backup (.emrebak).")
                 }
 
-                // Extract archive entries into staging.
-                onProgress(BackupProgress("Extracting snapshot…", 0.32f))
+                // Extract archive entries into staging with true compressed-byte progress.
+                val extractStart = if (isEncrypted) 0.32f else 0.18f
+                val extractSpan = 0.50f - extractStart
+                onProgress(BackupProgress("Extracting snapshot…", extractStart))
                 val extractedDir = File(stagingDir, "extracted").apply { mkdirs() }
-                extractZipSafely(plainZip, extractedDir)
+                extractZipSafely(plainZip, extractedDir) { compressedRead, compressedTotal ->
+                    val ratio = (compressedRead.toFloat() / compressedTotal.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                    onProgress(BackupProgress("Extracting snapshot…", extractStart + extractSpan * ratio))
+                }
 
                 val manifestFile = File(extractedDir, MANIFEST_ENTRY)
                 if (!manifestFile.isFile) {
@@ -402,7 +471,7 @@ object IntelligenceBackupManager {
                 }
 
                 // Compute portable URI remapping against the current device's library.
-                onProgress(BackupProgress("Matching media library on this device…", 0.45f))
+                onProgress(BackupProgress("Matching media library on this device…", 0.52f))
                 val fingerprintsFile = File(extractedDir, MEDIA_MANIFEST_ENTRY)
                 val fingerprints = if (fingerprintsFile.isFile) {
                     runCatching {
@@ -411,17 +480,32 @@ object IntelligenceBackupManager {
                 } else emptyMap()
                 val remapResult = BackupUriRemapper.buildRemap(fingerprints, currentMedia)
 
-                // Validate and remap all selected staged SQLite databases BEFORE touching live DBs.
+                // Validate and remap all selected staged SQLite databases BEFORE touching live DBs,
+                // weighted by actual staged DB size so large databases reflect true work.
                 val stagedDbsDir = File(extractedDir, "databases")
                 val validStagedDbs = LinkedHashMap<String, File>()
                 val dbNamesToRestore = effectiveCategories.flatMap { it.dbFileNames }.distinct()
-                for ((idx, dbName) in dbNamesToRestore.withIndex()) {
+                val presentStagedDbs = dbNamesToRestore.mapNotNull { dbName ->
                     val stagedDb = File(stagedDbsDir, dbName)
-                    if (!stagedDb.isFile || stagedDb.length() == 0L) continue
+                    if (stagedDb.isFile && stagedDb.length() > 0L) {
+                        Triple(dbName, stagedDb, stagedDb.length().coerceAtLeast(1L))
+                    } else null
+                }
+                val totalDbBytes = presentStagedDbs.sumOf { it.third }.coerceAtLeast(1L)
+                var processedDbBytes = 0L
+                for ((dbName, stagedDb, dbWeightBytes) in presentStagedDbs) {
+                    val startFrac = 0.56f + 0.30f * (processedDbBytes.toFloat() / totalDbBytes)
+                    val stageVerb = if (restoreMode == RestoreMode.MERGE) "Preparing & merging" else "Remapping"
+                    onProgress(BackupProgress("$stageVerb $dbName…", startFrac))
                     if (!BackupDatabaseRewriter.validateSqliteFile(stagedDb)) {
                         throw InvalidBackupArchiveException("Database '$dbName' failed integrity verification.")
                     }
-                    if (remapResult.uriMap.isNotEmpty() || dbName == "emre_ai_metadata.db" || dbName == "ocr_search.db") {
+                    if (remapResult.uriMap.isNotEmpty() ||
+                        dbName == "emre_ai_metadata.db" ||
+                        dbName == "ocr_search.db" ||
+                        dbName == "emre_media_knowledge.db" ||
+                        dbName == "emre_metadata.db"
+                    ) {
                         BackupDatabaseRewriter.rewriteStagedDatabase(stagedDb, dbName, remapResult.uriMap)
                     }
                     val finalStagedDb = if (restoreMode == RestoreMode.MERGE) {
@@ -449,15 +533,44 @@ object IntelligenceBackupManager {
                         stagedDb
                     }
                     validStagedDbs[dbName] = finalStagedDb
-                    val frac = 0.50f + 0.30f * ((idx + 1).toFloat() / dbNamesToRestore.size.coerceAtLeast(1))
-                    onProgress(BackupProgress("Remapping $dbName…", frac))
+                    processedDbBytes += dbWeightBytes
+                    val doneFrac = 0.56f + 0.30f * (processedDbBytes.toFloat() / totalDbBytes)
+                    onProgress(BackupProgress("$stageVerb $dbName…", doneFrac))
                 }
+
+                // Pre-validate and decode JSON payloads BEFORE touching any live databases so
+                // corrupt collections or custom places fail cleanly without half-restoring state.
+                val collectionsFile = File(extractedDir, COLLECTIONS_ENTRY)
+                val remappedCollections = if (BackupCategory.COLLECTIONS in effectiveCategories && collectionsFile.isFile) {
+                    val decoded = runCatching {
+                        BackupJsonCodec.decodeCollections(collectionsFile.readText(Charsets.UTF_8))
+                    }.getOrElse {
+                        throw InvalidBackupArchiveException("Backup archive contains invalid collections.json.", it)
+                    }
+                    BackupJsonCodec.remapCollections(decoded, remapResult.uriMap)
+                } else null
+
+                val customPlacesFile = File(extractedDir, CUSTOM_PLACES_ENTRY)
+                val validatedCustomPlacesJson = if (
+                    (BackupCategory.EXIF_AND_MAP in effectiveCategories || BackupCategory.COLLECTIONS in effectiveCategories) &&
+                    customPlacesFile.isFile
+                ) {
+                    val raw = customPlacesFile.readText(Charsets.UTF_8)
+                    if (raw.isBlank()) {
+                        null
+                    } else {
+                        if (!com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(appCtx).isValidBackupJson(raw)) {
+                            throw InvalidBackupArchiveException("Backup archive contains invalid custom_places.json.")
+                        }
+                        raw
+                    }
+                } else null
 
                 // Once we begin swapping live databases and applying collections, run under
                 // NonCancellable so navigating away or coroutine cancellation cannot leave
                 // the user's databases in a half-restored state.
                 val collectionsRestored = withContext(NonCancellable) {
-                    onProgress(BackupProgress("Applying restored databases…", 0.84f))
+                    onProgress(BackupProgress("Applying restored databases…", 0.87f))
                     runCatching { com.amresalehin.emregallery.IndexingForegroundService.cancelAndAwaitIdle(appCtx) }
                     val quiesceDeadline = System.currentTimeMillis() + 5_000L
                     while (System.currentTimeMillis() < quiesceDeadline) {
@@ -468,28 +581,25 @@ object IntelligenceBackupManager {
                     }
                     resetAllStoreSingletons()
 
-                    swapStagedDatabasesWithRollback(appCtx, validStagedDbs)
+                    swapStagedDatabasesWithRollback(appCtx, validStagedDbs) { swappedCount, totalCount ->
+                        val frac = 0.88f + 0.06f * (swappedCount.toFloat() / totalCount.coerceAtLeast(1))
+                        onProgress(BackupProgress("Applying restored databases ($swappedCount/$totalCount)…", frac))
+                    }
 
                     // Restore user collections if selected and present.
                     var restoredCollections = false
-                    val collectionsFile = File(extractedDir, COLLECTIONS_ENTRY)
-                    if (BackupCategory.COLLECTIONS in effectiveCategories && collectionsFile.isFile) {
-                        onProgress(BackupProgress("Restoring albums & curation…", 0.94f))
-                        val decoded = BackupJsonCodec.decodeCollections(collectionsFile.readText(Charsets.UTF_8))
-                        val remapped = BackupJsonCodec.remapCollections(decoded, remapResult.uriMap)
+                    if (remappedCollections != null) {
+                        onProgress(BackupProgress("Restoring albums & curation…", 0.95f))
                         val prefs = MediaCollectionsPreferencesManager(appCtx)
-                        prefs.restoreSnapshot(remapped, replaceExisting = (restoreMode == RestoreMode.REPLACE))
+                        prefs.restoreSnapshot(remappedCollections, replaceExisting = (restoreMode == RestoreMode.REPLACE))
                         restoredCollections = true
                     }
 
                     // Restore custom map places if present in backup.
-                    val customPlacesFile = File(extractedDir, CUSTOM_PLACES_ENTRY)
-                    if ((BackupCategory.EXIF_AND_MAP in effectiveCategories || BackupCategory.COLLECTIONS in effectiveCategories) &&
-                        customPlacesFile.isFile
-                    ) {
+                    if (validatedCustomPlacesJson != null) {
                         com.amresalehin.emregallery.data.CustomPlaceStore.getInstance(appCtx)
                             .restoreFromBackupJson(
-                                rawJson = customPlacesFile.readText(Charsets.UTF_8),
+                                rawJson = validatedCustomPlacesJson,
                                 replaceExisting = (restoreMode == RestoreMode.REPLACE)
                             )
                     }
@@ -510,6 +620,9 @@ object IntelligenceBackupManager {
                     runCatching { com.amresalehin.emregallery.face.FaceStoreEvents.notifyAllUpdated() }
                     runCatching { com.amresalehin.emregallery.semantic.SemanticStoreEvents.notifyUpdated() }
                     runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEvents.notifyUpdated() }
+                    runCatching { com.amresalehin.emregallery.data.MediaNoteEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged() }
                     runCatching { BackupRestoreEvents.notifyRestoreCompleted(effectiveCategories) }
                     restoredCollections
                 }
@@ -546,27 +659,64 @@ object IntelligenceBackupManager {
         }
     }
 
+    private data class DbRollbackRecord(
+        val liveDb: File,
+        val backupFile: File?,
+        val walBackupFile: File?,
+        val shmBackupFile: File?
+    )
+
     private fun swapStagedDatabasesWithRollback(
         appCtx: Context,
-        validStagedDbs: Map<String, File>
+        validStagedDbs: Map<String, File>,
+        onDatabaseSwapped: (swappedCount: Int, totalCount: Int) -> Unit = { _, _ -> }
     ) {
-        val rollbackRecords = ArrayList<Pair<File, File?>>(validStagedDbs.size)
+        val rollbackRecords = ArrayList<DbRollbackRecord>(validStagedDbs.size)
+        val totalDbs = validStagedDbs.size
+        var swappedCount = 0
         try {
             for ((dbName, stagedDb) in validStagedDbs) {
                 val liveDb = appCtx.getDatabasePath(dbName)
                 val parent = liveDb.parentFile
                 parent?.mkdirs()
-                if (liveDb.isFile) {
-                    checkpointDatabase(liveDb)
-                }
-                deleteSqliteSidecars(liveDb)
+                val checkpointed = if (liveDb.isFile) checkpointDatabase(liveDb) else true
 
                 val tmpTarget = File(parent, "$dbName.restore.tmp")
                 val preRestoreBak = File(parent, "$dbName.pre_restore.bak")
+                val preRestoreWal = File(parent, "$dbName.pre_restore.bak-wal")
+                val preRestoreShm = File(parent, "$dbName.pre_restore.bak-shm")
                 if (tmpTarget.exists()) tmpTarget.delete()
                 if (preRestoreBak.exists()) preRestoreBak.delete()
+                if (preRestoreWal.exists()) preRestoreWal.delete()
+                if (preRestoreShm.exists()) preRestoreShm.delete()
 
                 stagedDb.copyTo(tmpTarget, overwrite = true)
+
+                // Preserve any remaining non-empty WAL/SHM sidecars before deleting live sidecars
+                // so a partial or busy checkpoint can never destroy uncheckpointed data on rollback.
+                val liveWal = File("${liveDb.absolutePath}-wal")
+                val liveShm = File("${liveDb.absolutePath}-shm")
+                var walBackup: File? = null
+                var shmBackup: File? = null
+                if (!checkpointed || (liveWal.isFile && liveWal.length() > 0L)) {
+                    if (liveWal.isFile && liveWal.length() > 0L) {
+                        if (liveWal.renameTo(preRestoreWal)) {
+                            walBackup = preRestoreWal
+                        } else {
+                            liveWal.copyTo(preRestoreWal, overwrite = true)
+                            walBackup = preRestoreWal
+                        }
+                    }
+                    if (liveShm.isFile) {
+                        if (liveShm.renameTo(preRestoreShm)) {
+                            shmBackup = preRestoreShm
+                        } else {
+                            liveShm.copyTo(preRestoreShm, overwrite = true)
+                            shmBackup = preRestoreShm
+                        }
+                    }
+                }
+                deleteSqliteSidecars(liveDb)
 
                 val hadExisting = liveDb.exists()
                 var backupFile: File? = null
@@ -579,27 +729,45 @@ object IntelligenceBackupManager {
                         liveDb.delete()
                     }
                 }
-                rollbackRecords.add(liveDb to backupFile)
+                rollbackRecords.add(DbRollbackRecord(liveDb, backupFile, walBackup, shmBackup))
 
                 if (!tmpTarget.renameTo(liveDb)) {
                     tmpTarget.copyTo(liveDb, overwrite = true)
                     tmpTarget.delete()
                 }
+                swappedCount++
+                onDatabaseSwapped(swappedCount, totalDbs)
             }
-            // All swaps succeeded: clean up pre-restore backups.
-            for ((_, backupFile) in rollbackRecords) {
-                runCatching { backupFile?.delete() }
+            // All swaps succeeded: clean up pre-restore backups and sidecar backups.
+            for (rec in rollbackRecords) {
+                runCatching { rec.backupFile?.delete() }
+                runCatching { rec.walBackupFile?.delete() }
+                runCatching { rec.shmBackupFile?.delete() }
             }
         } catch (t: Throwable) {
             // Roll back any databases already swapped so the user's existing data stays intact.
-            for ((liveDb, backupFile) in rollbackRecords.asReversed()) {
+            for (rec in rollbackRecords.asReversed()) {
                 runCatching {
-                    deleteSqliteSidecars(liveDb)
-                    if (liveDb.exists()) liveDb.delete()
-                    if (backupFile != null && backupFile.exists()) {
-                        if (!backupFile.renameTo(liveDb)) {
-                            backupFile.copyTo(liveDb, overwrite = true)
-                            backupFile.delete()
+                    deleteSqliteSidecars(rec.liveDb)
+                    if (rec.liveDb.exists()) rec.liveDb.delete()
+                    if (rec.backupFile != null && rec.backupFile.exists()) {
+                        if (!rec.backupFile.renameTo(rec.liveDb)) {
+                            rec.backupFile.copyTo(rec.liveDb, overwrite = true)
+                            rec.backupFile.delete()
+                        }
+                    }
+                    if (rec.walBackupFile != null && rec.walBackupFile.exists()) {
+                        val liveWal = File("${rec.liveDb.absolutePath}-wal")
+                        if (!rec.walBackupFile.renameTo(liveWal)) {
+                            rec.walBackupFile.copyTo(liveWal, overwrite = true)
+                            rec.walBackupFile.delete()
+                        }
+                    }
+                    if (rec.shmBackupFile != null && rec.shmBackupFile.exists()) {
+                        val liveShm = File("${rec.liveDb.absolutePath}-shm")
+                        if (!rec.shmBackupFile.renameTo(liveShm)) {
+                            rec.shmBackupFile.copyTo(liveShm, overwrite = true)
+                            rec.shmBackupFile.delete()
                         }
                     }
                 }
@@ -618,6 +786,7 @@ object IntelligenceBackupManager {
                 null,
                 SQLiteDatabase.OPEN_READONLY
             ).use { db ->
+                runCatching { db.rawQuery("PRAGMA busy_timeout = 10000", null).use { it.moveToFirst() } }
                 db.execSQL("VACUUM INTO ?", arrayOf<Any>(stagedDb.absolutePath))
             }
             stagedDb.isFile && stagedDb.length() > 0L
@@ -663,7 +832,10 @@ object IntelligenceBackupManager {
         runCatching { AiMetadataStore.resetInstanceForRestore() }
         runCatching { SemanticEmbeddingStore.resetInstanceForRestore() }
         runCatching { MediaKnowledgeStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.data.MediaNoteStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.pkm.KnowledgeLinkStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.pkm.KnowledgeGraphStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.pkm.VaultWorkspaceStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.semantic.EmbeddingGraphCacheStore.resetInstanceForRestore() }
         runCatching { ExifMetadataCache.resetInstanceForRestore() }
         runCatching { PhotoMapLocationCache.resetInstanceForRestore() }
@@ -672,17 +844,20 @@ object IntelligenceBackupManager {
         runCatching { com.amresalehin.emregallery.metadata.MetadataUndoStore.resetInstanceForRestore() }
     }
 
-    private fun checkpointDatabase(dbFile: File) {
-        if (!dbFile.isFile) return
-        runCatching {
+    private fun checkpointDatabase(dbFile: File): Boolean {
+        if (!dbFile.isFile) return true
+        return runCatching {
             SQLiteDatabase.openDatabase(
                 dbFile.absolutePath,
                 null,
                 SQLiteDatabase.OPEN_READWRITE
             ).use { db ->
-                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+                runCatching { db.rawQuery("PRAGMA busy_timeout = 10000", null).use { it.moveToFirst() } }
+                db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+                    cursor.moveToFirst() && cursor.getInt(0) == 0
+                }
             }
-        }
+        }.getOrDefault(false)
     }
 
     private fun deleteSqliteSidecars(dbFile: File) {
@@ -736,17 +911,83 @@ object IntelligenceBackupManager {
         }.getOrDefault(false)
     }
 
-    private fun writeTextZipEntry(zipOut: ZipOutputStream, name: String, content: String) {
+    private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) {
+        var bytesWritten: Long = 0L
+            private set
+
+        override fun write(b: Int) {
+            out.write(b)
+            bytesWritten++
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len)
+            bytesWritten += len
+        }
+    }
+
+    private class CountingInputStream(
+        input: InputStream,
+        private val onBytesRead: (Long) -> Unit
+    ) : FilterInputStream(input) {
+        private var totalRead: Long = 0L
+        private var lastEmitted: Long = 0L
+
+        override fun read(): Int {
+            val b = `in`.read()
+            if (b != -1) {
+                totalRead++
+                maybeEmit()
+            }
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = `in`.read(b, off, len)
+            if (count > 0) {
+                totalRead += count
+                maybeEmit()
+            }
+            return count
+        }
+
+        private fun maybeEmit() {
+            if (totalRead - lastEmitted >= PROGRESS_EMIT_BYTES) {
+                lastEmitted = totalRead
+                onBytesRead(totalRead)
+            }
+        }
+    }
+
+    private fun writeBytesZipEntry(zipOut: ZipOutputStream, name: String, bytes: ByteArray) {
         zipOut.putNextEntry(ZipEntry(name))
-        zipOut.write(content.toByteArray(Charsets.UTF_8))
+        zipOut.write(bytes)
         zipOut.closeEntry()
     }
 
-    private fun writeFileZipEntry(zipOut: ZipOutputStream, name: String, file: File) {
+    private fun writeFileZipEntry(
+        zipOut: ZipOutputStream,
+        name: String,
+        file: File,
+        onBytesRead: (Long) -> Unit = {}
+    ) {
         zipOut.putNextEntry(ZipEntry(name))
+        var copied = 0L
+        var lastEmitted = 0L
+        val buffer = ByteArray(BUFFER_BYTES)
         BufferedInputStream(FileInputStream(file), BUFFER_BYTES).use { input ->
-            input.copyTo(zipOut, BUFFER_BYTES)
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                zipOut.write(buffer, 0, read)
+                copied += read
+                if (copied - lastEmitted >= PROGRESS_EMIT_BYTES) {
+                    lastEmitted = copied
+                    onBytesRead(copied)
+                }
+            }
         }
+        onBytesRead(copied)
         zipOut.closeEntry()
     }
 
@@ -754,42 +995,91 @@ object IntelligenceBackupManager {
         context: Context,
         outputUri: Uri,
         plainZipFile: File,
-        passphrase: String?
+        passphrase: String?,
+        onBytesProcessed: (processedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Long {
-        val finalStaging = if (!passphrase.isNullOrEmpty()) {
-            val encFile = File(plainZipFile.parentFile, "payload.emrebak")
-            FileOutputStream(encFile).use { out ->
-                IntelligenceBackupCrypto.encryptFileToStream(plainZipFile, out, passphrase.toCharArray())
-            }
-            encFile
-        } else {
-            plainZipFile
-        }
-
         val stream = runCatching { context.contentResolver.openOutputStream(outputUri, "wt") }.getOrNull()
             ?: context.contentResolver.openOutputStream(outputUri)
             ?: throw IllegalStateException("Unable to open destination file for writing.")
-        stream.use { dest ->
-            BufferedInputStream(FileInputStream(finalStaging), BUFFER_BYTES).use { src ->
-                src.copyTo(dest, BUFFER_BYTES)
+        val countingOut = CountingOutputStream(stream)
+        countingOut.use { dest ->
+            if (!passphrase.isNullOrEmpty()) {
+                // Stream AES-256-GCM encryption directly to destination without creating a second
+                // full-size staging file on cache storage.
+                IntelligenceBackupCrypto.encryptFileToStream(
+                    plainZipFile = plainZipFile,
+                    outputStream = dest,
+                    passphrase = passphrase.toCharArray(),
+                    onBytesProcessed = onBytesProcessed
+                )
+            } else {
+                val totalBytes = plainZipFile.length().coerceAtLeast(1L)
+                var copied = 0L
+                var lastEmitted = 0L
+                val buffer = ByteArray(BUFFER_BYTES)
+                BufferedInputStream(FileInputStream(plainZipFile), BUFFER_BYTES).use { src ->
+                    while (true) {
+                        val read = src.read(buffer)
+                        if (read == -1) break
+                        dest.write(buffer, 0, read)
+                        copied += read
+                        if (copied - lastEmitted >= PROGRESS_EMIT_BYTES) {
+                            lastEmitted = copied
+                            onBytesProcessed(copied.coerceAtMost(totalBytes), totalBytes)
+                        }
+                    }
+                }
+                onBytesProcessed(totalBytes, totalBytes)
             }
             dest.flush()
         }
-        return finalStaging.length()
+        return countingOut.bytesWritten
     }
 
-    private fun copyInputToTempFile(context: Context, inputUri: Uri, stagingDir: File): File {
+    private fun resolveInputSizeBytes(context: Context, inputUri: Uri): Long {
+        val afdSize = runCatching {
+            context.contentResolver.openAssetFileDescriptor(inputUri, "r")?.use { it.length }
+        }.getOrNull()
+        if (afdSize != null && afdSize > 0L) return afdSize
+        val colSize = runCatching {
+            context.contentResolver.query(inputUri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+            }
+        }.getOrNull()
+        return if (colSize != null && colSize > 0L) colSize else -1L
+    }
+
+    private fun copyInputToTempFile(
+        context: Context,
+        inputUri: Uri,
+        stagingDir: File,
+        onBytesCopied: (copiedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): File {
         val dest = File(stagingDir, "input.emrebak")
+        val totalBytes = resolveInputSizeBytes(context, inputUri)
         val input = context.contentResolver.openInputStream(inputUri)
             ?: throw InvalidBackupArchiveException("Unable to open selected backup file.")
+        var copied = 0L
+        var lastEmitted = 0L
+        val buffer = ByteArray(BUFFER_BYTES)
         input.use { src ->
             BufferedOutputStream(FileOutputStream(dest), BUFFER_BYTES).use { out ->
-                src.copyTo(out, BUFFER_BYTES)
+                while (true) {
+                    val read = src.read(buffer)
+                    if (read == -1) break
+                    out.write(buffer, 0, read)
+                    copied += read
+                    if (copied - lastEmitted >= PROGRESS_EMIT_BYTES) {
+                        lastEmitted = copied
+                        onBytesCopied(copied, totalBytes)
+                    }
+                }
             }
         }
         if (dest.length() == 0L) {
             throw InvalidBackupArchiveException("Selected backup file is empty.")
         }
+        onBytesCopied(dest.length(), if (totalBytes > 0L) totalBytes else dest.length())
         return dest
     }
 
@@ -799,22 +1089,43 @@ object IntelligenceBackupManager {
                 var entry = zis.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory && entry.name == entryName) {
-                        return zis.readBytes().toString(Charsets.UTF_8)
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val read = zis.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > MAX_TEXT_ENTRY_BYTES) {
+                                throw InvalidBackupArchiveException("Backup metadata entry '$entryName' exceeds maximum allowed size.")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        return out.toString(Charsets.UTF_8.name())
                     }
                     zis.closeEntry()
                     entry = zis.nextEntry
                 }
                 null
             }
-        }.getOrElse {
-            throw InvalidBackupArchiveException("File is not a valid Emre Gallery backup archive.", it)
+        }.getOrElse { err ->
+            if (err is InvalidBackupArchiveException) throw err
+            throw InvalidBackupArchiveException("File is not a valid Emre Gallery backup archive.", err)
         }
     }
 
-    private fun extractZipSafely(zipFile: File, destDir: File) {
+    private fun extractZipSafely(
+        zipFile: File,
+        destDir: File,
+        onCompressedBytesRead: (readBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ) {
         val destCanonical = destDir.canonicalPath + File.separator
+        val totalZipBytes = zipFile.length().coerceAtLeast(1L)
         try {
-            ZipInputStream(BufferedInputStream(FileInputStream(zipFile), BUFFER_BYTES)).use { zis ->
+            val countingIn = CountingInputStream(FileInputStream(zipFile)) { readBytes ->
+                onCompressedBytesRead(readBytes.coerceAtMost(totalZipBytes), totalZipBytes)
+            }
+            ZipInputStream(BufferedInputStream(countingIn, BUFFER_BYTES)).use { zis ->
                 var entry = zis.nextEntry
                 while (entry != null) {
                     val outFile = File(destDir, entry.name)
@@ -834,6 +1145,7 @@ object IntelligenceBackupManager {
                     entry = zis.nextEntry
                 }
             }
+            onCompressedBytesRead(totalZipBytes, totalZipBytes)
         } catch (e: InvalidBackupArchiveException) {
             throw e
         } catch (t: Throwable) {

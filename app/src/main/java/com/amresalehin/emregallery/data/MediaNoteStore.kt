@@ -154,5 +154,13 @@ class MediaNoteStore private constructor(context: Context) :
                 instance ?: MediaNoteStore(context.applicationContext).also { instance = it }
             }
         }
+
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                runCatching { instance?.cache?.evictAll() }
+                runCatching { instance?.close() }
+                instance = null
+            }
+        }
     }
 }

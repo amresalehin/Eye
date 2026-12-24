@@ -43,13 +43,30 @@ internal object BackupDatabaseRewriter {
             UriColumnSpec("semantic_embeddings", "media_uri", isPrimaryKeyColumn = true),
             UriColumnSpec("semantic_failed", "media_uri", isPrimaryKeyColumn = true)
         ),
+        "emre_media_notes.db" to listOf(
+            UriColumnSpec("media_notes", "media_uri", isPrimaryKeyColumn = true)
+        ),
         "emre_media_knowledge.db" to listOf(
             UriColumnSpec("media_knowledge_docs", "media_uri", isPrimaryKeyColumn = true),
-            UriColumnSpec("media_knowledge_chunks", "media_uri", isPrimaryKeyColumn = true)
+            UriColumnSpec("media_knowledge_chunks", "media_uri", isPrimaryKeyColumn = true),
+            UriColumnSpec("media_knowledge_failed", "media_uri", isPrimaryKeyColumn = true)
         ),
         "emre_knowledge_links.db" to listOf(
             UriColumnSpec("knowledge_links", "source_uri", isPrimaryKeyColumn = true),
             UriColumnSpec("knowledge_links", "target_uri", isPrimaryKeyColumn = true)
+        ),
+        "emre_knowledge_graph.db" to listOf(
+            UriColumnSpec("kg_entities", "id", isPrimaryKeyColumn = true),
+            UriColumnSpec("kg_entities", "normalized_key", isPrimaryKeyColumn = false),
+            UriColumnSpec("kg_entities", "source_uri", isPrimaryKeyColumn = false),
+            UriColumnSpec("kg_relations", "source_id", isPrimaryKeyColumn = true),
+            UriColumnSpec("kg_relations", "target_id", isPrimaryKeyColumn = true),
+            UriColumnSpec("kg_pinned_positions", "entity_id", isPrimaryKeyColumn = true),
+            UriColumnSpec("kg_suggested_links", "source_id", isPrimaryKeyColumn = true),
+            UriColumnSpec("kg_suggested_links", "target_id", isPrimaryKeyColumn = true)
+        ),
+        "emre_vault_workspaces.db" to listOf(
+            UriColumnSpec("vault_workspace_documents", "doc_uri", isPrimaryKeyColumn = true)
         ),
         "exif_metadata_cache.db" to listOf(
             UriColumnSpec("exif_metadata", "media_uri", isPrimaryKeyColumn = true)
@@ -105,7 +122,12 @@ internal object BackupDatabaseRewriter {
     fun rewriteStagedDatabase(dbFile: File, dbName: String, uriMap: Map<String, String>) {
         if (!dbFile.isFile || dbFile.length() == 0L) return
         val specs = dbUriSpecs[dbName] ?: return
-        if (uriMap.isEmpty() && dbName != "emre_ai_metadata.db" && dbName != "ocr_search.db") return
+        if (uriMap.isEmpty() &&
+            dbName != "emre_ai_metadata.db" &&
+            dbName != "ocr_search.db" &&
+            dbName != "emre_media_knowledge.db" &&
+            dbName != "emre_metadata.db"
+        ) return
 
         SQLiteDatabase.openDatabase(
             dbFile.absolutePath,
@@ -133,10 +155,17 @@ internal object BackupDatabaseRewriter {
                         remapCorrectionHistoryPayloads(db, uriMap)
                     }
 
-                    if (dbName == "emre_metadata.db") {
-                        rebuildUnifiedMetadataFts(db)
+                    if (dbName == "emre_knowledge_graph.db") {
+                        remapKnowledgeGraphDismissedLinks(db, uriMap)
                     }
+                }
 
+                if (dbName == "emre_metadata.db" && (uriMap.isNotEmpty() || isUnifiedMetadataFtsOutOfSync(db))) {
+                    rebuildUnifiedMetadataFts(db)
+                }
+
+                if (dbName == "emre_media_knowledge.db" && (uriMap.isNotEmpty() || isMediaKnowledgeFtsOutOfSync(db))) {
+                    rebuildMediaKnowledgeFts(db)
                 }
 
                 if (dbName == "ocr_search.db" && (uriMap.isNotEmpty() || isOcrSearchFtsOutOfSync(db))) {
@@ -285,6 +314,7 @@ internal object BackupDatabaseRewriter {
                 targetDb.execSQL("PRAGMA foreign_keys = OFF")
                 targetDb.beginTransaction()
                 try {
+                    var hasLocalKbKeys = false
                     if (dbName == "emre_media_knowledge.db" &&
                         sourceTables.containsKey("media_knowledge_docs") &&
                         targetTables.containsKey("media_knowledge_docs")
@@ -298,6 +328,24 @@ internal object BackupDatabaseRewriter {
                         targetDb.execSQL(
                             "INSERT OR IGNORE INTO _local_kb_keys (media_uri, model_id) SELECT media_uri, model_id FROM main.media_knowledge_docs"
                         )
+                        hasLocalKbKeys = true
+                    }
+
+                    var hasLocalVwThreads = false
+                    if (dbName == "emre_vault_workspaces.db" &&
+                        sourceTables.containsKey("vault_chat_threads") &&
+                        targetTables.containsKey("vault_chat_threads")
+                    ) {
+                        // Track local thread IDs so merging backup turns never duplicates turns into
+                        // an existing local thread or drops backup-only turns due to AUTOINCREMENT id collisions.
+                        targetDb.execSQL(
+                            "CREATE TEMP TABLE IF NOT EXISTS _local_vw_threads (id TEXT PRIMARY KEY)"
+                        )
+                        targetDb.execSQL("DELETE FROM _local_vw_threads")
+                        targetDb.execSQL(
+                            "INSERT OR IGNORE INTO _local_vw_threads (id) SELECT id FROM main.vault_chat_threads"
+                        )
+                        hasLocalVwThreads = true
                     }
 
                     for ((tableName, sourceSql) in sourceTables) {
@@ -328,7 +376,7 @@ internal object BackupDatabaseRewriter {
                                      )""".trimIndent()
                             )
                         }
-                        if (dbName == "emre_media_knowledge.db" && tableName == "media_knowledge_chunks") {
+                        if (dbName == "emre_media_knowledge.db" && tableName == "media_knowledge_chunks" && hasLocalKbKeys) {
                             val qualifiedSelect = sharedCols.joinToString(", ") { "s.${quoteIdentifier(it)}" }
                             targetDb.execSQL(
                                 "INSERT OR IGNORE INTO main.$quotedTable ($colList) " +
@@ -337,6 +385,44 @@ internal object BackupDatabaseRewriter {
                                     "SELECT 1 FROM _local_kb_keys k WHERE k.media_uri = s.media_uri AND k.model_id = s.model_id" +
                                     ")"
                             )
+                        } else if (dbName == "emre_metadata_undo.db" &&
+                            tableName == "metadata_undo_journal" &&
+                            "batch_id" in sharedCols &&
+                            "media_uri" in sharedCols
+                        ) {
+                            // Omit AUTOINCREMENT id so backup undo rows don't collide with local row IDs.
+                            val nonIdCols = sharedCols.filterNot { it.equals("id", ignoreCase = true) }
+                            if (nonIdCols.isNotEmpty()) {
+                                val nonIdList = nonIdCols.joinToString(", ") { quoteIdentifier(it) }
+                                val qualifiedSelect = nonIdCols.joinToString(", ") { "s.${quoteIdentifier(it)}" }
+                                targetDb.execSQL(
+                                    "INSERT INTO main.$quotedTable ($nonIdList) " +
+                                        "SELECT $qualifiedSelect FROM backup_src.$quotedTable s " +
+                                        "WHERE NOT EXISTS (" +
+                                        "SELECT 1 FROM main.$quotedTable m " +
+                                        "WHERE m.batch_id = s.batch_id AND m.media_uri = s.media_uri" +
+                                        ")"
+                                )
+                            }
+                        } else if (dbName == "emre_vault_workspaces.db" &&
+                            tableName == "vault_chat_turns" &&
+                            "thread_id" in sharedCols
+                        ) {
+                            // Omit AUTOINCREMENT id and only import turns belonging to backup-only threads.
+                            val nonIdCols = sharedCols.filterNot { it.equals("id", ignoreCase = true) }
+                            if (nonIdCols.isNotEmpty()) {
+                                val nonIdList = nonIdCols.joinToString(", ") { quoteIdentifier(it) }
+                                val qualifiedSelect = nonIdCols.joinToString(", ") { "s.${quoteIdentifier(it)}" }
+                                val whereClause = if (hasLocalVwThreads) {
+                                    " WHERE NOT EXISTS (SELECT 1 FROM _local_vw_threads t WHERE t.id = s.thread_id)"
+                                } else {
+                                    ""
+                                }
+                                targetDb.execSQL(
+                                    "INSERT INTO main.$quotedTable ($nonIdList) " +
+                                        "SELECT $qualifiedSelect FROM backup_src.$quotedTable s$whereClause"
+                                )
+                            }
                         } else {
                             targetDb.execSQL(
                                 "INSERT OR IGNORE INTO main.$quotedTable ($colList) SELECT $colList FROM backup_src.$quotedTable"
@@ -366,12 +452,30 @@ internal object BackupDatabaseRewriter {
                         )
                     }
 
+                    if (dbName == "face_index.db" &&
+                        targetTables.containsKey("clusters") &&
+                        targetTables.containsKey("faces")
+                    ) {
+                        runCatching {
+                            targetDb.execSQL(
+                                """UPDATE main.clusters
+                                   SET face_count = (
+                                       SELECT COUNT(*) FROM main.faces f
+                                       WHERE f.cluster_id = main.clusters.id
+                                         AND f.engine_id = main.clusters.engine_id
+                                   )""".trimIndent()
+                            )
+                        }
+                    }
+
                     if (dbName == "ocr_search.db") {
                         rebuildOcrSearchFts(targetDb)
                     } else if (dbName == "emre_ai_metadata.db") {
                         rebuildAiSearchFts(targetDb)
                     } else if (dbName == "emre_metadata.db") {
                         rebuildUnifiedMetadataFts(targetDb)
+                    } else if (dbName == "emre_media_knowledge.db") {
+                        rebuildMediaKnowledgeFts(targetDb)
                     }
 
                     targetDb.setTransactionSuccessful()
@@ -501,13 +605,8 @@ internal object BackupDatabaseRewriter {
             while (c.moveToNext()) {
                 val id = c.getString(0) ?: continue
                 val raw = c.getString(1) ?: continue
-                var rewritten = raw
-                for ((oldUri, newUri) in uriMap) {
-                    if (oldUri != newUri && rewritten.contains(oldUri)) {
-                        rewritten = rewritten.replace(oldUri, newUri)
-                    }
-                }
-                if (rewritten != raw) {
+                val rewritten = rewriteCorrectionPayloadJson(raw, uriMap)
+                if (rewritten != null) {
                     updates += id to rewritten
                 }
             }
@@ -516,6 +615,115 @@ internal object BackupDatabaseRewriter {
             db.execSQL(
                 "UPDATE correction_history SET payload_json = ? WHERE id = ?",
                 arrayOf<Any>(payload, id)
+            )
+        }
+    }
+
+    internal fun rewriteCorrectionPayloadJson(raw: String, uriMap: Map<String, String>): String? {
+        if (uriMap.isEmpty() || raw.isBlank()) return null
+        return runCatching {
+            val root = JSONObject(raw)
+            if (remapJsonObjectStrings(root, uriMap)) root.toString() else null
+        }.getOrNull()
+    }
+
+    private fun remapJsonObjectStrings(obj: JSONObject, uriMap: Map<String, String>): Boolean {
+        var changed = false
+        val keys = ArrayList<String>()
+        val iter = obj.keys()
+        while (iter.hasNext()) keys.add(iter.next())
+        for (key in keys) {
+            val value = obj.opt(key) ?: continue
+            when (value) {
+                is String -> {
+                    val mapped = remapSingleUriOrFaceId(value, uriMap)
+                    if (mapped != value) {
+                        obj.put(key, mapped)
+                        changed = true
+                    }
+                }
+                is JSONObject -> {
+                    if (remapJsonObjectStrings(value, uriMap)) changed = true
+                }
+                is JSONArray -> {
+                    if (remapJsonArrayStrings(value, uriMap)) changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    private fun remapJsonArrayStrings(arr: JSONArray, uriMap: Map<String, String>): Boolean {
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val value = arr.opt(i) ?: continue
+            when (value) {
+                is String -> {
+                    val mapped = remapSingleUriOrFaceId(value, uriMap)
+                    if (mapped != value) {
+                        arr.put(i, mapped)
+                        changed = true
+                    }
+                }
+                is JSONObject -> {
+                    if (remapJsonObjectStrings(value, uriMap)) changed = true
+                }
+                is JSONArray -> {
+                    if (remapJsonArrayStrings(value, uriMap)) changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    private fun remapSingleUriOrFaceId(value: String, uriMap: Map<String, String>): String {
+        uriMap[value]?.let { return it }
+        if (value.contains('#')) {
+            val rewritten = BackupUriRemapper.rewriteFaceId(value, uriMap)
+            if (!rewritten.isNullOrEmpty() && rewritten != value) return rewritten
+        }
+        return value
+    }
+
+    private fun remapKnowledgeGraphDismissedLinks(
+        db: SQLiteDatabase,
+        uriMap: Map<String, String>
+    ) {
+        if (uriMap.isEmpty() || !tableExists(db, "kg_dismissed_links")) return
+        val updates = ArrayList<Pair<String, String>>()
+        db.rawQuery("SELECT pair_key FROM kg_dismissed_links WHERE pair_key IS NOT NULL", null).use { c ->
+            while (c.moveToNext()) {
+                val oldKey = c.getString(0) ?: continue
+                val sep = oldKey.indexOf('|')
+                if (sep <= 0 || sep >= oldKey.lastIndex) continue
+                val left = oldKey.substring(0, sep)
+                val right = oldKey.substring(sep + 1)
+                val newLeft = uriMap[left] ?: left
+                val newRight = uriMap[right] ?: right
+                if (newLeft != left || newRight != right) {
+                    val newKey = if (newLeft <= newRight) "$newLeft|$newRight" else "$newRight|$newLeft"
+                    if (newKey != oldKey) {
+                        updates.add(oldKey to newKey)
+                    }
+                }
+            }
+        }
+        if (updates.isEmpty()) return
+        val tempPrefix = "__emrebak_kgp_${System.nanoTime()}__"
+        val tempToFinal = ArrayList<Pair<String, String>>(updates.size)
+        for ((index, pair) in updates.withIndex()) {
+            val (oldKey, newKey) = pair
+            val tempKey = "$tempPrefix$index"
+            db.execSQL(
+                "UPDATE OR REPLACE kg_dismissed_links SET pair_key = ? WHERE pair_key = ?",
+                arrayOf<Any>(tempKey, oldKey)
+            )
+            tempToFinal.add(tempKey to newKey)
+        }
+        for ((tempKey, newKey) in tempToFinal) {
+            db.execSQL(
+                "UPDATE OR REPLACE kg_dismissed_links SET pair_key = ? WHERE pair_key = ?",
+                arrayOf<Any>(newKey, tempKey)
             )
         }
     }
@@ -617,7 +825,7 @@ internal object BackupDatabaseRewriter {
                 "SELECT rowid, media_uri, title, description, tags_json, suggested_collections_json FROM ai_media_analysis WHERE status = 'completed'",
                 null
             ).use { cursor ->
-                val tokenRegex = Regex("[\\p{L}\\p{N}]+")
+                val tokenRegex = Regex("[\\p{L}\\p{M}\\p{N}]+")
                 while (cursor.moveToNext()) {
                     val title = cursor.getString(2) ?: ""
                     val description = cursor.getString(3) ?: ""
@@ -641,6 +849,64 @@ internal object BackupDatabaseRewriter {
                 }
             }
         }
+    }
+
+    private fun isMediaKnowledgeFtsOutOfSync(db: SQLiteDatabase): Boolean {
+        if (!tableExists(db, "media_knowledge_chunks") || !tableExists(db, "media_knowledge_fts")) return false
+        val chunkCount = runCatching {
+            db.rawQuery(
+                "SELECT COUNT(*) FROM media_knowledge_chunks WHERE field_type = 'search_doc'",
+                null
+            ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        val ftsCount = runCatching {
+            db.rawQuery("SELECT COUNT(*) FROM media_knowledge_fts", null)
+                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        return chunkCount != ftsCount
+    }
+
+    internal fun rebuildMediaKnowledgeFts(db: SQLiteDatabase) {
+        if (!tableExists(db, "media_knowledge_chunks") || !tableExists(db, "media_knowledge_fts")) return
+        runCatching {
+            val hasDocsTable = tableExists(db, "media_knowledge_docs")
+            val hasDocTitle = hasDocsTable &&
+                readTableColumns(db, "main", "media_knowledge_docs").any { it.equals("doc_title", ignoreCase = true) }
+            db.delete("media_knowledge_fts", null, null)
+            if (hasDocTitle) {
+                db.execSQL(
+                    """
+                    INSERT INTO media_knowledge_fts (media_uri, model_id, chunk_index, doc_title, chunk_text)
+                    SELECT c.media_uri, c.model_id, c.chunk_index, COALESCE(d.doc_title, ''), c.chunk_text
+                    FROM media_knowledge_chunks c
+                    LEFT JOIN media_knowledge_docs d ON d.media_uri = c.media_uri AND d.model_id = c.model_id
+                    WHERE c.field_type = 'search_doc'
+                    """.trimIndent()
+                )
+            } else {
+                db.execSQL(
+                    """
+                    INSERT INTO media_knowledge_fts (media_uri, model_id, chunk_index, doc_title, chunk_text)
+                    SELECT c.media_uri, c.model_id, c.chunk_index, '', c.chunk_text
+                    FROM media_knowledge_chunks c
+                    WHERE c.field_type = 'search_doc'
+                    """.trimIndent()
+                )
+            }
+        }
+    }
+
+    private fun isUnifiedMetadataFtsOutOfSync(db: SQLiteDatabase): Boolean {
+        if (!tableExists(db, "unified_metadata") || !tableExists(db, "unified_metadata_fts")) return false
+        val metaCount = runCatching {
+            db.rawQuery("SELECT COUNT(*) FROM unified_metadata", null)
+                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        val ftsCount = runCatching {
+            db.rawQuery("SELECT COUNT(*) FROM unified_metadata_fts", null)
+                .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        }.getOrDefault(0)
+        return metaCount != ftsCount
     }
 
     internal fun rebuildUnifiedMetadataFts(db: SQLiteDatabase) {

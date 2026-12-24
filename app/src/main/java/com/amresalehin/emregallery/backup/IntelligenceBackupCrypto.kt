@@ -86,17 +86,22 @@ object IntelligenceBackupCrypto {
         return baos.toByteArray()
     }
 
+    private const val PROGRESS_EMIT_INTERVAL_BYTES = 256L * 1024L
+
     fun encryptFileToStream(
         plainZipFile: File,
         outputStream: OutputStream,
         passphrase: CharArray,
-        iterations: Int = DEFAULT_ITERATIONS
+        iterations: Int = DEFAULT_ITERATIONS,
+        onBytesProcessed: (processedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ) {
         require(passphrase.isNotEmpty()) { "Passphrase must not be blank" }
+        val totalBytes = plainZipFile.length().coerceAtLeast(1L)
         val random = SecureRandom()
         val salt = ByteArray(SALT_BYTES).also { random.nextBytes(it) }
         val iv = ByteArray(GCM_IV_BYTES).also { random.nextBytes(it) }
         val key = deriveKey(passphrase, salt, iterations)
+        onBytesProcessed(0L, totalBytes)
 
         val headerBytes = buildHeaderBytes(MAGIC_HEADER_V2, FLAG_ENCRYPTED, iterations, salt, iv)
         val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
@@ -108,6 +113,8 @@ object IntelligenceBackupCrypto {
 
         // Stream explicitly through cipher.update / cipher.doFinal instead of CipherOutputStream
         // so crypto errors are never masked on close().
+        var processed = 0L
+        var lastReported = 0L
         BufferedInputStream(FileInputStream(plainZipFile), BUFFER_BYTES).use { plainIn ->
             val buffer = ByteArray(BUFFER_BYTES)
             while (true) {
@@ -117,6 +124,11 @@ object IntelligenceBackupCrypto {
                 if (encryptedChunk != null && encryptedChunk.isNotEmpty()) {
                     bufferedOut.write(encryptedChunk)
                 }
+                processed += read
+                if (processed - lastReported >= PROGRESS_EMIT_INTERVAL_BYTES) {
+                    lastReported = processed
+                    onBytesProcessed(processed.coerceAtMost(totalBytes), totalBytes)
+                }
             }
             val finalChunk = cipher.doFinal()
             if (finalChunk != null && finalChunk.isNotEmpty()) {
@@ -124,19 +136,23 @@ object IntelligenceBackupCrypto {
             }
         }
         bufferedOut.flush()
+        onBytesProcessed(totalBytes, totalBytes)
     }
 
     fun decryptFileToFile(
         encryptedFile: File,
         destPlainZipFile: File,
-        passphrase: CharArray
+        passphrase: CharArray,
+        onBytesProcessed: (processedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ) {
         if (passphrase.isEmpty()) throw BackupPassphraseRequiredException()
 
-        val minEncryptedSize = MAGIC_HEADER_V2.size + 1 + 4 + SALT_BYTES + GCM_IV_BYTES + GCM_TAG_BYTES
+        val headerSize = MAGIC_HEADER_V2.size + 1 + 4 + SALT_BYTES + GCM_IV_BYTES
+        val minEncryptedSize = headerSize + GCM_TAG_BYTES
         if (!encryptedFile.isFile || encryptedFile.length() < minEncryptedSize) {
             throw InvalidBackupArchiveException("Backup archive is truncated or corrupted.")
         }
+        val totalCipherBytes = (encryptedFile.length() - headerSize).coerceAtLeast(1L)
 
         try {
             BufferedInputStream(FileInputStream(encryptedFile), BUFFER_BYTES).use { bufferedIn ->
@@ -162,6 +178,7 @@ object IntelligenceBackupCrypto {
                 dataIn.readFully(iv)
 
                 val key = deriveKey(passphrase, salt, iterations)
+                onBytesProcessed(0L, totalCipherBytes)
                 val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
                 if (authenticateHeader) {
@@ -171,6 +188,8 @@ object IntelligenceBackupCrypto {
                 // Stream directly via cipher.update + cipher.doFinal so AEADBadTagException is
                 // always thrown deterministically on every Android API level (26+), avoiding
                 // CipherInputStream's silent EOF swallowing on older Conscrypt builds.
+                var processed = 0L
+                var lastReported = 0L
                 BufferedOutputStream(FileOutputStream(destPlainZipFile), BUFFER_BYTES).use { out ->
                     val buffer = ByteArray(BUFFER_BYTES)
                     while (true) {
@@ -180,6 +199,11 @@ object IntelligenceBackupCrypto {
                         if (decryptedChunk != null && decryptedChunk.isNotEmpty()) {
                             out.write(decryptedChunk)
                         }
+                        processed += read
+                        if (processed - lastReported >= PROGRESS_EMIT_INTERVAL_BYTES) {
+                            lastReported = processed
+                            onBytesProcessed(processed.coerceAtMost(totalCipherBytes), totalCipherBytes)
+                        }
                     }
                     val finalChunk = cipher.doFinal()
                     if (finalChunk != null && finalChunk.isNotEmpty()) {
@@ -187,6 +211,7 @@ object IntelligenceBackupCrypto {
                     }
                     out.flush()
                 }
+                onBytesProcessed(totalCipherBytes, totalCipherBytes)
             }
         } catch (e: BackupPassphraseRequiredException) {
             runCatching { destPlainZipFile.delete() }

@@ -94,6 +94,17 @@ object BackupRestoreUiController {
         AppNotifications.safeCancel(appCtx, AppNotifications.BACKUP_NOTIFICATION_ID)
     }
 
+    private fun emitMonotonicProgress(progress: BackupProgress): BackupProgress {
+        var resolved = progress.copy(fraction = progress.fraction.coerceIn(0f, 1f))
+        _uiState.update { state ->
+            val prev = state.progress?.fraction ?: 0f
+            val clamped = resolved.fraction.coerceAtLeast(prev)
+            resolved = resolved.copy(fraction = clamped)
+            state.copy(progress = resolved)
+        }
+        return resolved
+    }
+
     private fun postBackupProgress(context: Context, title: String, stage: String, fraction: Float, force: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastNotificationMs < NOTIFICATION_THROTTLE_MS) return
@@ -252,13 +263,13 @@ object BackupRestoreUiController {
         _uiState.update {
             it.copy(
                 activeOperation = BackupOperation.EXPORT,
-                progress = BackupProgress("Preparing backup…", 0.05f),
+                progress = BackupProgress("Preparing backup…", 0f),
                 statusMessage = null,
                 errorMessage = null
             )
         }
 
-        postBackupProgress(appCtx, "Backup", "Preparing…", 0.05f, force = true)
+        postBackupProgress(appCtx, "Backup", "Preparing…", 0f, force = true)
         operationJob = scope.launch {
             try {
                 val result = IntelligenceBackupManager.exportBackup(
@@ -270,8 +281,8 @@ object BackupRestoreUiController {
                         passphrase = passphrase
                     ),
                     onProgress = { p ->
-                        _uiState.update { it.copy(progress = p) }
-                        postBackupProgress(appCtx, "Backup", p.stage, p.fraction)
+                        val monotonic = emitMonotonicProgress(p)
+                        postBackupProgress(appCtx, "Backup", monotonic.stage, monotonic.fraction)
                     }
                 )
                 val sizeText = Formatter.formatShortFileSize(appCtx, result.bytesWritten)
@@ -335,7 +346,7 @@ object BackupRestoreUiController {
         _uiState.update {
             it.copy(
                 activeOperation = BackupOperation.INSPECT,
-                progress = BackupProgress("Inspecting backup…", 0.1f),
+                progress = BackupProgress("Inspecting backup…", 0f),
                 statusMessage = null,
                 errorMessage = null,
                 passphrasePromptError = null,
@@ -351,7 +362,7 @@ object BackupRestoreUiController {
                     inputUri = uri,
                     passphrase = passphrase,
                     onProgress = { p ->
-                        _uiState.update { it.copy(progress = p) }
+                        emitMonotonicProgress(p)
                     }
                 )
                 val availableCats = preview.manifest.categories
@@ -491,13 +502,13 @@ object BackupRestoreUiController {
                 pendingRestorePassphrase = null,
                 pendingRestoreMode = RestoreMode.REPLACE,
                 activeOperation = BackupOperation.RESTORE,
-                progress = BackupProgress("Preparing restore…", 0.05f),
+                progress = BackupProgress("Preparing restore…", 0f),
                 statusMessage = null,
                 errorMessage = null
             )
         }
 
-        postBackupProgress(appCtx, "Restore", "Preparing…", 0.05f, force = true)
+        postBackupProgress(appCtx, "Restore", "Preparing…", 0f, force = true)
         operationJob = scope.launch {
             try {
                 val res = IntelligenceBackupManager.restoreBackup(
@@ -508,8 +519,8 @@ object BackupRestoreUiController {
                     restoreMode = modeToUse,
                     selectedCategories = catsToRestore,
                     onProgress = { p ->
-                        _uiState.update { it.copy(progress = p) }
-                        postBackupProgress(appCtx, "Restore", p.stage, p.fraction)
+                        val monotonic = emitMonotonicProgress(p)
+                        postBackupProgress(appCtx, "Restore", monotonic.stage, monotonic.fraction)
                     }
                 )
                 val msg = formatRestoreSuccessMessage(res)

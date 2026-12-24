@@ -687,6 +687,14 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
             }
         }
 
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                runCatching { instance?.defaultWorkspaceEnsured = false }
+                runCatching { instance?.close() }
+                instance = null
+            }
+        }
+
         /**
          * Resolves all canonical `note://` and `file://` URIs belonging to a workspace's
          * pinned files and pinned folders (bounded to [maxFiles] for snappy mobile RAG).

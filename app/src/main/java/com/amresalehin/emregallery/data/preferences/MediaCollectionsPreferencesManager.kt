@@ -692,7 +692,7 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                 runCatching {
                     val obj = JSONObject(rawExisting)
                     for (key in obj.keys()) {
-                        val arr = obj.getJSONArray(key)
+                        val arr = obj.optJSONArray(key) ?: continue
                         val set = LinkedHashSet<String>()
                         for (i in 0 until arr.length()) set.add(arr.optString(i, ""))
                         mergedTags[key] = MetadataNameNormalizer.normalizeTags(set).toMutableSet()
@@ -715,7 +715,7 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                 runCatching {
                     val obj = JSONObject(rawExisting)
                     for (key in obj.keys()) {
-                        val arr = obj.getJSONArray(key)
+                        val arr = obj.optJSONArray(key) ?: continue
                         val set = LinkedHashSet<String>()
                         for (i in 0 until arr.length()) {
                             val v = arr.optString(i, "").trim()

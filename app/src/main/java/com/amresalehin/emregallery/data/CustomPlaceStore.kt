@@ -670,11 +670,18 @@ class CustomPlaceStore private constructor(context: Context) {
     }
 
     /**
+     * Returns true if [rawJson] is a valid custom-places backup payload (v2 envelope or legacy array).
+     */
+    fun isValidBackupJson(rawJson: String): Boolean = decodePlacesJson(rawJson) != null
+
+    /**
      * Restores custom places from a backup JSON payload (either v2 envelope or legacy array).
-     * Returns the number of places present after restore.
+     * Returns the number of places present after restore, or throws [IllegalArgumentException]
+     * if [rawJson] is malformed.
      */
     fun restoreFromBackupJson(rawJson: String, replaceExisting: Boolean): Int = synchronized(lock) {
-        val decoded = decodePlacesJson(rawJson) ?: return _places.value.size
+        val decoded = decodePlacesJson(rawJson)
+            ?: throw IllegalArgumentException("Invalid custom places backup JSON.")
         val merged = if (replaceExisting) {
             decoded
         } else {

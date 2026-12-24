@@ -18,8 +18,8 @@ enum class BackupCategory(
     COLLECTIONS(
         id = "collections",
         title = "Albums & Curation",
-        subtitle = "Custom albums, favourites, archive, manual tags & people",
-        dbFileNames = emptyList()
+        subtitle = "Custom albums, favourites, archive, notes, manual tags & people",
+        dbFileNames = listOf("emre_media_notes.db")
     ),
     FACES(
         id = "faces",
@@ -42,8 +42,14 @@ enum class BackupCategory(
     SEMANTIC(
         id = "semantic",
         title = "Semantic Search Index",
-        subtitle = "CLIP / SigLIP 2 visual embeddings, search chunks & knowledge links",
-        dbFileNames = listOf("emre_semantic_embeddings.db", "emre_media_knowledge.db", "emre_knowledge_links.db")
+        subtitle = "Visual embeddings, search chunks, knowledge graph & vault workspaces",
+        dbFileNames = listOf(
+            "emre_semantic_embeddings.db",
+            "emre_media_knowledge.db",
+            "emre_knowledge_links.db",
+            "emre_knowledge_graph.db",
+            "emre_vault_workspaces.db"
+        )
     ),
     EXIF_AND_MAP(
         id = "exif_and_map",

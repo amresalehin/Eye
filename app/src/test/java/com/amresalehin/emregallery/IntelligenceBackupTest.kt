@@ -375,6 +375,411 @@ class IntelligenceBackupTest {
         }
     }
 
+    @Test
+    fun correctionHistoryJsonRemappingHandlesEscapedSlashesPrefixesAndChains() {
+        val rawJson = org.json.JSONObject().apply {
+            put("mediaUri", "content://media/external/images/media/1")
+            put("otherUri", "content://media/external/images/media/10")
+            put(
+                "previousFaces",
+                org.json.JSONArray().apply {
+                    put(
+                        org.json.JSONObject().apply {
+                            put("mediaUri", "content://media/external/images/media/2")
+                            put("faceId", "buffalo_l#content://media/external/images/media/1#0")
+                        }
+                    )
+                }
+            )
+        }.toString()
+
+        val uriMap = linkedMapOf(
+            "content://media/external/images/media/1" to "content://media/external/images/media/2",
+            "content://media/external/images/media/2" to "content://media/external/images/media/3"
+        )
+
+        val rewritten = BackupDatabaseRewriter.rewriteCorrectionPayloadJson(rawJson, uriMap)
+        assertNotNull(rewritten)
+        val parsed = org.json.JSONObject(rewritten!!)
+        assertEquals("content://media/external/images/media/2", parsed.getString("mediaUri"))
+        assertEquals("content://media/external/images/media/10", parsed.getString("otherUri"))
+        val faceObj = parsed.getJSONArray("previousFaces").getJSONObject(0)
+        assertEquals("content://media/external/images/media/3", faceObj.getString("mediaUri"))
+        assertEquals("buffalo_l#content://media/external/images/media/2#0", faceObj.getString("faceId"))
+    }
+
+    @Test
+    fun mediaKnowledgeRewriteAndMergeRebuildsFts4AndRemapsFailedTable() {
+        val tempDir = Files.createTempDirectory("emrebak_kb_fts_test_").toFile()
+        try {
+            fun createKbDb(file: File, uri: String, title: String, chunk: String, failedUri: String) {
+                android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                    db.execSQL(
+                        """
+                        CREATE TABLE media_knowledge_docs (
+                            media_uri TEXT NOT NULL,
+                            content_hash TEXT NOT NULL,
+                            full_text TEXT NOT NULL,
+                            model_id TEXT NOT NULL,
+                            indexed_at_millis INTEGER NOT NULL DEFAULT 0,
+                            file_fingerprint TEXT NOT NULL DEFAULT '',
+                            doc_title TEXT NOT NULL DEFAULT '',
+                            PRIMARY KEY (media_uri, model_id)
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        """
+                        CREATE TABLE media_knowledge_chunks (
+                            media_uri TEXT NOT NULL,
+                            chunk_index INTEGER NOT NULL,
+                            chunk_text TEXT NOT NULL,
+                            dim INTEGER NOT NULL,
+                            embedding BLOB NOT NULL,
+                            model_id TEXT NOT NULL,
+                            field_type TEXT NOT NULL DEFAULT 'search_doc',
+                            PRIMARY KEY (media_uri, model_id, field_type, chunk_index)
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        """
+                        CREATE TABLE media_knowledge_failed (
+                            media_uri TEXT NOT NULL,
+                            model_id TEXT NOT NULL,
+                            content_hash TEXT NOT NULL DEFAULT '',
+                            error_reason TEXT NOT NULL DEFAULT '',
+                            failed_at_millis INTEGER NOT NULL DEFAULT 0,
+                            PRIMARY KEY (media_uri, model_id)
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        """
+                        CREATE VIRTUAL TABLE media_knowledge_fts USING fts4(
+                            media_uri, model_id, chunk_index, doc_title, chunk_text
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        "INSERT INTO media_knowledge_docs VALUES (?, 'h1', ?, 'm1', 1000, '', ?)",
+                        arrayOf<Any>(uri, chunk, title)
+                    )
+                    db.execSQL(
+                        "INSERT INTO media_knowledge_chunks VALUES (?, 0, ?, 2, X'00000000', 'm1', 'search_doc')",
+                        arrayOf<Any>(uri, chunk)
+                    )
+                    db.execSQL(
+                        "INSERT INTO media_knowledge_failed VALUES (?, 'm1', 'hf', 'oom', 1000)",
+                        arrayOf<Any>(failedUri)
+                    )
+                    db.execSQL(
+                        "INSERT INTO media_knowledge_fts VALUES (?, 'm1', 0, ?, ?)",
+                        arrayOf<Any>(uri, title, chunk)
+                    )
+                }
+            }
+
+            val staged = File(tempDir, "staged_kb.db")
+            val live = File(tempDir, "live_kb.db")
+            val merged = File(tempDir, "merged_kb.db")
+
+            createKbDb(staged, "uri://old/1", "Receipt", "Coffee shop receipt total", "uri://old/fail")
+            createKbDb(live, "uri://live/1", "Passport", "Travel passport scan", "uri://live/fail")
+
+            BackupDatabaseRewriter.rewriteStagedDatabase(
+                dbFile = staged,
+                dbName = "emre_media_knowledge.db",
+                uriMap = mapOf(
+                    "uri://old/1" to "uri://new/1",
+                    "uri://old/fail" to "uri://new/fail"
+                )
+            )
+
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                staged.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery("SELECT media_uri FROM media_knowledge_fts WHERE media_knowledge_fts MATCH 'coffee'", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals("uri://new/1", c.getString(0))
+                }
+                db.rawQuery("SELECT media_uri FROM media_knowledge_failed", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals("uri://new/fail", c.getString(0))
+                }
+            }
+
+            BackupDatabaseRewriter.mergeGenericDatabase(live, staged, merged, "emre_media_knowledge.db")
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                merged.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery("SELECT COUNT(*) FROM media_knowledge_fts", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals(2, c.getInt(0))
+                }
+                db.rawQuery("SELECT media_uri FROM media_knowledge_fts WHERE media_knowledge_fts MATCH 'coffee'", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals("uri://new/1", c.getString(0))
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun knowledgeGraphAndMediaNotesAreIncludedAndRemappedCleanly() {
+        assertTrue("emre_media_notes.db" in BackupCategory.COLLECTIONS.dbFileNames)
+        assertTrue("emre_knowledge_graph.db" in BackupCategory.SEMANTIC.dbFileNames)
+        assertTrue("emre_vault_workspaces.db" in BackupCategory.SEMANTIC.dbFileNames)
+
+        val tempDir = Files.createTempDirectory("emrebak_kg_test_").toFile()
+        try {
+            val kgDb = File(tempDir, "emre_knowledge_graph.db")
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(kgDb, null).use { db ->
+                db.execSQL(
+                    "CREATE TABLE kg_entities (id TEXT PRIMARY KEY, kind TEXT NOT NULL, label TEXT NOT NULL, normalized_key TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', source_uri TEXT NOT NULL DEFAULT '', timestamp_millis INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE kg_relations (source_id TEXT NOT NULL, target_id TEXT NOT NULL, relation_type TEXT NOT NULL, weight REAL NOT NULL DEFAULT 1.0, description TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, PRIMARY KEY (source_id, target_id, relation_type))"
+                )
+                db.execSQL(
+                    "CREATE TABLE kg_pinned_positions (entity_id TEXT NOT NULL, layout_key TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (entity_id, layout_key))"
+                )
+                db.execSQL(
+                    "CREATE TABLE kg_suggested_links (source_id TEXT NOT NULL, target_id TEXT NOT NULL, relation_type TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 0.8, reason TEXT NOT NULL DEFAULT '', method TEXT NOT NULL DEFAULT 'embedding_bridge', created_at INTEGER NOT NULL, PRIMARY KEY (source_id, target_id))"
+                )
+                db.execSQL(
+                    "CREATE TABLE kg_dismissed_links (pair_key TEXT PRIMARY KEY, dismissed_at INTEGER NOT NULL)"
+                )
+                db.execSQL("INSERT INTO kg_entities VALUES ('uri://old/b', 'photo', 'B', 'uri://old/b', '', 'uri://old/b', 0, 1)")
+                db.execSQL("INSERT INTO kg_relations VALUES ('uri://old/b', 'date://2026-01-01', 'taken_on', 1.0, '', 1)")
+                db.execSQL("INSERT INTO kg_pinned_positions VALUES ('uri://old/b', '2d', 1.0, 2.0, 1)")
+                db.execSQL("INSERT INTO kg_suggested_links VALUES ('uri://old/b', 'note://a.md', 'relates_to', 0.9, '', 'bridge', 1)")
+                db.execSQL("INSERT INTO kg_dismissed_links VALUES ('note://a.md|uri://old/b', 1)")
+            }
+
+            BackupDatabaseRewriter.rewriteStagedDatabase(
+                dbFile = kgDb,
+                dbName = "emre_knowledge_graph.db",
+                uriMap = mapOf("uri://old/b" to "aaa://new/1")
+            )
+
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                kgDb.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery("SELECT id, source_uri FROM kg_entities", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals("aaa://new/1", c.getString(0))
+                    assertEquals("aaa://new/1", c.getString(1))
+                }
+                db.rawQuery("SELECT pair_key FROM kg_dismissed_links", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    // Re-canonicalized lexicographically: aaa://new/1 < note://a.md
+                    assertEquals("aaa://new/1|note://a.md", c.getString(0))
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun metadataUndoAndVaultTurnsMergeWithoutAutoincrementCollisions() {
+        val tempDir = Files.createTempDirectory("emrebak_autoinc_test_").toFile()
+        try {
+            val liveUndo = File(tempDir, "live_undo.db")
+            val backupUndo = File(tempDir, "backup_undo.db")
+            val mergedUndo = File(tempDir, "merged_undo.db")
+
+            fun createUndoDb(file: File, batchId: String, uri: String) {
+                android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                    db.execSQL(
+                        """
+                        CREATE TABLE metadata_undo_journal (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            batch_id TEXT NOT NULL,
+                            batch_summary TEXT NOT NULL,
+                            created_at_ms INTEGER NOT NULL,
+                            media_uri TEXT NOT NULL,
+                            media_name TEXT NOT NULL DEFAULT '',
+                            snapshot_json TEXT NOT NULL,
+                            reverted INTEGER NOT NULL DEFAULT 0
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        "INSERT INTO metadata_undo_journal (batch_id, batch_summary, created_at_ms, media_uri, media_name, snapshot_json, reverted) VALUES (?, 'Edit', 1000, ?, 'a.jpg', '{}', 0)",
+                        arrayOf<Any>(batchId, uri)
+                    )
+                }
+            }
+
+            createUndoDb(liveUndo, "batch-live", "uri://1")
+            createUndoDb(backupUndo, "batch-backup", "uri://2")
+
+            BackupDatabaseRewriter.mergeGenericDatabase(liveUndo, backupUndo, mergedUndo, "emre_metadata_undo.db")
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                mergedUndo.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery("SELECT COUNT(*) FROM metadata_undo_journal", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals(2, c.getInt(0))
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cryptoEncryptAndDecryptReportMonotonicByteProgress() {
+        val tempDir = Files.createTempDirectory("emrebak_crypto_prog_").toFile()
+        try {
+            val payload = ByteArray(600 * 1024) { (it % 251).toByte() }
+            val plain = File(tempDir, "plain.zip").apply { writeBytes(payload) }
+            val encrypted = File(tempDir, "out.emrebak")
+            val decrypted = File(tempDir, "dec.zip")
+
+            val encEvents = ArrayList<Pair<Long, Long>>()
+            FileOutputStream(encrypted).use { out ->
+                IntelligenceBackupCrypto.encryptFileToStream(
+                    plainZipFile = plain,
+                    outputStream = out,
+                    passphrase = "progress-passphrase".toCharArray(),
+                    iterations = 15_000,
+                    onBytesProcessed = { done, total -> encEvents.add(done to total) }
+                )
+            }
+            assertTrue("Expected multiple encryption progress callbacks", encEvents.size >= 3)
+            for (i in 1 until encEvents.size) {
+                assertTrue(encEvents[i].first >= encEvents[i - 1].first)
+            }
+            assertEquals(encEvents.last().second, encEvents.last().first)
+
+            val decEvents = ArrayList<Pair<Long, Long>>()
+            IntelligenceBackupCrypto.decryptFileToFile(
+                encryptedFile = encrypted,
+                destPlainZipFile = decrypted,
+                passphrase = "progress-passphrase".toCharArray(),
+                onBytesProcessed = { done, total -> decEvents.add(done to total) }
+            )
+            assertTrue("Expected multiple decryption progress callbacks", decEvents.size >= 3)
+            for (i in 1 until decEvents.size) {
+                assertTrue(decEvents[i].first >= decEvents[i - 1].first)
+            }
+            assertEquals(decEvents.last().second, decEvents.last().first)
+            assertArrayEquals(payload, decrypted.readBytes())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mergeGenericDatabaseHandlesMissingTablesInPartialSchemas() {
+        val tempDir = Files.createTempDirectory("emrebak_partial_merge_").toFile()
+        try {
+            // 1. Live emre_media_knowledge.db without media_knowledge_docs table
+            val liveKb = File(tempDir, "live_kb.db")
+            val backupKb = File(tempDir, "backup_kb.db")
+            val mergedKb = File(tempDir, "merged_kb.db")
+
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(liveKb, null).use { db ->
+                db.execSQL("CREATE TABLE media_knowledge_failed (media_uri TEXT PRIMARY KEY, failed_at_ms INTEGER NOT NULL DEFAULT 0)")
+                db.execSQL("INSERT INTO media_knowledge_failed VALUES ('uri://live/fail', 1)")
+            }
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(backupKb, null).use { db ->
+                db.execSQL("CREATE TABLE media_knowledge_failed (media_uri TEXT PRIMARY KEY, failed_at_ms INTEGER NOT NULL DEFAULT 0)")
+                db.execSQL("CREATE TABLE media_knowledge_docs (media_uri TEXT PRIMARY KEY, doc_title TEXT DEFAULT '', doc_type TEXT DEFAULT '')")
+                db.execSQL("CREATE TABLE media_knowledge_chunks (chunk_id TEXT PRIMARY KEY, media_uri TEXT NOT NULL, heading TEXT DEFAULT '', body TEXT DEFAULT '')")
+                db.execSQL("INSERT INTO media_knowledge_docs VALUES ('uri://bk/1', 'Doc 1', 'note')")
+                db.execSQL("INSERT INTO media_knowledge_chunks VALUES ('c1', 'uri://bk/1', 'Intro', 'hello world')")
+            }
+
+            BackupDatabaseRewriter.mergeGenericDatabase(liveKb, backupKb, mergedKb, "emre_media_knowledge.db")
+            assertTrue(mergedKb.isFile)
+
+            // 2. Live emre_vault_workspaces.db without vault_chat_threads table
+            val liveVw = File(tempDir, "live_vw.db")
+            val backupVw = File(tempDir, "backup_vw.db")
+            val mergedVw = File(tempDir, "merged_vw.db")
+
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(liveVw, null).use { db ->
+                db.execSQL("CREATE TABLE vault_workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("INSERT INTO vault_workspaces VALUES ('w1', 'Live Workspace')")
+            }
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(backupVw, null).use { db ->
+                db.execSQL("CREATE TABLE vault_workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE vault_chat_threads (id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, title TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE vault_chat_turns (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL)")
+                db.execSQL("INSERT INTO vault_workspaces VALUES ('w2', 'Backup Workspace')")
+                db.execSQL("INSERT INTO vault_chat_threads VALUES ('t1', 'w2', 'Thread 1')")
+                db.execSQL("INSERT INTO vault_chat_turns (thread_id, role, content) VALUES ('t1', 'user', 'hi')")
+            }
+
+            BackupDatabaseRewriter.mergeGenericDatabase(liveVw, backupVw, mergedVw, "emre_vault_workspaces.db")
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                mergedVw.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery("SELECT COUNT(*) FROM vault_workspaces", null).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals(2, c.getInt(0))
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rebuildMediaKnowledgeFtsSupportsLegacySchemaWithoutDocTitle() {
+        val tempDir = Files.createTempDirectory("emrebak_legacy_kb_").toFile()
+        try {
+            val kbDb = File(tempDir, "emre_media_knowledge.db")
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(kbDb, null).use { db ->
+                // Legacy v3/v4 schema without doc_title column
+                db.execSQL("CREATE TABLE media_knowledge_docs (media_uri TEXT PRIMARY KEY, doc_type TEXT DEFAULT '')")
+                db.execSQL("CREATE TABLE media_knowledge_chunks (chunk_id TEXT PRIMARY KEY, media_uri TEXT NOT NULL, heading TEXT DEFAULT '', body TEXT DEFAULT '')")
+                db.execSQL("CREATE VIRTUAL TABLE media_knowledge_fts USING fts4(chunk_id, media_uri, heading, body, doc_title)")
+                db.execSQL("INSERT INTO media_knowledge_docs VALUES ('uri://old/1', 'pdf')")
+                db.execSQL("INSERT INTO media_knowledge_chunks VALUES ('c1', 'uri://old/1', 'Anatomy', 'cardiac output formula')")
+            }
+
+            BackupDatabaseRewriter.rewriteStagedDatabase(
+                dbFile = kbDb,
+                dbName = "emre_media_knowledge.db",
+                uriMap = mapOf("uri://old/1" to "uri://new/1")
+            )
+
+            android.database.sqlite.SQLiteDatabase.openDatabase(
+                kbDb.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            ).use { db ->
+                db.rawQuery(
+                    "SELECT media_uri, doc_title FROM media_knowledge_fts WHERE media_knowledge_fts MATCH 'cardiac'",
+                    null
+                ).use { c ->
+                    assertTrue(c.moveToFirst())
+                    assertEquals("uri://new/1", c.getString(0))
+                    assertEquals("", c.getString(1))
+                }
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun fakeMedia(
         id: Long,
         uri: String,

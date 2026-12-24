@@ -263,42 +263,30 @@ fun OcrSettingsScreen(
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                 )
 
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
-                ) {
-                    SegmentedButton(
-                        selected = isDeepRead,
-                        onClick = { onSelectEngine(DeepReadOcrEngine.ENGINE_ID) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
-                        icon = {}
-                    ) {
-                        Text("Deep Read", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    SegmentedButton(
-                        selected = isPpOcr,
-                        onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
-                        icon = {}
-                    ) {
-                        Text("PP-OCRv5", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    SegmentedButton(
-                        selected = isMlKit,
-                        onClick = { onSelectEngine("google_mlkit") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
-                        icon = {}
-                    ) {
-                        Text("ML Kit", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    SegmentedButton(
-                        selected = !isDeepRead && !isPpOcr && !isMlKit,
-                        onClick = { onSelectEngine("tesseract") },
-                        shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
-                        icon = {}
-                    ) {
-                        Text("Tesseract", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                val selectedEngineOption = when {
+                    isDeepRead -> DeepReadOcrEngine.ENGINE_ID
+                    isPpOcr -> PpOcrV5Engine.ENGINE_ID
+                    isMlKit -> "google_mlkit"
+                    else -> "tesseract"
                 }
+                FileToolScrollableChoicePillRow(
+                    options = listOf(
+                        DeepReadOcrEngine.ENGINE_ID,
+                        PpOcrV5Engine.ENGINE_ID,
+                        "google_mlkit",
+                        "tesseract"
+                    ),
+                    selectedOption = selectedEngineOption,
+                    labelFor = {
+                        when (it) {
+                            DeepReadOcrEngine.ENGINE_ID -> "Deep Read"
+                            PpOcrV5Engine.ENGINE_ID -> "PP-OCRv5"
+                            "google_mlkit" -> "ML Kit"
+                            else -> "Tesseract"
+                        }
+                    },
+                    onSelect = onSelectEngine
+                )
             }
 
             // Tier-1 Automatic Background Indexing Toggle (WorkManager: idle + charging)

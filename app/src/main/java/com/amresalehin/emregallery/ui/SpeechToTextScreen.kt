@@ -6,19 +6,29 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -50,12 +61,15 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -68,10 +82,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +104,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -96,7 +113,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.amresalehin.emregallery.speech.SpeechEngineMode
 import com.amresalehin.emregallery.speech.SpeechLanguage
@@ -114,17 +130,57 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+
+private enum class SpeechStudioTab(val label: String, val icon: ImageVector) {
+    TRANSCRIBE("Transcribe", Icons.Outlined.Audiotrack),
+    HISTORY("History", Icons.Outlined.History),
+    MODELS("Models", Icons.Outlined.Storage),
+    SETTINGS("Settings", Icons.Outlined.Settings)
+}
+
+private enum class HistorySourceFilter(val label: String, val kind: String?) {
+    ALL("All", null),
+    RECORDED("Recorded", SpeechTranscriptRecord.SOURCE_RECORDED),
+    IMPORTED("Imported", SpeechTranscriptRecord.SOURCE_IMPORTED),
+    INDEXED("Indexed", SpeechTranscriptRecord.SOURCE_INDEXED)
+}
+
+private enum class ModelFilter(val label: String) {
+    ALL("All"),
+    INSTALLED("Installed"),
+    RECOMMENDED("Recommended")
+}
+
+private data class RemoteEndpointPreset(
+    val label: String,
+    val endpoint: String,
+    val model: String
+)
+
+private val REMOTE_PRESETS = listOf(
+    RemoteEndpointPreset("OpenAI", "https://api.openai.com/v1/audio/transcriptions", "whisper-1"),
+    RemoteEndpointPreset("Groq", "https://api.groq.com/openai/v1/audio/transcriptions", "whisper-large-v3-turbo"),
+    RemoteEndpointPreset("Cloudflare", "https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/ai/run/@cf/openai/whisper", "@cf/openai/whisper"),
+    RemoteEndpointPreset("Custom", "", "")
+)
 
 /**
- * Dedicated full-screen Speech-to-Text Studio inspired by Scrib:
- * - Live voice recording & single/batch audio file transcription
- * - Inline transcript editor with Copy, Share, Save, Vault Markdown export, and .txt export
- * - Searchable, clearable transcript history + sync from indexed Vault audio
- * - Granular engine, language, local Whisper model manager, options, and custom remote endpoint
+ * Full-screen Speech Studio inspired by Scrib, matching Emre Gallery's floating top bar,
+ * floating bottom navigation bar, and minimalist monochrome card system:
+ * - Transcribe: live recording, batch audio picker, inline audio player, Find & Replace,
+ *   Revert, Re-transcribe, and Copy / Share / Vault .md / .txt / .srt export
+ * - History: searchable list, source filters, multi-select batch export/delete, Sync Indexed
+ * - Models: compact Whisper ONNX rows with All / Installed / Recommended filters & storage total
+ * - Settings: Engine, Language, Options, and Remote presets with Test & privacy host badge
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SpeechToTextScreen(
     onOpenAiSettings: (() -> Unit)? = null,
@@ -135,72 +191,159 @@ fun SpeechToTextScreen(
     val appCtx = context.applicationContext
     val scope = rememberCoroutineScope()
 
-    val config by SpeechToTextSettings.state.collectAsState()
+    val config by SpeechToTextSettings.config.collectAsState()
     val history by SpeechTranscriptStore.records.collectAsState()
+
+    var activeTabName by rememberSaveable { mutableStateOf(SpeechStudioTab.TRANSCRIBE.name) }
+    val activeTab = remember(activeTabName) {
+        SpeechStudioTab.entries.firstOrNull { it.name == activeTabName } ?: SpeechStudioTab.TRANSCRIBE
+    }
 
     val recorder = remember { SpeechToTextEngine.LivePcmRecorder() }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
-    var liveRmsLevel by remember { mutableFloatStateOf(0f) }
+    var recordingLevel by remember { mutableFloatStateOf(0f) }
 
     var isTranscribing by remember { mutableStateOf(false) }
-    var transcribeStatus by remember { mutableStateOf<String?>(null) }
-    var transcribeProgress by remember { mutableFloatStateOf(0f) }
-    var transcribeError by remember { mutableStateOf<String?>(null) }
-    var activeTranscribeJob by remember { mutableStateOf<Job?>(null) }
-
-    // Model manager state
-    var installedTiers by remember { mutableStateOf<Set<WhisperModelTier>>(emptySet()) }
-    var cloudConfigured by remember { mutableStateOf(false) }
-    var downloadingTier by remember { mutableStateOf<WhisperModelTier?>(null) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var modelDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var transcribeProgressText by remember { mutableStateOf("") }
+    var transcribeJob by remember { mutableStateOf<Job?>(null) }
+    var statusBanner by remember { mutableStateOf<String?>(null) }
 
     // Active editor state
     var activeRecordId by rememberSaveable { mutableStateOf<String?>(null) }
     var editorTitle by rememberSaveable { mutableStateOf("") }
     var editorText by rememberSaveable { mutableStateOf("") }
+    var editorOriginalText by rememberSaveable { mutableStateOf("") }
     var editorEngine by rememberSaveable { mutableStateOf("") }
-    var editorSourcePath by rememberSaveable { mutableStateOf("") }
+    var editorLanguage by rememberSaveable { mutableStateOf("") }
+    var editorDurationSec by rememberSaveable { mutableIntStateOf(0) }
+    var editorAudioPath by rememberSaveable { mutableStateOf("") }
     var editorDirty by remember { mutableStateOf(false) }
 
-    // History & dialogs
-    var historyQuery by rememberSaveable { mutableStateOf("") }
-    var showClearHistoryDialog by remember { mutableStateOf(false) }
-    var cloudCardExpanded by rememberSaveable { mutableStateOf(false) }
-    var isSyncing by remember { mutableStateOf(false) }
+    // Find & Replace inside editor
+    var showReplaceBar by rememberSaveable { mutableStateOf(false) }
+    var findQuery by rememberSaveable { mutableStateOf("") }
+    var replaceText by rememberSaveable { mutableStateOf("") }
 
-    // Cloud override form inputs
-    var cloudEndpointInput by rememberSaveable { mutableStateOf("") }
-    var cloudApiKeyInput by rememberSaveable { mutableStateOf("") }
-    var cloudModelInput by rememberSaveable { mutableStateOf("") }
+    // Inline audio player state
+    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isPlayingAudio by remember { mutableStateOf(false) }
+    var playbackPosMs by remember { mutableIntStateOf(0) }
+    var playbackDurMs by remember { mutableIntStateOf(0) }
+
+    // History state
+    var historyQuery by rememberSaveable { mutableStateOf("") }
+    var historyFilterName by rememberSaveable { mutableStateOf(HistorySourceFilter.ALL.name) }
+    val historyFilter = remember(historyFilterName) {
+        HistorySourceFilter.entries.firstOrNull { it.name == historyFilterName } ?: HistorySourceFilter.ALL
+    }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var isSyncingIndexed by remember { mutableStateOf(false) }
+    var showClearHistoryDialog by remember { mutableStateOf(false) }
+    var pendingBatchExportText by remember { mutableStateOf<String?>(null) }
+
+    // Models state
+    var installedTiers by remember { mutableStateOf<Set<WhisperModelTier>>(emptySet()) }
+    var installedTierBytes by remember { mutableStateOf<Map<WhisperModelTier, Long>>(emptyMap()) }
+    var modelFilterName by rememberSaveable { mutableStateOf(ModelFilter.ALL.name) }
+    val modelFilter = remember(modelFilterName) {
+        ModelFilter.entries.firstOrNull { it.name == modelFilterName } ?: ModelFilter.ALL
+    }
+    var downloadingTier by remember { mutableStateOf<WhisperModelTier?>(null) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    // Remote / cloud state
+    var cloudConfigured by remember { mutableStateOf(false) }
+    var remoteEndpointInput by rememberSaveable { mutableStateOf("") }
+    var remoteApiKeyInput by rememberSaveable { mutableStateOf("") }
+    var remoteModelInput by rememberSaveable { mutableStateOf("") }
+    var isTestingRemote by remember { mutableStateOf(false) }
+    var remoteTestStatus by remember { mutableStateOf<String?>(null) }
+
+    fun releasePlayer() {
+        runCatching {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+        isPlayingAudio = false
+        playbackPosMs = 0
+        playbackDurMs = 0
+    }
 
     fun refreshModelAndStoreState() {
         scope.launch {
-            val (tiers, cloud) = withContext(Dispatchers.IO) {
-                SpeechToTextSettings.load(appCtx)
+            val (tiers, bytesMap, cloud) = withContext(Dispatchers.IO) {
+                SpeechToTextSettings.refresh(appCtx)
                 SpeechTranscriptStore.load(appCtx)
-                val installed = WhisperModelTier.entries.filter {
-                    WhisperOnnxEngine.isInstalled(appCtx, it)
+                val map = mutableMapOf<WhisperModelTier, Long>()
+                val installed = WhisperModelTier.entries.filter { tier ->
+                    val ok = WhisperOnnxEngine.isInstalled(appCtx, tier)
+                    if (ok) {
+                        val dir = WhisperOnnxEngine.getModelDir(appCtx, tier)
+                        map[tier] = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    }
+                    ok
                 }.toSet()
-                installed to SpeechToTextEngine.isCloudSttConfigured(appCtx)
+                val hasCloud = SpeechToTextEngine.isCloudConfigured(appCtx)
+                Triple(installed, map.toMap(), hasCloud)
             }
             installedTiers = tiers
+            installedTierBytes = bytesMap
             cloudConfigured = cloud
-            cloudEndpointInput = SpeechToTextSettings.current(appCtx).cloudEndpointOverride
-            cloudApiKeyInput = SpeechToTextSettings.current(appCtx).cloudApiKeyOverride
-            cloudModelInput = SpeechToTextSettings.current(appCtx).cloudModelOverride
         }
     }
 
     LaunchedEffect(Unit) {
+        val loaded = SpeechToTextSettings.current(appCtx)
+        remoteEndpointInput = loaded.cloudEndpointOverride
+        remoteApiKeyInput = loaded.cloudApiKeyOverride
+        remoteModelInput = loaded.cloudModelOverride
         refreshModelAndStoreState()
+    }
+
+    LaunchedEffect(history) {
+        if (activeRecordId == null && editorText.isBlank() && history.isNotEmpty()) {
+            val latest = history.first()
+            activeRecordId = latest.id
+            editorTitle = latest.title
+            editorText = latest.text
+            editorOriginalText = latest.originalText
+            editorEngine = latest.engineUsed
+            editorLanguage = latest.languageIso
+            editorDurationSec = latest.durationSeconds
+            editorAudioPath = latest.audioPath
+            editorDirty = false
+        }
+        if (selectedIds.isNotEmpty()) {
+            val valid = history.map { it.id }.toSet()
+            selectedIds = selectedIds.intersect(valid)
+            if (selectedIds.isEmpty()) selectionMode = false
+        }
+    }
+
+    // Release player whenever active audio changes or screen leaves composition
+    DisposableEffect(editorAudioPath) {
+        releasePlayer()
+        onDispose { releasePlayer() }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (recorder.isRecording) {
+                runCatching { recorder.stopAndGetPcm16k() }
+            }
+            transcribeJob?.cancel()
+            downloadJob?.cancel()
+            releasePlayer()
+        }
     }
 
     LaunchedEffect(isRecording) {
         if (!isRecording) {
-            recordingSeconds = 0
-            liveRmsLevel = 0f
+            recordingLevel = 0f
             return@LaunchedEffect
         }
         val startMs = System.currentTimeMillis()
@@ -210,21 +353,72 @@ fun SpeechToTextScreen(
         }
     }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            recorder.cancel()
-            activeTranscribeJob?.cancel()
-            modelDownloadJob?.cancel()
+    LaunchedEffect(isPlayingAudio, mediaPlayer) {
+        while (isActive && isPlayingAudio && mediaPlayer != null) {
+            val mp = mediaPlayer ?: break
+            runCatching {
+                playbackPosMs = mp.currentPosition
+                if (mp.duration > 0) playbackDurMs = mp.duration
+            }
+            delay(200L)
         }
     }
 
-    fun openRecordInEditor(record: SpeechTranscriptRecord) {
+    fun toggleAudioPlayback() {
+        val path = editorAudioPath
+        if (path.isBlank() || !File(path).isFile) {
+            Toast.makeText(context, "Audio file unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val existing = mediaPlayer
+        if (existing != null) {
+            runCatching {
+                if (existing.isPlaying) {
+                    existing.pause()
+                    isPlayingAudio = false
+                } else {
+                    existing.start()
+                    isPlayingAudio = true
+                }
+            }
+            return
+        }
+        runCatching {
+            val mp = MediaPlayer().apply {
+                setDataSource(path)
+                prepare()
+                setOnCompletionListener {
+                    isPlayingAudio = false
+                    playbackPosMs = 0
+                    runCatching { seekTo(0) }
+                }
+                start()
+            }
+            mediaPlayer = mp
+            playbackDurMs = mp.duration.coerceAtLeast(1)
+            playbackPosMs = 0
+            isPlayingAudio = true
+        }.onFailure {
+            releasePlayer()
+            Toast.makeText(context, "Unable to play audio", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openRecordInEditor(record: SpeechTranscriptRecord, switchToTranscribe: Boolean = true) {
         activeRecordId = record.id
         editorTitle = record.title
         editorText = record.text
+        editorOriginalText = record.originalText.ifBlank { record.text }
         editorEngine = record.engineUsed
-        editorSourcePath = record.sourcePath
+        editorLanguage = record.languageIso
+        editorDurationSec = record.durationSeconds
+        editorAudioPath = record.audioPath
         editorDirty = false
+        showReplaceBar = false
+        statusBanner = null
+        if (switchToTranscribe) {
+            activeTabName = SpeechStudioTab.TRANSCRIBE.name
+        }
     }
 
     fun saveEditorChanges(showToast: Boolean = true): SpeechTranscriptRecord? {
@@ -232,21 +426,23 @@ fun SpeechToTextScreen(
         val existing = history.firstOrNull { it.id == activeRecordId }
         val saved = SpeechTranscriptStore.upsert(
             appCtx,
-            (existing ?: SpeechTranscriptRecord(
+            SpeechTranscriptRecord(
+                id = activeRecordId ?: UUID.randomUUID().toString(),
                 title = editorTitle.ifBlank { SpeechTranscriptStore.defaultTitleFor() },
-                text = editorText,
-                sourcePath = editorSourcePath,
-                engineUsed = editorEngine.ifBlank { "Manual" },
-                languageIso = config.language.isoCode
-            )).copy(
-                title = editorTitle.ifBlank { SpeechTranscriptStore.defaultTitleFor() },
-                text = editorText,
-                engineUsed = editorEngine.ifBlank { existing?.engineUsed ?: "Manual" },
-                sourcePath = editorSourcePath.ifBlank { existing?.sourcePath.orEmpty() }
+                text = editorText.trim(),
+                originalText = editorOriginalText.ifBlank { editorText.trim() },
+                sourcePath = existing?.sourcePath.orEmpty(),
+                audioPath = editorAudioPath.ifBlank { existing?.audioPath.orEmpty() },
+                sourceKind = existing?.resolvedSourceKind() ?: SpeechTranscriptRecord.SOURCE_RECORDED,
+                engineUsed = editorEngine.ifBlank { existing?.engineUsed.orEmpty() },
+                languageIso = editorLanguage.ifBlank { existing?.languageIso.orEmpty() },
+                durationSeconds = editorDurationSec,
+                createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis()
             )
         )
         activeRecordId = saved.id
         editorTitle = saved.title
+        editorOriginalText = saved.originalText
         editorDirty = false
         if (showToast) {
             Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
@@ -258,73 +454,73 @@ fun SpeechToTextScreen(
         if (!isRecording) return
         isRecording = false
         val capturedSeconds = recordingSeconds
-        transcribeError = null
-        activeTranscribeJob?.cancel()
-        activeTranscribeJob = scope.launch {
+        transcribeJob?.cancel()
+        transcribeJob = scope.launch {
             isTranscribing = true
-            transcribeProgress = 0f
-            transcribeStatus = "Transcribing voice…"
+            transcribeProgressText = "Transcribing recording..."
+            statusBanner = null
             try {
                 val pcm = withContext(Dispatchers.IO) { recorder.stopAndGetPcm16k() }
+                val newId = UUID.randomUUID().toString()
+                val savedWavPath = withContext(Dispatchers.IO) {
+                    SpeechTranscriptStore.savePcm16kAsWav(appCtx, newId, pcm)
+                }
                 val result = SpeechToTextEngine.transcribePcm16k(appCtx, pcm)
-                if (result.text.isNotBlank()) {
+                if (result.success && result.text.isNotBlank()) {
                     val saved = withContext(Dispatchers.IO) {
                         SpeechTranscriptStore.upsert(
                             appCtx,
                             SpeechTranscriptRecord(
+                                id = newId,
                                 title = SpeechTranscriptStore.defaultTitleFor(),
-                                text = result.text.trim(),
+                                text = result.text,
+                                originalText = result.text,
+                                audioPath = savedWavPath,
+                                sourceKind = SpeechTranscriptRecord.SOURCE_RECORDED,
                                 engineUsed = result.engineUsed,
-                                languageIso = config.language.isoCode,
+                                languageIso = result.languageIso,
                                 durationSeconds = capturedSeconds
                             )
                         )
                     }
-                    openRecordInEditor(saved)
-                    transcribeStatus = null
+                    openRecordInEditor(saved, switchToTranscribe = false)
                 } else {
-                    transcribeError = result.error ?: "No speech detected"
+                    statusBanner = result.errorMessage ?: "No speech detected"
                 }
-            } catch (cancelled: CancellationException) {
-                transcribeStatus = null
-                throw cancelled
-            } catch (err: Exception) {
-                transcribeError = err.message ?: "Transcription failed"
+            } catch (_: CancellationException) {
+                statusBanner = "Cancelled"
             } finally {
                 isTranscribing = false
-                activeTranscribeJob = null
+                transcribeProgressText = ""
             }
         }
     }
 
     fun beginVoiceRecording() {
-        if (isRecording || isTranscribing) return
-        transcribeError = null
+        releasePlayer()
+        statusBanner = null
         val started = recorder.start(
-            onRmsDb = { level -> liveRmsLevel = (level / 10f).coerceIn(0f, 1f) },
-            autoStopOnSilence = config.autoStopOnSilence,
-            silenceTimeoutMs = 2_200L,
-            maxDurationMs = 180_000L,
-            onAutoStop = {
-                scope.launch(Dispatchers.Main) {
-                    if (isRecording) stopRecordingAndTranscribe()
-                }
-            }
+            onRms = { level -> recordingLevel = level },
+            onAutoSilenceStop = {
+                scope.launch { stopRecordingAndTranscribe() }
+            },
+            autoStopOnSilence = config.autoStopOnSilence
         )
         if (started) {
+            recordingSeconds = 0
             isRecording = true
         } else {
-            transcribeError = "Could not start microphone"
+            statusBanner = "Microphone busy or unavailable"
         }
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
+        contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             beginVoiceRecording()
         } else {
-            transcribeError = "Microphone permission required"
+            statusBanner = "Microphone permission required"
         }
     }
 
@@ -345,186 +541,325 @@ fun SpeechToTextScreen(
     }
 
     fun transcribePickedUris(uris: List<Uri>) {
-        if (uris.isEmpty() || isTranscribing) return
-        transcribeError = null
-        activeTranscribeJob?.cancel()
-        activeTranscribeJob = scope.launch {
+        if (uris.isEmpty()) return
+        releasePlayer()
+        transcribeJob?.cancel()
+        transcribeJob = scope.launch {
             isTranscribing = true
-            transcribeProgress = 0f
+            statusBanner = null
             var lastSaved: SpeechTranscriptRecord? = null
-            var failedCount = 0
-            var lastErr: String? = null
+            var successCount = 0
+            var lastError: String? = null
             try {
                 uris.forEachIndexed { index, uri ->
                     val displayName = withContext(Dispatchers.IO) {
-                        resolveUriDisplayName(appCtx, uri)
-                    } ?: "audio_${index + 1}.m4a"
-                    transcribeStatus = if (uris.size > 1) {
-                        "${index + 1}/${uris.size} · $displayName"
-                    } else {
-                        "Transcribing $displayName…"
+                        resolveDisplayName(appCtx, uri) ?: "audio_${index + 1}"
                     }
-                    transcribeProgress = index.toFloat() / uris.size.toFloat()
-
+                    transcribeProgressText = if (uris.size > 1) {
+                        "Transcribing ${index + 1}/${uris.size}: $displayName"
+                    } else {
+                        "Transcribing $displayName..."
+                    }
                     val tempFile = withContext(Dispatchers.IO) {
-                        copyUriToTempAudio(appCtx, uri, displayName)
+                        copyUriToCacheFile(appCtx, uri, displayName)
                     }
                     if (tempFile == null) {
-                        failedCount++
-                        lastErr = "Could not read $displayName"
+                        lastError = "Unable to read $displayName"
                         return@forEachIndexed
                     }
                     try {
+                        val newId = UUID.randomUUID().toString()
+                        val retainedAudio = withContext(Dispatchers.IO) {
+                            SpeechTranscriptStore.copyAudioForPlayback(appCtx, newId, tempFile, displayName)
+                        }
                         val result = SpeechToTextEngine.transcribeAudioFile(appCtx, tempFile)
-                        if (result.text.isNotBlank()) {
-                            lastSaved = withContext(Dispatchers.IO) {
+                        if (result.success && result.text.isNotBlank()) {
+                            val title = displayName.substringBeforeLast('.').ifBlank { displayName }
+                            val saved = withContext(Dispatchers.IO) {
                                 SpeechTranscriptStore.upsert(
                                     appCtx,
                                     SpeechTranscriptRecord(
-                                        title = displayName.substringBeforeLast('.').ifBlank { displayName },
-                                        text = result.text.trim(),
+                                        id = newId,
+                                        title = title,
+                                        text = result.text,
+                                        originalText = result.text,
                                         sourcePath = uri.toString(),
+                                        audioPath = retainedAudio,
+                                        sourceKind = SpeechTranscriptRecord.SOURCE_IMPORTED,
                                         engineUsed = result.engineUsed,
-                                        languageIso = config.language.isoCode
+                                        languageIso = result.languageIso
                                     )
                                 )
                             }
+                            lastSaved = saved
+                            successCount++
                         } else {
-                            failedCount++
-                            lastErr = result.error ?: "Empty transcript for $displayName"
+                            lastError = result.errorMessage ?: "Failed to transcribe $displayName"
                         }
                     } finally {
-                        withContext(Dispatchers.IO) { runCatching { tempFile.delete() } }
-                    }
-                    transcribeProgress = (index + 1).toFloat() / uris.size.toFloat()
-                }
-                lastSaved?.let { openRecordInEditor(it) }
-                if (failedCount > 0) {
-                    transcribeError = if (uris.size == 1) {
-                        lastErr ?: "Transcription failed"
-                    } else {
-                        "$failedCount of ${uris.size} failed${lastErr?.let { " · $it" }.orEmpty()}"
+                        runCatching { tempFile.delete() }
                     }
                 }
-            } catch (cancelled: CancellationException) {
-                transcribeStatus = null
-                throw cancelled
-            } catch (err: Exception) {
-                transcribeError = err.message ?: "Transcription failed"
+                lastSaved?.let { openRecordInEditor(it, switchToTranscribe = false) }
+                if (uris.size > 1) {
+                    statusBanner = "Transcribed $successCount of ${uris.size} files"
+                } else if (successCount == 0 && !lastError.isNullOrBlank()) {
+                    statusBanner = lastError
+                }
+            } catch (_: CancellationException) {
+                statusBanner = "Cancelled"
             } finally {
                 isTranscribing = false
-                transcribeStatus = null
-                activeTranscribeJob = null
+                transcribeProgressText = ""
+            }
+        }
+    }
+
+    fun reTranscribeActiveAudio() {
+        val path = editorAudioPath
+        val audioFile = File(path)
+        if (path.isBlank() || !audioFile.isFile) {
+            Toast.makeText(context, "Audio file unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        releasePlayer()
+        transcribeJob?.cancel()
+        transcribeJob = scope.launch {
+            isTranscribing = true
+            transcribeProgressText = "Re-transcribing..."
+            statusBanner = null
+            try {
+                val result = SpeechToTextEngine.transcribeAudioFile(appCtx, audioFile)
+                if (result.success && result.text.isNotBlank()) {
+                    val existing = history.firstOrNull { it.id == activeRecordId }
+                    val saved = withContext(Dispatchers.IO) {
+                        SpeechTranscriptStore.upsert(
+                            appCtx,
+                            SpeechTranscriptRecord(
+                                id = activeRecordId ?: UUID.randomUUID().toString(),
+                                title = editorTitle.ifBlank { SpeechTranscriptStore.defaultTitleFor() },
+                                text = result.text,
+                                originalText = result.text,
+                                sourcePath = existing?.sourcePath.orEmpty(),
+                                audioPath = path,
+                                sourceKind = existing?.resolvedSourceKind() ?: SpeechTranscriptRecord.SOURCE_RECORDED,
+                                engineUsed = result.engineUsed,
+                                languageIso = result.languageIso,
+                                durationSeconds = editorDurationSec,
+                                createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    openRecordInEditor(saved, switchToTranscribe = false)
+                    Toast.makeText(context, "Re-transcribed", Toast.LENGTH_SHORT).show()
+                } else {
+                    statusBanner = result.errorMessage ?: "Re-transcription failed"
+                }
+            } catch (_: CancellationException) {
+                statusBanner = "Cancelled"
+            } finally {
+                isTranscribing = false
+                transcribeProgressText = ""
             }
         }
     }
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
+        contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        if (!uris.isNullOrEmpty()) {
+        if (uris.isNotEmpty()) {
             transcribePickedUris(uris)
         }
     }
 
     val exportTxtLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
+        contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
-        if (uri != null && editorText.isNotBlank()) {
-            scope.launch(Dispatchers.IO) {
-                val ok = runCatching {
-                    appCtx.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(editorText.toByteArray(Charsets.UTF_8))
-                    }
-                    true
-                }.getOrDefault(false)
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        context,
-                        if (ok) "Exported .txt" else "Export failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
+        if (uri == null) {
+            pendingBatchExportText = null
+            return@rememberLauncherForActivityResult
+        }
+        val payload = pendingBatchExportText ?: editorText
+        pendingBatchExportText = null
+        scope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                appCtx.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
                 }
+                true
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    if (ok) "Exported .txt" else "Export failed",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val exportSrtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val srt = SpeechTranscriptStore.formatAsSrt(editorText, editorDurationSec)
+        scope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                appCtx.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(srt.toByteArray(Charsets.UTF_8))
+                }
+                true
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    if (ok) "Exported .srt" else "Export failed",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
 
     fun startModelDownload(tier: WhisperModelTier) {
         if (downloadingTier != null) return
-        transcribeError = null
-        downloadingTier = tier
-        downloadProgress = 0f
-        modelDownloadJob = scope.launch(Dispatchers.IO) {
+        downloadJob?.cancel()
+        downloadJob = scope.launch {
+            downloadingTier = tier
+            downloadProgress = 0f
             try {
                 val res = WhisperOnnxEngine.downloadModel(appCtx, tier) { bytes, total ->
                     if (total > 0L) {
                         downloadProgress = (bytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
                     }
                 }
-                val installed = WhisperModelTier.entries.filter {
-                    WhisperOnnxEngine.isInstalled(appCtx, it)
-                }.toSet()
-                withContext(Dispatchers.Main) {
-                    installedTiers = installed
-                    if (res.isSuccess && tier in installed) {
-                        SpeechToTextSettings.setWhisperTier(appCtx, tier)
-                        Toast.makeText(context, "${tier.shortLabel} ready", Toast.LENGTH_SHORT).show()
-                    } else {
-                        transcribeError = res.exceptionOrNull()?.message ?: "Download failed"
-                    }
+                val (installed, bytesMap) = withContext(Dispatchers.IO) {
+                    val map = mutableMapOf<WhisperModelTier, Long>()
+                    val list = WhisperModelTier.entries.filter { t ->
+                        val ok = WhisperOnnxEngine.isInstalled(appCtx, t)
+                        if (ok) {
+                            val d = WhisperOnnxEngine.getModelDir(appCtx, t)
+                            map[t] = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                        }
+                        ok
+                    }.toSet()
+                    list to map.toMap()
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (err: Exception) {
-                withContext(Dispatchers.Main) {
-                    transcribeError = err.message ?: "Download failed"
+                installedTiers = installed
+                installedTierBytes = bytesMap
+                if (res.isSuccess) {
+                    SpeechToTextSettings.setWhisperTier(appCtx, tier)
+                    Toast.makeText(context, "${tier.shortLabel} ready", Toast.LENGTH_SHORT).show()
+                } else {
+                    statusBanner = res.exceptionOrNull()?.message ?: "Download failed"
                 }
+            } catch (_: CancellationException) {
+                statusBanner = "Download cancelled"
             } finally {
-                withContext(Dispatchers.Main) {
-                    downloadingTier = null
-                    downloadProgress = 0f
-                    modelDownloadJob = null
-                }
+                downloadingTier = null
+                downloadProgress = 0f
             }
         }
     }
 
     fun deleteModelTier(tier: WhisperModelTier) {
-        if (downloadingTier != null) return
-        scope.launch(Dispatchers.IO) {
-            WhisperOnnxEngine.deleteModel(appCtx, tier)
-            val installed = WhisperModelTier.entries.filter {
-                WhisperOnnxEngine.isInstalled(appCtx, it)
-            }.toSet()
-            withContext(Dispatchers.Main) {
-                installedTiers = installed
-                Toast.makeText(context, "Removed ${tier.shortLabel}", Toast.LENGTH_SHORT).show()
-            }
+        scope.launch {
+            withContext(Dispatchers.IO) { WhisperOnnxEngine.deleteModel(appCtx, tier) }
+            refreshModelAndStoreState()
+            Toast.makeText(context, "Removed ${tier.shortLabel}", Toast.LENGTH_SHORT).show()
         }
     }
 
     fun syncIndexedTranscripts() {
-        if (isSyncing) return
-        isSyncing = true
+        if (isSyncingIndexed) return
         scope.launch {
+            isSyncingIndexed = true
             val count = withContext(Dispatchers.IO) {
                 SpeechTranscriptStore.syncFromIndexedAudio(appCtx)
             }
-            isSyncing = false
+            isSyncingIndexed = false
             Toast.makeText(
                 context,
-                if (count > 0) "Imported $count indexed transcript${if (count == 1) "" else "s"}"
-                else "All indexed transcripts already synced",
+                if (count > 0) "Imported $count indexed" else "All indexed synced",
                 Toast.LENGTH_SHORT
             ).show()
         }
     }
 
-    val filteredHistory = remember(history, historyQuery) {
+    fun testRemoteEndpoint() {
+        val rawUrl = remoteEndpointInput.trim()
+        if (rawUrl.isBlank()) {
+            remoteTestStatus = "Enter an endpoint URL first"
+            return
+        }
+        isTestingRemote = true
+        remoteTestStatus = null
+        scope.launch {
+            val message = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "HEAD"
+                        connectTimeout = 6_000
+                        readTimeout = 6_000
+                        if (remoteApiKeyInput.isNotBlank()) {
+                            setRequestProperty("Authorization", "Bearer ${remoteApiKeyInput.trim()}")
+                        }
+                    }
+                    val code = conn.responseCode
+                    conn.disconnect()
+                    when (code) {
+                        in 200..299 -> "Reachable ($code)"
+                        401, 403 -> "Reachable — auth rejected ($code)"
+                        405 -> "Reachable (POST endpoint ready)"
+                        else -> "HTTP $code"
+                    }
+                }.getOrElse { err ->
+                    err.message?.take(64) ?: "Connection failed"
+                }
+            }
+            remoteTestStatus = message
+            isTestingRemote = false
+        }
+    }
+
+    // Active privacy badge label (Scrib-style on-screen transparency)
+    val privacyBadge = remember(config, installedTiers, cloudConfigured) {
+        val usingRemote = when (config.engineMode) {
+            SpeechEngineMode.CLOUD -> true
+            SpeechEngineMode.LOCAL -> false
+            SpeechEngineMode.AUTO -> installedTiers.isEmpty() && cloudConfigured
+        }
+        if (usingRemote) {
+            val host = extractHostLabel(config.cloudEndpointOverride) ?: "Cloud"
+            "Remote · $host" to true
+        } else {
+            "Offline" to false
+        }
+    }
+
+    val recommendedTier = remember(config.language) {
+        if (config.language == SpeechLanguage.ENGLISH) {
+            WhisperModelTier.TINY_MULTILINGUAL
+        } else {
+            WhisperModelTier.BASE_MULTILINGUAL
+        }
+    }
+
+    val filteredHistory = remember(history, historyQuery, historyFilter) {
         val q = historyQuery.trim()
-        if (q.isEmpty()) history
-        else history.filter {
-            it.title.contains(q, ignoreCase = true) || it.text.contains(q, ignoreCase = true)
+        history.filter { rec ->
+            val kindOk = historyFilter.kind == null || rec.resolvedSourceKind() == historyFilter.kind
+            val queryOk = q.isBlank() ||
+                rec.title.contains(q, ignoreCase = true) ||
+                rec.text.contains(q, ignoreCase = true)
+            kindOk && queryOk
+        }
+    }
+
+    val filteredModels = remember(modelFilter, installedTiers, recommendedTier) {
+        when (modelFilter) {
+            ModelFilter.ALL -> WhisperModelTier.entries
+            ModelFilter.INSTALLED -> WhisperModelTier.entries.filter { it in installedTiers }
+            ModelFilter.RECOMMENDED -> listOf(recommendedTier)
         }
     }
 
@@ -538,6 +873,7 @@ fun SpeechToTextScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .testTag("speech_to_text_screen")
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -545,865 +881,1248 @@ fun SpeechToTextScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = statusBarTop + 68.dp,
-                bottom = 36.dp + navBarBottom
+                bottom = 104.dp + navBarBottom
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Transcribe Studio Card (Record Voice + Pick Single/Batch Audio)
-            item(key = "stt_studio_card") {
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBackground),
-                    border = cardBorder,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            when (activeTab) {
+                SpeechStudioTab.TRANSCRIBE -> {
+                    // 1. Studio capture card
+                    item(key = "stt_studio_card") {
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(containerColor = cardBackground),
+                            border = cardBorder,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                         ) {
-                            // Record / Stop Voice Pill
-                            Surface(
-                                onClick = { handleRecordClick() },
-                                enabled = !isTranscribing,
-                                shape = CircleShape,
-                                color = if (isRecording) {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    MaterialTheme.colorScheme.inverseSurface
-                                },
-                                contentColor = if (isRecording) {
-                                    MaterialTheme.colorScheme.onError
-                                } else {
-                                    MaterialTheme.colorScheme.inverseOnSurface
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("stt_record_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isRecording) Icons.Default.Stop else Icons.Outlined.Audiotrack,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (isRecording) formatElapsed(recordingSeconds) else "Record",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-
-                            // Pick Audio File(s) Pill
-                            Surface(
-                                onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
-                                enabled = !isRecording && !isTranscribing,
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("stt_pick_audio_button")
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.FolderOpen,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = "Pick Audio",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-
-                        if (isRecording) {
-                            val animatedLevel by animateFloatAsState(
-                                targetValue = liveRmsLevel.coerceAtLeast(0.06f),
-                                label = "stt_rms_level"
-                            )
-                            LinearProgressIndicator(
-                                progress = { animatedLevel },
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(CircleShape),
-                                color = MaterialTheme.colorScheme.error,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                            )
-                        }
-
-                        if (isTranscribing) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = transcribeStatus ?: "Transcribing…",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { activeTranscribeJob?.cancel() },
-                                    modifier = Modifier.size(30.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Cancel",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = "Studio",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (privacyBadge.second) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        }
+                                    ) {
+                                        Text(
+                                            text = privacyBadge.first,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (privacyBadge.second) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { handleRecordClick() },
+                                        enabled = !isTranscribing,
+                                        shape = CircleShape,
+                                        color = if (isRecording) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.inverseSurface
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .testTag("stt_record_btn")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 14.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isRecording) Icons.Filled.Stop else Icons.Outlined.Audiotrack,
+                                                contentDescription = null,
+                                                tint = if (isRecording) {
+                                                    MaterialTheme.colorScheme.onError
+                                                } else {
+                                                    MaterialTheme.colorScheme.inverseOnSurface
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = if (isRecording) formatClock(recordingSeconds) else "Record",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isRecording) {
+                                                    MaterialTheme.colorScheme.onError
+                                                } else {
+                                                    MaterialTheme.colorScheme.inverseOnSurface
+                                                },
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                                        enabled = !isRecording && !isTranscribing,
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .testTag("stt_pick_audio_btn")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 14.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.FolderOpen,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Pick Audio",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = isRecording) {
+                                    val animatedLevel by animateFloatAsState(
+                                        targetValue = recordingLevel.coerceIn(0.05f, 1f),
+                                        label = "stt_rms_level"
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { animatedLevel },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(CircleShape),
+                                        color = MaterialTheme.colorScheme.error,
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = isTranscribing) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            text = transcribeProgressText.ifBlank { "Transcribing..." },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { transcribeJob?.cancel() },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "Cancel",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                statusBanner?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
-                            if (transcribeProgress > 0f) {
-                                LinearProgressIndicator(
-                                    progress = { transcribeProgress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(CircleShape)
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(3.dp)
-                                        .clip(CircleShape)
-                                )
-                            }
                         }
+                    }
 
-                        if (!transcribeError.isNullOrBlank()) {
-                            Text(
-                                text = transcribeError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                    // 2. Transcript editor card
+                    item(key = "stt_editor_card") {
+                        val wordCount = remember(editorText) {
+                            editorText.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+                        }
+                        val hasPlayableAudio = remember(editorAudioPath) {
+                            editorAudioPath.isNotBlank() && File(editorAudioPath).isFile
+                        }
+                        val canRevert = editorOriginalText.isNotBlank() && editorText.trim() != editorOriginalText.trim()
+
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(containerColor = cardBackground),
+                            border = cardBorder,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Transcript",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        val meta = buildList {
+                                            if (wordCount > 0) add("$wordCount w")
+                                            if (editorEngine.isNotBlank()) add(editorEngine)
+                                        }.joinToString(" · ")
+                                        if (meta.isNotBlank()) {
+                                            Text(
+                                                text = meta,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (editorText.isNotBlank()) {
+                                            IconButton(
+                                                onClick = { showReplaceBar = !showReplaceBar },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Tune,
+                                                    contentDescription = "Replace",
+                                                    tint = if (showReplaceBar) {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        if (editorDirty) {
+                                            IconButton(
+                                                onClick = { saveEditorChanges(showToast = true) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = "Save",
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (editorText.isBlank() && activeRecordId == null) {
+                                    Text(
+                                        text = "Record or pick audio to transcribe",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 20.dp)
+                                    )
+                                } else {
+                                    // Inline audio player when local audio is available
+                                    if (hasPlayableAudio) {
+                                        Surface(
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Surface(
+                                                    onClick = { toggleAudioPlayback() },
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                                    modifier = Modifier.size(34.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = if (isPlayingAudio) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                                            contentDescription = if (isPlayingAudio) "Pause" else "Play",
+                                                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                                val totalMs = playbackDurMs.coerceAtLeast(
+                                                    (editorDurationSec * 1000).coerceAtLeast(1000)
+                                                )
+                                                Slider(
+                                                    value = (playbackPosMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f),
+                                                    onValueChange = { fraction ->
+                                                        val target = (fraction * totalMs).toInt()
+                                                        playbackPosMs = target
+                                                        runCatching { mediaPlayer?.seekTo(target) }
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = "${formatClock(playbackPosMs / 1000)} / ${formatClock(totalMs / 1000)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Collapsible Find & Replace bar
+                                    AnimatedVisibility(visible = showReplaceBar) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = findQuery,
+                                                    onValueChange = { findQuery = it },
+                                                    placeholder = { Text("Find") },
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(22.dp),
+                                                    colors = sttTextFieldColors(),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                OutlinedTextField(
+                                                    value = replaceText,
+                                                    onValueChange = { replaceText = it },
+                                                    placeholder = { Text("Replace") },
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(22.dp),
+                                                    colors = sttTextFieldColors(),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            val matchCount = remember(editorText, findQuery) {
+                                                if (findQuery.isBlank()) 0
+                                                else Regex.escape(findQuery).toRegex(RegexOption.IGNORE_CASE).findAll(editorText).count()
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (findQuery.isBlank()) "Replace" else "$matchCount matches",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                SttActionPill(
+                                                    label = "Replace All",
+                                                    icon = Icons.Outlined.Check,
+                                                    emphasized = matchCount > 0,
+                                                    onClick = {
+                                                        if (findQuery.isNotBlank() && matchCount > 0) {
+                                                            editorText = editorText.replace(findQuery, replaceText, ignoreCase = true)
+                                                            editorDirty = true
+                                                            Toast.makeText(context, "Replaced $matchCount", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = editorTitle,
+                                        onValueChange = {
+                                            editorTitle = it
+                                            editorDirty = true
+                                        },
+                                        placeholder = { Text("Title") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(22.dp),
+                                        colors = sttTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = editorText,
+                                        onValueChange = {
+                                            editorText = it
+                                            editorDirty = true
+                                        },
+                                        placeholder = { Text("Transcript") },
+                                        minLines = 5,
+                                        maxLines = 14,
+                                        shape = RoundedCornerShape(22.dp),
+                                        colors = sttTextFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("stt_transcript_editor")
+                                    )
+
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SttActionPill(
+                                            label = "Copy",
+                                            icon = Icons.Outlined.ContentCopy,
+                                            onClick = {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cm?.setPrimaryClip(ClipData.newPlainText(editorTitle.ifBlank { "Transcript" }, editorText))
+                                                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                        SttActionPill(
+                                            label = "Share",
+                                            icon = Icons.Outlined.Share,
+                                            onClick = {
+                                                val send = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_SUBJECT, editorTitle.ifBlank { "Transcript" })
+                                                    putExtra(Intent.EXTRA_TEXT, editorText)
+                                                }
+                                                context.startActivity(Intent.createChooser(send, "Share"))
+                                            }
+                                        )
+                                        SttActionPill(
+                                            label = "Vault",
+                                            icon = Icons.Outlined.Description,
+                                            emphasized = true,
+                                            onClick = {
+                                                val saved = saveEditorChanges(showToast = false) ?: return@SttActionPill
+                                                scope.launch(Dispatchers.IO) {
+                                                    val file = SpeechTranscriptStore.exportToVaultNote(appCtx, saved)
+                                                    withContext(Dispatchers.Main) {
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (file != null) "Saved to Vault" else "Vault export failed",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        SttActionPill(
+                                            label = ".txt",
+                                            icon = Icons.Outlined.Description,
+                                            onClick = {
+                                                saveEditorChanges(showToast = false)
+                                                pendingBatchExportText = null
+                                                val safeName = sanitizeExportFilename(editorTitle)
+                                                exportTxtLauncher.launch("$safeName.txt")
+                                            }
+                                        )
+                                        SttActionPill(
+                                            label = ".srt",
+                                            icon = Icons.Outlined.Description,
+                                            onClick = {
+                                                saveEditorChanges(showToast = false)
+                                                val safeName = sanitizeExportFilename(editorTitle)
+                                                exportSrtLauncher.launch("$safeName.srt")
+                                            }
+                                        )
+                                        if (canRevert) {
+                                            SttActionPill(
+                                                label = "Revert",
+                                                icon = Icons.Outlined.Restore,
+                                                onClick = {
+                                                    editorText = editorOriginalText
+                                                    editorDirty = true
+                                                    Toast.makeText(context, "Reverted", Toast.LENGTH_SHORT).show()
+                                                }
+                                            )
+                                        }
+                                        if (hasPlayableAudio && !isTranscribing) {
+                                            SttActionPill(
+                                                label = "Re-run",
+                                                icon = Icons.Outlined.Refresh,
+                                                onClick = { reTranscribeActiveAudio() }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            // 2. Active Transcript Editor Card
-            if (editorText.isNotBlank() || activeRecordId != null) {
-                item(key = "stt_editor_card") {
-                    val wordCount = remember(editorText) {
-                        editorText.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-                    }
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardBackground),
-                        border = cardBorder,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                SpeechStudioTab.HISTORY -> {
+                    item(key = "stt_history_card") {
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(containerColor = cardBackground),
+                            border = cardBorder,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "History",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (history.isNotEmpty()) {
+                                            Text(
+                                                text = "${history.size}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        SttCompactPill(
+                                            label = if (isSyncingIndexed) "Syncing" else "Sync",
+                                            selected = false,
+                                            enabled = !isSyncingIndexed,
+                                            onClick = { syncIndexedTranscripts() }
+                                        )
+                                        if (history.isNotEmpty()) {
+                                            SttCompactPill(
+                                                label = if (selectionMode) "Done" else "Select",
+                                                selected = selectionMode,
+                                                onClick = {
+                                                    selectionMode = !selectionMode
+                                                    if (!selectionMode) selectedIds = emptySet()
+                                                }
+                                            )
+                                            if (!selectionMode) {
+                                                IconButton(
+                                                    onClick = { showClearHistoryDialog = true },
+                                                    modifier = Modifier.size(30.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.DeleteSweep,
+                                                        contentDescription = "Clear",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Multi-select action bar
+                                AnimatedVisibility(visible = selectionMode) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        SttActionPill(
+                                            label = "All",
+                                            icon = Icons.Outlined.SelectAll,
+                                            onClick = {
+                                                val allIds = filteredHistory.map { it.id }.toSet()
+                                                selectedIds = if (selectedIds == allIds) emptySet() else allIds
+                                            }
+                                        )
+                                        SttActionPill(
+                                            label = "Export (${selectedIds.size})",
+                                            icon = Icons.Outlined.Description,
+                                            emphasized = selectedIds.isNotEmpty(),
+                                            onClick = {
+                                                val chosen = history.filter { it.id in selectedIds }
+                                                if (chosen.isNotEmpty()) {
+                                                    pendingBatchExportText = SpeechTranscriptStore.formatBatchTxt(chosen)
+                                                    exportTxtLauncher.launch("transcripts_batch.txt")
+                                                }
+                                            }
+                                        )
+                                        SttActionPill(
+                                            label = "Delete (${selectedIds.size})",
+                                            icon = Icons.Outlined.DeleteOutline,
+                                            onClick = {
+                                                if (selectedIds.isNotEmpty()) {
+                                                    val toDelete = selectedIds
+                                                    SpeechTranscriptStore.deleteIds(appCtx, toDelete)
+                                                    if (activeRecordId in toDelete) {
+                                                        activeRecordId = null
+                                                        editorTitle = ""
+                                                        editorText = ""
+                                                        editorOriginalText = ""
+                                                        editorAudioPath = ""
+                                                        editorDirty = false
+                                                    }
+                                                    selectedIds = emptySet()
+                                                    selectionMode = false
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = historyQuery,
+                                    onValueChange = { historyQuery = it },
+                                    placeholder = { Text("Search") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = if (historyQuery.isNotBlank()) {
+                                        {
+                                            IconButton(onClick = { historyQuery = "" }) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "Clear",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    } else null,
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = sttTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    HistorySourceFilter.entries.forEach { filter ->
+                                        SttCompactPill(
+                                            label = filter.label,
+                                            selected = historyFilter == filter,
+                                            onClick = { historyFilterName = filter.name }
+                                        )
+                                    }
+                                }
+
+                                if (filteredHistory.isEmpty()) {
+                                    Text(
+                                        text = if (history.isEmpty()) "No transcripts yet" else "No matching transcripts",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 18.dp)
+                                    )
+                                } else {
+                                    filteredHistory.forEach { rec ->
+                                        val isCurrent = rec.id == activeRecordId
+                                        val isChecked = rec.id in selectedIds
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = when {
+                                                selectionMode && isChecked -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                                !selectionMode && isCurrent -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                                else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable {
+                                                    if (selectionMode) {
+                                                        selectedIds = if (isChecked) selectedIds - rec.id else selectedIds + rec.id
+                                                    } else {
+                                                        openRecordInEditor(rec, switchToTranscribe = true)
+                                                    }
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = rec.title,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = rec.text.replace('\n', ' '),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    val stamp = buildList {
+                                                        add(dateFmt.format(Date(rec.updatedAtMillis)))
+                                                        if (rec.engineUsed.isNotBlank()) add(rec.engineUsed)
+                                                        if (rec.audioPath.isNotBlank() && File(rec.audioPath).isFile) add("Audio")
+                                                    }.joinToString(" · ")
+                                                    Text(
+                                                        text = stamp,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (selectionMode) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = if (isChecked) {
+                                                            MaterialTheme.colorScheme.inverseSurface
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                                        },
+                                                        modifier = Modifier.size(26.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            if (isChecked) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Check,
+                                                                    contentDescription = "Selected",
+                                                                    tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    IconButton(
+                                                        onClick = {
+                                                            SpeechTranscriptStore.delete(appCtx, rec.id)
+                                                            if (activeRecordId == rec.id) {
+                                                                activeRecordId = null
+                                                                editorTitle = ""
+                                                                editorText = ""
+                                                                editorOriginalText = ""
+                                                                editorAudioPath = ""
+                                                                editorDirty = false
+                                                            }
+                                                        },
+                                                        modifier = Modifier.size(30.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.DeleteOutline,
+                                                            contentDescription = "Delete",
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(17.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SpeechStudioTab.MODELS -> {
+                    item(key = "stt_models_card") {
+                        val totalInstalledMb = remember(installedTierBytes) {
+                            installedTierBytes.values.sum() / (1024L * 1024L)
+                        }
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(containerColor = cardBackground),
+                            border = cardBorder,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Models",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (totalInstalledMb > 0L) "$totalInstalledMb MB" else "0 MB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                // Scrib-style model filter chips
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ModelFilter.entries.forEach { filter ->
+                                        SttCompactPill(
+                                            label = filter.label,
+                                            selected = modelFilter == filter,
+                                            onClick = { modelFilterName = filter.name }
+                                        )
+                                    }
+                                }
+
+                                if (filteredModels.isEmpty()) {
+                                    Text(
+                                        text = "No installed models",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 18.dp)
+                                    )
+                                } else {
+                                    filteredModels.forEach { tier ->
+                                        val isInstalled = tier in installedTiers
+                                        val isSelected = config.whisperTier == tier
+                                        val isDownloadingThis = downloadingTier == tier
+                                        val isRec = tier == recommendedTier
+                                        val tierMb = installedTierBytes[tier]?.let { it / (1024L * 1024L) }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.surfaceContainerHighest
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            border = if (isSelected) {
+                                                BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                                            } else null,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable(enabled = !isDownloadingThis) {
+                                                    SpeechToTextSettings.setWhisperTier(appCtx, tier)
+                                                }
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = tier.shortLabel,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        val sub = buildList {
+                                                            add(if (isInstalled) "Installed" else tier.sizeLabel)
+                                                            if (isInstalled && tierMb != null && tierMb > 0L) add("$tierMb MB")
+                                                            if (isSelected) add("Active")
+                                                            if (isRec) add("Recommended")
+                                                        }.joinToString(" · ")
+                                                        Text(
+                                                            text = sub,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        if (isDownloadingThis) {
+                                                            IconButton(
+                                                                onClick = { downloadJob?.cancel() },
+                                                                modifier = Modifier.size(32.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Close,
+                                                                    contentDescription = "Cancel",
+                                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else if (isInstalled) {
+                                                            if (!isSelected) {
+                                                                SttCompactPill(
+                                                                    label = "Use",
+                                                                    selected = false,
+                                                                    onClick = { SpeechToTextSettings.setWhisperTier(appCtx, tier) }
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = { deleteModelTier(tier) },
+                                                                modifier = Modifier.size(32.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.DeleteForever,
+                                                                    contentDescription = "Delete",
+                                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else {
+                                                            Surface(
+                                                                onClick = { startModelDownload(tier) },
+                                                                enabled = downloadingTier == null,
+                                                                shape = CircleShape,
+                                                                color = MaterialTheme.colorScheme.inverseSurface,
+                                                                modifier = Modifier.height(32.dp)
+                                                            ) {
+                                                                Row(
+                                                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Download,
+                                                                        contentDescription = null,
+                                                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "Get",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                if (isDownloadingThis) {
+                                                    LinearProgressIndicator(
+                                                        progress = { downloadProgress.coerceIn(0f, 1f) },
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(4.dp)
+                                                            .clip(CircleShape)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SpeechStudioTab.SETTINGS -> {
+                    // 1. Engine, Language & Options card
+                    item(key = "stt_engine_language_card") {
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(containerColor = cardBackground),
+                            border = cardBorder,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Text(
-                                    text = "Transcript",
+                                    text = "Engine",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    val meta = buildList {
-                                        if (editorEngine.isNotBlank()) add(editorEngine)
-                                        add("$wordCount words")
-                                    }.joinToString(" · ")
-                                    Text(
-                                        text = meta,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            activeRecordId = null
-                                            editorTitle = ""
-                                            editorText = ""
-                                            editorEngine = ""
-                                            editorSourcePath = ""
-                                            editorDirty = false
-                                        },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = "Close editor",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
+                                    SpeechEngineMode.entries.forEach { mode ->
+                                        SttCompactPill(
+                                            label = mode.label,
+                                            selected = config.engineMode == mode,
+                                            onClick = { SpeechToTextSettings.setEngineMode(appCtx, mode) }
                                         )
                                     }
                                 }
-                            }
 
-                            SttRoundedTextField(
-                                value = editorTitle,
-                                onValueChange = {
-                                    editorTitle = it
-                                    editorDirty = true
-                                },
-                                placeholder = "Title",
-                                singleLine = true
-                            )
-
-                            SttRoundedTextField(
-                                value = editorText,
-                                onValueChange = {
-                                    editorText = it
-                                    editorDirty = true
-                                },
-                                placeholder = "Transcribed text…",
-                                singleLine = false,
-                                minLines = 5,
-                                maxLines = 14
-                            )
-
-                            CenteredScrollablePillRow(spacing = 8.dp) {
-                                if (editorDirty) {
-                                    SttActionPill(
-                                        label = "Save",
-                                        icon = Icons.Outlined.Check,
-                                        primary = true,
-                                        onClick = { saveEditorChanges(showToast = true) }
-                                    )
-                                }
-                                SttActionPill(
-                                    label = "Copy",
-                                    icon = Icons.Outlined.ContentCopy,
-                                    onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cm?.setPrimaryClip(ClipData.newPlainText(editorTitle.ifBlank { "Transcript" }, editorText))
-                                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                                    }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                                 )
-                                SttActionPill(
-                                    label = "Share",
-                                    icon = Icons.Outlined.Share,
-                                    onClick = {
-                                        val send = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_SUBJECT, editorTitle.ifBlank { "Transcript" })
-                                            putExtra(Intent.EXTRA_TEXT, editorText)
-                                        }
-                                        context.startActivity(Intent.createChooser(send, "Share transcript"))
-                                    }
-                                )
-                                SttActionPill(
-                                    label = "Save to Vault",
-                                    icon = Icons.Outlined.Description,
-                                    onClick = {
-                                        val saved = saveEditorChanges(showToast = false) ?: return@SttActionPill
-                                        scope.launch(Dispatchers.IO) {
-                                            val file = SpeechTranscriptStore.exportToVaultNote(appCtx, saved)
-                                            withContext(Dispatchers.Main) {
-                                                Toast.makeText(
-                                                    context,
-                                                    if (file != null) "Saved to transcripts/${file.name}" else "Export failed",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                )
-                                SttActionPill(
-                                    label = "Export .txt",
-                                    icon = Icons.Default.Download,
-                                    onClick = {
-                                        val safeName = editorTitle
-                                            .replace(Regex("[^a-zA-Z0-9._\\- ]+"), "_")
-                                            .trim()
-                                            .ifBlank { "transcript" }
-                                        exportTxtLauncher.launch("$safeName.txt")
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
-            // 3. Engine, Language & Options Card
-            item(key = "stt_engine_card") {
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBackground),
-                    border = cardBorder,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Engine",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        )
-                        FileToolScrollableChoicePillRow(
-                            options = SpeechEngineMode.entries,
-                            selectedOption = config.engineMode,
-                            labelFor = { it.label },
-                            onSelect = { SpeechToTextSettings.setEngineMode(appCtx, it) }
-                        )
-
-                        Text(
-                            text = "Language",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        )
-                        FileToolScrollableChoicePillRow(
-                            options = SpeechLanguage.entries,
-                            selectedOption = config.language,
-                            labelFor = { it.label },
-                            onSelect = { SpeechToTextSettings.setLanguage(appCtx, it) }
-                        )
-
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-
-                        SttSwitchRow(
-                            title = "Auto-stop on silence",
-                            checked = config.autoStopOnSilence,
-                            onCheckedChange = { SpeechToTextSettings.setAutoStopOnSilence(appCtx, it) }
-                        )
-                        SttSwitchRow(
-                            title = "Timestamps in audio files",
-                            checked = config.includeTimestamps,
-                            onCheckedChange = { SpeechToTextSettings.setIncludeTimestamps(appCtx, it) }
-                        )
-                        SttSwitchRow(
-                            title = "Speaker diarization",
-                            checked = config.enableSpeakerDiarization,
-                            onCheckedChange = { SpeechToTextSettings.setEnableSpeakerDiarization(appCtx, it) }
-                        )
-                    }
-                }
-            }
-
-            // 4. Local Whisper Models Card
-            if (config.engineMode != SpeechEngineMode.CLOUD) {
-                item(key = "stt_models_card") {
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardBackground),
-                        border = cardBorder,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Models",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            )
-
-                            WhisperModelTier.entries.forEach { tier ->
-                                val isInstalled = tier in installedTiers
-                                val isSelected = config.whisperTier == tier
-                                val isDownloadingThis = downloadingTier == tier
-
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable(enabled = downloadingTier == null) {
-                                            SpeechToTextSettings.setWhisperTier(appCtx, tier)
-                                        }
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = tier.shortLabel,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = when {
-                                                        isDownloadingThis -> "${(downloadProgress * 100f).toInt()}%"
-                                                        isInstalled && isSelected -> "Active"
-                                                        isInstalled -> "Installed"
-                                                        else -> "Not downloaded"
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (isInstalled) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    }
-                                                )
-                                            }
-
-                                            when {
-                                                isDownloadingThis -> {
-                                                    IconButton(
-                                                        onClick = { modelDownloadJob?.cancel() },
-                                                        modifier = Modifier.size(34.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.Close,
-                                                            contentDescription = "Cancel download",
-                                                            tint = MaterialTheme.colorScheme.error,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                                isInstalled -> {
-                                                    IconButton(
-                                                        onClick = { deleteModelTier(tier) },
-                                                        enabled = downloadingTier == null,
-                                                        modifier = Modifier.size(34.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.DeleteForever,
-                                                            contentDescription = "Delete model",
-                                                            tint = MaterialTheme.colorScheme.error,
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
-                                                }
-                                                else -> {
-                                                    Surface(
-                                                        onClick = { startModelDownload(tier) },
-                                                        enabled = downloadingTier == null,
-                                                        shape = CircleShape,
-                                                        color = MaterialTheme.colorScheme.inverseSurface,
-                                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                                                        modifier = Modifier.height(32.dp)
-                                                    ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            modifier = Modifier.padding(horizontal = 12.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Default.Download,
-                                                                contentDescription = null,
-                                                                modifier = Modifier.size(14.dp)
-                                                            )
-                                                            Spacer(Modifier.width(5.dp))
-                                                            Text(
-                                                                text = "Get",
-                                                                style = MaterialTheme.typography.labelMedium,
-                                                                fontWeight = FontWeight.SemiBold
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        if (isDownloadingThis) {
-                                            LinearProgressIndicator(
-                                                progress = { downloadProgress },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(2.dp)
-                                                    .clip(CircleShape)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 5. Collapsible Remote / Custom Cloud Endpoint Card
-            item(key = "stt_cloud_override_card") {
-                val hasCustomCloud = config.cloudEndpointOverride.isNotBlank() && config.cloudApiKeyOverride.isNotBlank()
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBackground),
-                    border = cardBorder,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { cloudCardExpanded = !cloudCardExpanded }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Tune,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "Remote",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
                                 Text(
-                                    text = when {
-                                        hasCustomCloud -> "Custom"
-                                        cloudConfigured -> "AI Provider"
-                                        else -> "Off"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    text = "Language",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SpeechLanguage.entries.forEach { lang ->
+                                        SttCompactPill(
+                                            label = lang.label,
+                                            selected = config.language == lang,
+                                            onClick = { SpeechToTextSettings.setLanguage(appCtx, lang) }
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                )
+
+                                Text(
+                                    text = "Options",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+
+                                SttSwitchRow(
+                                    title = "Timestamps",
+                                    checked = config.includeTimestamps,
+                                    onCheckedChange = { SpeechToTextSettings.setIncludeTimestamps(appCtx, it) }
+                                )
+                                SttSwitchRow(
+                                    title = "Diarization",
+                                    checked = config.enableSpeakerDiarization,
+                                    onCheckedChange = { SpeechToTextSettings.setEnableSpeakerDiarization(appCtx, it) }
+                                )
+                                SttSwitchRow(
+                                    title = "Auto-stop",
+                                    checked = config.autoStopOnSilence,
+                                    onCheckedChange = { SpeechToTextSettings.setAutoStopOnSilence(appCtx, it) }
                                 )
                             }
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = if (cloudCardExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                                contentDescription = if (cloudCardExpanded) "Collapse" else "Expand",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
+                    }
 
-                        AnimatedVisibility(visible = cloudCardExpanded) {
+                    // 2. Remote endpoint card (Scrib Max / Remote style)
+                    item(key = "stt_remote_card") {
+                        val hasCustomCloud = config.cloudEndpointOverride.isNotBlank() && config.cloudApiKeyOverride.isNotBlank()
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(containerColor = cardBackground),
+                            border = cardBorder,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                SttRoundedTextField(
-                                    value = cloudEndpointInput,
-                                    onValueChange = { cloudEndpointInput = it },
-                                    placeholder = "Endpoint URL (OpenAI / Groq / Whisper)",
-                                    singleLine = true
-                                )
-                                SttRoundedTextField(
-                                    value = cloudApiKeyInput,
-                                    onValueChange = { cloudApiKeyInput = it },
-                                    placeholder = "API Key",
-                                    singleLine = true,
-                                    isPassword = true
-                                )
-                                SttRoundedTextField(
-                                    value = cloudModelInput,
-                                    onValueChange = { cloudModelInput = it },
-                                    placeholder = "Model (e.g. whisper-1, whisper-large-v3-turbo)",
-                                    singleLine = true
-                                )
-
-                                CenteredScrollablePillRow(spacing = 8.dp) {
-                                    SttActionPill(
-                                        label = "Save",
-                                        icon = Icons.Outlined.Check,
-                                        primary = true,
-                                        onClick = {
-                                            SpeechToTextSettings.setCloudOverrides(
-                                                appCtx,
-                                                cloudEndpointInput,
-                                                cloudApiKeyInput,
-                                                cloudModelInput
-                                            )
-                                            refreshModelAndStoreState()
-                                            Toast.makeText(context, "Endpoint saved", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                    if (hasCustomCloud) {
-                                        SttActionPill(
-                                            label = "Clear",
-                                            icon = Icons.Outlined.DeleteOutline,
-                                            destructive = true,
-                                            onClick = {
-                                                cloudEndpointInput = ""
-                                                cloudApiKeyInput = ""
-                                                cloudModelInput = ""
-                                                SpeechToTextSettings.setCloudOverrides(appCtx, "", "", "")
-                                                refreshModelAndStoreState()
-                                                Toast.makeText(context, "Using default AI provider", Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                    }
-                                    if (onOpenAiSettings != null) {
-                                        SttActionPill(
-                                            label = "AI Settings",
-                                            icon = Icons.Outlined.Settings,
-                                            onClick = { onOpenAiSettings() }
-                                        )
-                                    }
-                                    if (onOpenIndexingStatus != null) {
-                                        SttActionPill(
-                                            label = "Indexing",
-                                            icon = Icons.Outlined.PlayArrow,
-                                            onClick = { onOpenIndexingStatus() }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 6. Transcript History Card
-            item(key = "stt_history_card") {
-                Card(
-                    shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBackground),
-                    border = cardBorder,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.History,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "History (${history.size})",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 13.5.sp,
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Remote",
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                )
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Surface(
-                                    onClick = { syncIndexedTranscripts() },
-                                    enabled = !isSyncing,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.height(32.dp)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
                                     ) {
                                         Text(
-                                            text = if (isSyncing) "Syncing…" else "Sync Indexed",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = if (hasCustomCloud) "Custom" else if (cloudConfigured) "Default" else "Off",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
 
-                                if (history.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { showClearHistoryDialog = true },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteSweep,
-                                            contentDescription = "Clear history",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (history.size > 3) {
-                            SttRoundedTextField(
-                                value = historyQuery,
-                                onValueChange = { historyQuery = it },
-                                placeholder = "Search transcripts…",
-                                singleLine = true
-                            )
-                        }
-
-                        if (filteredHistory.isEmpty()) {
-                            Text(
-                                text = if (history.isEmpty()) "No transcripts yet" else "No matching transcripts",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp)
-                            )
-                        } else {
-                            filteredHistory.forEach { rec ->
-                                val isCurrent = rec.id == activeRecordId
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (isCurrent) {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLow
-                                    },
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isCurrent) {
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable { openRecordInEditor(rec) }
+                                // One-tap provider presets
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = rec.title,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = rec.text,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val subtitle = buildList {
-                                                if (rec.engineUsed.isNotBlank()) add(rec.engineUsed)
-                                                add(dateFmt.format(Date(rec.updatedAtMillis)))
-                                            }.joinToString(" · ")
-                                            Text(
-                                                text = subtitle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                                maxLines = 1
-                                            )
-                                        }
-                                        IconButton(
+                                    REMOTE_PRESETS.forEach { preset ->
+                                        val isPresetMatch = preset.endpoint.isNotBlank() &&
+                                            remoteEndpointInput.trim().equals(preset.endpoint, ignoreCase = true)
+                                        SttCompactPill(
+                                            label = preset.label,
+                                            selected = isPresetMatch,
                                             onClick = {
-                                                SpeechTranscriptStore.delete(appCtx, rec.id)
-                                                if (activeRecordId == rec.id) {
-                                                    activeRecordId = null
-                                                    editorTitle = ""
-                                                    editorText = ""
-                                                    editorDirty = false
+                                                if (preset.endpoint.isNotBlank()) {
+                                                    remoteEndpointInput = preset.endpoint
+                                                    remoteModelInput = preset.model
                                                 }
-                                            },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.DeleteOutline,
-                                                contentDescription = "Delete transcript",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
+                                                remoteTestStatus = null
+                                            }
+                                        )
                                     }
+                                }
+
+                                OutlinedTextField(
+                                    value = remoteEndpointInput,
+                                    onValueChange = {
+                                        remoteEndpointInput = it
+                                        remoteTestStatus = null
+                                    },
+                                    placeholder = { Text("Endpoint URL") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = sttTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = remoteApiKeyInput,
+                                    onValueChange = {
+                                        remoteApiKeyInput = it
+                                        remoteTestStatus = null
+                                    },
+                                    placeholder = { Text("API Key") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = sttTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = remoteModelInput,
+                                    onValueChange = { remoteModelInput = it },
+                                    placeholder = { Text("Model") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = sttTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SttActionPill(
+                                        label = "Save",
+                                        icon = Icons.Outlined.Check,
+                                        emphasized = true,
+                                        onClick = {
+                                            SpeechToTextSettings.setCloudOverrides(
+                                                appCtx,
+                                                endpoint = remoteEndpointInput,
+                                                apiKey = remoteApiKeyInput,
+                                                model = remoteModelInput
+                                            )
+                                            cloudConfigured = SpeechToTextEngine.isCloudConfigured(appCtx)
+                                            Toast.makeText(context, "Endpoint saved", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    SttActionPill(
+                                        label = if (isTestingRemote) "Testing" else "Test",
+                                        icon = Icons.Outlined.Refresh,
+                                        onClick = { if (!isTestingRemote) testRemoteEndpoint() }
+                                    )
+                                    if (hasCustomCloud || remoteEndpointInput.isNotBlank() || remoteApiKeyInput.isNotBlank()) {
+                                        SttActionPill(
+                                            label = "Clear",
+                                            icon = Icons.Outlined.Close,
+                                            onClick = {
+                                                remoteEndpointInput = ""
+                                                remoteApiKeyInput = ""
+                                                remoteModelInput = ""
+                                                remoteTestStatus = null
+                                                SpeechToTextSettings.setCloudOverrides(appCtx, "", "", "")
+                                                cloudConfigured = SpeechToTextEngine.isCloudConfigured(appCtx)
+                                                Toast.makeText(context, "Cleared", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
+
+                                remoteTestStatus?.let { status ->
+                                    Text(
+                                        text = status,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
                                 }
                             }
                         }
@@ -1412,7 +2131,7 @@ fun SpeechToTextScreen(
             }
         }
 
-        // Floating Top Bar matching IndexingStatusScreen & SearchSettingsScreen
+        // Floating Top Bar matching StorageAndDataScreen & IndexingStatusScreen
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -1446,21 +2165,16 @@ fun SpeechToTextScreen(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
                 shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.height(44.dp)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 18.dp)
-                ) {
-                    Text(
-                        text = "Speech",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                }
+                Text(
+                    text = "Speech",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                )
             }
 
             Surface(
@@ -1482,6 +2196,17 @@ fun SpeechToTextScreen(
                 }
             }
         }
+
+        // Floating Bottom Navigation Bar matching FloatingNavigationBar in NavigationComponents.kt
+        SpeechFloatingNavigationBar(
+            current = activeTab,
+            onSelect = { activeTabName = it.name },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
     }
 
     if (showClearHistoryDialog) {
@@ -1490,14 +2215,14 @@ fun SpeechToTextScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = {
                 Text(
-                    text = "Clear transcript history?",
+                    text = "Clear history?",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
                 Text(
-                    text = "This removes all saved transcripts from history. Exported Vault notes stay intact.",
+                    text = "Removes all saved transcripts and local recordings. Vault notes stay untouched.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1506,11 +2231,16 @@ fun SpeechToTextScreen(
                 TextButton(
                     onClick = {
                         showClearHistoryDialog = false
+                        releasePlayer()
                         SpeechTranscriptStore.clearAll(appCtx)
                         activeRecordId = null
                         editorTitle = ""
                         editorText = ""
+                        editorOriginalText = ""
+                        editorAudioPath = ""
                         editorDirty = false
+                        selectedIds = emptySet()
+                        selectionMode = false
                     }
                 ) {
                     Text("Clear", color = MaterialTheme.colorScheme.error)
@@ -1526,45 +2256,195 @@ fun SpeechToTextScreen(
 }
 
 @Composable
+private fun SpeechFloatingNavigationBar(
+    current: SpeechStudioTab,
+    onSelect: (SpeechStudioTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .testTag("speech_floating_navigation_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SpeechStudioTab.entries.forEach { tab ->
+                val selected = current == tab
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val pillWidth by animateDpAsState(
+                    targetValue = if (selected) 52.dp else 36.dp,
+                    animationSpec = snap(),
+                    label = "speech_nav_pill_width"
+                )
+                val pillColor by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    animationSpec = snap(),
+                    label = "speech_nav_pill_color"
+                )
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    animationSpec = snap(),
+                    label = "speech_nav_icon_tint"
+                )
+                val scale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.94f else 1.0f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh),
+                    label = "speech_nav_item_press"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true, radius = 32.dp),
+                            onClick = { onSelect(tab) }
+                        )
+                        .padding(vertical = 4.dp)
+                        .testTag("speech_nav_${tab.label.lowercase(Locale.ROOT)}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = pillColor,
+                            modifier = Modifier
+                                .height(30.dp)
+                                .width(pillWidth)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = iconTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun sttTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+)
+
+@Composable
+private fun SttCompactPill(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.inverseSurface
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        modifier = Modifier.height(32.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.inverseOnSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun SttActionPill(
     label: String,
     icon: ImageVector,
-    onClick: () -> Unit,
-    primary: Boolean = false,
-    destructive: Boolean = false
+    emphasized: Boolean = false,
+    onClick: () -> Unit
 ) {
-    val bg = when {
-        primary -> MaterialTheme.colorScheme.inverseSurface
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val fg = when {
-        primary -> MaterialTheme.colorScheme.inverseOnSurface
-        destructive -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.onSurface
-    }
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = bg,
-        contentColor = fg,
-        modifier = Modifier.height(36.dp)
+        color = if (emphasized) {
+            MaterialTheme.colorScheme.inverseSurface
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        modifier = Modifier.height(34.dp)
     ) {
         Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
+                tint = if (emphasized) {
+                    MaterialTheme.colorScheme.inverseOnSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 modifier = Modifier.size(15.dp)
             )
-            Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (emphasized) {
+                    MaterialTheme.colorScheme.inverseOnSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1
             )
         }
     }
@@ -1578,14 +2458,13 @@ private fun SttSwitchRow(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
+            color = MaterialTheme.colorScheme.onSurface
         )
         Switch(
             checked = checked,
@@ -1594,68 +2473,42 @@ private fun SttSwitchRow(
     }
 }
 
-@Composable
-private fun SttRoundedTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    singleLine: Boolean,
-    minLines: Int = 1,
-    maxLines: Int = if (singleLine) 1 else 10,
-    isPassword: Boolean = false
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        placeholder = {
-            Text(
-                text = placeholder,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-            )
-        },
-        singleLine = singleLine,
-        minLines = minLines,
-        maxLines = maxLines,
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-        shape = RoundedCornerShape(22.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-        ),
-        textStyle = MaterialTheme.typography.bodyMedium.copy(
-            color = MaterialTheme.colorScheme.onSurface
-        ),
-        modifier = Modifier.fillMaxWidth()
-    )
+private fun formatClock(totalSeconds: Int): String {
+    val clamped = totalSeconds.coerceAtLeast(0)
+    val mins = clamped / 60
+    val secs = clamped % 60
+    return String.format(Locale.US, "%02d:%02d", mins, secs)
 }
 
-private fun formatElapsed(totalSeconds: Int): String {
-    val m = totalSeconds / 60
-    val s = totalSeconds % 60
-    return String.format(Locale.US, "Stop · %02d:%02d", m, s)
-}
+private fun sanitizeExportFilename(raw: String): String =
+    raw.replace(Regex("[^a-zA-Z0-9._\\-]+"), "_")
+        .trim('_')
+        .take(48)
+        .ifBlank { "transcript" }
 
-private fun resolveUriDisplayName(context: Context, uri: Uri): String? {
+private fun extractHostLabel(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isBlank()) return null
     return runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
-        }
-    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+        URI(trimmed).host?.removePrefix("www.")
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
-private fun copyUriToTempAudio(context: Context, uri: Uri, displayName: String): File? {
-    val ext = displayName.substringAfterLast('.', "m4a")
-        .lowercase(Locale.ROOT)
+private fun resolveDisplayName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    }
+}.getOrNull()
+
+private fun copyUriToCacheFile(context: Context, uri: Uri, displayName: String): File? = runCatching {
+    val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         .takeIf { it.length in 2..5 && it.all { ch -> ch.isLetterOrDigit() } }
         ?: "m4a"
-    val outFile = File(context.cacheDir, "stt_pick_${System.nanoTime()}.$ext")
-    return runCatching {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            outFile.outputStream().use { output -> input.copyTo(output) }
-        } ?: return null
-        outFile
-    }.getOrNull()
-}
+    val outFile = File(context.cacheDir, "stt_pick_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.$ext")
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        outFile.outputStream().use { output ->
+            input.copyTo(output)
+        }
+    } ?: return null
+    outFile.takeIf { it.exists() && it.length() > 0L }
+}.getOrNull()

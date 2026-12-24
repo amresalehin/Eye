@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -252,7 +253,7 @@ fun DateFixerScreen(
                     initial = UtcConversionConfig(useExifTool = filterConfig.useExifTool),
                     onAddFolder = { showFolderPicker = true },
                     onQuickAddFolder = { path ->
-                        if (path !in selectedPaths) selectedPaths = selectedPaths + path
+                        selectedPaths = listOf(path)
                     },
                     onRemoveFolder = { path -> selectedPaths = selectedPaths - path },
                     onRunPreview = { cfg ->
@@ -285,7 +286,7 @@ fun DateFixerScreen(
                         onToggleFixCreationOrder = { assistantFixCreationOrder = it },
                         onAddFolder = { showFolderPicker = true },
                         onQuickAddFolder = { path ->
-                            if (path !in selectedPaths) selectedPaths = selectedPaths + path
+                            selectedPaths = listOf(path)
                         },
                         onRemoveFolder = { path -> selectedPaths = selectedPaths - path },
                         onScan = {
@@ -354,7 +355,7 @@ fun DateFixerScreen(
                         filterConfig = filterConfig,
                         onAddFolder = { showFolderPicker = true },
                         onQuickAddFolder = { path ->
-                            if (path !in selectedPaths) selectedPaths = selectedPaths + path
+                            selectedPaths = listOf(path)
                         },
                         onRemoveFolder = { path -> selectedPaths = selectedPaths - path },
                         onRunMetadata = {
@@ -746,55 +747,116 @@ private fun FolderSelectorSection(
     onRemoveFolder: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Folders",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            TextButton(
-                onClick = onAddFolder,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Add")
-            }
-        }
-
-        if (selectedPaths.isNotEmpty()) {
-            DateFixerOutlinedPillRow {
-                selectedPaths.forEach { path ->
-                    val short = path.removePrefix(storageRoot).trimStart('/').ifBlank { "Storage" }
-                    DateFixerChoicePill(
-                        label = short,
-                        selected = true,
-                        onClick = { onRemoveFolder(path) },
-                        trailingIcon = Icons.Outlined.Close
-                    )
-                }
-            }
-        } else {
-            val quickFolders = remember(storageRoot) {
+        val quickFolders = remember(storageRoot) {
+            buildList {
+                add("Storage" to storageRoot)
                 listOf(
                     "DCIM" to File(storageRoot, "DCIM").absolutePath,
                     "Pictures" to File(storageRoot, "Pictures").absolutePath,
                     "Download" to File(storageRoot, "Download").absolutePath
-                ).filter { File(it.second).exists() }
+                ).filter { File(it.second).exists() }.forEach { add(it) }
             }
-            if (quickFolders.isNotEmpty()) {
-                DateFixerOutlinedPillRow {
-                    quickFolders.forEach { (label, path) ->
-                        DateFixerChoicePill(
-                            label = label,
-                            selected = false,
-                            onClick = { onQuickAddFolder(path) },
-                            leadingIcon = Icons.Outlined.Folder
-                        )
+        }
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 2.dp,
+            shadowElevation = 3.5.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Folders",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(start = 2.dp)
+                    )
+                    Surface(
+                        onClick = onAddFolder,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Pick",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                FileToolScrollableChoicePillRow(
+                    options = quickFolders,
+                    selectedOption = quickFolders.firstOrNull { (_, path) -> selectedPaths == listOf(path) },
+                    labelFor = { it.first },
+                    onSelect = { (_, path) -> onQuickAddFolder(path) }
+                )
+
+                if (selectedPaths.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        selectedPaths.forEach { path ->
+                            val short = path.removePrefix(storageRoot).trimStart('/').ifBlank { "Storage" }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = short,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { onRemoveFolder(path) },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Remove",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -816,7 +878,10 @@ private fun AssistantTabContent(
     onPreviewReport: (AssistantScanReport) -> Unit,
     onApplyAll: (AssistantScanReport) -> Unit
 ) {
+    val listState = rememberLazyListState()
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -921,6 +986,13 @@ private fun AssistantTabContent(
             }
         }
     }
+    HomeFastScrollbar(
+        listState = listState,
+        topContentPadding = 8.dp,
+        bottomContentPadding = 24.dp,
+        thumbColor = MaterialTheme.colorScheme.primary
+    )
+    }
 }
 
 @Composable
@@ -940,7 +1012,10 @@ private fun ToolsTabContent(
     onOpenUtc: () -> Unit,
     onOpenFilters: () -> Unit
 ) {
+    val listState = rememberLazyListState()
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -994,6 +1069,13 @@ private fun ToolsTabContent(
             }
         }
     }
+    HomeFastScrollbar(
+        listState = listState,
+        topContentPadding = 8.dp,
+        bottomContentPadding = 24.dp,
+        thumbColor = MaterialTheme.colorScheme.primary
+    )
+    }
 }
 
 @Composable
@@ -1005,8 +1087,11 @@ private fun ArchivesTabContent(
     onPreviewArchive: () -> Unit
 ) {
     val isZip = config.archiveOrFolderPath.endsWith(".zip", ignoreCase = true)
+    val listState = rememberLazyListState()
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1203,6 +1288,13 @@ private fun ArchivesTabContent(
             }
         }
     }
+    HomeFastScrollbar(
+        listState = listState,
+        topContentPadding = 8.dp,
+        bottomContentPadding = 24.dp,
+        thumbColor = MaterialTheme.colorScheme.primary
+    )
+    }
 }
 
 @Composable
@@ -1231,7 +1323,10 @@ private fun HistoryTabContent(
         return
     }
 
+    val listState = rememberLazyListState()
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1320,6 +1415,13 @@ private fun HistoryTabContent(
                 }
             }
         }
+    }
+    HomeFastScrollbar(
+        listState = listState,
+        topContentPadding = 8.dp,
+        bottomContentPadding = 24.dp,
+        thumbColor = MaterialTheme.colorScheme.primary
+    )
     }
 }
 
@@ -1416,7 +1518,10 @@ private fun StandaloneUtcConverterContent(
     var tzId by remember(initial) { mutableStateOf(initial.fallbackTimeZoneId.ifBlank { TimeZone.getDefault().id }) }
     var updateOffset by remember(initial) { mutableStateOf(initial.updateExifOffsetTag) }
 
+    val listState = rememberLazyListState()
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1502,5 +1607,12 @@ private fun StandaloneUtcConverterContent(
                 Text("Preview UTC Conversion")
             }
         }
+    }
+    HomeFastScrollbar(
+        listState = listState,
+        topContentPadding = 8.dp,
+        bottomContentPadding = 32.dp,
+        thumbColor = MaterialTheme.colorScheme.primary
+    )
     }
 }

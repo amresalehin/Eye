@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -170,10 +171,18 @@ internal fun DateFixerPreviewDialog(
                     )
                 }
             } else {
-                LazyColumn(
+                val listState = rememberLazyListState()
+                val previewSections = remember(visibleItems) {
+                    buildAlphaFastScrollSections(visibleItems) { it.displayName }
+                }
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -195,7 +204,7 @@ internal fun DateFixerPreviewDialog(
                                             if (it.id == item.id) it.copy(selected = !it.selected) else it
                                         })
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Checkbox(
@@ -207,6 +216,12 @@ internal fun DateFixerPreviewDialog(
                                         })
                                     }
                                 )
+                                ToolMediaThumbnail(
+                                    path = item.filePath,
+                                    contentDescription = item.displayName,
+                                    size = 46.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -263,6 +278,14 @@ internal fun DateFixerPreviewDialog(
                             }
                         }
                     }
+                }
+                HomeFastScrollbar(
+                    listState = listState,
+                    topContentPadding = 4.dp,
+                    bottomContentPadding = 16.dp,
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    previewSections = previewSections
+                )
                 }
             }
         }
@@ -879,7 +902,12 @@ internal fun DateFixerArchivePickerDialog(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val archiveListState = rememberLazyListState()
+                Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                LazyColumn(
+                    state = archiveListState,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     currentDir.parentFile?.let { parent ->
                         item(key = "..") {
                             Row(
@@ -919,6 +947,13 @@ internal fun DateFixerArchivePickerDialog(
                             )
                         }
                     }
+                }
+                HomeFastScrollbar(
+                    listState = archiveListState,
+                    topContentPadding = 2.dp,
+                    bottomContentPadding = 2.dp,
+                    thumbColor = MaterialTheme.colorScheme.primary
+                )
                 }
             }
         },

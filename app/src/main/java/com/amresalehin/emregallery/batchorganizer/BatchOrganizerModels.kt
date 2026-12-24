@@ -8,16 +8,16 @@ import java.util.UUID
 data class BatchOrganizerRequest(
     val initialPaths: List<String> = emptyList(),
     val initialFolder: String? = null,
-    val initialTab: BatchOrganizerTab = BatchOrganizerTab.PRESETS,
+    val initialTab: BatchOrganizerTab = BatchOrganizerTab.TOOLS,
     val initialTool: BatchActionType? = null,
     val standaloneMode: Boolean = false
 )
 
 enum class BatchOrganizerTab(val label: String) {
+    TOOLS("Tools"),
     PRESETS("Presets"),
     WORKFLOWS("Workflows"),
     WATCHERS("Watchers"),
-    TOOLS("Tools"),
     LOGS("Logs")
 }
 

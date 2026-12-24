@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Archive
 import com.amresalehin.emregallery.batchorganizer.*
 import com.amresalehin.emregallery.rclone.RcloneEngine
 import com.amresalehin.emregallery.rclone.RcloneRemote
@@ -921,53 +926,80 @@ internal fun BatchPreviewDialog(
                 Text("No matching files", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
-            LazyColumn(
+            val listState = rememberLazyListState()
+            val previewSections = remember(items) {
+                buildAlphaFastScrollSections(items) { it.sourceName }
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
-                    .navigationBarsPadding(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .navigationBarsPadding()
             ) {
-                items(items, key = { it.sourcePath }) { item ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        tonalElevation = 2.dp,
-                        shadowElevation = 3.5.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(items, key = { it.sourcePath }) { item ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            tonalElevation = 2.dp,
+                            shadowElevation = 3.5.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = item.sourceName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "→ ${item.targetName}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (item.willChange) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (item.hasConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = item.warning ?: item.actionSummary,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (item.hasConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                ToolMediaThumbnail(
+                                    path = item.sourcePath,
+                                    contentDescription = item.sourceName,
+                                    size = 48.dp
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = item.sourceName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "→ ${item.targetName}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (item.willChange) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (item.hasConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = item.warning ?: item.actionSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (item.hasConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                HomeFastScrollbar(
+                    listState = listState,
+                    topContentPadding = 8.dp,
+                    bottomContentPadding = 24.dp,
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    previewSections = previewSections
+                )
             }
         }
     }
@@ -1028,11 +1060,19 @@ internal fun ManualReviewDialog(
             )
         }
     ) { padding ->
-        LazyColumn(
+        val listState = rememberLazyListState()
+        val reviewSections = remember(editableItems) {
+            buildAlphaFastScrollSections(editableItems) { it.sourceName }
+        }
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+        ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1057,14 +1097,10 @@ internal fun ManualReviewDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        AsyncImage(
-                            model = File(item.sourcePath),
+                        ToolMediaThumbnail(
+                            path = item.sourcePath,
                             contentDescription = item.sourceName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                            size = 48.dp
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             FileToolTextField(
@@ -1099,7 +1135,102 @@ internal fun ManualReviewDialog(
                 }
             }
         }
+        HomeFastScrollbar(
+            listState = listState,
+            topContentPadding = 8.dp,
+            bottomContentPadding = 24.dp,
+            thumbColor = MaterialTheme.colorScheme.primary,
+            previewSections = reviewSections
+        )
+        }
     }
+    }
+}
+
+private val TOOL_THUMB_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "avif", "dng", "arw", "cr2", "cr3", "nef", "raf", "orf", "rw2")
+private val TOOL_THUMB_VIDEO_EXTS = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v", "ts", "mts")
+
+internal fun <T> buildAlphaFastScrollSections(items: List<T>, nameSelector: (T) -> String): List<FastScrollSection> {
+    if (items.isEmpty()) return emptyList()
+    val result = ArrayList<FastScrollSection>()
+    var lastLabel: String? = null
+    items.forEachIndexed { idx, item ->
+        val raw = nameSelector(item).trim()
+        val ch = raw.firstOrNull()?.uppercaseChar()
+        val label = when {
+            ch == null -> "#"
+            ch.isLetter() -> ch.toString()
+            else -> "#"
+        }
+        if (label != lastLabel) {
+            result += FastScrollSection(itemIndex = idx, label = label)
+            lastLabel = label
+        }
+    }
+    return result
+}
+
+@Composable
+internal fun ToolMediaThumbnail(
+    path: String,
+    contentDescription: String?,
+    size: androidx.compose.ui.unit.Dp = 48.dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val ext = remember(path) { path.substringAfterLast('.', "").lowercase(Locale.ROOT) }
+    val isImage = ext in TOOL_THUMB_IMAGE_EXTS
+    val isVideo = ext in TOOL_THUMB_VIDEO_EXTS
+    val isZip = ext == "zip"
+    val fileExists = remember(path) { path.isNotBlank() && File(path).isFile }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            if (fileExists && (isImage || isVideo)) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(File(path))
+                        .size(128)
+                        .precision(Precision.INEXACT)
+                        .memoryCacheKey("tool_thumb:$path:128")
+                        .diskCacheKey("tool_thumb:$path:128")
+                        .allowRgb565(true)
+                        .allowHardware(true)
+                        .crossfade(false)
+                        .build(),
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isVideo) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+                        modifier = Modifier.size(20.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = if (isZip) Icons.Outlined.Archive else Icons.Outlined.Description,
+                    contentDescription = contentDescription,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
     }
 }
 

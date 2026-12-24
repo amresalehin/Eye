@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -420,20 +421,30 @@ fun BatchOrganizerScreen(
 
             when (activeTab) {
                 BatchOrganizerTab.PRESETS -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(presets, key = { it.id }) { preset ->
-                            PresetCard(
-                                preset = preset,
-                                onEdit = { editingPreset = preset },
-                                onPreview = { openPreviewForPreset(preset) },
-                                onRun = { runPresetWithProgress(preset) },
-                                onDelete = { BatchOrganizerStore.deletePreset(context, preset.id) }
-                            )
+                    val listState = rememberLazyListState()
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(presets, key = { it.id }) { preset ->
+                                PresetCard(
+                                    preset = preset,
+                                    onEdit = { editingPreset = preset },
+                                    onPreview = { openPreviewForPreset(preset) },
+                                    onRun = { runPresetWithProgress(preset) },
+                                    onDelete = { BatchOrganizerStore.deletePreset(context, preset.id) }
+                                )
+                            }
                         }
+                        HomeFastScrollbar(
+                            listState = listState,
+                            topContentPadding = 8.dp,
+                            bottomContentPadding = 96.dp,
+                            thumbColor = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
 
@@ -441,7 +452,10 @@ fun BatchOrganizerScreen(
                     if (workflows.isEmpty()) {
                         EmptyStateBox("No workflows")
                     } else {
+                        val listState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -474,11 +488,21 @@ fun BatchOrganizerScreen(
                                 )
                             }
                         }
+                        HomeFastScrollbar(
+                            listState = listState,
+                            topContentPadding = 8.dp,
+                            bottomContentPadding = 96.dp,
+                            thumbColor = MaterialTheme.colorScheme.primary
+                        )
+                        }
                     }
                 }
 
                 BatchOrganizerTab.WATCHERS -> {
+                    val listState = rememberLazyListState()
+                    Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -552,6 +576,13 @@ fun BatchOrganizerScreen(
                             }
                         }
                     }
+                    HomeFastScrollbar(
+                        listState = listState,
+                        topContentPadding = 8.dp,
+                        bottomContentPadding = 96.dp,
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
+                    }
                 }
 
                 BatchOrganizerTab.TOOLS -> {
@@ -571,7 +602,10 @@ fun BatchOrganizerScreen(
                             Triple(BatchActionType.MOVE_COPY, "Move / SMB", Icons.Outlined.DriveFileMove)
                         )
                     }
+                    val listState = rememberLazyListState()
+                    Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -617,13 +651,23 @@ fun BatchOrganizerScreen(
                             }
                         }
                     }
+                    HomeFastScrollbar(
+                        listState = listState,
+                        topContentPadding = 8.dp,
+                        bottomContentPadding = 24.dp,
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
+                    }
                 }
 
                 BatchOrganizerTab.LOGS -> {
                     if (runLogs.isEmpty()) {
                         EmptyStateBox("No activity yet")
                     } else {
+                        val listState = rememberLazyListState()
+                        Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -688,6 +732,13 @@ fun BatchOrganizerScreen(
                                     }
                                 }
                             }
+                        }
+                        HomeFastScrollbar(
+                            listState = listState,
+                            topContentPadding = 8.dp,
+                            bottomContentPadding = 24.dp,
+                            thumbColor = MaterialTheme.colorScheme.primary
+                        )
                         }
                     }
                 }

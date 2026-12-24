@@ -951,14 +951,16 @@ class KnowledgeGraphStore private constructor(context: Context) :
             try {
                 upsertEntityTx(
                     db = db,
-                    id = eventId,
-                    kind = GraphNodeKind.EVENT,
-                    label = label.trim(),
-                    normalizedKey = normalizeForMatching(label),
-                    description = description.trim(),
-                    sourceUri = eventId,
-                    timestampMillis = timestampMillis,
-                    now = now
+                    entity = GraphEntity(
+                        id = eventId,
+                        kind = GraphNodeKind.EVENT,
+                        label = label.trim(),
+                        normalizedKey = normalizeForMatching(label),
+                        description = description.trim(),
+                        sourceUri = eventId,
+                        timestampMillis = timestampMillis,
+                        updatedAt = now
+                    )
                 )
                 for (memberId in memberIds) {
                     if (memberId.isNotBlank() && memberId != eventId) {

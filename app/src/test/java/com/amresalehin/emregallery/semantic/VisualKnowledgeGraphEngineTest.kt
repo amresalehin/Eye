@@ -37,7 +37,8 @@ class VisualKnowledgeGraphEngineTest {
                 entities = entities,
                 relations = relations,
                 layout = layout,
-                enabledKinds = emptySet()
+                enabledKinds = emptySet(),
+                linkFilter = VisualLinkFilter.ALL
             )
             assertEquals(entities.size, snap.nodes.size)
             assertEquals(relations.size, snap.edges.size)
@@ -86,7 +87,8 @@ class VisualKnowledgeGraphEngineTest {
             entities = sampleEntities(),
             relations = sampleRelations(),
             layout = VisualGraphLayout.CONCENTRIC,
-            enabledKinds = emptySet()
+            enabledKinds = emptySet(),
+            linkFilter = VisualLinkFilter.ALL
         )
         val hits = VisualKnowledgeGraphEngine.searchNodes(snap.nodes, "fed")
         assertTrue("concept://1" in hits)

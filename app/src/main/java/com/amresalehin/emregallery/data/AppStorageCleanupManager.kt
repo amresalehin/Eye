@@ -473,7 +473,8 @@ object AppStorageCleanupManager {
 
         runCatching { MediaCatalogCache.clear(context) }
         runCatching { MediaSnapshotCache.clear(context) }
-        runCatching { MediaCaptureDateResolver.clearCache(context) }
+        // Preserve MediaCaptureDateResolver (media_capture_dates.bin) so clearing caches does not
+        // force expensive EXIF/XMP/Takeout capture-date recalculations across the entire library.
         runCatching { MediaCatalogDatabase.clearPersistedCatalog(context) }
         runCatching { ExifMetadataCache.clearIfPresent(context) }
         runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.clearIfPresent(context) }
@@ -663,8 +664,7 @@ object AppStorageCleanupManager {
     private fun measureMetadataCaches(context: Context): Pair<Long, Int> {
         val targets = mutableListOf(
             MediaCatalogCache.catalogFile(context),
-            MediaSnapshotCache.snapshotFile(context),
-            MediaCaptureDateResolver.cacheFile(context)
+            MediaSnapshotCache.snapshotFile(context)
         )
         listOf(MEDIA_CATALOG_DB, EXIF_CACHE_DB, PHOTO_MAP_LOCATION_DB, com.amresalehin.emregallery.metadata.UnifiedMetadataStore.DB_NAME).forEach { dbName ->
             val dbFile = context.getDatabasePath(dbName)

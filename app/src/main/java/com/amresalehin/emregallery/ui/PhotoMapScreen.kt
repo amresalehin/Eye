@@ -395,11 +395,16 @@ fun PhotoMapScreen(
     var timelineExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var timelineMaxGapMinutes by rememberSaveable { mutableIntStateOf(120) }
     var timelinePlaceNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var mapOnlyEstimatedMedia by remember { mutableStateOf<List<Pair<MediaItem, GeoPoint>>>(emptyList()) }
     var activeTrajectoryOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
     var activeEstimatedOverlays by remember { mutableStateOf<List<Overlay>>(emptyList()) }
 
     val mediaByUri = remember(media) { media.associateBy { it.uri } }
+    val mapOnlyEstimatedMedia = remember(timelineSession.mapOnlyPins, mediaByUri) {
+        timelineSession.mapOnlyPins.mapNotNull { est ->
+            val item = mediaByUri[est.id] ?: return@mapNotNull null
+            item to est.toGeoPoint()
+        }
+    }
 
     // Restore persisted Timeline session first, then sweep any orphaned legacy temp files in cacheDir
     LaunchedEffect(Unit) {
@@ -453,7 +458,7 @@ fun PhotoMapScreen(
             applySummary.needsPermissionUris.size +
             applySummary.failedReasons.size
         if (appliedSet.isNotEmpty()) {
-            mapOnlyEstimatedMedia = mapOnlyEstimatedMedia.filter { it.first.uri !in appliedSet }
+            TimelineImportManager.removeMapOnlyPins(context, appliedSet)
             viewModel.rescanMedia(media)
         }
         val msg = buildString {
@@ -1630,7 +1635,7 @@ fun PhotoMapScreen(
                         },
                         activeMapOnlyPinCount = mapOnlyEstimatedMedia.size,
                         onClearMapOnlyPins = {
-                            mapOnlyEstimatedMedia = emptyList()
+                            TimelineImportManager.clearMapOnlyPins(context)
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(
                                     message = "Cleared map-only estimated pins",
@@ -1655,7 +1660,7 @@ fun PhotoMapScreen(
                                     val item = mediaByUri[est.id] ?: return@mapNotNull null
                                     item to est.toGeoPoint()
                                 }
-                                mapOnlyEstimatedMedia = previewPins
+                                TimelineImportManager.setMapOnlyPins(context, selectedTimelineEstimates)
                                 isDrawerExpanded = false
                                 mapRef?.let { map ->
                                     fitPointsToMap(map, previewPins.map { it.second }, animated = true)

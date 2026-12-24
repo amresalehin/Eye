@@ -177,4 +177,20 @@ class AppStorageCleanupManagerTest {
         ppOcrFile.delete()
     }
 
+    @Test
+    fun clearCaches_preservesMediaCaptureDateCacheToAvoidDateRecalculation(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dateCacheFile = MediaCaptureDateResolver.cacheFile(context)
+        dateCacheFile.parentFile?.mkdirs()
+        dateCacheFile.writeBytes(ByteArray(256) { 7 })
+
+        AppStorageCleanupManager.clearAllSafeCacheAndJunk(context)
+        assertTrue(dateCacheFile.exists())
+
+        AppStorageCleanupManager.clearCategory(context, StorageCleanupCategory.METADATA_CACHES)
+        assertTrue(dateCacheFile.exists())
+
+        dateCacheFile.delete()
+    }
+
 }

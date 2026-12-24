@@ -36,6 +36,12 @@ enum class VisualGraphScope(val label: String, val maxHops: Int) {
     TWO_HOP("2-Hop", 2)
 }
 
+enum class VisualLinkFilter(val label: String) {
+    SIGNAL("Signal"),
+    SEMANTIC("Semantic"),
+    ALL("All")
+}
+
 data class VisualGraphNode(
     val id: String,
     val kind: GraphNodeKind,
@@ -105,6 +111,20 @@ object VisualKnowledgeGraphEngine {
     private const val MAX_RENDER_NODES = Int.MAX_VALUE
     private const val MAX_RENDER_EDGES = Int.MAX_VALUE
 
+    private val SEMANTIC_LINK_TYPES = setOf(
+        GraphRelationType.SUPPORTS,
+        GraphRelationType.CONTRADICTS,
+        GraphRelationType.SUPERSEDES,
+        GraphRelationType.CAUSES,
+        GraphRelationType.PART_OF,
+        GraphRelationType.DEPENDS_ON,
+        GraphRelationType.AUTHORED_BY,
+        GraphRelationType.RELATES_TO,
+        GraphRelationType.SIMILAR_TO,
+        GraphRelationType.WIKILINK,
+        GraphRelationType.MEDIA_EMBED
+    )
+
     fun formatRelationLabel(type: GraphRelationType): String = when (type) {
         GraphRelationType.TAKEN_ON -> "taken on"
         GraphRelationType.TAKEN_AT -> "taken at"
@@ -123,6 +143,7 @@ object VisualKnowledgeGraphEngine {
         GraphRelationType.CONTRADICTS -> "contradicts"
         GraphRelationType.DEPENDS_ON -> "depends on"
         GraphRelationType.SUPPORTS -> "supports"
+        GraphRelationType.SUPERSEDES -> "supersedes"
         GraphRelationType.SIMILAR_TO -> "similar to"
     }
 
@@ -271,7 +292,8 @@ object VisualKnowledgeGraphEngine {
         folderScope: String? = null,
         focusNodeId: String? = null,
         scope: VisualGraphScope = VisualGraphScope.ALL,
-        pinnedPositions: Map<String, Pair<Float, Float>> = emptyMap()
+        pinnedPositions: Map<String, Pair<Float, Float>> = emptyMap(),
+        linkFilter: VisualLinkFilter = VisualLinkFilter.SIGNAL
     ): VisualGraphSnapshot {
         val kindCounts = LinkedHashMap<GraphNodeKind, Int>()
         val folderCounts = HashMap<String, Int>()
@@ -352,6 +374,13 @@ object VisualKnowledgeGraphEngine {
         for (rel in relations) {
             if (rel.sourceId == rel.targetId) continue
             if (rel.sourceId !in kindAllowedIds || rel.targetId !in kindAllowedIds) continue
+            val passesLinkFilter = when (linkFilter) {
+                VisualLinkFilter.ALL -> true
+                VisualLinkFilter.SIGNAL -> rel.relationType != GraphRelationType.CO_OCCURS &&
+                    rel.relationType != GraphRelationType.CAPTURED_WITH
+                VisualLinkFilter.SEMANTIC -> rel.relationType in SEMANTIC_LINK_TYPES
+            }
+            if (!passesLinkFilter) continue
             validEdges.add(rel)
             rawAdjacency.getOrPut(rel.sourceId) { ArrayList() }.add(rel.targetId)
             rawAdjacency.getOrPut(rel.targetId) { ArrayList() }.add(rel.sourceId)
@@ -864,13 +893,29 @@ object VisualKnowledgeGraphEngine {
             layers[r].forEachIndexed { pos, idx -> orderPos[idx] = pos.toFloat() }
         }
 
+        val barycenter = FloatArray(n)
         repeat(2) {
             for (r in 1..maxRank) {
-                layers[r].sortBy { node ->
-                    val parents = undirectedAdj[node].filter { rank[it] == r - 1 }
-                    if (parents.isEmpty()) orderPos[node] else parents.map { orderPos[it] }.average().toFloat()
+                val layer = layers[r]
+                val prevRank = r - 1
+                for (i in layer.indices) {
+                    val node = layer[i]
+                    val nbrs = undirectedAdj[node]
+                    var sum = 0f
+                    var cnt = 0
+                    for (k in nbrs.indices) {
+                        val nb = nbrs[k]
+                        if (rank[nb] == prevRank) {
+                            sum += orderPos[nb]
+                            cnt++
+                        }
+                    }
+                    barycenter[node] = if (cnt > 0) sum / cnt else orderPos[node]
                 }
-                layers[r].forEachIndexed { pos, idx -> orderPos[idx] = pos.toFloat() }
+                layer.sortBy { barycenter[it] }
+                for (pos in layer.indices) {
+                    orderPos[layer[pos]] = pos.toFloat()
+                }
             }
         }
 

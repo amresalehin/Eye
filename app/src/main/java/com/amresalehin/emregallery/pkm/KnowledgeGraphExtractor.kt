@@ -66,7 +66,7 @@ object KnowledgeGraphExtractor {
         appendLine("Extract up to $maxTriples factual entities and semantic relationships from the text below.")
         appendLine("Return ONLY a compact JSON array of objects with keys:")
         appendLine("  s (subject), sk (person|location|event|concept|date),")
-        appendLine("  r (part_of|causes|relates_to|authored_by|contradicts|depends_on|supports|features_person|taken_at|taken_on|appears_in|mentions_date|co_occurs),")
+        appendLine("  r (part_of|causes|relates_to|authored_by|contradicts|supersedes|depends_on|supports|features_person|taken_at|taken_on|appears_in|mentions_date),")
         appendLine("  o (object), ok (person|location|event|concept|date), d (short note).")
         appendLine("Prefer canonical entity names and specific semantic relations over co_occurs. Do not invent facts. If nothing concrete exists, return [].")
         appendLine()
@@ -188,25 +188,10 @@ object KnowledgeGraphExtractor {
                     subjectKind = GraphNodeKind.CONCEPT,
                     relation = GraphRelationType.APPEARS_IN,
                     obj = concept,
-                    objectKind = GraphNodeKind.CONCEPT
+                    objectKind = GraphNodeKind.CONCEPT,
+                    description = "Key topic in $cleanTitle"
                 )
             )
-        }
-
-        // Link top co-occurring concepts so related topics cluster tightly
-        val coLimit = minOf(topConcepts.size, 4)
-        for (i in 0 until coLimit) {
-            for (j in i + 1 until coLimit) {
-                triples.add(
-                    ExtractedTriple(
-                        subject = topConcepts[i],
-                        subjectKind = GraphNodeKind.CONCEPT,
-                        relation = GraphRelationType.CO_OCCURS,
-                        obj = topConcepts[j],
-                        objectKind = GraphNodeKind.CONCEPT
-                    )
-                )
-            }
         }
 
         // 3. Explicit ISO dates
@@ -654,6 +639,7 @@ object KnowledgeGraphExtractor {
         "contradicts", "opposes", "conflicts_with" -> GraphRelationType.CONTRADICTS
         "depends_on", "requires" -> GraphRelationType.DEPENDS_ON
         "supports", "proves", "confirms" -> GraphRelationType.SUPPORTS
+        "supersedes", "replaces", "updates", "outdates" -> GraphRelationType.SUPERSEDES
         "features_person" -> GraphRelationType.FEATURES_PERSON
         "taken_at" -> GraphRelationType.TAKEN_AT
         "taken_on" -> GraphRelationType.TAKEN_ON

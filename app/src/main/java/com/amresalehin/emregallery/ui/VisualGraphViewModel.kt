@@ -9,8 +9,11 @@ import com.amresalehin.emregallery.pkm.GraphRelation
 import com.amresalehin.emregallery.pkm.GraphRelationType
 import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
+import com.amresalehin.emregallery.pkm.AssociativeRecallHit
+import com.amresalehin.emregallery.pkm.IntelligentLinkEngine
 import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
 import com.amresalehin.emregallery.pkm.KnowledgeUri
+import com.amresalehin.emregallery.pkm.SuggestedGraphLink
 import com.amresalehin.emregallery.semantic.VisualGraphBounds
 import com.amresalehin.emregallery.semantic.VisualGraphCluster
 import com.amresalehin.emregallery.semantic.VisualGraphEdge
@@ -18,8 +21,11 @@ import com.amresalehin.emregallery.semantic.VisualGraphLayout
 import com.amresalehin.emregallery.semantic.VisualGraphNode
 import com.amresalehin.emregallery.semantic.VisualGraphScope
 import com.amresalehin.emregallery.semantic.VisualKnowledgeGraphEngine
+import com.amresalehin.emregallery.semantic.VisualLinkFilter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +47,9 @@ enum class VisualViewMode(val label: String) {
 data class VisualGraphNeighbor(
     val node: VisualGraphNode,
     val relationType: GraphRelationType,
-    val isOutgoing: Boolean
+    val isOutgoing: Boolean,
+    val description: String = "",
+    val weight: Float = 1f
 )
 
 data class VisualGraphCameraFocus(
@@ -61,6 +69,7 @@ data class VisualGraphUiState(
     val viewMode: VisualViewMode = VisualViewMode.GRAPH,
     val layout: VisualGraphLayout = VisualGraphLayout.CENTERED,
     val scope: VisualGraphScope = VisualGraphScope.ALL,
+    val linkFilter: VisualLinkFilter = VisualLinkFilter.SIGNAL,
     /** Empty set means all kinds are visible. */
     val enabledKinds: Set<GraphNodeKind> = emptySet(),
     val selectedFolder: String? = null,
@@ -74,6 +83,10 @@ data class VisualGraphUiState(
     val kindCounts: Map<GraphNodeKind, Int> = emptyMap(),
     val selectedNodeId: String? = null,
     val selectedNeighbors: List<VisualGraphNeighbor> = emptyList(),
+    val selectedRecalls: List<AssociativeRecallHit> = emptyList(),
+    val suggestedLinks: List<SuggestedGraphLink> = emptyList(),
+    val isDiscoveringLinks: Boolean = false,
+    val pendingLinkTargetId: String? = null,
     val isPickingPathTarget: Boolean = false,
     val isLinkingTarget: Boolean = false,
     val pinnedCount: Int = 0,
@@ -107,9 +120,19 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     private var layoutJob: Job? = null
     private var enrichJob: Job? = null
     private var searchJob: Job? = null
+    private var pathJob: Job? = null
+    private var pinSaveJob: Job? = null
+    private var recallJob: Job? = null
+    private var discoveryJob: Job? = null
 
     @Volatile
     private var cachedOpenableLocalIds: Set<String> = emptySet()
+
+    @Volatile
+    private var cachedNeighborsById: Map<String, List<VisualGraphNeighbor>> = emptyMap()
+
+    @Volatile
+    private var cachedNodeIndexById: Map<String, Int> = emptyMap()
 
     init {
         viewModelScope.launch {
@@ -138,9 +161,13 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 Triple(loadedEntities, loadedRelations, localIds)
             }
+            val pendingSuggestions = withContext(Dispatchers.IO) {
+                store.getPendingSuggestedLinks(limit = 50)
+            }
             cachedEntities = entities
             cachedRelations = relations
             cachedOpenableLocalIds = openableLocalIds
+            _uiState.update { it.copy(suggestedLinks = pendingSuggestions) }
             recomputeSnapshotInternal(fitAfter = fitAfter)
         }
     }
@@ -160,6 +187,85 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         if (_uiState.value.scope == scope) return
         _uiState.update { it.copy(scope = scope) }
         recomputeLayoutAsync(fitAfter = true)
+    }
+
+    fun setLinkFilter(filter: VisualLinkFilter) {
+        if (_uiState.value.linkFilter == filter) return
+        _uiState.update { it.copy(linkFilter = filter) }
+        recomputeLayoutAsync(fitAfter = false)
+    }
+
+    fun runIntelligentDiscovery() {
+        if (_uiState.value.isDiscoveringLinks) return
+        discoveryJob?.cancel()
+        discoveryJob = viewModelScope.launch(Dispatchers.Default) {
+            _uiState.update { it.copy(isDiscoveringLinks = true, enrichStatusMessage = "Discovering links…") }
+            val report = runCatching {
+                IntelligentLinkEngine.runConsolidationPass(appCtx)
+            }.getOrNull()
+            val pending = withContext(Dispatchers.IO) {
+                store.getPendingSuggestedLinks(limit = 50)
+            }
+            _uiState.update {
+                it.copy(
+                    isDiscoveringLinks = false,
+                    suggestedLinks = pending,
+                    enrichStatusMessage = report?.message ?: "Discovery complete"
+                )
+            }
+            if ((report?.eventsSynthesized ?: 0) > 0) {
+                reloadFromStore(fitAfter = false)
+            }
+        }
+    }
+
+    fun acceptSuggestion(link: SuggestedGraphLink, overrideType: GraphRelationType? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val effectiveType = overrideType ?: link.relationType
+            if (store.acceptSuggestedLink(link.sourceId, link.targetId, overrideType = effectiveType)) {
+                val pending = store.getPendingSuggestedLinks(limit = 50)
+                _uiState.update {
+                    it.copy(
+                        suggestedLinks = pending,
+                        enrichStatusMessage = "Added ${VisualKnowledgeGraphEngine.formatRelationLabel(effectiveType)} link"
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissSuggestion(link: SuggestedGraphLink) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (store.dismissSuggestedLink(link.sourceId, link.targetId)) {
+                val pending = store.getPendingSuggestedLinks(limit = 50)
+                _uiState.update { it.copy(suggestedLinks = pending) }
+            }
+        }
+    }
+
+    fun confirmTypedManualLink(
+        targetId: String,
+        relationType: GraphRelationType,
+        reason: String
+    ) {
+        val srcId = _uiState.value.selectedNodeId ?: return
+        _uiState.update {
+            it.copy(
+                isLinkingTarget = false,
+                pendingLinkTargetId = null,
+                enrichStatusMessage = "Linked (${VisualKnowledgeGraphEngine.formatRelationLabel(relationType)})"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleanReason = reason.trim().ifBlank { "Manual link" }
+            if (store.upsertManualRelation(srcId, targetId, relationType, cleanReason)) {
+                reloadFromStore(fitAfter = false)
+            }
+        }
+    }
+
+    fun cancelPendingManualLink() {
+        _uiState.update { it.copy(pendingLinkTargetId = null, isLinkingTarget = false) }
     }
 
     fun selectFolder(folder: String?) {
@@ -253,41 +359,42 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectNode(nodeId: String?, flyTo: Boolean = false) {
         val current = _uiState.value
-        // If user is picking a target node for manual edge authoring
+        // If user is picking a target node for typed manual edge authoring
         if (current.isLinkingTarget && current.selectedNodeId != null && nodeId != null && nodeId != current.selectedNodeId) {
-            val srcId = current.selectedNodeId
-            _uiState.update { it.copy(isLinkingTarget = false, enrichStatusMessage = "Linked nodes") }
-            viewModelScope.launch(Dispatchers.IO) {
-                if (store.upsertManualRelation(srcId, nodeId)) {
-                    reloadFromStore(fitAfter = false)
-                }
-            }
+            _uiState.update { it.copy(isLinkingTarget = false, pendingLinkTargetId = nodeId) }
             return
         }
-        // If user is picking a destination node for shortest-path trace
+        // If user is picking a destination node for shortest-path trace (off main thread)
         if (current.isPickingPathTarget && current.selectedNodeId != null && nodeId != null && nodeId != current.selectedNodeId) {
-            val path = VisualKnowledgeGraphEngine.findShortestPath(
-                edges = current.edges,
-                startId = current.selectedNodeId,
-                endId = nodeId
-            )
-            _uiState.update {
-                it.copy(
-                    isPickingPathTarget = false,
-                    pathNodeIds = path,
-                    enrichStatusMessage = if (path.isEmpty()) "No path found" else null
+            val startId = current.selectedNodeId
+            val edgesSnapshot = current.edges
+            _uiState.update { it.copy(isPickingPathTarget = false) }
+            pathJob?.cancel()
+            pathJob = viewModelScope.launch(Dispatchers.Default) {
+                val path = VisualKnowledgeGraphEngine.findShortestPath(
+                    edges = edgesSnapshot,
+                    startId = startId,
+                    endId = nodeId
                 )
+                ensureActive()
+                _uiState.update {
+                    it.copy(
+                        pathNodeIds = path,
+                        enrichStatusMessage = if (path.isEmpty()) "No path found" else null
+                    )
+                }
             }
             return
         }
 
         val previousScope = current.scope
         val nextScope = if (nodeId == null) VisualGraphScope.ALL else previousScope
-        val neighbors = computeNeighbors(nodeId, current.nodes, current.edges)
+        val neighbors = lookupNeighbors(nodeId)
         _uiState.update { state ->
             state.copy(
                 selectedNodeId = nodeId,
                 selectedNeighbors = neighbors,
+                selectedRecalls = if (nodeId == null) emptyList() else state.selectedRecalls,
                 scope = nextScope,
                 isPickingPathTarget = false,
                 pathNodeIds = if (nodeId == null) emptyList() else state.pathNodeIds,
@@ -299,6 +406,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 }
             )
         }
+        computeRecallsAsync(nodeId)
         if (nextScope != previousScope || (nodeId != null && nextScope != VisualGraphScope.ALL)) {
             recomputeLayoutAsync(fitAfter = true)
         }
@@ -339,18 +447,22 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(searchQuery = query) }
         searchJob?.cancel()
         searchJob = viewModelScope.launch(Dispatchers.Default) {
+            if (query.isNotBlank()) delay(110L)
+            ensureActive()
             val state = _uiState.value
             val nodes = state.nodes
             val matches = VisualKnowledgeGraphEngine.searchNodes(nodes, query)
+            ensureActive()
             val firstId = matches.firstOrNull()
             val neighbors = if (firstId != null) {
-                computeNeighbors(firstId, nodes, state.edges)
+                lookupNeighbors(firstId)
             } else {
                 state.selectedNeighbors
             }
             val matchSet = if (matches.isEmpty()) emptySet() else matches.toHashSet()
             val sortedList = buildSortedListNodes(nodes, matchSet)
             val timeline = buildTimelineBuckets(nodes, matchSet)
+            ensureActive()
             _uiState.update { current ->
                 if (current.searchQuery != query) current else current.copy(
                     searchMatchIds = matches,
@@ -371,7 +483,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         val size = state.searchMatchIds.size
         val nextIndex = ((state.activeSearchIndex + delta) % size + size) % size
         val targetId = state.searchMatchIds[nextIndex]
-        val neighbors = computeNeighbors(targetId, state.nodes, state.edges)
+        val neighbors = lookupNeighbors(targetId)
         _uiState.update {
             it.copy(
                 activeSearchIndex = nextIndex,
@@ -383,18 +495,24 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun moveNode(nodeId: String, newX: Float, newY: Float) {
+        if (!newX.isFinite() || !newY.isFinite()) return
         val layoutKey = _uiState.value.layout.name
         _uiState.update { state ->
-            var pinnedCnt = 0
-            val updatedNodes = state.nodes.map { n ->
-                val updated = if (n.id == nodeId) n.copy(x = newX, y = newY, isPinned = true) else n
-                if (updated.isPinned) pinnedCnt++
-                updated
-            }
-            state.copy(nodes = updatedNodes, pinnedCount = pinnedCnt)
+            val idx = cachedNodeIndexById[nodeId]
+                ?.takeIf { it in state.nodes.indices && state.nodes[it].id == nodeId }
+                ?: state.nodes.indexOfFirst { it.id == nodeId }
+            if (idx < 0) return@update state
+            val oldNode = state.nodes[idx]
+            val wasPinned = oldNode.isPinned
+            val updatedNodes = ArrayList(state.nodes)
+            updatedNodes[idx] = oldNode.copy(x = newX, y = newY, isPinned = true)
+            val nextPinnedCount = if (wasPinned) state.pinnedCount else state.pinnedCount + 1
+            state.copy(nodes = updatedNodes, pinnedCount = nextPinnedCount)
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            store.savePinnedPosition(nodeId, layoutKey, newX, newY)
+        pinSaveJob?.cancel()
+        pinSaveJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(220L)
+            runCatching { store.savePinnedPosition(nodeId, layoutKey, newX, newY) }
         }
     }
 
@@ -414,9 +532,12 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun recomputeSnapshotInternal(fitAfter: Boolean) {
+    private suspend fun recomputeSnapshotInternal(fitAfter: Boolean) {
         val state = _uiState.value
-        val pinnedPositions = store.loadPinnedPositions(state.layout.name)
+        val pinnedPositions = withContext(Dispatchers.IO) {
+            runCatching { store.loadPinnedPositions(state.layout.name) }.getOrDefault(emptyMap())
+        }
+        kotlin.coroutines.coroutineContext.ensureActive()
         val snapshot = VisualKnowledgeGraphEngine.buildSnapshot(
             entities = cachedEntities,
             relations = cachedRelations,
@@ -425,10 +546,17 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
             folderScope = state.selectedFolder,
             focusNodeId = state.selectedNodeId,
             scope = state.scope,
-            pinnedPositions = pinnedPositions
+            pinnedPositions = pinnedPositions,
+            linkFilter = state.linkFilter
         )
-        val validSelected = state.selectedNodeId?.takeIf { id -> snapshot.nodes.any { it.id == id } }
-        val neighbors = computeNeighbors(validSelected, snapshot.nodes, snapshot.edges)
+        kotlin.coroutines.coroutineContext.ensureActive()
+        val indexById = HashMap<String, Int>(snapshot.nodes.size * 2)
+        for (i in snapshot.nodes.indices) indexById[snapshot.nodes[i].id] = i
+        val adjacency = buildNeighborIndex(snapshot.nodes, snapshot.edges)
+        cachedNodeIndexById = indexById
+        cachedNeighborsById = adjacency
+        val validSelected = state.selectedNodeId?.takeIf { it in indexById }
+        val neighbors = lookupNeighbors(validSelected)
         val matches = if (state.searchQuery.isNotBlank()) {
             VisualKnowledgeGraphEngine.searchNodes(snapshot.nodes, state.searchQuery)
         } else {
@@ -468,28 +596,60 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun computeNeighbors(
-        nodeId: String?,
-        nodes: List<VisualGraphNode>,
-        edges: List<VisualGraphEdge>
-    ): List<VisualGraphNeighbor> {
-        if (nodeId == null) return emptyList()
-        val nodeById = nodes.associateBy { it.id }
-        val seen = HashSet<String>()
-        val result = ArrayList<VisualGraphNeighbor>()
-        for (edge in edges) {
-            val (otherId, outgoing) = when {
-                edge.sourceId == nodeId -> edge.targetId to true
-                edge.targetId == nodeId -> edge.sourceId to false
-                else -> continue
-            }
-            val other = nodeById[otherId] ?: continue
-            val key = "$otherId:${edge.relationType.wire}"
-            if (seen.add(key)) {
-                result.add(VisualGraphNeighbor(other, edge.relationType, outgoing))
+    private fun computeRecallsAsync(nodeId: String?) {
+        recallJob?.cancel()
+        if (nodeId == null) {
+            _uiState.update { it.copy(selectedRecalls = emptyList()) }
+            return
+        }
+        val state = _uiState.value
+        val nodesSnap = state.nodes
+        val edgesSnap = state.edges
+        recallJob = viewModelScope.launch(Dispatchers.Default) {
+            val hits = IntelligentLinkEngine.computeSpreadingActivation(
+                seedNodeId = nodeId,
+                nodes = nodesSnap,
+                edges = edgesSnap,
+                maxResults = 8
+            )
+            ensureActive()
+            _uiState.update { current ->
+                if (current.selectedNodeId == nodeId) current.copy(selectedRecalls = hits) else current
             }
         }
-        return result.sortedByDescending { it.node.degree }
+    }
+
+    private fun lookupNeighbors(nodeId: String?): List<VisualGraphNeighbor> {
+        if (nodeId == null) return emptyList()
+        return cachedNeighborsById[nodeId].orEmpty()
+    }
+
+    private fun buildNeighborIndex(
+        nodes: List<VisualGraphNode>,
+        edges: List<VisualGraphEdge>
+    ): Map<String, List<VisualGraphNeighbor>> {
+        if (nodes.isEmpty() || edges.isEmpty()) return emptyMap()
+        val nodeById = HashMap<String, VisualGraphNode>(nodes.size * 2)
+        for (n in nodes) nodeById[n.id] = n
+        val raw = HashMap<String, ArrayList<VisualGraphNeighbor>>(nodes.size)
+        val seen = HashSet<String>(edges.size * 2)
+        for (edge in edges) {
+            val src = nodeById[edge.sourceId] ?: continue
+            val dst = nodeById[edge.targetId] ?: continue
+            val wire = edge.relationType.wire
+            if (seen.add("${edge.sourceId}|${edge.targetId}|$wire")) {
+                raw.getOrPut(edge.sourceId) { ArrayList() }
+                    .add(VisualGraphNeighbor(dst, edge.relationType, true, edge.description, edge.weight))
+            }
+            if (seen.add("${edge.targetId}|${edge.sourceId}|$wire")) {
+                raw.getOrPut(edge.targetId) { ArrayList() }
+                    .add(VisualGraphNeighbor(src, edge.relationType, false, edge.description, edge.weight))
+            }
+        }
+        for (list in raw.values) {
+            if (list.size > 1) list.sortByDescending { it.node.degree }
+        }
+        return raw
     }
 
     private fun buildSortedListNodes(

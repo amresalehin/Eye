@@ -50,6 +50,7 @@ enum class GraphRelationType(val wire: String) {
     CONTRADICTS("contradicts"),
     DEPENDS_ON("depends_on"),
     SUPPORTS("supports"),
+    SUPERSEDES("supersedes"),
     SIMILAR_TO("similar_to");
 
     companion object {
@@ -161,12 +162,14 @@ class KnowledgeGraphStore private constructor(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_target ON $TABLE_RELATIONS(target_id)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_type ON $TABLE_RELATIONS(relation_type)")
         ensurePinnedPositionsTable(db)
+        ensureIntelligentLinkTables(db)
     }
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         if (!db.isReadOnly) {
             runCatching { ensurePinnedPositionsTable(db) }
+            runCatching { ensureIntelligentLinkTables(db) }
         }
     }
 
@@ -183,6 +186,32 @@ class KnowledgeGraphStore private constructor(context: Context) :
             )
             """.trimIndent()
         )
+    }
+
+    private fun ensureIntelligentLinkTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SUGGESTED_LINKS (
+                source_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                relation_type TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0.8,
+                reason TEXT NOT NULL DEFAULT '',
+                method TEXT NOT NULL DEFAULT 'embedding_bridge',
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (source_id, target_id)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_DISMISSED_LINKS (
+                pair_key TEXT PRIMARY KEY,
+                dismissed_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_sugg_conf ON $TABLE_SUGGESTED_LINKS(confidence DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -307,13 +336,13 @@ class KnowledgeGraphStore private constructor(context: Context) :
                     dimensionIds.add(personId to GraphRelationType.FEATURES_PERSON)
                 }
 
-                // Dimension cross-edges (e.g., Date <-> Location, Person <-> Location)
-                for (i in dimensionIds.indices) {
-                    for (j in i + 1 until dimensionIds.size) {
-                        val a = dimensionIds[i].first
-                        val b = dimensionIds[j].first
-                        if (a != b) {
-                            upsertRelationTx(db, a, b, GraphRelationType.CO_OCCURS, 0.7f, "", now)
+                // Only link high-signal Person <-> Location pairs (skip Date/Camera CO_OCCURS hairballs)
+                val personDims = dimensionIds.filter { it.second == GraphRelationType.FEATURES_PERSON }
+                val locationDims = dimensionIds.filter { it.second == GraphRelationType.TAKEN_AT }
+                for (p in personDims) {
+                    for (loc in locationDims) {
+                        if (p.first != loc.first) {
+                            upsertRelationTx(db, p.first, loc.first, GraphRelationType.TAKEN_AT, 0.75f, "Photographed together", now)
                         }
                     }
                 }
@@ -903,6 +932,215 @@ class KnowledgeGraphStore private constructor(context: Context) :
         return ok
     }
 
+    /** Synthesizes or updates an episodic `EVENT` node and links its constituent items via `PART_OF`. */
+    fun upsertEventEntityWithMembers(
+        eventId: String,
+        label: String,
+        description: String,
+        timestampMillis: Long,
+        memberIds: List<String>,
+        locationId: String? = null,
+        personIds: List<String> = emptyList()
+    ): Boolean {
+        if (eventId.isBlank() || label.isBlank() || memberIds.isEmpty()) return false
+        val now = System.currentTimeMillis()
+        var ok = false
+        runCatching {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                upsertEntityTx(
+                    db = db,
+                    id = eventId,
+                    kind = GraphNodeKind.EVENT,
+                    label = label.trim(),
+                    normalizedKey = normalizeForMatching(label),
+                    description = description.trim(),
+                    sourceUri = eventId,
+                    timestampMillis = timestampMillis,
+                    now = now
+                )
+                for (memberId in memberIds) {
+                    if (memberId.isNotBlank() && memberId != eventId) {
+                        upsertRelationTx(db, memberId, eventId, GraphRelationType.PART_OF, 0.95f, description, now)
+                    }
+                }
+                if (!locationId.isNullOrBlank() && locationId != eventId) {
+                    upsertRelationTx(db, eventId, locationId, GraphRelationType.TAKEN_AT, 0.9f, label, now)
+                }
+                for (pid in personIds) {
+                    if (pid.isNotBlank() && pid != eventId) {
+                        upsertRelationTx(db, eventId, pid, GraphRelationType.FEATURES_PERSON, 0.9f, label, now)
+                    }
+                }
+                db.setTransactionSuccessful()
+                ok = true
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (ok) KnowledgeGraphEvents.notifyChanged()
+        return ok
+    }
+
+    /** Inserts or updates AI/semantic suggested links, skipping dismissed pairs. */
+    fun upsertSuggestedLinks(links: List<SuggestedGraphLink>): Int {
+        if (links.isEmpty()) return 0
+        var saved = 0
+        runCatching {
+            val db = writableDatabase
+            ensureIntelligentLinkTables(db)
+            val dismissed = getDismissedPairKeysTx(db)
+            db.beginTransaction()
+            try {
+                for (link in links) {
+                    val s = link.sourceId.trim()
+                    val t = link.targetId.trim()
+                    if (s.isBlank() || t.isBlank() || s == t) continue
+                    if (canonicalPairKey(s, t) in dismissed) continue
+                    val cv = ContentValues().apply {
+                        put("source_id", s)
+                        put("target_id", t)
+                        put("relation_type", link.relationType.wire)
+                        put("confidence", link.confidence.toDouble())
+                        put("reason", link.reason.trim().take(200))
+                        put("method", link.method)
+                        put("created_at", link.createdAt)
+                    }
+                    db.insertWithOnConflict(TABLE_SUGGESTED_LINKS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                    saved++
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        return saved
+    }
+
+    /** Returns pending suggested links ordered by highest confidence. */
+    fun getPendingSuggestedLinks(limit: Int = 50): List<SuggestedGraphLink> = runCatching {
+        val db = readableDatabase
+        val out = ArrayList<SuggestedGraphLink>()
+        db.rawQuery(
+            """
+            SELECT s.source_id, s.target_id, s.relation_type, s.confidence, s.reason, s.method, s.created_at
+            FROM $TABLE_SUGGESTED_LINKS s
+            INNER JOIN $TABLE_ENTITIES e1 ON e1.id = s.source_id
+            INNER JOIN $TABLE_ENTITIES e2 ON e2.id = s.target_id
+            ORDER BY s.confidence DESC, s.created_at DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.coerceAtLeast(1).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    SuggestedGraphLink(
+                        sourceId = c.getString(0),
+                        targetId = c.getString(1),
+                        relationType = GraphRelationType.fromWire(c.getString(2)),
+                        confidence = c.getFloat(3),
+                        reason = c.getString(4) ?: "",
+                        method = c.getString(5) ?: "embedding_bridge",
+                        createdAt = c.getLong(6)
+                    )
+                )
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** Returns all canonical unordered pair keys the user previously dismissed. */
+    fun getDismissedPairKeys(): Set<String> = runCatching {
+        getDismissedPairKeysTx(readableDatabase)
+    }.getOrDefault(emptySet())
+
+    private fun getDismissedPairKeysTx(db: SQLiteDatabase): Set<String> {
+        val out = HashSet<String>()
+        runCatching {
+            db.rawQuery("SELECT pair_key FROM $TABLE_DISMISSED_LINKS", null).use { c ->
+                while (c.moveToNext()) out.add(c.getString(0))
+            }
+        }
+        return out
+    }
+
+    /** Promotes a suggested link into a permanent, verified relation in `kg_relations`. */
+    fun acceptSuggestedLink(
+        sourceId: String,
+        targetId: String,
+        overrideType: GraphRelationType? = null,
+        overrideReason: String? = null
+    ): Boolean {
+        val cleanSrc = sourceId.trim()
+        val cleanDst = targetId.trim()
+        if (cleanSrc.isBlank() || cleanDst.isBlank() || cleanSrc == cleanDst) return false
+        val now = System.currentTimeMillis()
+        var ok = false
+        runCatching {
+            val db = writableDatabase
+            ensureIntelligentLinkTables(db)
+            db.beginTransaction()
+            try {
+                var relType = overrideType ?: GraphRelationType.RELATES_TO
+                var reason = overrideReason?.trim().orEmpty()
+                db.rawQuery(
+                    "SELECT relation_type, reason FROM $TABLE_SUGGESTED_LINKS WHERE source_id = ? AND target_id = ? LIMIT 1",
+                    arrayOf(cleanSrc, cleanDst)
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        if (overrideType == null) relType = GraphRelationType.fromWire(c.getString(0))
+                        if (reason.isBlank()) reason = c.getString(1) ?: ""
+                    }
+                }
+                if (getEntityByIdTx(db, cleanSrc) != null && getEntityByIdTx(db, cleanDst) != null) {
+                    upsertRelationTx(db, cleanSrc, cleanDst, relType, 1.0f, reason, now)
+                    db.delete(
+                        TABLE_SUGGESTED_LINKS,
+                        "(source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?)",
+                        arrayOf(cleanSrc, cleanDst, cleanDst, cleanSrc)
+                    )
+                    ok = true
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (ok) KnowledgeGraphEvents.notifyChanged()
+        return ok
+    }
+
+    /** Dismisses a suggested link and permanently suppresses that entity pair from future suggestions. */
+    fun dismissSuggestedLink(sourceId: String, targetId: String): Boolean {
+        val cleanSrc = sourceId.trim()
+        val cleanDst = targetId.trim()
+        if (cleanSrc.isBlank() || cleanDst.isBlank()) return false
+        var ok = false
+        runCatching {
+            val db = writableDatabase
+            ensureIntelligentLinkTables(db)
+            db.beginTransaction()
+            try {
+                val cv = ContentValues().apply {
+                    put("pair_key", canonicalPairKey(cleanSrc, cleanDst))
+                    put("dismissed_at", System.currentTimeMillis())
+                }
+                db.insertWithOnConflict(TABLE_DISMISSED_LINKS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                db.delete(
+                    TABLE_SUGGESTED_LINKS,
+                    "(source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?)",
+                    arrayOf(cleanSrc, cleanDst, cleanDst, cleanSrc)
+                )
+                db.setTransactionSuccessful()
+                ok = true
+            } finally {
+                db.endTransaction()
+            }
+        }
+        return ok
+    }
+
     /** Persists a user-dragged node position for a specific graph layout board. */
     fun savePinnedPosition(entityId: String, layoutKey: String, x: Float, y: Float) {
         if (entityId.isBlank() || layoutKey.isBlank()) return
@@ -1275,6 +1513,15 @@ class KnowledgeGraphStore private constructor(context: Context) :
             "uk" to "united kingdom",
             "usa" to "united states"
         )
+
+        private const val TABLE_SUGGESTED_LINKS = "kg_suggested_links"
+        private const val TABLE_DISMISSED_LINKS = "kg_dismissed_links"
+
+        fun canonicalPairKey(a: String, b: String): String {
+            val ca = a.trim()
+            val cb = b.trim()
+            return if (ca <= cb) "$ca|$cb" else "$cb|$ca"
+        }
 
         fun dateNodeId(date: LocalDate): String = "date://$date"
 

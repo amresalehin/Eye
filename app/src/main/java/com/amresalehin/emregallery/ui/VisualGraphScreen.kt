@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Size
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -95,14 +97,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -142,14 +148,18 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.amresalehin.emregallery.AskEmreIntent
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.pkm.AssociativeRecallHit
 import com.amresalehin.emregallery.pkm.GraphNodeKind
 import com.amresalehin.emregallery.pkm.GraphRelationType
 import com.amresalehin.emregallery.pkm.KnowledgeUri
+import com.amresalehin.emregallery.pkm.SuggestedGraphLink
 import com.amresalehin.emregallery.semantic.VisualGraphEdge
 import com.amresalehin.emregallery.semantic.VisualGraphLayout
 import com.amresalehin.emregallery.semantic.VisualGraphNode
 import com.amresalehin.emregallery.semantic.VisualGraphScope
 import com.amresalehin.emregallery.semantic.VisualKnowledgeGraphEngine
+import com.amresalehin.emregallery.semantic.VisualLinkFilter
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -188,8 +198,16 @@ fun VisualGraphScreen(
 
     var searchExpanded by remember { mutableStateOf(false) }
     var activeNoteFile by remember { mutableStateOf<File?>(null) }
+    var showSuggestionsSheet by remember { mutableStateOf(false) }
+    var showTuneSheet by remember { mutableStateOf(false) }
 
-    val mediaByUri = remember(media) { media.associateBy { it.uri } }
+    val mediaByUri by produceState(initialValue = emptyMap<String, MediaItem>(), key1 = media) {
+        value = withContext(Dispatchers.Default) {
+            val map = HashMap<String, MediaItem>((media.size * 1.4f).toInt().coerceAtLeast(16))
+            for (item in media) map[item.uri] = item
+            map
+        }
+    }
 
     val camX = remember { Animatable(0f) }
     val camY = remember { Animatable(0f) }
@@ -465,15 +483,41 @@ fun VisualGraphScreen(
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
 
-                // Outlined Row of Choice Pills: Graph Layout (when in Graph view)
-                if (uiState.viewMode == VisualViewMode.GRAPH) {
-                    FileToolScrollableChoicePillRow(
-                        options = VisualGraphLayout.entries,
-                        selectedOption = uiState.layout,
-                        labelFor = { it.label },
-                        onSelect = { viewModel.setLayout(it) },
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                // Compact Suggested badge pill only when pending suggestions exist (Layout & Link filter live in Tune sheet)
+                if (uiState.viewMode == VisualViewMode.GRAPH && uiState.suggestedLinks.isNotEmpty() && !searchExpanded) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Surface(
+                            onClick = { showSuggestionsSheet = true },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            shadowElevation = 4.dp
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "${uiState.suggestedLinks.size} Suggested",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Outlined Row of Choice Pills: Kind & Project/Folder Scope Filter
@@ -555,7 +599,7 @@ fun VisualGraphScreen(
                     }
                 }
 
-                if (uiState.isComputingLayout || uiState.isEnrichingNode) {
+                if (uiState.isComputingLayout || uiState.isEnrichingNode || uiState.isDiscoveringLinks) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -574,6 +618,21 @@ fun VisualGraphScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    VisualControlButton(
+                        icon = Icons.Outlined.Tune,
+                        contentDescription = "Layout & Links",
+                        onClick = { showTuneSheet = true }
+                    )
+                    VisualControlButton(
+                        icon = Icons.Outlined.Star,
+                        contentDescription = "Suggested Links",
+                        onClick = {
+                            if (uiState.suggestedLinks.isEmpty() && !uiState.isDiscoveringLinks) {
+                                viewModel.runIntelligentDiscovery()
+                            }
+                            showSuggestionsSheet = true
+                        }
+                    )
                     VisualControlButton(
                         icon = Icons.Outlined.Fullscreen,
                         contentDescription = "Fit graph",
@@ -682,6 +741,7 @@ fun VisualGraphScreen(
                         node = node,
                         mediaItem = mediaByUri[node.id] ?: mediaByUri[node.sourceUri],
                         neighbors = uiState.selectedNeighbors,
+                        recalls = uiState.selectedRecalls,
                         scope = uiState.scope,
                         canOpen = canOpenVisualNode(node, mediaByUri, uiState.openableLocalNodeIds),
                         canEnrich = canEnrichVisualNode(node),
@@ -717,6 +777,9 @@ fun VisualGraphScreen(
                         onSelectNeighbor = { neighbor ->
                             viewModel.selectNode(neighbor.node.id, flyTo = true)
                         },
+                        onSelectRecall = { recall ->
+                            viewModel.selectNode(recall.nodeId, flyTo = true)
+                        },
                         onClose = { viewModel.selectNode(null) }
                     )
                 }
@@ -746,6 +809,57 @@ fun VisualGraphScreen(
             file = noteFile,
             onDismiss = { activeNoteFile = null },
             onSaved = { viewModel.reloadFromStore(fitAfter = false) }
+        )
+    }
+
+    val pendingTargetId = uiState.pendingLinkTargetId
+    if (pendingTargetId != null && selectedNode != null) {
+        val targetNode = remember(pendingTargetId, uiState.nodes) {
+            uiState.nodes.firstOrNull { it.id == pendingTargetId }
+        }
+        if (targetNode != null) {
+            VisualTypedManualLinkDialog(
+                sourceNode = selectedNode,
+                targetNode = targetNode,
+                onDismiss = { viewModel.cancelPendingManualLink() },
+                onConfirm = { relType, reason ->
+                    viewModel.confirmTypedManualLink(pendingTargetId, relType, reason)
+                }
+            )
+        }
+    }
+
+    if (showTuneSheet) {
+        VisualGraphTuneSheet(
+            layout = uiState.layout,
+            linkFilter = uiState.linkFilter,
+            onSelectLayout = { viewModel.setLayout(it) },
+            onSelectLinkFilter = { viewModel.setLinkFilter(it) },
+            onDiscover = {
+                showTuneSheet = false
+                viewModel.runIntelligentDiscovery()
+                showSuggestionsSheet = true
+            },
+            onDismiss = { showTuneSheet = false }
+        )
+    }
+
+    if (showSuggestionsSheet) {
+        val nodeById = remember(uiState.nodes) { uiState.nodes.associateBy { it.id } }
+        VisualSuggestedLinksSheet(
+            suggestions = uiState.suggestedLinks,
+            nodeById = nodeById,
+            mediaByUri = mediaByUri,
+            isDiscovering = uiState.isDiscoveringLinks,
+            onRunDiscovery = { viewModel.runIntelligentDiscovery() },
+            onAccept = { link, overrideType -> viewModel.acceptSuggestion(link, overrideType) },
+            onDismissSuggestion = { viewModel.dismissSuggestion(it) },
+            onFocusNode = { nodeId ->
+                showSuggestionsSheet = false
+                viewModel.setViewMode(VisualViewMode.GRAPH)
+                viewModel.selectNode(nodeId, flyTo = true)
+            },
+            onClose = { showSuggestionsSheet = false }
         )
     }
 }
@@ -1151,6 +1265,7 @@ private fun VisualNodeInspectorCard(
     node: VisualGraphNode,
     mediaItem: MediaItem?,
     neighbors: List<VisualGraphNeighbor>,
+    recalls: List<AssociativeRecallHit>,
     scope: VisualGraphScope,
     canOpen: Boolean,
     canEnrich: Boolean,
@@ -1165,6 +1280,7 @@ private fun VisualNodeInspectorCard(
     onTogglePath: () -> Unit,
     onEnrich: () -> Unit,
     onSelectNeighbor: (VisualGraphNeighbor) -> Unit,
+    onSelectRecall: (AssociativeRecallHit) -> Unit,
     onClose: () -> Unit
 ) {
     Card(
@@ -1259,6 +1375,44 @@ private fun VisualNodeInspectorCard(
                 onSelect = onScopeChange
             )
 
+            // Expandable per-link Reasons strip showing WHY neighbors connect
+            val evidencedNeighbors = remember(neighbors) {
+                neighbors.filter { it.description.isNotBlank() && it.description != "Manual link" }
+            }
+            var showAllReasons by remember(node.id) { mutableStateOf(false) }
+            if (evidencedNeighbors.isNotEmpty()) {
+                Surface(
+                    onClick = { if (evidencedNeighbors.size > 1) showAllReasons = !showAllReasons },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val shown = if (showAllReasons) evidencedNeighbors.take(5) else evidencedNeighbors.take(1)
+                        shown.forEach { ev ->
+                            Text(
+                                text = "${VisualKnowledgeGraphEngine.formatRelationLabel(ev.relationType)} ${ev.node.label}: ${ev.description}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (evidencedNeighbors.size > 1) {
+                            Text(
+                                text = if (showAllReasons) "Less" else "+${evidencedNeighbors.size - 1} reasons",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
             // Outlined Choice Pill Row: Quick-jump Neighbors (uncapped via inline expand pill)
             if (neighbors.isNotEmpty()) {
                 var showAllNeighbors by remember(node.id) { mutableStateOf(false) }
@@ -1287,6 +1441,416 @@ private fun VisualNodeInspectorCard(
                             onClick = { showAllNeighbors = true }
                         )
                     }
+                }
+            }
+
+            // HippoRAG 2 Spreading Activation: distinct AI associative memory recalls strip
+            if (recalls.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(start = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Recalls",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        CenteredScrollablePillRow(
+                            rowModifier = Modifier.testTag("visual_inspector_recalls_row"),
+                            spacing = 4.dp,
+                            outlinedRow = false
+                        ) {
+                            recalls.forEach { hit ->
+                                val viaSuffix = hit.viaLabel?.take(14)?.let { " · via $it" }.orEmpty()
+                                VisualChoicePill(
+                                    label = "${hit.label.take(18)}$viaSuffix",
+                                    selected = false,
+                                    onClick = { onSelectRecall(hit) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val MANUAL_LINK_TYPES = listOf(
+    GraphRelationType.SUPPORTS,
+    GraphRelationType.CONTRADICTS,
+    GraphRelationType.SUPERSEDES,
+    GraphRelationType.PART_OF,
+    GraphRelationType.CAUSES,
+    GraphRelationType.DEPENDS_ON,
+    GraphRelationType.RELATES_TO
+)
+
+@Composable
+private fun VisualTypedManualLinkDialog(
+    sourceNode: VisualGraphNode,
+    targetNode: VisualGraphNode,
+    onDismiss: () -> Unit,
+    onConfirm: (GraphRelationType, String) -> Unit
+) {
+    var selectedType by remember { mutableStateOf(GraphRelationType.SUPPORTS) }
+    var reason by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Link",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${sourceNode.label} → ${targetNode.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                FileToolScrollableChoicePillRow(
+                    options = MANUAL_LINK_TYPES,
+                    selectedOption = selectedType,
+                    labelFor = { VisualKnowledgeGraphEngine.formatRelationLabel(it).replaceFirstChar { c -> c.uppercase() } },
+                    onSelect = { selectedType = it }
+                )
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        if (reason.isEmpty()) {
+                            Text(
+                                text = "Why are these connected? (optional)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            )
+                        }
+                        BasicTextField(
+                            value = reason,
+                            onValueChange = { reason = it.take(160) },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    VisualChoicePill(label = "Cancel", selected = false, onClick = onDismiss)
+                    Spacer(Modifier.width(8.dp))
+                    VisualChoicePill(
+                        label = "Save",
+                        selected = true,
+                        onClick = { onConfirm(selectedType, reason) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VisualGraphTuneSheet(
+    layout: VisualGraphLayout,
+    linkFilter: VisualLinkFilter,
+    onSelectLayout: (VisualGraphLayout) -> Unit,
+    onSelectLinkFilter: (VisualLinkFilter) -> Unit,
+    onDiscover: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Graph",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Layout",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FileToolScrollableChoicePillRow(
+                    options = VisualGraphLayout.entries,
+                    selectedOption = layout,
+                    labelFor = { it.label },
+                    onSelect = onSelectLayout
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Links",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FileToolScrollableChoicePillRow(
+                    options = VisualLinkFilter.entries,
+                    selectedOption = linkFilter,
+                    labelFor = { it.label },
+                    onSelect = onSelectLinkFilter
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                VisualChoicePill(
+                    label = "Discover",
+                    selected = true,
+                    onClick = onDiscover
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VisualSuggestedLinksSheet(
+    suggestions: List<SuggestedGraphLink>,
+    nodeById: Map<String, VisualGraphNode>,
+    mediaByUri: Map<String, MediaItem>,
+    isDiscovering: Boolean,
+    onRunDiscovery: () -> Unit,
+    onAccept: (SuggestedGraphLink, GraphRelationType) -> Unit,
+    onDismissSuggestion: (SuggestedGraphLink) -> Unit,
+    onFocusNode: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(520.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Suggested",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                VisualChoicePill(
+                    label = if (isDiscovering) "Scanning…" else "Discover",
+                    selected = !isDiscovering,
+                    onClick = { if (!isDiscovering) onRunDiscovery() }
+                )
+            }
+
+            if (isDiscovering) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
+
+            if (suggestions.isEmpty() && !isDiscovering) {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No pending suggestions. Tap Discover to synthesize events and find cross-modal bridges.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                val listState = rememberLazyListState()
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(suggestions, key = { "${it.sourceId}|${it.targetId}" }) { item ->
+                            val srcNode = nodeById[item.sourceId]
+                            val dstNode = nodeById[item.targetId]
+                            val srcLabel = srcNode?.label ?: item.sourceId.substringAfterLast('/')
+                            val dstLabel = dstNode?.label ?: item.targetId.substringAfterLast('/')
+                            var chosenType by remember(item.sourceId, item.targetId) {
+                                mutableStateOf(item.relationType)
+                            }
+                            var editingType by remember(item.sourceId, item.targetId) {
+                                mutableStateOf(false)
+                            }
+                            val pct = (item.confidence * 100f).toInt().coerceIn(1, 99)
+
+                            Card(
+                                shape = RoundedCornerShape(22.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        if (srcNode != null) {
+                                            VisualNodeThumbnail(
+                                                node = srcNode,
+                                                mediaItem = mediaByUri[srcNode.id] ?: mediaByUri[srcNode.sourceUri],
+                                                size = 40.dp,
+                                                modifier = Modifier.clickable { onFocusNode(srcNode.id) }
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "$srcLabel → $dstLabel",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.clickable { onFocusNode(item.sourceId) }
+                                            )
+                                            Text(
+                                                text = "${VisualKnowledgeGraphEngine.formatRelationLabel(chosenType)} · $pct%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.clickable { editingType = !editingType }
+                                            )
+                                        }
+                                        if (dstNode != null) {
+                                            VisualNodeThumbnail(
+                                                node = dstNode,
+                                                mediaItem = mediaByUri[dstNode.id] ?: mediaByUri[dstNode.sourceUri],
+                                                size = 40.dp,
+                                                modifier = Modifier.clickable { onFocusNode(dstNode.id) }
+                                            )
+                                        }
+                                    }
+
+                                    if (editingType) {
+                                        FileToolScrollableChoicePillRow(
+                                            options = MANUAL_LINK_TYPES,
+                                            selectedOption = chosenType,
+                                            labelFor = { VisualKnowledgeGraphEngine.formatRelationLabel(it).replaceFirstChar { c -> c.uppercase() } },
+                                            onSelect = {
+                                                chosenType = it
+                                                editingType = false
+                                            }
+                                        )
+                                    }
+
+                                    if (item.reason.isNotBlank()) {
+                                        Text(
+                                            text = item.reason,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        VisualChoicePill(
+                                            label = "Accept",
+                                            selected = true,
+                                            onClick = { onAccept(item, chosenType) }
+                                        )
+                                        VisualChoicePill(
+                                            label = "Dismiss",
+                                            selected = false,
+                                            onClick = { onDismissSuggestion(item) }
+                                        )
+                                        VisualChoicePill(
+                                            label = if (editingType) "Done" else "Type",
+                                            selected = editingType,
+                                            onClick = { editingType = !editingType }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HomeFastScrollbar(
+                        listState = listState,
+                        topContentPadding = 0.dp,
+                        bottomContentPadding = 16.dp,
+                        thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    )
                 }
             }
         }
@@ -1431,8 +1995,18 @@ private fun VisualGraphCanvas(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                             appCtx.contentResolver.loadThumbnail(uri, Size(96, 96), null)
                                         } else {
+                                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                             appCtx.contentResolver.openInputStream(uri)?.use { ins ->
-                                                val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+                                                BitmapFactory.decodeStream(ins, null, bounds)
+                                            }
+                                            var sample = 1
+                                            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                                            while (maxDim / (sample * 2) >= 96) sample *= 2
+                                            appCtx.contentResolver.openInputStream(uri)?.use { ins ->
+                                                val opts = BitmapFactory.Options().apply {
+                                                    inSampleSize = sample.coerceAtLeast(1)
+                                                    inPreferredConfig = Bitmap.Config.RGB_565
+                                                }
                                                 BitmapFactory.decodeStream(ins, null, opts)
                                             }
                                         }
@@ -1525,7 +2099,7 @@ private fun VisualGraphCanvas(
         val w = viewportSize.width.toFloat()
         val h = viewportSize.height.toFloat()
         if (w <= 0f || h <= 0f) return null
-        val zoom = camZoomProvider()
+        val zoom = camZoomProvider().coerceAtLeast(VISUAL_MIN_ZOOM)
         val wx = camXProvider() + (screenPos.x - w * 0.5f) / zoom
         val wy = camYProvider() + (screenPos.y - h * 0.5f) / zoom
         var best: VisualGraphNode? = null
@@ -1569,7 +2143,8 @@ private fun VisualGraphCanvas(
                             val pan = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = true)
                             if (zoom != 1f || pan != Offset.Zero) {
-                                val curZoom = camZoomProvider(); onPanAndZoom(pan.x / curZoom, pan.y / curZoom, zoom, centroid)
+                                val curZoom = camZoomProvider().coerceAtLeast(VISUAL_MIN_ZOOM)
+                                onPanAndZoom(pan.x / curZoom, pan.y / curZoom, zoom, centroid)
                                 event.changes.forEach { it.consume() }
                             }
                         } else {
@@ -1577,17 +2152,17 @@ private fun VisualGraphCanvas(
                             val delta = change.position - change.previousPosition
                             totalMoved += hypot(delta.x, delta.y)
                             if (totalMoved > 6f) {
+                                val curZoom = camZoomProvider().coerceAtLeast(VISUAL_MIN_ZOOM)
                                 if (draggingSelected && hitOnDown != null && !isMultiTouch) {
                                     val w = viewportSize.width.toFloat()
                                     val h = viewportSize.height.toFloat()
-                                    val curZoom = camZoomProvider()
                                     val wx = camXProvider() + (change.position.x - w * 0.5f) / curZoom
                                     val wy = camYProvider() + (change.position.y - h * 0.5f) / curZoom
                                     onDragNode(hitOnDown.id, wx, wy)
                                 } else {
                                     onPanAndZoom(
-                                        delta.x / camZoomProvider(),
-                                        delta.y / camZoomProvider(),
+                                        delta.x / curZoom,
+                                        delta.y / curZoom,
                                         1f,
                                         change.position
                                     )
@@ -1694,13 +2269,19 @@ private fun VisualGraphCanvas(
             }
         }
 
-        // 1. Draw Edges (pre-resolved endpoints + monochrome stroke semantics: solid / dashed / dotted)
+        // 1. Draw Edges (viewport-culled + adaptive LOD stride + solid-stroke fast path when zoomed out)
         val baseEdgeAlpha = if (hasPath || hasFocus) 0.10f else 0.34f
         val baseEdgeColor = colorOutline.copy(alpha = baseEdgeAlpha)
         val similarEdgeColor = colorOnSurfaceVar.copy(alpha = if (hasPath || hasFocus) 0.12f else 0.42f)
         val baseStrokeW = (1.1f * densityPx).coerceAtMost(2.2f)
-        for (i in baseEdges.indices) {
-            val re = baseEdges[i]
+        val maxBaseEdgesBudget = if (camZoom < 0.35f) 2400 else 5000
+        val edgeStep = (baseEdges.size / maxBaseEdgesBudget).coerceAtLeast(1)
+        val allowDashEffects = camZoom >= 0.55f && baseEdges.size <= 6000
+        val minEdgeLenPx = 2.5f * densityPx
+        var edgeIdx = 0
+        while (edgeIdx < baseEdges.size) {
+            val re = baseEdges[edgeIdx]
+            edgeIdx += edgeStep
             val x1 = worldToScreenX(re.src.x)
             val y1 = worldToScreenY(re.src.y)
             val x2 = worldToScreenX(re.dst.x)
@@ -1708,13 +2289,15 @@ private fun VisualGraphCanvas(
             if (maxOf(x1, x2) < -40f || minOf(x1, x2) > w + 40f ||
                 maxOf(y1, y2) < -40f || minOf(y1, y2) > h + 40f
             ) continue
+            if (abs(x2 - x1) + abs(y2 - y1) < minEdgeLenPx) continue
 
             val relType = re.edge.relationType
-            // Zoom LOD: when zoomed far out on dense graphs (>1200 edges), skip low-priority dotted edges
             if (camZoom < 0.45f && baseEdges.size > 1200 &&
                 (relType == GraphRelationType.CO_OCCURS || relType == GraphRelationType.TAGGED_WITH)
             ) continue
-            val effect = when (relType) {
+            val effect = if (!allowDashEffects) {
+                null
+            } else when (relType) {
                 GraphRelationType.SIMILAR_TO -> dashedEdgeEffect
                 GraphRelationType.CO_OCCURS,
                 GraphRelationType.TAGGED_WITH,
@@ -1759,7 +2342,12 @@ private fun VisualGraphCanvas(
 
             val edgeColor = if (isOnPath) colorPrimary else focusEdgeColor
             val edgeWidth = (if (isOnPath) 2.6f else 1.8f) * densityPx
-            val hlEffect = if (!isOnPath && edge.relationType == GraphRelationType.SIMILAR_TO) {
+            val hlEffect = if (!isOnPath && (
+                    edge.relationType == GraphRelationType.SIMILAR_TO ||
+                    edge.relationType == GraphRelationType.CONTRADICTS ||
+                    edge.relationType == GraphRelationType.SUPERSEDES
+                )
+            ) {
                 dashedEdgeEffect
             } else {
                 null
@@ -1859,8 +2447,15 @@ private fun VisualGraphCanvas(
 
             val strokeW = (if (isSelected || isOnPath || node.isHub) 2.2f else 1.4f) * densityPx
 
-            // Concentric monochrome outer halo for high-betweenness bridge nodes
-            if (node.isBridge && !dimmed) {
+            // Concentric monochrome outer halo for episodic EVENT hubs and high-betweenness bridge nodes
+            if (node.kind == GraphNodeKind.EVENT && !dimmed) {
+                drawCircle(
+                    color = strokeColor.copy(alpha = 0.55f),
+                    radius = sr + 4.0f * densityPx,
+                    center = Offset(sx, sy),
+                    style = Stroke(width = 1.5f * densityPx)
+                )
+            } else if (node.isBridge && !dimmed) {
                 drawCircle(
                     color = strokeColor.copy(alpha = 0.32f),
                     radius = sr + 4.5f * densityPx,
@@ -2374,6 +2969,18 @@ private fun VisualGraphMiniMap(
     val hubColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
     val viewportStroke = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
     val viewportFill = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val sampledNodes = remember(nodes) {
+        if (nodes.size <= 600) nodes
+        else {
+            val out = ArrayList<VisualGraphNode>(640)
+            val step = (nodes.size / 500).coerceAtLeast(2)
+            for (i in nodes.indices) {
+                val n = nodes[i]
+                if (n.isHub || i % step == 0) out.add(n)
+            }
+            out
+        }
+    }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -2396,8 +3003,8 @@ private fun VisualGraphMiniMap(
             val offX = (size.width - bw * scale) * 0.5f
             val offY = (size.height - bh * scale) * 0.5f
 
-            for (i in nodes.indices) {
-                val n = nodes[i]
+            for (i in sampledNodes.indices) {
+                val n = sampledNodes[i]
                 val nx = (n.x - bounds.minX) * scale + offX
                 val ny = (n.y - bounds.minY) * scale + offY
                 drawCircle(

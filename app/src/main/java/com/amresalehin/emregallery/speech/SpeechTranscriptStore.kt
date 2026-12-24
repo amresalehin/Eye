@@ -55,7 +55,7 @@ data class SpeechTranscriptRecord(
  * Local persistent history and editor store for Speech-to-Text transcripts.
  * Stores atomic JSON + `.bak` under `filesDir/speech_transcripts/history.json`,
  * manages local playback audio under `filesDir/speech_audio/`, supports one-tap
- * export to Knowledge Vault (`transcripts/*.md`), `.srt` formatting, batch `.txt`
+ * export to Knowledge Vault (Markdown files under `transcripts/`), `.srt` formatting, batch `.txt`
  * export, and importing already-indexed audio transcripts from `MediaKnowledgeStore`.
  */
 object SpeechTranscriptStore {

@@ -461,7 +461,13 @@ fun SpeechToTextScreen(
                 val pcm = withContext(Dispatchers.IO) { recorder.stopAndGetPcm16k() }
                 val newId = UUID.randomUUID().toString()
                 val savedWavPath = withContext(Dispatchers.IO) {
-                    SpeechTranscriptStore.savePcm16kAsWav(appCtx, newId, pcm)
+                    SpeechTranscriptStore.savePcm16kAsWav(
+                        appCtx,
+                        newId,
+                        ShortArray(pcm.size) { index ->
+                            (pcm[index].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                        }
+                    )
                 }
                 val result = SpeechToTextEngine.transcribePcm16k(appCtx, pcm)
                 if (result.error == null && result.text.isNotBlank()) {

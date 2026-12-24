@@ -10,6 +10,7 @@ import com.amresalehin.emregallery.pkm.GraphRelationType
 import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
 import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
+import com.amresalehin.emregallery.pkm.KnowledgeUri
 import com.amresalehin.emregallery.semantic.VisualGraphBounds
 import com.amresalehin.emregallery.semantic.VisualGraphCluster
 import com.amresalehin.emregallery.semantic.VisualGraphEdge
@@ -25,6 +26,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class VisualViewMode(val label: String) {
     GRAPH("Graph"),
@@ -42,6 +48,11 @@ data class VisualGraphCameraFocus(
     val nodeId: String?,
     val fitAll: Boolean = false,
     val nonce: Long = System.nanoTime()
+)
+
+data class VisualTimelineBucket(
+    val label: String,
+    val nodes: List<VisualGraphNode>
 )
 
 data class VisualGraphUiState(
@@ -73,7 +84,10 @@ data class VisualGraphUiState(
     val searchMatchIds: List<String> = emptyList(),
     val activeSearchIndex: Int = 0,
     val showEdgeLabels: Boolean = true,
-    val cameraFocus: VisualGraphCameraFocus? = null
+    val cameraFocus: VisualGraphCameraFocus? = null,
+    val sortedListNodes: List<VisualGraphNode> = emptyList(),
+    val timelineBuckets: List<VisualTimelineBucket> = emptyList(),
+    val openableLocalNodeIds: Set<String> = emptySet()
 )
 
 class VisualGraphViewModel(application: Application) : AndroidViewModel(application) {
@@ -92,6 +106,10 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
 
     private var layoutJob: Job? = null
     private var enrichJob: Job? = null
+    private var searchJob: Job? = null
+
+    @Volatile
+    private var cachedOpenableLocalIds: Set<String> = emptySet()
 
     init {
         viewModelScope.launch {
@@ -105,10 +123,24 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         layoutJob?.cancel()
         layoutJob = viewModelScope.launch(Dispatchers.Default) {
             _uiState.update { it.copy(isLoading = it.nodes.isEmpty(), isComputingLayout = true) }
-            val entities = store.getAllEntities(limit = 5000)
-            val relations = store.getAllRelations(limit = 20000)
+            val (entities, relations, openableLocalIds) = withContext(Dispatchers.IO) {
+                val loadedEntities = store.getAllEntities(limit = 0)
+                val loadedRelations = store.getAllRelations(limit = 0)
+                val localIds = HashSet<String>()
+                for (entity in loadedEntities) {
+                    if (entity.kind == GraphNodeKind.PHOTO) continue
+                    val candidate = entity.sourceUri.ifBlank { entity.id }
+                    val localPath = KnowledgeUri.extractLocalPath(candidate)
+                        ?: KnowledgeUri.extractLocalPath(entity.id)
+                    if (!localPath.isNullOrBlank() && runCatching { File(localPath).exists() }.getOrDefault(false)) {
+                        localIds.add(entity.id)
+                    }
+                }
+                Triple(loadedEntities, loadedRelations, localIds)
+            }
             cachedEntities = entities
             cachedRelations = relations
+            cachedOpenableLocalIds = openableLocalIds
             recomputeSnapshotInternal(fitAfter = fitAfter)
         }
     }
@@ -304,23 +336,32 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateSearchQuery(query: String) {
-        val nodes = _uiState.value.nodes
-        val matches = VisualKnowledgeGraphEngine.searchNodes(nodes, query)
-        val firstId = matches.firstOrNull()
-        val neighbors = if (firstId != null) {
-            computeNeighbors(firstId, nodes, _uiState.value.edges)
-        } else {
-            _uiState.value.selectedNeighbors
-        }
-        _uiState.update { state ->
-            state.copy(
-                searchQuery = query,
-                searchMatchIds = matches,
-                activeSearchIndex = 0,
-                selectedNodeId = firstId ?: state.selectedNodeId,
-                selectedNeighbors = if (firstId != null) neighbors else state.selectedNeighbors,
-                cameraFocus = if (firstId != null) VisualGraphCameraFocus(nodeId = firstId) else state.cameraFocus
-            )
+        _uiState.update { it.copy(searchQuery = query) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch(Dispatchers.Default) {
+            val state = _uiState.value
+            val nodes = state.nodes
+            val matches = VisualKnowledgeGraphEngine.searchNodes(nodes, query)
+            val firstId = matches.firstOrNull()
+            val neighbors = if (firstId != null) {
+                computeNeighbors(firstId, nodes, state.edges)
+            } else {
+                state.selectedNeighbors
+            }
+            val matchSet = if (matches.isEmpty()) emptySet() else matches.toHashSet()
+            val sortedList = buildSortedListNodes(nodes, matchSet)
+            val timeline = buildTimelineBuckets(nodes, matchSet)
+            _uiState.update { current ->
+                if (current.searchQuery != query) current else current.copy(
+                    searchMatchIds = matches,
+                    activeSearchIndex = 0,
+                    selectedNodeId = firstId ?: current.selectedNodeId,
+                    selectedNeighbors = if (firstId != null) neighbors else current.selectedNeighbors,
+                    cameraFocus = if (firstId != null) VisualGraphCameraFocus(nodeId = firstId) else current.cameraFocus,
+                    sortedListNodes = sortedList,
+                    timelineBuckets = timeline
+                )
+            }
         }
     }
 
@@ -394,6 +435,10 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
             emptyList()
         }
         val safeSearchIdx = if (matches.isEmpty()) 0 else state.activeSearchIndex.coerceIn(0, matches.lastIndex)
+        val matchSet = if (matches.isEmpty()) emptySet() else matches.toHashSet()
+        val sortedList = buildSortedListNodes(snapshot.nodes, matchSet)
+        val timeline = buildTimelineBuckets(snapshot.nodes, matchSet)
+        val openableLocalIds = cachedOpenableLocalIds
         _uiState.update { current ->
             current.copy(
                 isLoading = false,
@@ -411,6 +456,9 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 selectedNeighbors = neighbors,
                 searchMatchIds = matches,
                 activeSearchIndex = safeSearchIdx,
+                sortedListNodes = sortedList,
+                timelineBuckets = timeline,
+                openableLocalNodeIds = openableLocalIds,
                 cameraFocus = if (fitAfter) {
                     VisualGraphCameraFocus(nodeId = null, fitAll = true)
                 } else {
@@ -442,5 +490,35 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         return result.sortedByDescending { it.node.degree }
+    }
+
+    private fun buildSortedListNodes(
+        nodes: List<VisualGraphNode>,
+        searchMatchIds: Set<String>
+    ): List<VisualGraphNode> {
+        val base = if (searchMatchIds.isEmpty()) nodes else nodes.filter { it.id in searchMatchIds }
+        return base.sortedWith(
+            compareByDescending<VisualGraphNode> { it.degree }
+                .thenBy { it.label.lowercase(Locale.ROOT) }
+        )
+    }
+
+    private fun buildTimelineBuckets(
+        nodes: List<VisualGraphNode>,
+        searchMatchIds: Set<String>
+    ): List<VisualTimelineBucket> {
+        val base = if (searchMatchIds.isEmpty()) nodes else nodes.filter { it.id in searchMatchIds }
+        val sorted = base.sortedByDescending { it.timestampMillis }
+        val monthFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+        val map = LinkedHashMap<String, MutableList<VisualGraphNode>>()
+        for (node in sorted) {
+            val bucket = if (node.timestampMillis > 0L) {
+                monthFormat.format(Date(node.timestampMillis))
+            } else {
+                "Undated"
+            }
+            map.getOrPut(bucket) { ArrayList() }.add(node)
+        }
+        return map.entries.map { VisualTimelineBucket(label = it.key, nodes = it.value) }
     }
 }

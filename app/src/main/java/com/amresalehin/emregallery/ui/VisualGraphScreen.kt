@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -68,8 +69,17 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -97,6 +107,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,6 +126,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -138,10 +150,18 @@ import com.amresalehin.emregallery.semantic.VisualGraphLayout
 import com.amresalehin.emregallery.semantic.VisualGraphNode
 import com.amresalehin.emregallery.semantic.VisualGraphScope
 import com.amresalehin.emregallery.semantic.VisualKnowledgeGraphEngine
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -291,9 +311,9 @@ fun VisualGraphScreen(
             if (!uiState.isLoading && uiState.nodes.isNotEmpty()) {
                 when (uiState.viewMode) {
                     VisualViewMode.LIST -> VisualNodesListView(
-                        nodes = uiState.nodes,
-                        searchMatchIds = remember(uiState.searchMatchIds) { uiState.searchMatchIds.toSet() },
+                        displayNodes = uiState.sortedListNodes,
                         mediaByUri = mediaByUri,
+                        openableLocalNodeIds = uiState.openableLocalNodeIds,
                         onFocusInGraph = { node ->
                             viewModel.setViewMode(VisualViewMode.GRAPH)
                             viewModel.selectNode(node.id, flyTo = true)
@@ -313,9 +333,9 @@ fun VisualGraphScreen(
                         modifier = Modifier.fillMaxSize()
                     )
                     VisualViewMode.TIMELINE -> VisualNodesTimelineView(
-                        nodes = uiState.nodes,
-                        searchMatchIds = remember(uiState.searchMatchIds) { uiState.searchMatchIds.toSet() },
+                        buckets = uiState.timelineBuckets,
                         mediaByUri = mediaByUri,
+                        openableLocalNodeIds = uiState.openableLocalNodeIds,
                         onFocusInGraph = { node ->
                             viewModel.setViewMode(VisualViewMode.GRAPH)
                             viewModel.selectNode(node.id, flyTo = true)
@@ -660,9 +680,10 @@ fun VisualGraphScreen(
                 selectedNode?.let { node ->
                     VisualNodeInspectorCard(
                         node = node,
+                        mediaItem = mediaByUri[node.id] ?: mediaByUri[node.sourceUri],
                         neighbors = uiState.selectedNeighbors,
                         scope = uiState.scope,
-                        canOpen = canOpenVisualNode(node, mediaByUri),
+                        canOpen = canOpenVisualNode(node, mediaByUri, uiState.openableLocalNodeIds),
                         canEnrich = canEnrichVisualNode(node),
                         isEnriching = uiState.isEnrichingNode,
                         isPathActive = uiState.isPickingPathTarget || uiState.pathNodeIds.size >= 2,
@@ -731,14 +752,14 @@ fun VisualGraphScreen(
 
 private fun canOpenVisualNode(
     node: VisualGraphNode,
-    mediaByUri: Map<String, MediaItem>
+    mediaByUri: Map<String, MediaItem>,
+    openableLocalNodeIds: Set<String>
 ): Boolean {
     if (node.kind == GraphNodeKind.PHOTO) {
         return mediaByUri.containsKey(node.id) || mediaByUri.containsKey(node.sourceUri)
     }
+    if (node.id in openableLocalNodeIds) return true
     val candidate = node.sourceUri.ifBlank { node.id }
-    val localPath = KnowledgeUri.extractLocalPath(candidate) ?: KnowledgeUri.extractLocalPath(node.id)
-    if (!localPath.isNullOrBlank() && File(localPath).exists()) return true
     val webUrl = KnowledgeUri.extractWebUrl(candidate) ?: KnowledgeUri.extractWebUrl(node.id)
     return !webUrl.isNullOrBlank()
 }
@@ -1128,6 +1149,7 @@ private fun VisualControlButton(
 @Composable
 private fun VisualNodeInspectorCard(
     node: VisualGraphNode,
+    mediaItem: MediaItem?,
     neighbors: List<VisualGraphNeighbor>,
     scope: VisualGraphScope,
     canOpen: Boolean,
@@ -1159,8 +1181,14 @@ private fun VisualNodeInspectorCard(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                VisualNodeThumbnail(
+                    node = node,
+                    mediaItem = mediaItem,
+                    size = 44.dp
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = node.label,
@@ -1231,19 +1259,32 @@ private fun VisualNodeInspectorCard(
                 onSelect = onScopeChange
             )
 
-            // Outlined Choice Pill Row: Quick-jump Neighbors
+            // Outlined Choice Pill Row: Quick-jump Neighbors (uncapped via inline expand pill)
             if (neighbors.isNotEmpty()) {
+                var showAllNeighbors by remember(node.id) { mutableStateOf(false) }
+                val visibleNeighbors = if (showAllNeighbors || neighbors.size <= 18) {
+                    neighbors
+                } else {
+                    neighbors.take(18)
+                }
                 CenteredScrollablePillRow(
                     rowModifier = Modifier.testTag("visual_inspector_neighbors_row"),
                     spacing = 4.dp,
                     outlinedRow = true
                 ) {
-                    neighbors.take(18).forEach { nb ->
+                    visibleNeighbors.forEach { nb ->
                         val rel = VisualKnowledgeGraphEngine.formatRelationLabel(nb.relationType)
                         VisualChoicePill(
                             label = "$rel · ${nb.node.label.take(20)}",
                             selected = false,
                             onClick = { onSelectNeighbor(nb) }
+                        )
+                    }
+                    if (!showAllNeighbors && neighbors.size > 18) {
+                        VisualChoicePill(
+                            label = "+${neighbors.size - 18} more",
+                            selected = true,
+                            onClick = { showAllNeighbors = true }
                         )
                     }
                 }
@@ -1342,38 +1383,79 @@ private fun VisualGraphCanvas(
         PathEffect.dashPathEffect(floatArrayOf(2.5f * densityPx, 4.5f * densityPx), 0f)
     }
     val photoThumbs = remember { androidx.compose.runtime.mutableStateMapOf<String, ImageBitmap>() }
+    val photoThumbOrder = remember { ArrayDeque<String>() }
     val photoNodes = remember(nodes) {
-        nodes.filter { it.kind == GraphNodeKind.PHOTO }.take(48)
+        nodes.filter { it.kind == GraphNodeKind.PHOTO }
     }
+    @Suppress("OPT_IN_USAGE")
     LaunchedEffect(photoNodes) {
         if (photoNodes.isEmpty()) return@LaunchedEffect
         val appCtx = context.applicationContext
-        withContext(Dispatchers.IO) {
-            for (pn in photoNodes) {
-                if (photoThumbs.containsKey(pn.id)) continue
-                val uriStr = pn.sourceUri.ifBlank { pn.id }
-                if (!uriStr.startsWith("content://")) continue
-                val bmp = runCatching {
-                    val uri = Uri.parse(uriStr)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        appCtx.contentResolver.loadThumbnail(uri, Size(96, 96), null)
-                    } else {
-                        appCtx.contentResolver.openInputStream(uri)?.use { ins ->
-                            val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
-                            BitmapFactory.decodeStream(ins, null, opts)
-                        }
+        val maxCachedThumbs = 240
+        val decodeSem = Semaphore(4)
+        snapshotFlow {
+            Triple(camXProvider(), camYProvider(), camZoomProvider()) to viewportSize
+        }
+            .debounce(90L)
+            .collectLatest { (cam, vp) ->
+                val (cx, cy, zoom) = cam
+                val w = vp.width.toFloat()
+                val h = vp.height.toFloat()
+                val halfW = if (w > 0f && zoom > 0f) (w * 0.65f) / zoom else Float.MAX_VALUE
+                val halfH = if (h > 0f && zoom > 0f) (h * 0.65f) / zoom else Float.MAX_VALUE
+                val candidates = photoNodes
+                    .asSequence()
+                    .filter { pn ->
+                        !photoThumbs.containsKey(pn.id) &&
+                            abs(pn.x - cx) <= halfW &&
+                            abs(pn.y - cy) <= halfH
                     }
-                }.getOrNull()
-                if (bmp != null) {
-                    val img = bmp.asImageBitmap()
-                    withContext(Dispatchers.Main) {
-                        if (photoThumbs.size < 48) {
-                            photoThumbs[pn.id] = img
+                    .sortedBy { pn ->
+                        val dx = pn.x - cx
+                        val dy = pn.y - cy
+                        dx * dx + dy * dy
+                    }
+                    .take(64)
+                    .toList()
+                if (candidates.isEmpty()) return@collectLatest
+
+                val decoded = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        candidates.map { pn ->
+                            async {
+                                decodeSem.withPermit {
+                                    val uriStr = pn.sourceUri.ifBlank { pn.id }
+                                    if (!uriStr.startsWith("content://")) return@withPermit null
+                                    val bmp = runCatching {
+                                        val uri = Uri.parse(uriStr)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                            appCtx.contentResolver.loadThumbnail(uri, Size(96, 96), null)
+                                        } else {
+                                            appCtx.contentResolver.openInputStream(uri)?.use { ins ->
+                                                val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
+                                                BitmapFactory.decodeStream(ins, null, opts)
+                                            }
+                                        }
+                                    }.getOrNull()
+                                    bmp?.let { pn.id to it.asImageBitmap() }
+                                }
+                            }
+                        }.awaitAll().filterNotNull()
+                    }
+                }
+                if (decoded.isNotEmpty()) {
+                    for ((id, img) in decoded) {
+                        if (!photoThumbs.containsKey(id)) {
+                            photoThumbOrder.addLast(id)
                         }
+                        photoThumbs[id] = img
+                    }
+                    while (photoThumbs.size > maxCachedThumbs && photoThumbOrder.isNotEmpty()) {
+                        val oldest = photoThumbOrder.removeFirst()
+                        photoThumbs.remove(oldest)
                     }
                 }
             }
-        }
     }
     val focusedNeighborIds = remember(selectedNodeId, edges) {
         if (selectedNodeId == null) emptySet()
@@ -1976,84 +2058,202 @@ private fun DrawScope.drawHexagonNode(
 
 @Composable
 private fun VisualNodesListView(
-    nodes: List<VisualGraphNode>,
-    searchMatchIds: Set<String>,
+    displayNodes: List<VisualGraphNode>,
     mediaByUri: Map<String, MediaItem>,
+    openableLocalNodeIds: Set<String>,
     onFocusInGraph: (VisualGraphNode) -> Unit,
     onOpen: (VisualGraphNode) -> Unit,
     onAsk: (VisualGraphNode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val displayNodes = remember(nodes, searchMatchIds) {
-        val base = if (searchMatchIds.isEmpty()) nodes else nodes.filter { it.id in searchMatchIds }
-        base.sortedWith(compareByDescending<VisualGraphNode> { it.degree }.thenBy { it.label.lowercase() })
-    }
-
-    LazyColumn(
-        modifier = modifier.statusBarsPadding().navigationBarsPadding(),
-        contentPadding = PaddingValues(top = 124.dp, bottom = 96.dp, start = 16.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items(displayNodes, key = { it.id }) { node ->
-            VisualPeerNodeRow(
-                node = node,
-                canOpen = canOpenVisualNode(node, mediaByUri),
-                onFocusInGraph = { onFocusInGraph(node) },
-                onOpen = { onOpen(node) },
-                onAsk = { onAsk(node) }
-            )
+    val listState = rememberLazyListState()
+    Box(modifier = modifier.statusBarsPadding().navigationBarsPadding()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 124.dp, bottom = 96.dp, start = 16.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(displayNodes, key = { it.id }, contentType = { it.kind }) { node ->
+                VisualPeerNodeRow(
+                    node = node,
+                    mediaItem = mediaByUri[node.id] ?: mediaByUri[node.sourceUri],
+                    canOpen = canOpenVisualNode(node, mediaByUri, openableLocalNodeIds),
+                    onFocusInGraph = { onFocusInGraph(node) },
+                    onOpen = { onOpen(node) },
+                    onAsk = { onAsk(node) }
+                )
+            }
         }
+        HomeFastScrollbar(
+            listState = listState,
+            topContentPadding = 124.dp,
+            bottomContentPadding = 96.dp,
+            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        )
     }
 }
 
 @Composable
 private fun VisualNodesTimelineView(
-    nodes: List<VisualGraphNode>,
-    searchMatchIds: Set<String>,
+    buckets: List<VisualTimelineBucket>,
     mediaByUri: Map<String, MediaItem>,
+    openableLocalNodeIds: Set<String>,
     onFocusInGraph: (VisualGraphNode) -> Unit,
     onOpen: (VisualGraphNode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val monthFormat = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
-    val grouped = remember(nodes, searchMatchIds) {
-        val base = if (searchMatchIds.isEmpty()) nodes else nodes.filter { it.id in searchMatchIds }
-        val sorted = base.sortedByDescending { it.timestampMillis }
-        val map = LinkedHashMap<String, MutableList<VisualGraphNode>>()
-        for (node in sorted) {
-            val bucket = if (node.timestampMillis > 0L) {
-                monthFormat.format(Date(node.timestampMillis))
-            } else {
-                "Undated"
-            }
-            map.getOrPut(bucket) { ArrayList() }.add(node)
+    val listState = rememberLazyListState()
+    val fastScrollSections = remember(buckets) {
+        var idx = 0
+        buckets.map { bucket ->
+            val section = FastScrollSection(itemIndex = idx, label = bucket.label)
+            idx += 1 + bucket.nodes.size
+            section
         }
-        map.entries.toList()
     }
 
-    LazyColumn(
-        modifier = modifier.statusBarsPadding().navigationBarsPadding(),
-        contentPadding = PaddingValues(top = 124.dp, bottom = 96.dp, start = 16.dp, end = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        grouped.forEach { (bucket, bucketNodes) ->
-            item(key = "hdr_$bucket") {
-                Text(
-                    text = "$bucket · ${bucketNodes.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 6.dp)
-                )
+    Box(modifier = modifier.statusBarsPadding().navigationBarsPadding()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 124.dp, bottom = 96.dp, start = 16.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            buckets.forEach { bucket ->
+                item(key = "hdr_${bucket.label}", contentType = "timeline_header") {
+                    Text(
+                        text = "${bucket.label} · ${bucket.nodes.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 6.dp)
+                    )
+                }
+                items(bucket.nodes, key = { "tl_${it.id}" }, contentType = { it.kind }) { node ->
+                    VisualPeerNodeRow(
+                        node = node,
+                        mediaItem = mediaByUri[node.id] ?: mediaByUri[node.sourceUri],
+                        canOpen = canOpenVisualNode(node, mediaByUri, openableLocalNodeIds),
+                        onFocusInGraph = { onFocusInGraph(node) },
+                        onOpen = { onOpen(node) },
+                        onAsk = null
+                    )
+                }
             }
-            items(bucketNodes, key = { "tl_${it.id}" }) { node ->
-                VisualPeerNodeRow(
-                    node = node,
-                    canOpen = canOpenVisualNode(node, mediaByUri),
-                    onFocusInGraph = { onFocusInGraph(node) },
-                    onOpen = { onOpen(node) },
-                    onAsk = null
+        }
+        HomeFastScrollbar(
+            listState = listState,
+            topContentPadding = 124.dp,
+            bottomContentPadding = 96.dp,
+            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            sections = fastScrollSections
+        )
+    }
+}
+
+private val VISUAL_THUMB_IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp")
+private val VISUAL_THUMB_VIDEO_EXTS = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi")
+
+@Composable
+private fun VisualNodeThumbnail(
+    node: VisualGraphNode,
+    mediaItem: MediaItem?,
+    size: androidx.compose.ui.unit.Dp = 44.dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val mediaModel: Any? = remember(node.id, node.sourceUri, node.kind, mediaItem?.uri) {
+        when {
+            mediaItem != null -> Uri.parse(mediaItem.uri)
+            node.kind == GraphNodeKind.PHOTO -> {
+                val raw = node.sourceUri.ifBlank { node.id }
+                if (raw.startsWith("content://") || raw.startsWith("file://")) Uri.parse(raw) else null
+            }
+            node.kind == GraphNodeKind.FILE -> {
+                val raw = node.sourceUri.ifBlank { node.id }
+                val localPath = KnowledgeUri.extractLocalPath(raw) ?: KnowledgeUri.extractLocalPath(node.id)
+                val ext = localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+                if (!localPath.isNullOrBlank() && (ext in VISUAL_THUMB_IMAGE_EXTS || ext in VISUAL_THUMB_VIDEO_EXTS)) {
+                    File(localPath)
+                } else {
+                    null
+                }
+            }
+            else -> null
+        }
+    }
+    val isVideo = remember(mediaItem?.isVideo, node.sourceUri) {
+        if (mediaItem != null) {
+            mediaItem.isVideo
+        } else {
+            val ext = node.sourceUri.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            ext in VISUAL_THUMB_VIDEO_EXTS
+        }
+    }
+    val imageRequest = remember(mediaModel) {
+        if (mediaModel == null) null
+        else ImageRequest.Builder(context)
+            .data(mediaModel)
+            .size(96)
+            .precision(Precision.INEXACT)
+            .memoryCacheKey("visual_thumb:$mediaModel:96")
+            .diskCacheKey("visual_thumb:$mediaModel:96")
+            .allowRgb565(true)
+            .allowHardware(true)
+            .crossfade(false)
+            .build()
+    }
+    val fallbackIcon = when (node.kind) {
+        GraphNodeKind.PHOTO -> Icons.Outlined.Photo
+        GraphNodeKind.NOTE -> Icons.Outlined.Description
+        GraphNodeKind.PERSON -> Icons.Outlined.Person
+        GraphNodeKind.LOCATION -> Icons.Outlined.LocationOn
+        GraphNodeKind.DATE -> Icons.Outlined.DateRange
+        GraphNodeKind.CAMERA -> Icons.Outlined.Image
+        GraphNodeKind.EVENT -> Icons.Outlined.Schedule
+        GraphNodeKind.CONCEPT -> Icons.Outlined.AutoAwesome
+        GraphNodeKind.TAG -> Icons.Outlined.Star
+        GraphNodeKind.WEB_CLIP -> Icons.Outlined.Language
+        GraphNodeKind.FILE -> Icons.Outlined.Folder
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+        modifier = modifier.size(size)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Icon(
+                imageVector = fallbackIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                modifier = Modifier.size(20.dp)
+            )
+            if (imageRequest != null) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = node.label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
+                if (isVideo) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f),
+                        modifier = Modifier.size(18.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -2062,6 +2262,7 @@ private fun VisualNodesTimelineView(
 @Composable
 private fun VisualPeerNodeRow(
     node: VisualGraphNode,
+    mediaItem: MediaItem?,
     canOpen: Boolean,
     onFocusInGraph: () -> Unit,
     onOpen: () -> Unit,
@@ -2078,9 +2279,14 @@ private fun VisualPeerNodeRow(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
+            VisualNodeThumbnail(
+                node = node,
+                mediaItem = mediaItem,
+                size = 44.dp
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.label,

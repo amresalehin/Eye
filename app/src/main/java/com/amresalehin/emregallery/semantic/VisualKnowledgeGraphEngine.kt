@@ -102,8 +102,8 @@ data class VisualGraphSnapshot(
  */
 object VisualKnowledgeGraphEngine {
 
-    private const val MAX_RENDER_NODES = 2400
-    private const val MAX_RENDER_EDGES = 7200
+    private const val MAX_RENDER_NODES = Int.MAX_VALUE
+    private const val MAX_RENDER_EDGES = Int.MAX_VALUE
 
     fun formatRelationLabel(type: GraphRelationType): String = when (type) {
         GraphRelationType.TAKEN_ON -> "taken on"
@@ -347,7 +347,7 @@ object VisualKnowledgeGraphEngine {
         for (e in filteredByKind) kindAllowedIds.add(e.id)
 
         val rawAdjacency = HashMap<String, MutableList<String>>(filteredByKind.size)
-        val validEdges = ArrayList<GraphRelation>(min(relations.size, MAX_RENDER_EDGES))
+        val validEdges = ArrayList<GraphRelation>(relations.size.coerceAtLeast(16))
         val degreeMap = HashMap<String, Int>(filteredByKind.size)
         for (rel in relations) {
             if (rel.sourceId == rel.targetId) continue
@@ -397,7 +397,7 @@ object VisualKnowledgeGraphEngine {
         for (e in keptEntities) keptIds.add(e.id)
 
         val seenEdgeKeys = HashSet<String>(validEdges.size)
-        val keptEdges = ArrayList<VisualGraphEdge>(min(validEdges.size, MAX_RENDER_EDGES))
+        val keptEdges = ArrayList<VisualGraphEdge>(validEdges.size.coerceAtLeast(16))
         val sortedEdges = if (validEdges.size > MAX_RENDER_EDGES) {
             validEdges.sortedWith(
                 compareByDescending<GraphRelation> {
@@ -673,7 +673,9 @@ object VisualKnowledgeGraphEngine {
         val iterations = when {
             n <= 180 -> 95
             n <= 500 -> 65
-            else -> 42
+            n <= 2500 -> 42
+            n <= 6000 -> 28
+            else -> 20
         }
         val cellSize = 180f
         val invCellSize = 1f / cellSize

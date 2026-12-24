@@ -1083,10 +1083,13 @@ class KnowledgeGraphStore private constructor(context: Context) :
 
     fun getAllEntities(limit: Int = 5000): List<GraphEntity> = runCatching {
         val out = ArrayList<GraphEntity>()
-        readableDatabase.rawQuery(
-            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES ORDER BY timestamp_millis DESC LIMIT ?",
-            arrayOf(limit.toString())
-        ).use { c ->
+        val sql = if (limit > 0) {
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES ORDER BY timestamp_millis DESC LIMIT ?"
+        } else {
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES ORDER BY timestamp_millis DESC"
+        }
+        val args = if (limit > 0) arrayOf(limit.toString()) else emptyArray()
+        readableDatabase.rawQuery(sql, args).use { c ->
             while (c.moveToNext()) out.add(readEntity(c))
         }
         out
@@ -1094,10 +1097,13 @@ class KnowledgeGraphStore private constructor(context: Context) :
 
     fun getAllRelations(limit: Int = 20000): List<GraphRelation> = runCatching {
         val out = ArrayList<GraphRelation>()
-        readableDatabase.rawQuery(
-            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM $TABLE_RELATIONS LIMIT ?",
-            arrayOf(limit.toString())
-        ).use { c ->
+        val sql = if (limit > 0) {
+            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM $TABLE_RELATIONS LIMIT ?"
+        } else {
+            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM $TABLE_RELATIONS"
+        }
+        val args = if (limit > 0) arrayOf(limit.toString()) else emptyArray()
+        readableDatabase.rawQuery(sql, args).use { c ->
             while (c.moveToNext()) out.add(readRelation(c))
         }
         out

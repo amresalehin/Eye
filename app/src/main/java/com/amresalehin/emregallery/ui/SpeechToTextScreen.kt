@@ -1103,10 +1103,13 @@ fun SpeechToTextScreen(
     }
 
     val recommendedTier = remember(config.language) {
-        if (config.language == SpeechLanguage.ENGLISH) {
-            WhisperModelTier.TINY_MULTILINGUAL
-        } else {
-            WhisperModelTier.BASE_MULTILINGUAL
+        when (config.language) {
+            SpeechLanguage.ENGLISH -> WhisperModelTier.TINY_MULTILINGUAL
+            SpeechLanguage.HINDI,
+            SpeechLanguage.BENGALI,
+            SpeechLanguage.TAMIL,
+            SpeechLanguage.URDU -> WhisperModelTier.INDIC_TRANSCRIBE_CORE_INT8
+            else -> WhisperModelTier.BASE_MULTILINGUAL
         }
     }
 
@@ -2092,6 +2095,7 @@ fun SpeechToTextScreen(
                                                             color = MaterialTheme.colorScheme.onSurface
                                                         )
                                                         val sub = buildList {
+                                                            if (tier.tagline.isNotBlank()) add(tier.tagline)
                                                             add(if (isInstalled) "Installed" else tier.sizeLabel)
                                                             if (isInstalled && tierMb != null && tierMb > 0L) add("$tierMb MB")
                                                             if (isSelected) add("Active")

@@ -94,12 +94,23 @@ object WhisperOnnxEngine {
 
     fun isInstalled(context: Context, tier: WhisperModelTier = SpeechToTextSettings.current(context).whisperTier): Boolean {
         val dir = getModelDir(context, tier)
-        val enc = File(dir, ENCODER_FILE)
-        val dec = resolveDecoderFile(dir)
-        val tok = File(dir, TOKENIZER_FILE)
+        val enc = File(dir, tier.encoderFileName)
+        val dec = if (tier.architecture == SpeechModelArchitecture.WHISPER_ONNX) {
+            resolveDecoderFile(dir)
+        } else {
+            File(dir, tier.decoderFileName).takeIf { it.exists() && it.length() > 0L }
+        }
+        val tok = File(dir, tier.tokenizerFileName)
+        val extraOk = if (tier.extraModelFileName != null && tier.minExtraBytes > 0L) {
+            val extra = File(dir, tier.extraModelFileName)
+            extra.exists() && extra.length() >= tier.minExtraBytes
+        } else {
+            true
+        }
         return enc.exists() && enc.length() >= tier.minEncoderBytes &&
             dec != null && dec.length() >= tier.minDecoderBytes &&
-            tok.exists() && tok.length() >= 100_000L
+            tok.exists() && tok.length() >= tier.minTokenizerBytes &&
+            extraOk
     }
 
     fun anyTierInstalled(context: Context): WhisperModelTier? =
@@ -119,6 +130,7 @@ object WhisperOnnxEngine {
             loadedVocab = null
             loadedTierId = null
         }
+        NemoOnnxAsrEngine.close()
     }
 
     suspend fun downloadModel(
@@ -130,13 +142,16 @@ object WhisperOnnxEngine {
             val dir = getModelDir(context, tier)
             if (!dir.exists()) dir.mkdirs()
 
-            val artifacts = listOf(
-                Triple(ENCODER_FILE, tier.encoderUrl, tier.minEncoderBytes),
-                Triple(DECODER_FILE, tier.decoderUrl, tier.minDecoderBytes),
-                Triple(TOKENIZER_FILE, tier.tokenizerUrl, 100_000L)
-            )
+            val artifacts = buildList {
+                add(Triple(tier.encoderFileName, tier.encoderUrl, tier.minEncoderBytes))
+                add(Triple(tier.decoderFileName, tier.decoderUrl, tier.minDecoderBytes))
+                add(Triple(tier.tokenizerFileName, tier.tokenizerUrl, tier.minTokenizerBytes))
+                if (tier.extraModelFileName != null && tier.extraModelUrl != null) {
+                    add(Triple(tier.extraModelFileName, tier.extraModelUrl, tier.minExtraBytes))
+                }
+            }
             var downloadedBefore = 0L
-            val estimatedTotal = tier.minEncoderBytes + tier.minDecoderBytes + 2_200_000L
+            val estimatedTotal = tier.minEncoderBytes + tier.minDecoderBytes + tier.minExtraBytes + tier.minTokenizerBytes
 
             for ((name, urlStr, minBytes) in artifacts) {
                 val target = File(dir, name)
@@ -186,7 +201,7 @@ object WhisperOnnxEngine {
                     redirects++
                     continue
                 }
-                if (code !in 200..299) error("HTTP $code downloading Whisper model")
+                if (code !in 200..299) error("HTTP $code downloading speech model")
                 val total = conn.contentLengthLong.coerceAtLeast(0L)
                 var copied = 0L
                 BufferedInputStream(conn.inputStream, 65_536).use { input ->
@@ -201,12 +216,15 @@ object WhisperOnnxEngine {
                         }
                     }
                 }
+                if (total > 0L && copied < total) {
+                    error("Incomplete download ($copied / $total bytes)")
+                }
                 return
             } finally {
                 conn.disconnect()
             }
         }
-        error("Too many redirects downloading Whisper model")
+        error("Too many redirects downloading speech model")
     }
 
     /**
@@ -223,6 +241,29 @@ object WhisperOnnxEngine {
     ): String {
         if (pcm16k.isEmpty()) return ""
         val activeTier = if (isInstalled(context, tier)) tier else anyTierInstalled(context) ?: return ""
+        when (activeTier.architecture) {
+            SpeechModelArchitecture.NEMOTRON_RNNT_ONNX -> {
+                return NemoOnnxAsrEngine.transcribeNemotron(
+                    context = context,
+                    pcm16k = pcm16k,
+                    language = language,
+                    tier = activeTier,
+                    includeTimestamps = includeTimestamps,
+                    baseOffsetSeconds = baseOffsetSeconds
+                )
+            }
+            SpeechModelArchitecture.CANARY_AED_ONNX -> {
+                return NemoOnnxAsrEngine.transcribeIndicCanary(
+                    context = context,
+                    pcm16k = pcm16k,
+                    language = language,
+                    tier = activeTier,
+                    includeTimestamps = includeTimestamps,
+                    baseOffsetSeconds = baseOffsetSeconds
+                )
+            }
+            SpeechModelArchitecture.WHISPER_ONNX -> Unit
+        }
         val nMels = activeTier.melBins
 
         return synchronized(sessionLock) {

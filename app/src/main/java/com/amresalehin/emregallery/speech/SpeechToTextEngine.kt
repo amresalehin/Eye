@@ -121,7 +121,12 @@ object SpeechToTextEngine {
                     includeTimestamps = cfg.includeTimestamps && trimmed.size > WhisperOnnxEngine.SAMPLE_RATE * 12
                 )
                 if (localText.isNotBlank()) {
-                    return@withContext SpeechTranscriptResult(localText, "Whisper Local")
+                    val activeTier = if (WhisperOnnxEngine.isInstalled(appCtx, cfg.whisperTier)) {
+                        cfg.whisperTier
+                    } else {
+                        WhisperOnnxEngine.anyTierInstalled(appCtx) ?: cfg.whisperTier
+                    }
+                    return@withContext SpeechTranscriptResult(localText, activeTier.engineDisplayName)
                 }
             }
             if (mode == SpeechEngineMode.LOCAL) {
@@ -214,7 +219,12 @@ object SpeechToTextEngine {
                 }
                 val text = out.toString().trim()
                 if (text.isNotBlank()) {
-                    return@withContext SpeechTranscriptResult(text, "Whisper Local")
+                    val activeTier = if (WhisperOnnxEngine.isInstalled(appCtx, cfg.whisperTier)) {
+                        cfg.whisperTier
+                    } else {
+                        WhisperOnnxEngine.anyTierInstalled(appCtx) ?: cfg.whisperTier
+                    }
+                    return@withContext SpeechTranscriptResult(text, activeTier.engineDisplayName)
                 }
             }
             if (mode == SpeechEngineMode.LOCAL) {

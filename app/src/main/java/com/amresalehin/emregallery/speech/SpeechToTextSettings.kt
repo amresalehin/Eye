@@ -17,6 +17,12 @@ enum class SpeechEngineMode(val id: String, val label: String) {
     }
 }
 
+enum class SpeechModelArchitecture {
+    WHISPER_ONNX,
+    NEMOTRON_RNNT_ONNX,
+    CANARY_AED_ONNX
+}
+
 enum class WhisperModelTier(
     val id: String,
     val shortLabel: String,
@@ -27,11 +33,21 @@ enum class WhisperModelTier(
     val tokenizerUrl: String,
     val minEncoderBytes: Long,
     val minDecoderBytes: Long,
-    val melBins: Int = 80
+    val melBins: Int = 80,
+    val architecture: SpeechModelArchitecture = SpeechModelArchitecture.WHISPER_ONNX,
+    val encoderFileName: String = "encoder_model_quantized.onnx",
+    val decoderFileName: String = "decoder_model_merged_quantized.onnx",
+    val tokenizerFileName: String = "tokenizer.json",
+    val extraModelUrl: String? = null,
+    val extraModelFileName: String? = null,
+    val minExtraBytes: Long = 0L,
+    val minTokenizerBytes: Long = 100_000L,
+    val engineDisplayName: String = "Whisper Local",
+    val tagline: String = ""
 ) {
     TINY_MULTILINGUAL(
         id = "whisper_tiny_q8",
-        shortLabel = "Tiny (65 MB)",
+        shortLabel = "Whisper Tiny (65 MB)",
         sizeLabel = "65 MB",
         subdir = "models/whisper_tiny_q8",
         encoderUrl = "https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/encoder_model_quantized.onnx",
@@ -42,7 +58,7 @@ enum class WhisperModelTier(
     ),
     BASE_MULTILINGUAL(
         id = "whisper_base_q8",
-        shortLabel = "Base (115 MB)",
+        shortLabel = "Whisper Base (115 MB)",
         sizeLabel = "115 MB",
         subdir = "models/whisper_base_q8",
         encoderUrl = "https://huggingface.co/onnx-community/whisper-base/resolve/main/onnx/encoder_model_quantized.onnx",
@@ -53,7 +69,7 @@ enum class WhisperModelTier(
     ),
     SMALL_MULTILINGUAL(
         id = "whisper_small_q8",
-        shortLabel = "Small (245 MB)",
+        shortLabel = "Whisper Small (245 MB)",
         sizeLabel = "245 MB",
         subdir = "models/whisper_small_q8",
         encoderUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/onnx/encoder_model_quantized.onnx",
@@ -64,7 +80,7 @@ enum class WhisperModelTier(
     ),
     LARGE_V3_TURBO(
         id = "whisper_large_v3_turbo_q8",
-        shortLabel = "Large v3 Turbo (1.05 GB)",
+        shortLabel = "Whisper Large v3 Turbo (1.05 GB)",
         sizeLabel = "1.05 GB",
         subdir = "models/whisper_large_v3_turbo_q8",
         encoderUrl = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/main/onnx/encoder_model_quantized.onnx",
@@ -72,7 +88,52 @@ enum class WhisperModelTier(
         tokenizerUrl = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/main/tokenizer.json",
         minEncoderBytes = 500_000_000L,
         minDecoderBytes = 350_000_000L,
-        melBins = 128
+        melBins = 128,
+        tagline = "99+ languages · ONNX Q8"
+    ),
+    NEMOTRON_3_5_STREAMING_INT8(
+        id = "nemotron_3_5_asr_streaming_0_6b_int8",
+        shortLabel = "Nemotron 3.5 ASR 0.6B INT8",
+        sizeLabel = "682 MB",
+        subdir = "models/nemotron_3_5_asr_streaming_0_6b_int8",
+        encoderUrl = "https://huggingface.co/ndgold/nemotron-3.5-asr-streaming-0.6b-onnx/resolve/main/encoder.int8.onnx",
+        decoderUrl = "https://huggingface.co/ndgold/nemotron-3.5-asr-streaming-0.6b-onnx/resolve/main/decoder.int8.onnx",
+        tokenizerUrl = "https://huggingface.co/ndgold/nemotron-3.5-asr-streaming-0.6b-onnx/resolve/main/tokens.txt",
+        minEncoderBytes = 600_000_000L,
+        minDecoderBytes = 10_000_000L,
+        melBins = 128,
+        architecture = SpeechModelArchitecture.NEMOTRON_RNNT_ONNX,
+        encoderFileName = "encoder.int8.onnx",
+        decoderFileName = "decoder.int8.onnx",
+        tokenizerFileName = "tokens.txt",
+        extraModelUrl = "https://huggingface.co/ndgold/nemotron-3.5-asr-streaming-0.6b-onnx/resolve/main/joiner.int8.onnx",
+        extraModelFileName = "joiner.int8.onnx",
+        minExtraBytes = 5_000_000L,
+        minTokenizerBytes = 50_000L,
+        engineDisplayName = "Nemotron 3.5 Local",
+        tagline = "Streaming · 40 languages · ONNX INT8"
+    ),
+    INDIC_TRANSCRIBE_CORE_INT8(
+        id = "indic_transcribe_core_int8_onnx",
+        shortLabel = "Indic-Transcribe Core INT8",
+        sizeLabel = "1.45 GB",
+        subdir = "models/indic_transcribe_core_int8_onnx",
+        encoderUrl = "https://huggingface.co/adidsh/indic-transcribe-core-int8-onnx/resolve/main/model/encoder.onnx",
+        decoderUrl = "https://huggingface.co/adidsh/indic-transcribe-core-int8-onnx/resolve/main/model/decoder.onnx",
+        tokenizerUrl = "https://huggingface.co/adidsh/indic-transcribe-core-int8-onnx/resolve/main/model/bodhan_vocab.json",
+        minEncoderBytes = 900_000_000L,
+        minDecoderBytes = 350_000_000L,
+        melBins = 128,
+        architecture = SpeechModelArchitecture.CANARY_AED_ONNX,
+        encoderFileName = "encoder.onnx",
+        decoderFileName = "decoder.onnx",
+        tokenizerFileName = "bodhan_vocab.json",
+        extraModelUrl = "https://huggingface.co/adidsh/indic-transcribe-core-int8-onnx/resolve/main/config/tokenizer_config.json",
+        extraModelFileName = "tokenizer_config.json",
+        minExtraBytes = 100L,
+        minTokenizerBytes = 50_000L,
+        engineDisplayName = "Indic-Transcribe Local",
+        tagline = "25 Indian languages · Native script · ONNX INT8"
     );
 
     companion object {

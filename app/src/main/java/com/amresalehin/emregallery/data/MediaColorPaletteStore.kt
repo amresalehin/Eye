@@ -8,13 +8,16 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
+import android.util.Size
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.Locale
-import kotlin.math.abs
 
 data class DominantColorSwatch(
     val argb: Int,
@@ -47,12 +50,17 @@ object MediaColorEvents {
 }
 
 /**
- * Extracts, caches, and searches major/dominant colors for photos and video thumbnails.
+ * Extracts, caches, and ranks major/dominant colors for photos and video thumbnails.
+ *
+ * Uses direct perceptual HSV pixel classification (with subtle center-subject weighting)
+ * so shaded vivid colors stay grouped together instead of fragmenting into RGB cubes,
+ * requires minimum area dominance so 1% accents don't pollute searches, and ranks results
+ * by actual color coverage ratio.
  */
 class MediaColorPaletteStore private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
-    private val memoryCache = LruCache<String, MediaColorPalette>(512)
+    private val memoryCache = LruCache<String, MediaColorPalette>(1024)
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -75,6 +83,12 @@ class MediaColorPaletteStore private constructor(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         onCreate(db)
+        if (oldVersion < 2) {
+            // Clear legacy v1 12-bit RGB rows that lacked dominance thresholds so photos
+            // re-index cleanly with accurate perceptual coverage ratios.
+            runCatching { db.execSQL("DELETE FROM media_colors") }
+            memoryCache.evictAll()
+        }
     }
 
     fun getCachedPalette(mediaUri: String): MediaColorPalette? {
@@ -94,13 +108,23 @@ class MediaColorPaletteStore private constructor(context: Context) :
         return loaded
     }
 
+    fun getAllCachedUris(): Set<String> = runCatching {
+        val out = HashSet<String>(1024)
+        readableDatabase.rawQuery("SELECT media_uri FROM media_colors", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.let { out.add(it) }
+            }
+        }
+        out
+    }.getOrDefault(emptySet())
+
     fun getOrExtractPalette(context: Context, item: MediaItem): MediaColorPalette? {
         getCachedPalette(item.uri)?.let { return it }
         val bitmap = decodeSmallBitmap(context, item) ?: return null
         val palette = try {
             extractPaletteFromBitmap(item.uri, bitmap)
         } finally {
-            bitmap.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
         if (palette.swatches.isNotEmpty()) {
             savePalette(palette)
@@ -109,21 +133,74 @@ class MediaColorPaletteStore private constructor(context: Context) :
     }
 
     fun savePalette(palette: MediaColorPalette) {
-        val serialized = palette.swatches.joinToString("|") {
-            "${it.argb},${it.name},${String.format(Locale.US, "%.3f", it.ratio)}"
-        }
-        val namesCsv = palette.colorNames.joinToString(",") { it.lowercase(Locale.US) }
+        savePalettesBatch(listOf(palette))
+    }
+
+    fun savePalettesBatch(palettes: List<MediaColorPalette>) {
+        if (palettes.isEmpty()) return
+        val now = System.currentTimeMillis()
         runCatching {
-            val values = ContentValues().apply {
-                put("media_uri", palette.mediaUri)
-                put("swatches_serialized", serialized)
-                put("color_names", namesCsv)
-                put("updated_at", System.currentTimeMillis())
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                for (palette in palettes) {
+                    val serialized = palette.swatches.joinToString("|") {
+                        "${it.argb},${it.name},${String.format(Locale.US, "%.3f", it.ratio)}"
+                    }
+                    val namesCsv = palette.colorNames.joinToString(",") { it.lowercase(Locale.US) }
+                    val values = ContentValues().apply {
+                        put("media_uri", palette.mediaUri)
+                        put("swatches_serialized", serialized)
+                        put("color_names", namesCsv)
+                        put("updated_at", now)
+                    }
+                    db.insertWithOnConflict("media_colors", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                    memoryCache.put(palette.mediaUri, palette)
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
-            writableDatabase.insertWithOnConflict("media_colors", null, values, SQLiteDatabase.CONFLICT_REPLACE)
         }
-        memoryCache.put(palette.mediaUri, palette)
         MediaColorEvents.notifyChanged()
+    }
+
+    /**
+     * Extracts palettes for up to [maxNewPerPass] uncached items using fast OS thumbnails
+     * and batched SQLite writes so color search never stalls on large libraries.
+     */
+    suspend fun ensurePalettesExtracted(
+        context: Context,
+        items: List<MediaItem>,
+        maxNewPerPass: Int = 400
+    ): Int {
+        if (items.isEmpty() || maxNewPerPass <= 0) return 0
+        val cachedUris = getAllCachedUris()
+        val batch = ArrayList<MediaColorPalette>(40)
+        var extracted = 0
+        for (item in items) {
+            currentCoroutineContext().ensureActive()
+            if (item.isTrashed || item.uri in cachedUris) continue
+            val bitmap = decodeSmallBitmap(context, item) ?: continue
+            val palette = try {
+                extractPaletteFromBitmap(item.uri, bitmap)
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+            if (palette.swatches.isNotEmpty()) {
+                batch.add(palette)
+                extracted++
+                if (batch.size >= 40) {
+                    savePalettesBatch(batch)
+                    batch.clear()
+                }
+                if (extracted >= maxNewPerPass) break
+            }
+        }
+        if (batch.isNotEmpty()) {
+            savePalettesBatch(batch)
+        }
+        return extracted
     }
 
     fun getAllCachedPalettes(): Map<String, MediaColorPalette> = runCatching {
@@ -142,21 +219,45 @@ class MediaColorPaletteStore private constructor(context: Context) :
         out
     }.getOrDefault(emptyMap())
 
-    fun getUrisForColor(colorKey: String): Set<String> {
-        val normalized = normalizeColorKey(colorKey) ?: return emptySet()
-        return runCatching {
-            val uris = LinkedHashSet<String>()
+    /**
+     * Returns matching `mediaUri -> coverageRatio` sorted from strongest match to weakest.
+     */
+    fun getRankedUrisForColor(colorKey: String): LinkedHashMap<String, Float> {
+        val normalized = normalizeColorKey(colorKey) ?: return LinkedHashMap()
+        val matches = ArrayList<Pair<String, Float>>()
+        runCatching {
             readableDatabase.rawQuery(
-                "SELECT media_uri FROM media_colors WHERE (',' || color_names || ',') LIKE ?",
+                "SELECT media_uri, swatches_serialized, color_names FROM media_colors WHERE (',' || color_names || ',') LIKE ?",
                 arrayOf("%,$normalized,%")
             ).use { cursor ->
                 while (cursor.moveToNext()) {
-                    cursor.getString(0)?.let { uris.add(it) }
+                    val uri = cursor.getString(0) ?: continue
+                    val rawSwatches = cursor.getString(1) ?: ""
+                    val rawNames = cursor.getString(2) ?: ""
+                    val pal = deserializePalette(uri, rawSwatches, rawNames)
+                    memoryCache.put(uri, pal)
+                    var bestRatio = 0f
+                    for (sw in pal.swatches) {
+                        if (sw.name.equals(normalized, ignoreCase = true) && sw.ratio > bestRatio) {
+                            bestRatio = sw.ratio
+                        }
+                    }
+                    if (bestRatio > 0f) {
+                        matches.add(uri to bestRatio)
+                    }
                 }
             }
-            uris
-        }.getOrDefault(emptySet())
+        }
+        matches.sortByDescending { it.second }
+        val ranked = LinkedHashMap<String, Float>(matches.size * 2)
+        for ((uri, ratio) in matches) {
+            ranked[uri] = ratio
+        }
+        return ranked
     }
+
+    fun getUrisForColor(colorKey: String): Set<String> =
+        getRankedUrisForColor(colorKey).keys
 
     private fun deserializePalette(uri: String, rawSwatches: String, rawNames: String): MediaColorPalette {
         val swatches = rawSwatches.split("|").mapNotNull { entry ->
@@ -173,7 +274,7 @@ class MediaColorPaletteStore private constructor(context: Context) :
 
     companion object {
         private const val DB_NAME = "emre_media_colors.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         val NAMED_COLORS: List<NamedColorFilter> = listOf(
             NamedColorFilter("red", "Red", 0xFFE53935.toInt()),
@@ -189,6 +290,10 @@ class MediaColorPaletteStore private constructor(context: Context) :
             NamedColorFilter("gray", "Gray", 0xFF9E9E9E.toInt()),
             NamedColorFilter("black", "Black", 0xFF212121.toInt())
         )
+
+        private val COLOR_KEYS: Array<String> = Array(NAMED_COLORS.size) { NAMED_COLORS[it].key }
+        private val COLOR_INDEX_BY_KEY: Map<String, Int> = COLOR_KEYS.withIndex().associate { it.value to it.index }
+        private val ACHROMATIC_KEYS: Set<String> = setOf("white", "gray", "black")
 
         private val COLOR_SYNONYMS: Map<String, String> = mapOf(
             "red" to "red", "crimson" to "red", "scarlet" to "red", "maroon" to "red",
@@ -217,8 +322,30 @@ class MediaColorPaletteStore private constructor(context: Context) :
             }
         }
 
+        internal fun resetInstanceForTests() {
+            synchronized(this) {
+                runCatching { instance?.close() }
+                instance = null
+            }
+        }
+
         private fun decodeSmallBitmap(context: Context, item: MediaItem): Bitmap? {
             val uri = Uri.parse(item.uri)
+            // Fast path on Android 10+: pre-cached OS thumbnail (~1-2ms for both photos & videos)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val thumb = runCatching {
+                    context.contentResolver.loadThumbnail(uri, Size(64, 64), null)
+                }.getOrNull()
+                if (thumb != null) {
+                    return if (thumb.width > 80 || thumb.height > 80) {
+                        val scaled = Bitmap.createScaledBitmap(thumb, 64, 64, true)
+                        if (scaled !== thumb) thumb.recycle()
+                        scaled
+                    } else {
+                        thumb
+                    }
+                }
+            }
             return runCatching {
                 if (item.isVideo) {
                     val retriever = android.media.MediaMetadataRetriever()
@@ -248,7 +375,7 @@ class MediaColorPaletteStore private constructor(context: Context) :
                     val decoded = context.contentResolver.openInputStream(uri)?.use {
                         BitmapFactory.decodeStream(it, null, opts)
                     } ?: return@runCatching null
-                    if (decoded.width > 96 || decoded.height > 96) {
+                    if (decoded.width > 80 || decoded.height > 80) {
                         val scaled = Bitmap.createScaledBitmap(decoded, 64, 64, true)
                         if (scaled !== decoded) decoded.recycle()
                         scaled
@@ -266,69 +393,105 @@ class MediaColorPaletteStore private constructor(context: Context) :
             val pixels = IntArray(width * height)
             bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
 
-            // Quantize into 12-bit RGB buckets (4 bits per channel) for fast dominant color clustering
-            class Bucket(var count: Int = 0, var rSum: Long = 0, var gSum: Long = 0, var bSum: Long = 0)
-            val buckets = HashMap<Int, Bucket>(256)
-            var totalValid = 0
-            for (px in pixels) {
-                if (Color.alpha(px) < 128) continue
-                val r = Color.red(px)
-                val g = Color.green(px)
-                val b = Color.blue(px)
-                val key = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
-                val bucket = buckets.getOrPut(key) { Bucket() }
-                bucket.count++
-                bucket.rSum += r
-                bucket.gSum += g
-                bucket.bSum += b
-                totalValid++
-            }
-            if (totalValid == 0) return MediaColorPalette(mediaUri, emptyList(), emptySet())
-
-            val sortedBuckets = buckets.values.sortedByDescending { it.count }
-            val chosen = ArrayList<DominantColorSwatch>(maxSwatches)
+            val colorCount = COLOR_KEYS.size
+            val weightedMass = FloatArray(colorCount)
+            val rawCounts = IntArray(colorCount)
+            val rSum = LongArray(colorCount)
+            val gSum = LongArray(colorCount)
+            val bSum = LongArray(colorCount)
             val hsv = FloatArray(3)
-            for (b in sortedBuckets) {
-                if (chosen.size >= maxSwatches) break
-                val r = (b.rSum / b.count).toInt().coerceIn(0, 255)
-                val g = (b.gSum / b.count).toInt().coerceIn(0, 255)
-                val bl = (b.bSum / b.count).toInt().coerceIn(0, 255)
-                val argb = Color.rgb(r, g, bl)
-                // Deduplicate visually near-identical swatches
-                val tooClose = chosen.any { existing ->
-                    abs(Color.red(existing.argb) - r) +
-                        abs(Color.green(existing.argb) - g) +
-                        abs(Color.blue(existing.argb) - bl) < 72
+
+            val centerMinX = (width * 0.2f).toInt()
+            val centerMaxX = (width * 0.8f).toInt()
+            val centerMinY = (height * 0.2f).toInt()
+            val centerMaxY = (height * 0.8f).toInt()
+
+            var totalWeight = 0f
+            for (y in 0 until height) {
+                val rowOff = y * width
+                val inCenterY = y in centerMinY until centerMaxY
+                for (x in 0 until width) {
+                    val px = pixels[rowOff + x]
+                    if (Color.alpha(px) < 128) continue
+                    val r = Color.red(px)
+                    val g = Color.green(px)
+                    val b = Color.blue(px)
+                    Color.RGBToHSV(r, g, b, hsv)
+                    val colorName = classifyHsvColor(hsv[0], hsv[1], hsv[2])
+                    val idx = COLOR_INDEX_BY_KEY[colorName] ?: continue
+                    val w = if (inCenterY && x in centerMinX until centerMaxX) 1.25f else 1.0f
+                    weightedMass[idx] += w
+                    rawCounts[idx]++
+                    rSum[idx] += r
+                    gSum[idx] += g
+                    bSum[idx] += b
+                    totalWeight += w
                 }
-                if (tooClose) continue
-                Color.RGBToHSV(r, g, bl, hsv)
-                val name = classifyHsvColor(hsv[0], hsv[1], hsv[2])
-                chosen.add(
+            }
+            if (totalWeight <= 0f) return MediaColorPalette(mediaUri, emptyList(), emptySet())
+
+            // Build sorted per-color summaries (grouped perceptually so shaded colors don't fragment)
+            val candidates = ArrayList<DominantColorSwatch>(colorCount)
+            for (i in 0 until colorCount) {
+                val cnt = rawCounts[i]
+                if (cnt <= 0) continue
+                val ratio = (weightedMass[i] / totalWeight).coerceIn(0f, 1f)
+                if (ratio < 0.03f) continue
+                val r = (rSum[i] / cnt).toInt().coerceIn(0, 255)
+                val g = (gSum[i] / cnt).toInt().coerceIn(0, 255)
+                val bl = (bSum[i] / cnt).toInt().coerceIn(0, 255)
+                candidates.add(
                     DominantColorSwatch(
-                        argb = argb,
-                        name = name,
-                        ratio = (b.count.toFloat() / totalValid.toFloat()).coerceIn(0f, 1f)
+                        argb = Color.rgb(r, g, bl),
+                        name = COLOR_KEYS[i],
+                        ratio = ratio
                     )
                 )
             }
-            val names = chosen.mapTo(LinkedHashSet()) { it.name.lowercase(Locale.US) }
-            return MediaColorPalette(mediaUri = mediaUri, swatches = chosen, colorNames = names)
+            candidates.sortByDescending { it.ratio }
+            val chosen = candidates.take(maxSwatches.coerceAtLeast(1))
+
+            // Apply dominance thresholds so minor 1-5% background specks don't pollute color searches
+            val searchableNames = LinkedHashSet<String>()
+            val topChromatic = chosen.firstOrNull { it.name !in ACHROMATIC_KEYS }
+            val topOverall = chosen.firstOrNull()
+            for (sw in chosen) {
+                val isAchromatic = sw.name in ACHROMATIC_KEYS
+                val passes = if (isAchromatic) {
+                    sw.ratio >= 0.28f || (sw === topOverall && sw.ratio >= 0.22f)
+                } else {
+                    sw.ratio >= 0.12f || (sw === topChromatic && sw.ratio >= 0.08f)
+                }
+                if (passes) {
+                    searchableNames.add(sw.name.lowercase(Locale.US))
+                }
+            }
+            if (searchableNames.isEmpty() && topOverall != null) {
+                searchableNames.add(topOverall.name.lowercase(Locale.US))
+            }
+            return MediaColorPalette(mediaUri = mediaUri, swatches = chosen, colorNames = searchableNames)
         }
 
         fun classifyHsvColor(hue: Float, sat: Float, value: Float): String {
-            if (value < 0.16f) return "black"
-            if (sat < 0.14f) {
+            if (value < 0.15f) return "black"
+            if (sat < 0.15f) {
                 return when {
-                    value > 0.84f -> "white"
+                    value > 0.82f -> "white"
                     value < 0.28f -> "black"
                     else -> "gray"
                 }
             }
             return when {
-                hue < 15f || hue >= 342f -> "red"
-                hue < 42f -> if (value < 0.55f && sat < 0.75f) "brown" else "orange"
-                hue < 68f -> if (value < 0.50f) "brown" else "yellow"
-                hue < 165f -> "green"
+                hue < 14f || hue >= 344f -> {
+                    if (value < 0.42f && sat < 0.65f) "brown" else "red"
+                }
+                hue < 42f -> {
+                    if (value < 0.58f && sat < 0.78f) "brown" else "orange"
+                }
+                hue < 68f -> {
+                    if (value < 0.52f) "brown" else "yellow"
+                }
+                hue < 166f -> "green"
                 hue < 198f -> "cyan"
                 hue < 258f -> "blue"
                 hue < 305f -> "purple"

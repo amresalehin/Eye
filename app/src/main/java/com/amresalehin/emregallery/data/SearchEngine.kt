@@ -1547,28 +1547,20 @@ class SearchEngine(private val context: Context) {
         val freeTextColorKey: String? = if (!searchSettings.includeColors || freeText.isBlank()) null else {
             MediaColorPaletteStore.normalizeColorKey(freeText)
         }
-        val colorMatchUris: Set<String> = if (freeTextColorKey == null) {
-            emptySet()
+        val colorMatchScores: Map<String, Float> = if (freeTextColorKey == null) {
+            emptyMap()
         } else {
             withContext(Dispatchers.IO) {
                 runCatchingNonCancellation {
                     val store = MediaColorPaletteStore.getInstance(context)
-                    var hits = store.getUrisForColor(freeTextColorKey)
                     if (includeHeavyEnrichment) {
-                        // Extract palettes across all uncached non-trashed media with cooperative cancellation.
-                        for (item in media) {
-                            currentCoroutineContext().ensureActive()
-                            if (item.isTrashed) continue
-                            if (store.getCachedPalette(item.uri) == null) {
-                                store.getOrExtractPalette(context, item)
-                            }
-                        }
-                        hits = store.getUrisForColor(freeTextColorKey)
+                        store.ensurePalettesExtracted(context, media, maxNewPerPass = 400)
                     }
-                    hits
-                }.getOrDefault(emptySet())
+                    store.getRankedUrisForColor(freeTextColorKey)
+                }.getOrDefault(emptyMap())
             }
         }
+        val colorMatchUris: Set<String> = colorMatchScores.keys
         val customPlaceMatchUris: Set<String> = if (!searchSettings.includePlaces || freeText.isBlank()) {
             emptySet()
         } else {
@@ -1744,27 +1736,22 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Filter by Major Color
+        // Filter by Major Color and rank strongest matches first
         if (filter.selectedColor != null) {
             val targetColorKey = MediaColorPaletteStore.normalizeColorKey(filter.selectedColor)
             if (targetColorKey != null) {
-                val matchingColorUris = withContext(Dispatchers.IO) {
+                val rankedColorScores = withContext(Dispatchers.IO) {
                     runCatchingNonCancellation {
                         val store = MediaColorPaletteStore.getInstance(context)
-                        var uris = store.getUrisForColor(targetColorKey)
                         if (includeHeavyEnrichment) {
-                            for (item in candidateList) {
-                                currentCoroutineContext().ensureActive()
-                                if (store.getCachedPalette(item.uri) == null) {
-                                    store.getOrExtractPalette(context, item)
-                                }
-                            }
-                            uris = store.getUrisForColor(targetColorKey)
+                            store.ensurePalettesExtracted(context, candidateList, maxNewPerPass = 400)
                         }
-                        uris
-                    }.getOrDefault(emptySet())
+                        store.getRankedUrisForColor(targetColorKey)
+                    }.getOrDefault(emptyMap())
                 }
-                candidateList = candidateList.filter { it.uri in matchingColorUris }
+                candidateList = candidateList
+                    .filter { it.uri in rankedColorScores }
+                    .sortedByDescending { rankedColorScores[it.uri] ?: 0f }
             }
         }
 
@@ -1937,7 +1924,10 @@ class SearchEngine(private val context: Context) {
                     (25f + norm * 95f).toInt()
                 } else 0
                 val noteScore = if (item.uri in noteMatchUris) 85 else 0
-                val colorScore = if (item.uri in colorMatchUris) 55 else 0
+                val colorRatio = colorMatchScores[item.uri]
+                val colorScore = if (colorRatio != null) {
+                    45 + (colorRatio.coerceIn(0f, 1f) * 65f).toInt()
+                } else 0
                 val customPlaceScore = if (item.uri in customPlaceMatchUris) 80 else 0
                 val score = coreScore + enrichmentScore + semanticScore + knowledgeScore +
                     noteScore + colorScore + customPlaceScore
@@ -2567,21 +2557,12 @@ class SearchEngine(private val context: Context) {
         if (colorTermsToQuery.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 val store = MediaColorPaletteStore.getInstance(context)
-                for (term in colorTermsToQuery) {
-                    val key = MediaColorPaletteStore.normalizeColorKey(term)
-                    if (key != null) {
-                        var uris = store.getUrisForColor(key)
-                        for (item in candidates) {
-                            currentCoroutineContext().ensureActive()
-                            if (store.getCachedPalette(item.uri) == null) {
-                                store.getOrExtractPalette(context, item)
-                            }
-                        }
-                        uris = store.getUrisForColor(key)
-                        colorQueryHitMap[term] = uris
-                    } else {
-                        colorQueryHitMap[term] = emptySet()
-                    }
+                val normalizedTerms = colorTermsToQuery.associateWith { MediaColorPaletteStore.normalizeColorKey(it) }
+                if (normalizedTerms.values.any { it != null }) {
+                    store.ensurePalettesExtracted(context, candidates, maxNewPerPass = 400)
+                }
+                for ((term, key) in normalizedTerms) {
+                    colorQueryHitMap[term] = if (key != null) store.getUrisForColor(key) else emptySet()
                 }
             }
         }

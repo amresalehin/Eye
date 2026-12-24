@@ -1959,19 +1959,12 @@ fun SpeechToTextScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SpeechEngineMode.entries.forEach { mode ->
-                                        SttCompactPill(
-                                            label = mode.label,
-                                            selected = config.engineMode == mode,
-                                            onClick = { SpeechToTextSettings.setEngineMode(appCtx, mode) }
-                                        )
-                                    }
-                                }
+                                FileToolScrollableChoicePillRow(
+                                    options = SpeechEngineMode.entries,
+                                    selectedOption = config.engineMode,
+                                    labelFor = { it.label },
+                                    onSelect = { SpeechToTextSettings.setEngineMode(appCtx, it) }
+                                )
 
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -1983,19 +1976,12 @@ fun SpeechToTextScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SpeechLanguage.entries.forEach { lang ->
-                                        SttCompactPill(
-                                            label = lang.label,
-                                            selected = config.language == lang,
-                                            onClick = { SpeechToTextSettings.setLanguage(appCtx, lang) }
-                                        )
-                                    }
-                                }
+                                FileToolScrollableChoicePillRow(
+                                    options = SpeechLanguage.entries,
+                                    selectedOption = config.language,
+                                    labelFor = { it.label },
+                                    onSelect = { SpeechToTextSettings.setLanguage(appCtx, it) }
+                                )
 
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -2067,27 +2053,22 @@ fun SpeechToTextScreen(
                                 }
 
                                 // One-tap provider presets
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    REMOTE_PRESETS.forEach { preset ->
-                                        val isPresetMatch = preset.endpoint.isNotBlank() &&
-                                            remoteEndpointInput.trim().equals(preset.endpoint, ignoreCase = true)
-                                        SttCompactPill(
-                                            label = preset.label,
-                                            selected = isPresetMatch,
-                                            onClick = {
-                                                if (preset.endpoint.isNotBlank()) {
-                                                    remoteEndpointInput = preset.endpoint
-                                                    remoteModelInput = preset.model
-                                                }
-                                                remoteTestStatus = null
-                                            }
-                                        )
-                                    }
+                                val selectedRemotePreset = REMOTE_PRESETS.firstOrNull { preset ->
+                                    preset.endpoint.isNotBlank() &&
+                                        remoteEndpointInput.trim().equals(preset.endpoint, ignoreCase = true)
                                 }
+                                FileToolScrollableChoicePillRow(
+                                    options = REMOTE_PRESETS,
+                                    selectedOption = selectedRemotePreset,
+                                    labelFor = { it.label },
+                                    onSelect = { preset ->
+                                        if (preset.endpoint.isNotBlank()) {
+                                            remoteEndpointInput = preset.endpoint
+                                            remoteModelInput = preset.model
+                                        }
+                                        remoteTestStatus = null
+                                    }
+                                )
 
                                 OutlinedTextField(
                                     value = remoteEndpointInput,

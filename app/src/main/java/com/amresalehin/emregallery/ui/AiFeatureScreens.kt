@@ -497,7 +497,7 @@ internal fun AiMediaAnalysisScreen(
                     onValueChangeFinished = {
                         scope.launch { prefs.setAiBatchDelayMs(delayMs) }
                     },
-                    valueRange = 0f..10f,
+                    valueRange = 0f..60f,
                     modifier = Modifier.testTag("ai_request_delay_slider")
                 )
             }
@@ -722,7 +722,7 @@ internal fun AiMediaAnalysisScreen(
                         value = maxTokensInput,
                         onValueChange = { maxTokensInput = it; paramsMessage = null },
                         label = { Text("Max tokens") },
-                        supportingText = { Text("128–8192") },
+                        supportingText = { Text("128–65536") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
@@ -734,7 +734,7 @@ internal fun AiMediaAnalysisScreen(
                         value = timeoutSecInput,
                         onValueChange = { timeoutSecInput = it; paramsMessage = null },
                         label = { Text("Timeout (sec)") },
-                        supportingText = { Text("15–300") },
+                        supportingText = { Text("15–600") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
@@ -744,7 +744,7 @@ internal fun AiMediaAnalysisScreen(
                         value = imageMaxDimInput,
                         onValueChange = { imageMaxDimInput = it; paramsMessage = null },
                         label = { Text("Image max px") },
-                        supportingText = { Text("384–2048") },
+                        supportingText = { Text("384–4096") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
@@ -767,9 +767,9 @@ internal fun AiMediaAnalysisScreen(
                     onCheckedChange = { forceJsonMode = it; paramsMessage = null }
                 )
                 val parsedTemp = tempInput.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..2f }
-                val parsedMaxTok = maxTokensInput.toIntOrNull()?.takeIf { it in 128..8192 }
-                val parsedTimeout = timeoutSecInput.toIntOrNull()?.takeIf { it in 15..300 }
-                val parsedDim = imageMaxDimInput.toIntOrNull()?.takeIf { it in 384..2048 }
+                val parsedMaxTok = maxTokensInput.toIntOrNull()?.takeIf { it in 128..65536 }
+                val parsedTimeout = timeoutSecInput.toIntOrNull()?.takeIf { it in 15..600 }
+                val parsedDim = imageMaxDimInput.toIntOrNull()?.takeIf { it in 384..4096 }
                 val parsedQuality = jpegQualityInput.toIntOrNull()?.takeIf { it in 40..100 }
                 val validParams = parsedTemp != null && parsedMaxTok != null &&
                     parsedTimeout != null && parsedDim != null && parsedQuality != null

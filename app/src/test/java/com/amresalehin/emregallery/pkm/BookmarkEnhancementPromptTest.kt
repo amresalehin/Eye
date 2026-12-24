@@ -106,7 +106,7 @@ class BookmarkEnhancementPromptTest {
             WebClipperSettings(
                 aiEnrichmentTimeoutMs = 1L,
                 aiEnrichmentTemperature = Float.NaN,
-                aiEnrichmentMaxTokens = 9000,
+                aiEnrichmentMaxTokens = 99_999,
                 aiEnrichmentMaxExcerptChars = 100,
                 aiEnrichmentMaxTags = 0
             )
@@ -114,7 +114,7 @@ class BookmarkEnhancementPromptTest {
 
         assertEquals(15_000L, normalized.aiEnrichmentTimeoutMs)
         assertEquals(DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE, normalized.aiEnrichmentTemperature, 0.0001f)
-        assertEquals(2048, normalized.aiEnrichmentMaxTokens)
+        assertEquals(32_768, normalized.aiEnrichmentMaxTokens)
         assertEquals(1000, normalized.aiEnrichmentMaxExcerptChars)
         assertEquals(1, normalized.aiEnrichmentMaxTags)
     }

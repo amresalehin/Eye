@@ -287,28 +287,51 @@ fun SpeechToTextScreen(
         playbackDurMs = 0
     }
 
-    fun refreshModelAndStoreState() {
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    fun refreshModelAndStoreState(showFeedback: Boolean = false) {
+        if (isRefreshing) return
         scope.launch {
-            val (tiers, bytesMap, cloud) = withContext(Dispatchers.IO) {
-                SpeechToTextSettings.load(appCtx)
-                SpeechTranscriptStore.load(appCtx)
-                val map = mutableMapOf<WhisperModelTier, Long>()
-                val installed = WhisperModelTier.entries.filter { tier ->
-                    val ok = WhisperOnnxEngine.isInstalled(appCtx, tier)
-                    if (ok) {
-                        val dir = WhisperOnnxEngine.getModelDir(appCtx, tier)
-                        map[tier] = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                    }
-                    ok
-                }.toSet()
-                val hasCloud = SpeechToTextEngine.isCloudSttConfigured(appCtx)
-                Triple(installed, map.toMap(), hasCloud)
+            isRefreshing = true
+            try {
+                val (reloadedConfig, syncedCount, modelResult) = withContext(Dispatchers.IO) {
+                    val cfg = SpeechToTextSettings.load(appCtx)
+                    val synced = runCatching {
+                        SpeechTranscriptStore.syncFromIndexedAudio(appCtx)
+                    }.getOrDefault(0)
+                    SpeechTranscriptStore.load(appCtx)
+                    val map = mutableMapOf<WhisperModelTier, Long>()
+                    val installed = WhisperModelTier.entries.filter { tier ->
+                        val ok = WhisperOnnxEngine.isInstalled(appCtx, tier)
+                        if (ok) {
+                            val dir = WhisperOnnxEngine.getModelDir(appCtx, tier)
+                            map[tier] = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                        }
+                        ok
+                    }.toSet()
+                    val hasCloud = SpeechToTextEngine.isCloudSttConfigured(appCtx)
+                    Triple(cfg, synced, Triple(installed, map.toMap(), hasCloud))
+                }
+                installedTiers = modelResult.first
+                installedTierBytes = modelResult.second
+                cloudConfigured = modelResult.third
+                remoteEndpointInput = reloadedConfig.cloudEndpointOverride
+                remoteApiKeyInput = reloadedConfig.cloudApiKeyOverride
+                remoteModelInput = reloadedConfig.cloudModelOverride
+                biasingPhrasesInput = reloadedConfig.biasingPhrases
+                androidSupportInfo = runCatching {
+                    AndroidLiveSpeechEngine.checkOfflineLanguageSupport(appCtx, reloadedConfig.language)
+                }.getOrNull()
+                if (showFeedback) {
+                    Toast.makeText(
+                        context,
+                        if (syncedCount > 0) "Refreshed · imported $syncedCount" else "Refreshed",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } finally {
+                isRefreshing = false
             }
-            installedTiers = tiers
-            installedTierBytes = bytesMap
-            cloudConfigured = cloud
-            val lang = SpeechToTextSettings.current(appCtx).language
-            androidSupportInfo = AndroidLiveSpeechEngine.checkOfflineLanguageSupport(appCtx, lang)
         }
     }
 
@@ -326,18 +349,6 @@ fun SpeechToTextScreen(
     }
 
     LaunchedEffect(history) {
-        if (activeRecordId == null && editorText.isBlank() && history.isNotEmpty()) {
-            val latest = history.first()
-            activeRecordId = latest.id
-            editorTitle = latest.title
-            editorText = latest.text
-            editorOriginalText = latest.originalText
-            editorEngine = latest.engineUsed
-            editorLanguage = latest.languageIso
-            editorDurationSec = latest.durationSeconds
-            editorAudioPath = latest.audioPath
-            editorDirty = false
-        }
         if (selectedIds.isNotEmpty()) {
             val valid = history.map { it.id }.toSet()
             selectedIds = selectedIds.intersect(valid)
@@ -474,6 +485,21 @@ fun SpeechToTextScreen(
         if (switchToTranscribe) {
             activeTabName = SpeechStudioTab.TRANSCRIBE.name
         }
+    }
+
+    fun clearEditor() {
+        releasePlayer()
+        activeRecordId = null
+        editorTitle = ""
+        editorText = ""
+        editorOriginalText = ""
+        editorEngine = ""
+        editorLanguage = ""
+        editorDurationSec = 0
+        editorAudioPath = ""
+        editorDirty = false
+        showReplaceBar = false
+        statusBanner = null
     }
 
     fun saveEditorChanges(showToast: Boolean = true): SpeechTranscriptRecord? {
@@ -1434,6 +1460,19 @@ fun SpeechToTextScreen(
                                                     imageVector = Icons.Outlined.Check,
                                                     contentDescription = "Save",
                                                     tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        if (activeRecordId != null || editorText.isNotBlank() || editorTitle.isNotBlank()) {
+                                            IconButton(
+                                                onClick = { clearEditor() },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "Clear",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(18.dp)
                                                 )
                                             }
@@ -2604,7 +2643,8 @@ fun SpeechToTextScreen(
             }
 
             Surface(
-                onClick = { refreshModelAndStoreState() },
+                onClick = { refreshModelAndStoreState(showFeedback = true) },
+                enabled = !isRefreshing,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
@@ -2613,12 +2653,20 @@ fun SpeechToTextScreen(
                 modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "Refresh",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "Refresh",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -2838,18 +2886,23 @@ private fun SttActionPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = CircleShape,
+        shape = RoundedCornerShape(12.dp),
         color = if (emphasized) {
             MaterialTheme.colorScheme.inverseSurface
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        modifier = Modifier.height(34.dp)
+        border = if (emphasized) {
+            null
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        },
+        modifier = Modifier.height(38.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -2859,12 +2912,12 @@ private fun SttActionPill(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (emphasized) {
                     MaterialTheme.colorScheme.inverseOnSurface
                 } else {

@@ -414,10 +414,10 @@ class AiPreferencesManager(private val context: Context) {
             includeLocationInPrompt = prefs[aiIncludeLocationKey] ?: true,
             includePeopleInPrompt = prefs[aiIncludePeopleKey] ?: true,
             analysisTemperature = (prefs[aiAnalysisTemperatureKey] ?: 0.2f).coerceIn(0f, 2f),
-            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 8192),
-            analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 300),
+            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 65536),
+            analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 600),
             analysisForceJsonMode = prefs[aiAnalysisForceJsonModeKey] ?: true,
-            analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 2048),
+            analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 4096),
             analysisImageJpegQuality = (prefs[aiAnalysisImageJpegQualityKey] ?: 82).coerceIn(40, 100)
         )
     }.distinctUntilChanged()
@@ -490,10 +490,10 @@ class AiPreferencesManager(private val context: Context) {
             includeLocationInPrompt = prefs[aiIncludeLocationKey] ?: true,
             includePeopleInPrompt = prefs[aiIncludePeopleKey] ?: true,
             analysisTemperature = (prefs[aiAnalysisTemperatureKey] ?: 0.2f).coerceIn(0f, 2f),
-            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 8192),
-            analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 300),
+            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 65536),
+            analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 600),
             analysisForceJsonMode = prefs[aiAnalysisForceJsonModeKey] ?: true,
-            analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 2048),
+            analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 4096),
             analysisImageJpegQuality = (prefs[aiAnalysisImageJpegQualityKey] ?: 82).coerceIn(40, 100)
         )
     }.distinctUntilChanged()
@@ -710,10 +710,10 @@ class AiPreferencesManager(private val context: Context) {
     ) {
         context.galleryDataStore.edit { prefs ->
             prefs[aiAnalysisTemperatureKey] = temperature.coerceIn(0f, 2f)
-            prefs[aiAnalysisMaxTokensKey] = maxTokens.coerceIn(128, 8192)
-            prefs[aiAnalysisTimeoutSecKey] = timeoutSec.coerceIn(15, 300)
+            prefs[aiAnalysisMaxTokensKey] = maxTokens.coerceIn(128, 65536)
+            prefs[aiAnalysisTimeoutSecKey] = timeoutSec.coerceIn(15, 600)
             prefs[aiAnalysisForceJsonModeKey] = forceJsonMode
-            prefs[aiAnalysisImageMaxDimKey] = imageMaxDimension.coerceIn(384, 2048)
+            prefs[aiAnalysisImageMaxDimKey] = imageMaxDimension.coerceIn(384, 4096)
             prefs[aiAnalysisImageJpegQualityKey] = imageJpegQuality.coerceIn(40, 100)
         }
     }

@@ -54,11 +54,11 @@ internal fun BookmarkAiTuningControls(
     }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    val timeoutValue = timeoutSeconds.toLongOrNull()?.takeIf { it in 15L..300L }
-    val temperatureValue = temperature.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..1f }
-    val tokenValue = maxTokens.toIntOrNull()?.takeIf { it in 128..2048 }
-    val excerptValue = excerptChars.toIntOrNull()?.takeIf { it in 1000..10000 }
-    val tagValue = maxTags.toIntOrNull()?.takeIf { it in 1..10 }
+    val timeoutValue = timeoutSeconds.toLongOrNull()?.takeIf { it in 15L..600L }
+    val temperatureValue = temperature.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..2f }
+    val tokenValue = maxTokens.toIntOrNull()?.takeIf { it in 128..32_768 }
+    val excerptValue = excerptChars.toIntOrNull()?.takeIf { it in 1000..100_000 }
+    val tagValue = maxTags.toIntOrNull()?.takeIf { it in 1..30 }
     val allValid = timeoutValue != null && temperatureValue != null &&
         tokenValue != null && excerptValue != null && tagValue != null
     val hasChanges = timeoutValue?.times(1000L) != settings.aiEnrichmentTimeoutMs ||
@@ -79,7 +79,7 @@ internal fun BookmarkAiTuningControls(
                 value = timeoutSeconds,
                 onValueChange = { timeoutSeconds = it; feedback = null },
                 label = { Text("Timeout (sec)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingText = { Text("15–300", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingText = { Text("15–600", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = RoundedCornerShape(12.dp),
@@ -89,7 +89,7 @@ internal fun BookmarkAiTuningControls(
                 value = temperature,
                 onValueChange = { temperature = it; feedback = null },
                 label = { Text("Temperature", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingText = { Text("0.00–1.00", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingText = { Text("0.00–2.00", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 shape = RoundedCornerShape(12.dp),
@@ -104,7 +104,7 @@ internal fun BookmarkAiTuningControls(
                 value = maxTokens,
                 onValueChange = { maxTokens = it; feedback = null },
                 label = { Text("Max tokens", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingText = { Text("128–2048", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingText = { Text("128–32,768", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = RoundedCornerShape(12.dp),
@@ -114,7 +114,7 @@ internal fun BookmarkAiTuningControls(
                 value = excerptChars,
                 onValueChange = { excerptChars = it; feedback = null },
                 label = { Text("Excerpt chars", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingText = { Text("1,000–10,000", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingText = { Text("1,000–100,000", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 shape = RoundedCornerShape(12.dp),
@@ -125,7 +125,7 @@ internal fun BookmarkAiTuningControls(
             value = maxTags,
             onValueChange = { maxTags = it; feedback = null },
             label = { Text("Max tags", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingText = { Text("1–10", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            supportingText = { Text("1–30", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             shape = RoundedCornerShape(12.dp),

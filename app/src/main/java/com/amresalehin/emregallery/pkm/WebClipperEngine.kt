@@ -174,14 +174,14 @@ internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS = 6
 
 internal fun normalizeBookmarkAiSettings(settings: WebClipperSettings): WebClipperSettings =
     settings.copy(
-        aiEnrichmentTimeoutMs = settings.aiEnrichmentTimeoutMs.coerceIn(15_000L, 300_000L),
+        aiEnrichmentTimeoutMs = settings.aiEnrichmentTimeoutMs.coerceIn(15_000L, 600_000L),
         aiEnrichmentTemperature = settings.aiEnrichmentTemperature
             .takeIf { it.isFinite() }
-            ?.coerceIn(0f, 1f)
+            ?.coerceIn(0f, 2f)
             ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE,
-        aiEnrichmentMaxTokens = settings.aiEnrichmentMaxTokens.coerceIn(128, 2048),
-        aiEnrichmentMaxExcerptChars = settings.aiEnrichmentMaxExcerptChars.coerceIn(1000, 10_000),
-        aiEnrichmentMaxTags = settings.aiEnrichmentMaxTags.coerceIn(1, 10)
+        aiEnrichmentMaxTokens = settings.aiEnrichmentMaxTokens.coerceIn(128, 32_768),
+        aiEnrichmentMaxExcerptChars = settings.aiEnrichmentMaxExcerptChars.coerceIn(1000, 100_000),
+        aiEnrichmentMaxTags = settings.aiEnrichmentMaxTags.coerceIn(1, 30)
     )
 
 internal fun normalizeBookmarkTag(raw: String): String? =

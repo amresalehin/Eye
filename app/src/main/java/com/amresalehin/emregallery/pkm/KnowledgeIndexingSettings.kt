@@ -88,36 +88,36 @@ object KnowledgeIndexingSettings {
 
     const val MIN_FILE_SIZE_MB = 1
     const val DEFAULT_MAX_FILE_SIZE_MB = 15
-    const val MAX_FILE_SIZE_MB = 100
+    const val MAX_FILE_SIZE_MB = 500
 
     const val MIN_CHUNKS_PER_FILE = 8
     const val DEFAULT_MAX_CHUNKS_PER_FILE = UnifiedKnowledgeIndexer.MAX_CHUNKS_PER_FILE
-    const val MAX_CHUNKS_PER_FILE = 512
+    const val MAX_CHUNKS_PER_FILE = 4096
 
     const val DEFAULT_CHUNK_WORD_LIMIT_AUTO = 0
-    val CHUNK_WORD_LIMIT_PRESETS: List<Int> = listOf(0, 150, 250, 400, 600)
+    val CHUNK_WORD_LIMIT_PRESETS: List<Int> = listOf(0, 150, 250, 400, 600, 1000, 1500)
     const val MIN_CHUNK_WORD_OVERLAP = 0
     const val DEFAULT_CHUNK_WORD_OVERLAP = 35
-    const val MAX_CHUNK_WORD_OVERLAP = 120
+    const val MAX_CHUNK_WORD_OVERLAP = 400
 
     const val MIN_FILES_PER_PASS = 50
     const val DEFAULT_MAX_FILES_PER_PASS = 2000
-    const val MAX_FILES_PER_PASS = 10000
+    const val MAX_FILES_PER_PASS = 50000
 
     const val DEFAULT_QA_CONTEXT_WINDOW_AUTO = 0
-    val QA_CONTEXT_WINDOW_PRESETS: List<Int> = listOf(0, 512, 1024, 2048, 4096, 8192, 16384, 32768)
+    val QA_CONTEXT_WINDOW_PRESETS: List<Int> = listOf(0, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072)
 
     const val MIN_QA_SOURCE_CHUNKS = 2
     const val DEFAULT_QA_MAX_SOURCE_CHUNKS = 5
-    const val MAX_QA_SOURCE_CHUNKS = 10
+    const val MAX_QA_SOURCE_CHUNKS = 64
 
     const val MIN_QA_RESPONSE_TOKENS = 128
     const val DEFAULT_QA_MAX_RESPONSE_TOKENS = 2048
-    const val MAX_QA_RESPONSE_TOKENS = 8192
+    const val MAX_QA_RESPONSE_TOKENS = 65536
 
     const val MIN_QA_TEMPERATURE = 0.0f
     const val DEFAULT_QA_TEMPERATURE = 0.6f
-    const val MAX_QA_TEMPERATURE = 1.5f
+    const val MAX_QA_TEMPERATURE = 2.0f
 
     const val DEFAULT_QA_SYSTEM_PROMPT =
         "You are Emre, the personal AI assistant built into Emre Gallery. Be accurate, direct, and useful. Follow the user's intent, ask a focused clarification only when essential, and state uncertainty clearly. Never claim to have accessed files, tools, or external sources unless their results are present in the conversation."

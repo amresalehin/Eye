@@ -290,8 +290,261 @@ internal fun ToolboxSliderRow(
     }
 }
 
-private enum class CropDragHandle {
-    NONE, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT, MOVE
+internal enum class CropDragHandle {
+    NONE,
+    TOP_LEFT,
+    TOP_RIGHT,
+    BOTTOM_LEFT,
+    BOTTOM_RIGHT,
+    LEFT,
+    RIGHT,
+    TOP,
+    BOTTOM,
+    MOVE
+}
+
+internal fun resolveCropDragHandle(
+    startX: Float,
+    startY: Float,
+    width: Float,
+    height: Float,
+    crop: NormalizedCropRect,
+    cornerHitRadiusPx: Float,
+    edgeHitBandPx: Float
+): CropDragHandle {
+    val safeW = width.coerceAtLeast(1f)
+    val safeH = height.coerceAtLeast(1f)
+    val l = crop.left * safeW
+    val r = crop.right * safeW
+    val t = crop.top * safeH
+    val b = crop.bottom * safeH
+
+    val corners = listOf(
+        CropDragHandle.TOP_LEFT to Offset(l, t),
+        CropDragHandle.TOP_RIGHT to Offset(r, t),
+        CropDragHandle.BOTTOM_LEFT to Offset(l, b),
+        CropDragHandle.BOTTOM_RIGHT to Offset(r, b)
+    )
+    val nearestCorner = corners
+        .map { (handle, pt) -> handle to hypot((startX - pt.x).toDouble(), (startY - pt.y).toDouble()).toFloat() }
+        .minByOrNull { it.second }
+    if (nearestCorner != null && nearestCorner.second <= cornerHitRadiusPx) {
+        return nearestCorner.first
+    }
+
+    val edgeCandidates = mutableListOf<Pair<CropDragHandle, Float>>()
+    if (startY in (t - edgeHitBandPx)..(b + edgeHitBandPx)) {
+        val dLeft = abs(startX - l)
+        if (dLeft <= edgeHitBandPx) edgeCandidates += CropDragHandle.LEFT to dLeft
+        val dRight = abs(startX - r)
+        if (dRight <= edgeHitBandPx) edgeCandidates += CropDragHandle.RIGHT to dRight
+    }
+    if (startX in (l - edgeHitBandPx)..(r + edgeHitBandPx)) {
+        val dTop = abs(startY - t)
+        if (dTop <= edgeHitBandPx) edgeCandidates += CropDragHandle.TOP to dTop
+        val dBottom = abs(startY - b)
+        if (dBottom <= edgeHitBandPx) edgeCandidates += CropDragHandle.BOTTOM to dBottom
+    }
+    val nearestEdge = edgeCandidates.minByOrNull { it.second }
+    if (nearestEdge != null) {
+        return nearestEdge.first
+    }
+
+    val nx = (startX / safeW).coerceIn(0f, 1f)
+    val ny = (startY / safeH).coerceIn(0f, 1f)
+    return if (nx in crop.left..crop.right && ny in crop.top..crop.bottom) {
+        CropDragHandle.MOVE
+    } else {
+        CropDragHandle.NONE
+    }
+}
+
+internal fun applyCropDrag(
+    r: NormalizedCropRect,
+    handle: CropDragHandle,
+    dx: Float,
+    dy: Float,
+    normRatio: Float?
+): NormalizedCropRect {
+    val minSize = NormalizedCropRect.MIN_SIZE
+    return when (handle) {
+        CropDragHandle.TOP_LEFT -> {
+            if (normRatio == null) {
+                r.copy(
+                    left = (r.left + dx).coerceIn(0f, r.right - minSize),
+                    top = (r.top + dy).coerceIn(0f, r.bottom - minSize)
+                )
+            } else {
+                val maxW = r.right
+                val maxH = r.bottom
+                var newW = (r.right - (r.left + dx)).coerceIn(minSize, maxW)
+                var newH = newW / normRatio
+                if (newH > maxH) {
+                    newH = maxH
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                if (newH < minSize) {
+                    newH = minSize
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                r.copy(left = r.right - newW, top = r.bottom - newH)
+            }
+        }
+        CropDragHandle.TOP_RIGHT -> {
+            if (normRatio == null) {
+                r.copy(
+                    right = (r.right + dx).coerceIn(r.left + minSize, 1f),
+                    top = (r.top + dy).coerceIn(0f, r.bottom - minSize)
+                )
+            } else {
+                val maxW = 1f - r.left
+                val maxH = r.bottom
+                var newW = ((r.right + dx) - r.left).coerceIn(minSize, maxW)
+                var newH = newW / normRatio
+                if (newH > maxH) {
+                    newH = maxH
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                if (newH < minSize) {
+                    newH = minSize
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                r.copy(right = r.left + newW, top = r.bottom - newH)
+            }
+        }
+        CropDragHandle.BOTTOM_LEFT -> {
+            if (normRatio == null) {
+                r.copy(
+                    left = (r.left + dx).coerceIn(0f, r.right - minSize),
+                    bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f)
+                )
+            } else {
+                val maxW = r.right
+                val maxH = 1f - r.top
+                var newW = (r.right - (r.left + dx)).coerceIn(minSize, maxW)
+                var newH = newW / normRatio
+                if (newH > maxH) {
+                    newH = maxH
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                if (newH < minSize) {
+                    newH = minSize
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                r.copy(left = r.right - newW, bottom = r.top + newH)
+            }
+        }
+        CropDragHandle.BOTTOM_RIGHT -> {
+            if (normRatio == null) {
+                r.copy(
+                    right = (r.right + dx).coerceIn(r.left + minSize, 1f),
+                    bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f)
+                )
+            } else {
+                val maxW = 1f - r.left
+                val maxH = 1f - r.top
+                var newW = ((r.right + dx) - r.left).coerceIn(minSize, maxW)
+                var newH = newW / normRatio
+                if (newH > maxH) {
+                    newH = maxH
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                if (newH < minSize) {
+                    newH = minSize
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                r.copy(right = r.left + newW, bottom = r.top + newH)
+            }
+        }
+        CropDragHandle.LEFT -> {
+            if (normRatio == null) {
+                r.copy(left = (r.left + dx).coerceIn(0f, r.right - minSize))
+            } else {
+                val maxW = r.right
+                var newW = (r.right - (r.left + dx)).coerceIn(minSize, maxW)
+                var newH = newW / normRatio
+                if (newH > 1f) {
+                    newH = 1f
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                if (newH < minSize) {
+                    newH = minSize
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                val centerY = (r.top + r.bottom) * 0.5f
+                val nt = (centerY - newH * 0.5f).coerceIn(0f, 1f - newH)
+                NormalizedCropRect(r.right - newW, nt, r.right, nt + newH)
+            }
+        }
+        CropDragHandle.RIGHT -> {
+            if (normRatio == null) {
+                r.copy(right = (r.right + dx).coerceIn(r.left + minSize, 1f))
+            } else {
+                val maxW = 1f - r.left
+                var newW = ((r.right + dx) - r.left).coerceIn(minSize, maxW)
+                var newH = newW / normRatio
+                if (newH > 1f) {
+                    newH = 1f
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                if (newH < minSize) {
+                    newH = minSize
+                    newW = (newH * normRatio).coerceIn(minSize, maxW)
+                }
+                val centerY = (r.top + r.bottom) * 0.5f
+                val nt = (centerY - newH * 0.5f).coerceIn(0f, 1f - newH)
+                NormalizedCropRect(r.left, nt, r.left + newW, nt + newH)
+            }
+        }
+        CropDragHandle.TOP -> {
+            if (normRatio == null) {
+                r.copy(top = (r.top + dy).coerceIn(0f, r.bottom - minSize))
+            } else {
+                val maxH = r.bottom
+                var newH = (r.bottom - (r.top + dy)).coerceIn(minSize, maxH)
+                var newW = newH * normRatio
+                if (newW > 1f) {
+                    newW = 1f
+                    newH = (newW / normRatio).coerceIn(minSize, maxH)
+                }
+                if (newW < minSize) {
+                    newW = minSize
+                    newH = (newW / normRatio).coerceIn(minSize, maxH)
+                }
+                val centerX = (r.left + r.right) * 0.5f
+                val nl = (centerX - newW * 0.5f).coerceIn(0f, 1f - newW)
+                NormalizedCropRect(nl, r.bottom - newH, nl + newW, r.bottom)
+            }
+        }
+        CropDragHandle.BOTTOM -> {
+            if (normRatio == null) {
+                r.copy(bottom = (r.bottom + dy).coerceIn(r.top + minSize, 1f))
+            } else {
+                val maxH = 1f - r.top
+                var newH = ((r.bottom + dy) - r.top).coerceIn(minSize, maxH)
+                var newW = newH * normRatio
+                if (newW > 1f) {
+                    newW = 1f
+                    newH = (newW / normRatio).coerceIn(minSize, maxH)
+                }
+                if (newW < minSize) {
+                    newW = minSize
+                    newH = (newW / normRatio).coerceIn(minSize, maxH)
+                }
+                val centerX = (r.left + r.right) * 0.5f
+                val nl = (centerX - newW * 0.5f).coerceIn(0f, 1f - newW)
+                NormalizedCropRect(nl, r.top, nl + newW, r.top + newH)
+            }
+        }
+        CropDragHandle.MOVE -> {
+            val w = r.right - r.left
+            val h = r.bottom - r.top
+            val nl = (r.left + dx).coerceIn(0f, 1f - w)
+            val nt = (r.top + dy).coerceIn(0f, 1f - h)
+            NormalizedCropRect(nl, nt, nl + w, nt + h)
+        }
+        CropDragHandle.NONE -> r
+    }.clamped()
 }
 
 /**
@@ -358,26 +611,15 @@ internal fun InteractiveCropPreview(
                 .pointerInput(bitmap) {
                     detectDragGestures(
                         onDragStart = { start ->
-                            val sw = size.width.coerceAtLeast(1).toFloat()
-                            val sh = size.height.coerceAtLeast(1).toFloat()
-                            val r = currentCrop
-                            val hitRadiusPx = 28.dp.toPx()
-                            val corners = listOf(
-                                CropDragHandle.TOP_LEFT to Offset(r.left * sw, r.top * sh),
-                                CropDragHandle.TOP_RIGHT to Offset(r.right * sw, r.top * sh),
-                                CropDragHandle.BOTTOM_LEFT to Offset(r.left * sw, r.bottom * sh),
-                                CropDragHandle.BOTTOM_RIGHT to Offset(r.right * sw, r.bottom * sh)
+                            activeHandle = resolveCropDragHandle(
+                                startX = start.x,
+                                startY = start.y,
+                                width = size.width.toFloat(),
+                                height = size.height.toFloat(),
+                                crop = currentCrop,
+                                cornerHitRadiusPx = 30.dp.toPx(),
+                                edgeHitBandPx = 24.dp.toPx()
                             )
-                            val nearest = corners
-                                .map { (handle, pt) -> handle to hypot((start.x - pt.x).toDouble(), (start.y - pt.y).toDouble()).toFloat() }
-                                .minByOrNull { it.second }
-                            val nx = (start.x / sw).coerceIn(0f, 1f)
-                            val ny = (start.y / sh).coerceIn(0f, 1f)
-                            activeHandle = when {
-                                nearest != null && nearest.second <= hitRadiusPx -> nearest.first
-                                nx in r.left..r.right && ny in r.top..r.bottom -> CropDragHandle.MOVE
-                                else -> CropDragHandle.NONE
-                            }
                         },
                         onDragEnd = {
                             if (activeHandle != CropDragHandle.NONE) {
@@ -395,111 +637,19 @@ internal fun InteractiveCropPreview(
                             change.consume()
                             val dx = dragAmount.x / size.width.coerceAtLeast(1)
                             val dy = dragAmount.y / size.height.coerceAtLeast(1)
-                            val r = currentCrop
                             val lockedRatio = latestTransform.aspectRatio.ratio
                             val normRatio = if (lockedRatio != null && lockedRatio > 0f && latestAspect > 0f) {
                                 lockedRatio / latestAspect
                             } else {
                                 null
                             }
-                            val updated = when (activeHandle) {
-                                CropDragHandle.TOP_LEFT -> {
-                                    if (normRatio == null) {
-                                        r.copy(
-                                            left = (r.left + dx).coerceIn(0f, r.right - NormalizedCropRect.MIN_SIZE),
-                                            top = (r.top + dy).coerceIn(0f, r.bottom - NormalizedCropRect.MIN_SIZE)
-                                        )
-                                    } else {
-                                        val maxW = r.right
-                                        val maxH = r.bottom
-                                        var newW = (r.right - (r.left + dx)).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        var newH = newW / normRatio
-                                        if (newH > maxH) {
-                                            newH = maxH
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        if (newH < NormalizedCropRect.MIN_SIZE) {
-                                            newH = NormalizedCropRect.MIN_SIZE
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        r.copy(left = r.right - newW, top = r.bottom - newH)
-                                    }
-                                }
-                                CropDragHandle.TOP_RIGHT -> {
-                                    if (normRatio == null) {
-                                        r.copy(
-                                            right = (r.right + dx).coerceIn(r.left + NormalizedCropRect.MIN_SIZE, 1f),
-                                            top = (r.top + dy).coerceIn(0f, r.bottom - NormalizedCropRect.MIN_SIZE)
-                                        )
-                                    } else {
-                                        val maxW = 1f - r.left
-                                        val maxH = r.bottom
-                                        var newW = ((r.right + dx) - r.left).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        var newH = newW / normRatio
-                                        if (newH > maxH) {
-                                            newH = maxH
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        if (newH < NormalizedCropRect.MIN_SIZE) {
-                                            newH = NormalizedCropRect.MIN_SIZE
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        r.copy(right = r.left + newW, top = r.bottom - newH)
-                                    }
-                                }
-                                CropDragHandle.BOTTOM_LEFT -> {
-                                    if (normRatio == null) {
-                                        r.copy(
-                                            left = (r.left + dx).coerceIn(0f, r.right - NormalizedCropRect.MIN_SIZE),
-                                            bottom = (r.bottom + dy).coerceIn(r.top + NormalizedCropRect.MIN_SIZE, 1f)
-                                        )
-                                    } else {
-                                        val maxW = r.right
-                                        val maxH = 1f - r.top
-                                        var newW = (r.right - (r.left + dx)).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        var newH = newW / normRatio
-                                        if (newH > maxH) {
-                                            newH = maxH
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        if (newH < NormalizedCropRect.MIN_SIZE) {
-                                            newH = NormalizedCropRect.MIN_SIZE
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        r.copy(left = r.right - newW, bottom = r.top + newH)
-                                    }
-                                }
-                                CropDragHandle.BOTTOM_RIGHT -> {
-                                    if (normRatio == null) {
-                                        r.copy(
-                                            right = (r.right + dx).coerceIn(r.left + NormalizedCropRect.MIN_SIZE, 1f),
-                                            bottom = (r.bottom + dy).coerceIn(r.top + NormalizedCropRect.MIN_SIZE, 1f)
-                                        )
-                                    } else {
-                                        val maxW = 1f - r.left
-                                        val maxH = 1f - r.top
-                                        var newW = ((r.right + dx) - r.left).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        var newH = newW / normRatio
-                                        if (newH > maxH) {
-                                            newH = maxH
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        if (newH < NormalizedCropRect.MIN_SIZE) {
-                                            newH = NormalizedCropRect.MIN_SIZE
-                                            newW = (newH * normRatio).coerceIn(NormalizedCropRect.MIN_SIZE, maxW)
-                                        }
-                                        r.copy(right = r.left + newW, bottom = r.top + newH)
-                                    }
-                                }
-                                CropDragHandle.MOVE -> {
-                                    val w = r.right - r.left
-                                    val h = r.bottom - r.top
-                                    val nl = (r.left + dx).coerceIn(0f, 1f - w)
-                                    val nt = (r.top + dy).coerceIn(0f, 1f - h)
-                                    NormalizedCropRect(nl, nt, nl + w, nt + h)
-                                }
-                                CropDragHandle.NONE -> r
-                            }.clamped()
+                            val updated = applyCropDrag(
+                                r = currentCrop,
+                                handle = activeHandle,
+                                dx = dx,
+                                dy = dy,
+                                normRatio = normRatio
+                            )
                             currentCrop = updated
                             latestOnCropChange(updated)
                         }
@@ -510,6 +660,8 @@ internal fun InteractiveCropPreview(
             val t = currentCrop.top * size.height
             val r = currentCrop.right * size.width
             val b = currentCrop.bottom * size.height
+            val cropW = (r - l).coerceAtLeast(1f)
+            val cropH = (b - t).coerceAtLeast(1f)
             val scrim = Color.Black.copy(alpha = 0.56f)
 
             // Darken outside crop rect
@@ -522,22 +674,50 @@ internal fun InteractiveCropPreview(
             drawRect(
                 color = Color.White,
                 topLeft = Offset(l, t),
-                size = Size(r - l, b - t),
-                style = Stroke(width = 2.dp.toPx())
+                size = Size(cropW, cropH),
+                style = Stroke(width = 1.5.dp.toPx())
             )
             // Rule-of-thirds grid
-            val thirdW = (r - l) / 3f
-            val thirdH = (b - t) / 3f
+            val thirdW = cropW / 3f
+            val thirdH = cropH / 3f
             val gridColor = Color.White.copy(alpha = 0.4f)
             for (i in 1..2) {
                 drawLine(gridColor, Offset(l + thirdW * i, t), Offset(l + thirdW * i, b), strokeWidth = 1.dp.toPx())
                 drawLine(gridColor, Offset(l, t + thirdH * i), Offset(r, t + thirdH * i), strokeWidth = 1.dp.toPx())
             }
-            // Corner handles
-            val handleRadius = 7.dp.toPx()
-            listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b)).forEach { pt ->
-                drawCircle(Color.White, radius = handleRadius, center = pt)
-                drawCircle(Color.Black, radius = handleRadius * 0.45f, center = pt)
+
+            // Corner L-brackets and mid-edge grab bars (standard crop handles)
+            val handleStroke = 3.5.dp.toPx()
+            val shadowStroke = handleStroke + 2.dp.toPx()
+            val shadowColor = Color.Black.copy(alpha = 0.45f)
+            val cornerLen = minOf(18.dp.toPx(), cropW * 0.3f, cropH * 0.3f)
+            val edgeHalfW = minOf(14.dp.toPx(), cropW * 0.18f)
+            val edgeHalfH = minOf(14.dp.toPx(), cropH * 0.18f)
+            val midX = (l + r) * 0.5f
+            val midY = (t + b) * 0.5f
+
+            val handleSegments = listOf(
+                // Top-left
+                Offset(l, t) to Offset(l + cornerLen, t),
+                Offset(l, t) to Offset(l, t + cornerLen),
+                // Top-right
+                Offset(r, t) to Offset(r - cornerLen, t),
+                Offset(r, t) to Offset(r, t + cornerLen),
+                // Bottom-left
+                Offset(l, b) to Offset(l + cornerLen, b),
+                Offset(l, b) to Offset(l, b - cornerLen),
+                // Bottom-right
+                Offset(r, b) to Offset(r - cornerLen, b),
+                Offset(r, b) to Offset(r, b - cornerLen),
+                // Mid-edge handles (top, bottom, left, right)
+                Offset(midX - edgeHalfW, t) to Offset(midX + edgeHalfW, t),
+                Offset(midX - edgeHalfW, b) to Offset(midX + edgeHalfW, b),
+                Offset(l, midY - edgeHalfH) to Offset(l, midY + edgeHalfH),
+                Offset(r, midY - edgeHalfH) to Offset(r, midY + edgeHalfH)
+            )
+            handleSegments.forEach { (startPt, endPt) ->
+                drawLine(shadowColor, startPt, endPt, strokeWidth = shadowStroke, cap = StrokeCap.Round)
+                drawLine(Color.White, startPt, endPt, strokeWidth = handleStroke, cap = StrokeCap.Round)
             }
         }
         }

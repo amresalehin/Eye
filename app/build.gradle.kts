@@ -16,24 +16,36 @@ val buildLlamaNative = project.findProperty("buildLlamaNative")
     ?.toBooleanStrictOrNull()
     ?: true
 
-val hasPython310 = providers.exec {
+val explicitChaquopyBuildPython = providers.gradleProperty("chaquopyBuildPython")
+    .map { it.trim() }
+    .orNull
+    ?.takeIf { it.isNotEmpty() }
+
+val detectedPython311Path = providers.exec {
     isIgnoreExitValue = true
     commandLine(
         "sh",
         "-c",
-        "for py in python3.10 python3 python; do " +
-            "\"\$py\" -c \"import sys; sys.exit(0 if sys.version_info[:2] == (3, 10) else 1)\" >/dev/null 2>&1 && " +
-            "\"\$py\" -m pip --version >/dev/null 2>&1 && exit 0; " +
+        "for py in python3.11 python3 python; do " +
+            "\"\$py\" -c \"import sys; sys.exit(0 if sys.version_info[:2] == (3, 11) else 1)\" >/dev/null 2>&1 && " +
+            "\"\$py\" -m pip --version >/dev/null 2>&1 && " +
+            "\"\$py\" -c \"import sys; print(sys.executable)\" && exit 0; " +
             "done; exit 1"
     )
-}.result.get().exitValue == 0
+}.standardOutput.asText.get().trim()
+
+val resolvedChaquopyBuildPython = explicitChaquopyBuildPython ?: detectedPython311Path
+val hasPython311 = resolvedChaquopyBuildPython.isNotEmpty()
 
 val enableChaquopy = providers.gradleProperty("enableChaquopy")
     .map { it.trim().toBooleanStrictOrNull() }
     .orNull
-    ?: hasPython310
+    ?: hasPython311
 
 if (enableChaquopy) {
+    if (resolvedChaquopyBuildPython.isNotEmpty()) {
+        extra["chaquopyBuildPythonPath"] = resolvedChaquopyBuildPython
+    }
     apply(from = "chaquopy.gradle")
 }
 

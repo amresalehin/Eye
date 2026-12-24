@@ -58,9 +58,11 @@ data class AndroidSpeechSupportInfo(
  */
 object AndroidLiveSpeechEngine {
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val callbackExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "EmreAndroidSpeechCb").apply { isDaemon = true }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val callbackExecutor by lazy {
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "EmreAndroidSpeechCb").apply { isDaemon = true }
+        }
     }
 
     @Suppress("DEPRECATION")

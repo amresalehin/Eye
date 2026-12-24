@@ -105,6 +105,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -1994,12 +1995,93 @@ private data class ResolvedVisualEdge(
     val dst: VisualGraphNode
 )
 
+private val VISUAL_KIND_COUNT = GraphNodeKind.entries.size
+
+private val VISUAL_CLUSTER_PALETTE_DARK = intArrayOf(
+    0xFF38BDF8.toInt(), // Sky
+    0xFFFBBF24.toInt(), // Amber
+    0xFF34D399.toInt(), // Emerald
+    0xFFFB7185.toInt(), // Rose
+    0xFFC084FC.toInt(), // Violet
+    0xFF22D3EE.toInt(), // Cyan
+    0xFFFB923C.toInt(), // Orange
+    0xFF818CF8.toInt()  // Indigo
+)
+
+private val VISUAL_CLUSTER_PALETTE_LIGHT = intArrayOf(
+    0xFF0284C7.toInt(), // Sky
+    0xFFD97706.toInt(), // Amber
+    0xFF059669.toInt(), // Emerald
+    0xFFE11D48.toInt(), // Rose
+    0xFF7C3AED.toInt(), // Violet
+    0xFF0891B2.toInt(), // Cyan
+    0xFFEA580C.toInt(), // Orange
+    0xFF4F46E5.toInt()  // Indigo
+)
+
+private fun visualKindColorArgb(kind: GraphNodeKind, isDark: Boolean): Int = if (isDark) {
+    when (kind) {
+        GraphNodeKind.PHOTO -> 0xFF38BDF8.toInt()
+        GraphNodeKind.NOTE -> 0xFFFBBF24.toInt()
+        GraphNodeKind.PERSON -> 0xFFFB7185.toInt()
+        GraphNodeKind.LOCATION -> 0xFF34D399.toInt()
+        GraphNodeKind.WEB_CLIP -> 0xFF22D3EE.toInt()
+        GraphNodeKind.FILE -> 0xFF818CF8.toInt()
+        GraphNodeKind.CONCEPT -> 0xFFC084FC.toInt()
+        GraphNodeKind.EVENT -> 0xFFFB923C.toInt()
+        GraphNodeKind.DATE -> 0xFF94A3B8.toInt()
+        GraphNodeKind.TAG -> 0xFFA3E635.toInt()
+        GraphNodeKind.CAMERA -> 0xFFD6D3D1.toInt()
+    }
+} else {
+    when (kind) {
+        GraphNodeKind.PHOTO -> 0xFF0284C7.toInt()
+        GraphNodeKind.NOTE -> 0xFFD97706.toInt()
+        GraphNodeKind.PERSON -> 0xFFE11D48.toInt()
+        GraphNodeKind.LOCATION -> 0xFF059669.toInt()
+        GraphNodeKind.WEB_CLIP -> 0xFF0891B2.toInt()
+        GraphNodeKind.FILE -> 0xFF4F46E5.toInt()
+        GraphNodeKind.CONCEPT -> 0xFF7C3AED.toInt()
+        GraphNodeKind.EVENT -> 0xFFEA580C.toInt()
+        GraphNodeKind.DATE -> 0xFF475569.toInt()
+        GraphNodeKind.TAG -> 0xFF65A30D.toInt()
+        GraphNodeKind.CAMERA -> 0xFF57534E.toInt()
+    }
+}
+
+private fun blendArgb(baseArgb: Int, overlayArgb: Int, ratio: Float): Int {
+    val inv = 1f - ratio
+    val r = (((baseArgb ushr 16) and 0xFF) * inv + ((overlayArgb ushr 16) and 0xFF) * ratio).toInt()
+    val g = (((baseArgb ushr 8) and 0xFF) * inv + ((overlayArgb ushr 8) and 0xFF) * ratio).toInt()
+    val b = ((baseArgb and 0xFF) * inv + (overlayArgb and 0xFF) * ratio).toInt()
+    return (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
+}
+
+private fun withArgbAlpha(argb: Int, alpha: Int): Int =
+    ((alpha.coerceIn(0, 255)) shl 24) or (argb and 0x00FFFFFF)
+
+private fun visualKindGlyph(kind: GraphNodeKind): String = when (kind) {
+    GraphNodeKind.PHOTO -> "P"
+    GraphNodeKind.NOTE -> "N"
+    GraphNodeKind.PERSON -> "@"
+    GraphNodeKind.LOCATION -> "L"
+    GraphNodeKind.DATE -> "D"
+    GraphNodeKind.CAMERA -> "C"
+    GraphNodeKind.EVENT -> "E"
+    GraphNodeKind.CONCEPT -> "✦"
+    GraphNodeKind.TAG -> "#"
+    GraphNodeKind.WEB_CLIP -> "W"
+    GraphNodeKind.FILE -> "F"
+}
+
 private class VisualCanvasScratch {
     var gridBuf = FloatArray(1024)
     var baseEdgeBuf = FloatArray(8192)
     var similarEdgeBuf = FloatArray(2048)
-    var tinyNodeBuf = FloatArray(4096)
-    var tinyHubBuf = FloatArray(1024)
+    val tinyNodeByKindBuf = Array(VISUAL_KIND_COUNT) { FloatArray(512) }
+    val tinyNodeByKindPos = IntArray(VISUAL_KIND_COUNT)
+    val tinyHubByKindBuf = Array(VISUAL_KIND_COUNT) { FloatArray(256) }
+    val tinyHubByKindPos = IntArray(VISUAL_KIND_COUNT)
     val placedLabelX = FloatArray(48)
     val placedLabelY = FloatArray(48)
     val hexPath = AndroidPath()
@@ -2020,12 +2102,28 @@ private class VisualCanvasScratch {
         if (similarEdgeBuf.size < needed) similarEdgeBuf = FloatArray(needed.coerceAtLeast(similarEdgeBuf.size * 2))
     }
 
-    fun ensureTinyNodeCap(needed: Int) {
-        if (tinyNodeBuf.size < needed) tinyNodeBuf = FloatArray(needed.coerceAtLeast(tinyNodeBuf.size * 2))
+    fun pushTinyNode(kindIdx: Int, x: Float, y: Float) {
+        val pos = tinyNodeByKindPos[kindIdx]
+        var buf = tinyNodeByKindBuf[kindIdx]
+        if (pos + 2 > buf.size) {
+            buf = buf.copyOf(buf.size * 2)
+            tinyNodeByKindBuf[kindIdx] = buf
+        }
+        buf[pos] = x
+        buf[pos + 1] = y
+        tinyNodeByKindPos[kindIdx] = pos + 2
     }
 
-    fun ensureTinyHubCap(needed: Int) {
-        if (tinyHubBuf.size < needed) tinyHubBuf = FloatArray(needed.coerceAtLeast(tinyHubBuf.size * 2))
+    fun pushTinyHub(kindIdx: Int, x: Float, y: Float) {
+        val pos = tinyHubByKindPos[kindIdx]
+        var buf = tinyHubByKindBuf[kindIdx]
+        if (pos + 2 > buf.size) {
+            buf = buf.copyOf(buf.size * 2)
+            tinyHubByKindBuf[kindIdx] = buf
+        }
+        buf[pos] = x
+        buf[pos + 1] = y
+        tinyHubByKindPos[kindIdx] = pos + 2
     }
 }
 
@@ -2162,11 +2260,18 @@ private fun VisualGraphCanvas(
         nodes.filter { it.kind == GraphNodeKind.PHOTO }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            photoThumbs.clear()
+            photoThumbOrder.clear()
+        }
+    }
+
     @Suppress("OPT_IN_USAGE")
     LaunchedEffect(photoNodes, displayOptions.showThumbnails) {
         if (!displayOptions.showThumbnails || photoNodes.isEmpty()) return@LaunchedEffect
         val appCtx = context.applicationContext
-        val maxCachedThumbs = 200
+        val maxCachedThumbs = 160
         val decodeSem = Semaphore(4)
         snapshotFlow {
             Triple(camXProvider(), camYProvider(), camZoomProvider()) to viewportSize
@@ -2175,7 +2280,7 @@ private fun VisualGraphCanvas(
             .collectLatest { (cam, vp) ->
                 val (cx, cy, zoom) = cam
                 // Never decode thumbnails when zoomed out below visibility threshold
-                if (zoom < 0.72f) return@collectLatest
+                if (zoom < 0.42f) return@collectLatest
                 val w = vp.width.toFloat()
                 val h = vp.height.toFloat()
                 if (w <= 0f || h <= 0f) return@collectLatest
@@ -2322,8 +2427,39 @@ private fun VisualGraphCanvas(
             isAntiAlias = false
         }
     }
+    val isDarkTheme = remember(colorSurface) {
+        (colorSurface.red * 0.299f + colorSurface.green * 0.587f + colorSurface.blue * 0.114f) < 0.5f
+    }
+    val kindAccentPalette = remember(isDarkTheme) {
+        IntArray(VISUAL_KIND_COUNT) { idx ->
+            visualKindColorArgb(GraphNodeKind.entries[idx], isDarkTheme)
+        }
+    }
+    val kindFillPalette = remember(isDarkTheme, colorSurface) {
+        val surfaceArgb = colorSurface.toArgb()
+        val ratio = if (isDarkTheme) 0.26f else 0.16f
+        IntArray(VISUAL_KIND_COUNT) { idx ->
+            blendArgb(surfaceArgb, kindAccentPalette[idx], ratio)
+        }
+    }
+    val kindHubFillPalette = remember(isDarkTheme, colorSurface) {
+        val surfaceArgb = colorSurface.toArgb()
+        val ratio = if (isDarkTheme) 0.38f else 0.24f
+        IntArray(VISUAL_KIND_COUNT) { idx ->
+            blendArgb(surfaceArgb, kindAccentPalette[idx], ratio)
+        }
+    }
+    val clusterPalette = remember(isDarkTheme) {
+        if (isDarkTheme) VISUAL_CLUSTER_PALETTE_DARK else VISUAL_CLUSTER_PALETTE_LIGHT
+    }
     val bitmapPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    }
+    val nodeGlyphPaint = remember(densityPx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
     }
 
     val labelPaint = remember(colorOnSurface, densityPx) {
@@ -2554,15 +2690,17 @@ private fun VisualGraphCanvas(
                 }
             }
 
-            // 0b. Optional Community Cluster Hulls
+            // 0b. Optional Community Cluster Hulls (distinct soft-tinted cluster colors)
             if (displayOptions.showClusters && clusters.isNotEmpty() && !hasPath) {
-                hullFillPaint.color = colorSurfaceHigh.copy(alpha = if (hasFocus) 0.16f else 0.34f).toArgb()
-                hullStrokePaint.color = colorOutline.copy(alpha = if (hasFocus) 0.14f else 0.30f).toArgb()
+                val hullFillAlpha = if (hasFocus) 14 else (if (isDarkTheme) 30 else 22)
+                val hullStrokeAlpha = if (hasFocus) 36 else (if (isDarkTheme) 92 else 78)
+                val hullLabelAlpha = if (hasFocus) 100 else 195
                 val hullPath = scratch.hullPath
                 for (ci in clusters.indices) {
                     val cluster = clusters[ci]
                     val pts = cluster.hullPoints
                     if (pts.size < 3) continue
+                    val clusterArgb = clusterPalette[(cluster.id.coerceAtLeast(0)) % clusterPalette.size]
                     var minSX = Float.POSITIVE_INFINITY
                     var maxSX = Float.NEGATIVE_INFINITY
                     var minSY = Float.POSITIVE_INFINITY
@@ -2595,14 +2733,17 @@ private fun VisualGraphCanvas(
                         hullPath.quadTo(cx, cy, mx, my)
                     }
                     hullPath.close()
+                    hullFillPaint.color = withArgbAlpha(clusterArgb, hullFillAlpha)
                     nc.drawPath(hullPath, hullFillPaint)
                     if (!isInteracting) {
+                        hullStrokePaint.color = withArgbAlpha(clusterArgb, hullStrokeAlpha)
                         nc.drawPath(hullPath, hullStrokePaint)
                     }
                     if (displayOptions.showLabels && !isInteracting && camZoom >= 0.42f && (maxSX - minSX) > 76f * densityPx) {
                         val labelX = (minSX + maxSX) * 0.5f
                         val labelY = minSY + 15f * densityPx
                         val titleText = "${cluster.label.uppercase()} · ${cluster.nodeCount}"
+                        clusterLabelPaint.color = withArgbAlpha(clusterArgb, hullLabelAlpha)
                         nc.drawText(titleText, labelX, labelY, clusterLabelPaint)
                     }
                 }
@@ -2610,10 +2751,12 @@ private fun VisualGraphCanvas(
 
             // 1. Batched Base Edges (1–2 native drawLines calls instead of thousands of drawLine calls!)
             if (displayOptions.showEdges && baseEdges.isNotEmpty()) {
-                val baseEdgeAlpha = if (hasPath || hasFocus) 0.10f else 0.34f
+                val baseEdgeAlpha = if (hasPath || hasFocus) 0.10f else 0.30f
                 baseEdgePaint.color = colorOutline.copy(alpha = baseEdgeAlpha).toArgb()
                 baseEdgePaint.pathEffect = null
-                similarEdgePaint.color = colorOnSurfaceVar.copy(alpha = if (hasPath || hasFocus) 0.12f else 0.42f).toArgb()
+                val simBaseArgb = if (isDarkTheme) 0xFF818CF8.toInt() else 0xFF4F46E5.toInt()
+                val simAlphaInt = if (hasPath || hasFocus) 32 else (if (isDarkTheme) 118 else 102)
+                similarEdgePaint.color = withArgbAlpha(simBaseArgb, simAlphaInt)
                 similarEdgePaint.pathEffect = if (!isInteracting && camZoom >= 0.65f && baseEdges.size <= 3500) dashEffect else null
 
                 val maxBudget = when {
@@ -2676,8 +2819,7 @@ private fun VisualGraphCanvas(
 
             // 1b. Highlighted Focus / Path Edges
             if (highlightedEdges.isNotEmpty() && (displayOptions.showEdges || hasPath || hasFocus)) {
-                val focusEdgeArgb = colorOnSurface.copy(alpha = 0.76f).toArgb()
-                val pathEdgeArgb = colorPrimary.toArgb()
+                val pathEdgeArgb = if (isDarkTheme) 0xFF38BDF8.toInt() else 0xFF0284C7.toInt()
                 val edgePath = scratch.edgePath
                 val arrowPath = scratch.arrowPath
 
@@ -2698,7 +2840,12 @@ private fun VisualGraphCanvas(
                     val endX = x2 - ux * endR
                     val endY = y2 - uy * endR
 
-                    val edgeArgb = if (isOnPath) pathEdgeArgb else focusEdgeArgb
+                    val edgeArgb = if (isOnPath) {
+                        pathEdgeArgb
+                    } else {
+                        val targetKindArgb = kindAccentPalette[re.dst.kind.ordinal]
+                        withArgbAlpha(targetKindArgb, 215)
+                    }
                     highlightEdgePaint.color = edgeArgb
                     highlightEdgePaint.strokeWidth = (if (isOnPath) 2.5f else 1.7f) * densityPx
                     highlightEdgePaint.pathEffect = if (!isOnPath && (
@@ -2751,27 +2898,18 @@ private fun VisualGraphCanvas(
                 }
             }
 
-            // 2. Draw Nodes (batched drawPoints for tiny zoomed-out nodes + zero-allocation native circles/hexagons/bitmaps)
+            // 2. Draw Nodes (color-coded batched drawPoints when zoomed out + zero-allocation tinted circles/hexagons/bitmaps)
             val tinyThreshold = 3.2f * densityPx
-            scratch.ensureTinyNodeCap(nodes.size * 2)
-            scratch.ensureTinyHubCap(nodes.size * 2)
-            val tinyNodeBuf = scratch.tinyNodeBuf
-            val tinyHubBuf = scratch.tinyHubBuf
-            var tinyNodePos = 0
-            var tinyHubPos = 0
+            scratch.tinyNodeByKindPos.fill(0)
+            scratch.tinyHubByKindPos.fill(0)
 
-            val colorPrimaryArgb = colorPrimary.toArgb()
-            val colorSecondaryArgb = colorSecondary.toArgb()
-            val colorTertiaryArgb = colorTertiary.toArgb()
             val colorOnSurfaceArgb = colorOnSurface.toArgb()
-            val colorOnSurfaceVarArgb = colorOnSurfaceVar.toArgb()
             val colorSurfaceArgb = colorSurface.toArgb()
-            val colorSurfaceHighArgb = colorSurfaceHigh.toArgb()
-            val colorInverseSurfaceArgb = colorInverseSurface.toArgb()
-            val colorInverseOnSurfaceArgb = colorInverseOnSurface.toArgb()
+            val selectedRingArgb = if (isDarkTheme) 0xFFFFFFFF.toInt() else 0xFF0F172A.toInt()
+            val selectedGlyphArgb = if (isDarkTheme) 0xFF0B0F19.toInt() else 0xFFFFFFFF.toInt()
             val hexPath = scratch.hexPath
             val dstRect = scratch.dstRect
-            val showThumbs = displayOptions.showThumbnails && camZoom >= 0.72f
+            val showThumbs = displayOptions.showThumbnails && camZoom >= 0.42f
 
             for (i in nodes.indices) {
                 val node = nodes[i]
@@ -2791,62 +2929,60 @@ private fun VisualGraphCanvas(
                     else -> false
                 }
 
-                // Ultra-fast batched dot path when zoomed far out
+                val kindIdx = node.kind.ordinal
+
+                // Ultra-fast color-coded batched dot path when zoomed far out
                 if (sr < tinyThreshold && !isSelected && !isOnPath && !isSearchHit && !isNeighbor) {
                     if (node.isHub) {
-                        tinyHubBuf[tinyHubPos++] = sx
-                        tinyHubBuf[tinyHubPos++] = sy
+                        scratch.pushTinyHub(kindIdx, sx, sy)
                     } else {
-                        tinyNodeBuf[tinyNodePos++] = sx
-                        tinyNodeBuf[tinyNodePos++] = sy
+                        scratch.pushTinyNode(kindIdx, sx, sy)
                     }
                     continue
                 }
 
-                val alphaInt = if (dimmed) 56 else 255
-                val strokeAlphaInt = if (dimmed) 56 else 217
+                val alphaInt = if (dimmed) 54 else 255
+                val strokeAlphaInt = if (dimmed) 64 else 235
 
-                val kindAccentArgb = when (node.kind) {
-                    GraphNodeKind.PERSON -> colorPrimaryArgb
-                    GraphNodeKind.LOCATION -> colorTertiaryArgb
-                    GraphNodeKind.DATE, GraphNodeKind.EVENT -> colorSecondaryArgb
-                    GraphNodeKind.NOTE, GraphNodeKind.CONCEPT -> colorOnSurfaceArgb
-                    else -> colorOnSurfaceVarArgb
-                }
-
+                val kindAccentArgb = kindAccentPalette[kindIdx]
                 val fillBaseArgb = when {
-                    isSelected -> colorInverseSurfaceArgb
-                    isOnPath || isSearchHit -> colorPrimaryArgb
-                    node.isHub -> colorSurfaceHighArgb
-                    else -> colorSurfaceArgb
+                    isSelected || isOnPath || isSearchHit -> kindAccentArgb
+                    node.isHub -> kindHubFillPalette[kindIdx]
+                    else -> kindFillPalette[kindIdx]
                 }
                 val strokeBaseArgb = when {
-                    isSelected -> colorInverseSurfaceArgb
-                    isOnPath || isSearchHit -> colorPrimaryArgb
+                    isSelected -> selectedRingArgb
                     else -> kindAccentArgb
                 }
-                val strokeW = (if (isSelected || isOnPath || node.isHub) 2.1f else 1.35f) * densityPx
+                val strokeW = (if (isSelected || isOnPath) 2.4f else if (node.isHub) 2.0f else 1.5f) * densityPx
 
-                // Outer halo for EVENT / bridge nodes (skipped during active pan for max FPS)
+                // Subtle outer halo for selected / hub / event / bridge nodes (skipped during active pan for max FPS)
                 if (!dimmed && !isInteracting) {
-                    if (node.kind == GraphNodeKind.EVENT) {
+                    if (isSelected || isOnPath || isSearchHit) {
+                        nodeFillPaint.color = withArgbAlpha(kindAccentArgb, if (isDarkTheme) 56 else 44)
+                        nc.drawCircle(sx, sy, sr + 5.5f * densityPx, nodeFillPaint)
+                    } else if (node.isHub) {
+                        nodeFillPaint.color = withArgbAlpha(kindAccentArgb, if (isDarkTheme) 34 else 24)
+                        nc.drawCircle(sx, sy, sr + 4.5f * densityPx, nodeFillPaint)
+                    } else if (node.kind == GraphNodeKind.EVENT) {
                         nodeStrokePaint.color = strokeBaseArgb
-                        nodeStrokePaint.alpha = 140
+                        nodeStrokePaint.alpha = 145
                         nodeStrokePaint.strokeWidth = 1.4f * densityPx
                         nc.drawCircle(sx, sy, sr + 4.0f * densityPx, nodeStrokePaint)
                     } else if (node.isBridge) {
                         nodeStrokePaint.color = strokeBaseArgb
-                        nodeStrokePaint.alpha = 82
+                        nodeStrokePaint.alpha = 96
                         nodeStrokePaint.strokeWidth = 1.1f * densityPx
                         nc.drawCircle(sx, sy, sr + 4.2f * densityPx, nodeStrokePaint)
                     }
                 }
 
-                val photoBmp = if (showThumbs && node.kind == GraphNodeKind.PHOTO && !node.isHub && sr >= 10f * densityPx) {
+                val rawPhotoBmp = if (showThumbs && node.kind == GraphNodeKind.PHOTO && !node.isHub && sr >= 7.5f * densityPx) {
                     photoThumbs[node.id]
                 } else {
                     null
                 }
+                val photoBmp = if (rawPhotoBmp != null && !rawPhotoBmp.isRecycled) rawPhotoBmp else null
 
                 if (photoBmp != null) {
                     dstRect.set(sx - sr, sy - sr, sx + sr, sy + sr)
@@ -2881,10 +3017,22 @@ private fun VisualGraphCanvas(
                     nc.drawCircle(sx, sy, sr, nodeStrokePaint)
                 }
 
-                if (photoBmp == null && (isSelected || isOnPath || isSearchHit || (!dimmed && sr >= 9f * densityPx))) {
-                    nodeFillPaint.color = if (isSelected || isOnPath) colorInverseOnSurfaceArgb else kindAccentArgb
-                    nodeFillPaint.alpha = if (isSelected || isOnPath) 255 else (alphaInt * 0.8f).toInt()
-                    nc.drawCircle(sx, sy, (sr * 0.28f).coerceIn(2f * densityPx, 6f * densityPx), nodeFillPaint)
+                if (photoBmp == null && !dimmed) {
+                    if (!isInteracting && sr >= 10.5f * densityPx) {
+                        nodeGlyphPaint.color = if (isSelected || isOnPath || isSearchHit) selectedGlyphArgb else kindAccentArgb
+                        nodeGlyphPaint.alpha = 235
+                        nodeGlyphPaint.textSize = (sr * 0.82f).coerceIn(8.5f * densityPx, 16f * densityPx)
+                        nc.drawText(
+                            visualKindGlyph(node.kind),
+                            sx,
+                            sy + nodeGlyphPaint.textSize * 0.35f,
+                            nodeGlyphPaint
+                        )
+                    } else if (isSelected || isOnPath || isSearchHit || sr >= 5.5f * densityPx) {
+                        nodeFillPaint.color = if (isSelected || isOnPath || isSearchHit) selectedGlyphArgb else kindAccentArgb
+                        nodeFillPaint.alpha = if (isSelected || isOnPath || isSearchHit) 255 else 210
+                        nc.drawCircle(sx, sy, (sr * 0.32f).coerceIn(2f * densityPx, 5.5f * densityPx), nodeFillPaint)
+                    }
                 }
 
                 if (node.isPinned && !dimmed) {
@@ -2898,16 +3046,22 @@ private fun VisualGraphCanvas(
                 }
             }
 
-            // Flush batched zoomed-out tiny nodes in 1-2 single drawPoints calls
-            if (tinyNodePos > 0) {
-                tinyNodePaint.color = colorOnSurfaceVar.copy(alpha = if (hasPath || hasFocus || hasSearch) 0.18f else 0.72f).toArgb()
-                tinyNodePaint.strokeWidth = (3.4f * densityPx).coerceAtLeast(4f)
-                nc.drawPoints(tinyNodeBuf, 0, tinyNodePos, tinyNodePaint)
-            }
-            if (tinyHubPos > 0) {
-                tinyHubPaint.color = colorOnSurface.copy(alpha = if (hasPath || hasFocus || hasSearch) 0.22f else 0.88f).toArgb()
-                tinyHubPaint.strokeWidth = (5.0f * densityPx).coerceAtLeast(6f)
-                nc.drawPoints(tinyHubBuf, 0, tinyHubPos, tinyHubPaint)
+            // Flush batched zoomed-out tiny nodes per kind (at most 11 fast drawPoints calls)
+            val tinyNodeAlpha = if (hasPath || hasFocus || hasSearch) 52 else 210
+            val tinyHubAlpha = if (hasPath || hasFocus || hasSearch) 68 else 242
+            tinyNodePaint.strokeWidth = (3.8f * densityPx).coerceAtLeast(4.5f)
+            tinyHubPaint.strokeWidth = (5.6f * densityPx).coerceAtLeast(6.5f)
+            for (k in 0 until VISUAL_KIND_COUNT) {
+                val nPos = scratch.tinyNodeByKindPos[k]
+                if (nPos > 0) {
+                    tinyNodePaint.color = withArgbAlpha(kindAccentPalette[k], tinyNodeAlpha)
+                    nc.drawPoints(scratch.tinyNodeByKindBuf[k], 0, nPos, tinyNodePaint)
+                }
+                val hPos = scratch.tinyHubByKindPos[k]
+                if (hPos > 0) {
+                    tinyHubPaint.color = withArgbAlpha(kindAccentPalette[k], tinyHubAlpha)
+                    nc.drawPoints(scratch.tinyHubByKindBuf[k], 0, hPos, tinyHubPaint)
+                }
             }
 
             // 3. Zero-Allocation Decluttered Labels (pre-sorted priority order, cached text widths)
@@ -3161,17 +3315,21 @@ private fun VisualNodeThumbnail(
         GraphNodeKind.FILE -> Icons.Outlined.Folder
     }
 
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val isDark = (surfaceColor.red * 0.299f + surfaceColor.green * 0.587f + surfaceColor.blue * 0.114f) < 0.5f
+    val kindTint = Color(visualKindColorArgb(node.kind, isDark))
+
     Surface(
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
+        color = kindTint.copy(alpha = if (isDark) 0.16f else 0.12f),
+        border = BorderStroke(1.dp, kindTint.copy(alpha = 0.32f)),
         modifier = modifier.size(size)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
                 imageVector = fallbackIcon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                tint = kindTint,
                 modifier = Modifier.size(iconSize)
             )
             if (imageRequest != null) {

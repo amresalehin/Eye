@@ -366,12 +366,12 @@ object PreparedThumbnailCache {
      * Older versions used cacheDir; promote those entries lazily without rebuilding them.
      */
     internal fun cacheDirectory(context: Context): File =
-        cachedPrimaryDir ?: File(context.applicationContext.filesDir, DIRECTORY_NAME).also {
+        File(context.applicationContext.filesDir, DIRECTORY_NAME).also {
             cachedPrimaryDir = it
         }
 
     internal fun legacyCacheDirectory(context: Context): File =
-        cachedLegacyDir ?: File(context.applicationContext.cacheDir, DIRECTORY_NAME).also {
+        File(context.applicationContext.cacheDir, DIRECTORY_NAME).also {
             cachedLegacyDir = it
         }
 

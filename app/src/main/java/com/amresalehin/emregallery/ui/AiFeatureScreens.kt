@@ -2093,6 +2093,20 @@ internal fun AiSpeechScreen(
                 checked = sttConfig.autoStopOnSilence,
                 onCheckedChange = { SpeechToTextSettings.setAutoStopOnSilence(appCtx, it) }
             )
+            AiCardDivider()
+            AiSwitchRow(
+                icon = Icons.Outlined.Tune,
+                title = "Auto-punctuation",
+                checked = sttConfig.autoPunctuation,
+                onCheckedChange = { SpeechToTextSettings.setAutoPunctuation(appCtx, it) }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Live Device Preview",
+                checked = sttConfig.liveAndroidPreview,
+                onCheckedChange = { SpeechToTextSettings.setLiveAndroidPreview(appCtx, it) }
+            )
         }
     }
 }

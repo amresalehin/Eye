@@ -114,6 +114,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.amresalehin.emregallery.speech.AndroidLanguagePackStatus
+import com.amresalehin.emregallery.speech.AndroidLiveSpeechEngine
+import com.amresalehin.emregallery.speech.AndroidSpeechSupportInfo
 import com.amresalehin.emregallery.speech.SpeechEngineMode
 import com.amresalehin.emregallery.speech.SpeechLanguage
 import com.amresalehin.emregallery.speech.SpeechToTextEngine
@@ -200,10 +203,20 @@ fun SpeechToTextScreen(
     }
 
     val recorder = remember { SpeechToTextEngine.LivePcmRecorder() }
+    var androidLiveSession by remember { mutableStateOf<AndroidLiveSpeechEngine.LiveSession?>(null) }
+    var recordingDirectAndroidMode by remember { mutableStateOf(false) }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
     var livePartialText by remember { mutableStateOf("") }
+    var detectedLiveLanguage by remember { mutableStateOf("") }
     var recordingLevel by remember { mutableFloatStateOf(0f) }
+
+    // Android built-in speech support & biasing state
+    var androidSupportInfo by remember { mutableStateOf<AndroidSpeechSupportInfo?>(null) }
+    var isDownloadingAndroidPack by remember { mutableStateOf(false) }
+    var androidPackProgress by remember { mutableIntStateOf(0) }
+    var androidPackStatusNote by remember { mutableStateOf<String?>(null) }
+    var biasingPhrasesInput by rememberSaveable { mutableStateOf("") }
 
     var isTranscribing by remember { mutableStateOf(false) }
     var transcribeProgressText by remember { mutableStateOf("") }
@@ -294,6 +307,8 @@ fun SpeechToTextScreen(
             installedTiers = tiers
             installedTierBytes = bytesMap
             cloudConfigured = cloud
+            val lang = SpeechToTextSettings.current(appCtx).language
+            androidSupportInfo = AndroidLiveSpeechEngine.checkOfflineLanguageSupport(appCtx, lang)
         }
     }
 
@@ -302,7 +317,12 @@ fun SpeechToTextScreen(
         remoteEndpointInput = loaded.cloudEndpointOverride
         remoteApiKeyInput = loaded.cloudApiKeyOverride
         remoteModelInput = loaded.cloudModelOverride
+        biasingPhrasesInput = loaded.biasingPhrases
         refreshModelAndStoreState()
+    }
+
+    LaunchedEffect(config.language) {
+        androidSupportInfo = AndroidLiveSpeechEngine.checkOfflineLanguageSupport(appCtx, config.language)
     }
 
     LaunchedEffect(history) {
@@ -333,6 +353,8 @@ fun SpeechToTextScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            androidLiveSession?.cancel()
+            androidLiveSession = null
             recorder.cancel()
             transcribeJob?.cancel()
             downloadJob?.cancel()
@@ -344,6 +366,7 @@ fun SpeechToTextScreen(
         if (!isRecording) {
             recordingLevel = 0f
             livePartialText = ""
+            detectedLiveLanguage = ""
             return@LaunchedEffect
         }
         val startMs = System.currentTimeMillis()
@@ -353,8 +376,8 @@ fun SpeechToTextScreen(
         }
     }
 
-    LaunchedEffect(isRecording, config.engineMode, config.language, config.whisperTier, installedTiers) {
-        if (!isRecording || config.engineMode == SpeechEngineMode.CLOUD || installedTiers.isEmpty()) {
+    LaunchedEffect(isRecording, androidLiveSession, config.engineMode, config.language, config.whisperTier, installedTiers) {
+        if (!isRecording || androidLiveSession != null || config.engineMode == SpeechEngineMode.CLOUD || config.engineMode == SpeechEngineMode.DEVICE || installedTiers.isEmpty()) {
             return@LaunchedEffect
         }
         var lastSamples = 0
@@ -482,14 +505,65 @@ fun SpeechToTextScreen(
         return saved
     }
 
+    fun commitDirectAndroidTranscript(text: String, engineLabel: String, capturedSeconds: Int, detectedLang: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) {
+            statusBanner = "No speech detected"
+            return
+        }
+        scope.launch {
+            val newId = UUID.randomUUID().toString()
+            val langIso = detectedLang.substringBefore('-').ifBlank { config.language.isoCode }
+            val saved = withContext(Dispatchers.IO) {
+                SpeechTranscriptStore.upsert(
+                    appCtx,
+                    SpeechTranscriptRecord(
+                        id = newId,
+                        title = SpeechTranscriptStore.defaultTitleFor(),
+                        text = clean,
+                        originalText = clean,
+                        audioPath = "",
+                        sourceKind = SpeechTranscriptRecord.SOURCE_RECORDED,
+                        engineUsed = engineLabel,
+                        languageIso = langIso,
+                        durationSeconds = capturedSeconds
+                    )
+                )
+            }
+            openRecordInEditor(saved, switchToTranscribe = false)
+        }
+    }
+
     fun stopRecordingAndTranscribe() {
         if (!isRecording) return
         isRecording = false
         val capturedSeconds = recordingSeconds
+        val capturedDetectedLang = detectedLiveLanguage
+        val activeSession = androidLiveSession
+        val wasDirectAndroid = recordingDirectAndroidMode
+        androidLiveSession = null
+        recordingDirectAndroidMode = false
+
+        if (wasDirectAndroid) {
+            val liveText = activeSession?.stop().orEmpty().ifBlank { livePartialText }
+            val engineLabel = activeSession?.engineLabel ?: "Android On-Device"
+            commitDirectAndroidTranscript(liveText, engineLabel, capturedSeconds, capturedDetectedLang)
+            return
+        }
+
+        val liveFallbackText = activeSession?.stop().orEmpty().ifBlank { livePartialText }
+        val liveEngineLabel = activeSession?.engineLabel ?: "Android On-Device"
+        val isDevicePrimary = config.engineMode == SpeechEngineMode.DEVICE ||
+            (config.engineMode == SpeechEngineMode.AUTO && installedTiers.isEmpty() && !cloudConfigured)
+
         transcribeJob?.cancel()
         transcribeJob = scope.launch {
             isTranscribing = true
-            transcribeProgressText = "Transcribing recording..."
+            transcribeProgressText = if (isDevicePrimary && liveFallbackText.isNotBlank()) {
+                "Saving live transcript..."
+            } else {
+                "Transcribing recording..."
+            }
             statusBanner = null
             try {
                 val pcm = withContext(Dispatchers.IO) { recorder.stopAndGetPcm16k() }
@@ -503,8 +577,26 @@ fun SpeechToTextScreen(
                         }
                     )
                 }
-                val result = SpeechToTextEngine.transcribePcm16k(appCtx, pcm)
+                val result = if (isDevicePrimary && liveFallbackText.isNotBlank()) {
+                    com.amresalehin.emregallery.speech.SpeechTranscriptResult(
+                        text = liveFallbackText.trim(),
+                        engineUsed = liveEngineLabel
+                    )
+                } else {
+                    val primary = SpeechToTextEngine.transcribePcm16k(appCtx, pcm)
+                    if (primary.text.isNotBlank()) {
+                        primary
+                    } else if (liveFallbackText.isNotBlank()) {
+                        com.amresalehin.emregallery.speech.SpeechTranscriptResult(
+                            text = liveFallbackText.trim(),
+                            engineUsed = liveEngineLabel
+                        )
+                    } else {
+                        primary
+                    }
+                }
                 if (result.error == null && result.text.isNotBlank()) {
+                    val langIso = capturedDetectedLang.substringBefore('-').ifBlank { config.language.isoCode }
                     val saved = withContext(Dispatchers.IO) {
                         SpeechTranscriptStore.upsert(
                             appCtx,
@@ -516,7 +608,7 @@ fun SpeechToTextScreen(
                                 audioPath = savedWavPath,
                                 sourceKind = SpeechTranscriptRecord.SOURCE_RECORDED,
                                 engineUsed = result.engineUsed,
-                                languageIso = config.language.isoCode,
+                                languageIso = langIso,
                                 durationSeconds = capturedSeconds
                             )
                         )
@@ -537,17 +629,121 @@ fun SpeechToTextScreen(
     fun beginVoiceRecording() {
         releasePlayer()
         statusBanner = null
+        livePartialText = ""
+        detectedLiveLanguage = ""
+        val isDevicePrimary = config.engineMode == SpeechEngineMode.DEVICE ||
+            (config.engineMode == SpeechEngineMode.AUTO && installedTiers.isEmpty() && !cloudConfigured)
+        val canPipe = AndroidLiveSpeechEngine.supportsAudioSourcePipe(appCtx)
+
+        // Direct Android mic mode when DEVICE is primary on API < 33 (no EXTRA_AUDIO_SOURCE pipe)
+        if (!canPipe && isDevicePrimary && AndroidLiveSpeechEngine.isAnyRecognitionAvailable(appCtx)) {
+            val session = AndroidLiveSpeechEngine.LiveSession(
+                context = appCtx,
+                language = config.language,
+                preferOffline = true,
+                continuous = !config.autoStopOnSilence,
+                autoPunctuation = config.autoPunctuation,
+                biasingStrings = config.parsedBiasingStrings(),
+                useAudioPipe = false,
+                onUpdate = { full, _ ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isRecording) livePartialText = full
+                    }
+                },
+                onRmsDb = { level ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isRecording) recordingLevel = level
+                    }
+                },
+                onLanguageDetected = { tag ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isRecording) detectedLiveLanguage = tag
+                    }
+                },
+                onFinalized = { finalText, engineLabel ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isRecording) {
+                            val secs = recordingSeconds
+                            val lang = detectedLiveLanguage
+                            isRecording = false
+                            recordingDirectAndroidMode = false
+                            androidLiveSession = null
+                            commitDirectAndroidTranscript(finalText, engineLabel, secs, lang)
+                        }
+                    }
+                },
+                onError = { msg ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isRecording) {
+                            isRecording = false
+                            recordingDirectAndroidMode = false
+                            androidLiveSession = null
+                            statusBanner = msg
+                        }
+                    }
+                }
+            )
+            if (session.start()) {
+                androidLiveSession = session
+                recordingDirectAndroidMode = true
+                recordingSeconds = 0
+                isRecording = true
+                return
+            }
+        }
+
+        // Simultaneous WAV recording + Android 13+ on-device live transcription pipe
+        var pipeSession: AndroidLiveSpeechEngine.LiveSession? = null
+        if (canPipe && (isDevicePrimary || config.liveAndroidPreview)) {
+            val session = AndroidLiveSpeechEngine.LiveSession(
+                context = appCtx,
+                language = config.language,
+                preferOffline = true,
+                continuous = true,
+                autoPunctuation = config.autoPunctuation,
+                biasingStrings = config.parsedBiasingStrings(),
+                useAudioPipe = true,
+                onUpdate = { full, _ ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isRecording) livePartialText = full
+                    }
+                },
+                onLanguageDetected = { tag ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isRecording) detectedLiveLanguage = tag
+                    }
+                },
+                onError = { msg ->
+                    scope.launch(Dispatchers.Main) {
+                        if (isDevicePrimary && isRecording) statusBanner = msg
+                    }
+                }
+            )
+            if (session.start()) {
+                pipeSession = session
+                androidLiveSession = session
+            }
+        }
+
         val started = recorder.start(
             onRmsDb = { level -> recordingLevel = level },
             onAutoStop = {
                 scope.launch { stopRecordingAndTranscribe() }
             },
-            autoStopOnSilence = config.autoStopOnSilence
+            autoStopOnSilence = config.autoStopOnSilence,
+            onPcmBytes = if (pipeSession != null) {
+                { bytes, len -> pipeSession.writePcm16kBytes(bytes, len) }
+            } else {
+                null
+            }
         )
         if (started) {
+            recordingDirectAndroidMode = false
             recordingSeconds = 0
             isRecording = true
         } else {
+            pipeSession?.cancel()
+            androidLiveSession = null
             statusBanner = "Microphone busy or unavailable"
         }
     }
@@ -860,15 +1056,21 @@ fun SpeechToTextScreen(
     }
 
     // Active privacy badge label (Scrib-style on-screen transparency)
-    val privacyBadge = remember(config, installedTiers, cloudConfigured) {
+    val privacyBadge = remember(config, installedTiers, cloudConfigured, androidSupportInfo) {
         val usingRemote = when (config.engineMode) {
             SpeechEngineMode.CLOUD -> true
             SpeechEngineMode.LOCAL -> false
+            SpeechEngineMode.DEVICE -> androidSupportInfo?.onDeviceAvailable == false
             SpeechEngineMode.AUTO -> installedTiers.isEmpty() && cloudConfigured
         }
         if (usingRemote) {
-            val host = extractHostLabel(config.cloudEndpointOverride) ?: "Cloud"
+            val host = if (config.engineMode == SpeechEngineMode.DEVICE) "Android"
+            else extractHostLabel(config.cloudEndpointOverride) ?: "Cloud"
             "Remote · $host" to true
+        } else if (config.engineMode == SpeechEngineMode.DEVICE ||
+            (config.engineMode == SpeechEngineMode.AUTO && installedTiers.isEmpty() && !cloudConfigured)
+        ) {
+            "Offline · Device" to false
         } else {
             "Offline" to false
         }
@@ -1077,15 +1279,38 @@ fun SpeechToTextScreen(
                                             color = MaterialTheme.colorScheme.error,
                                             trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                         )
-                                        if (livePartialText.isNotBlank()) {
-                                            Text(
-                                                text = livePartialText,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 3,
-                                                overflow = TextOverflow.Ellipsis,
+                                        if (detectedLiveLanguage.isNotBlank() || livePartialText.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                 modifier = Modifier.fillMaxWidth()
-                                            )
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    if (detectedLiveLanguage.isNotBlank()) {
+                                                        Text(
+                                                            text = detectedLiveLanguage,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    if (livePartialText.isNotBlank()) {
+                                                        Text(
+                                                            text = livePartialText,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 6,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1995,6 +2220,187 @@ fun SpeechToTextScreen(
                                     checked = config.autoStopOnSilence,
                                     onCheckedChange = { SpeechToTextSettings.setAutoStopOnSilence(appCtx, it) }
                                 )
+                                SttSwitchRow(
+                                    title = "Auto-punctuation",
+                                    checked = config.autoPunctuation,
+                                    onCheckedChange = { SpeechToTextSettings.setAutoPunctuation(appCtx, it) }
+                                )
+                                SttSwitchRow(
+                                    title = "Live preview",
+                                    checked = config.liveAndroidPreview,
+                                    onCheckedChange = { SpeechToTextSettings.setLiveAndroidPreview(appCtx, it) }
+                                )
+                            }
+                        }
+                    }
+
+                    // 1b. Android Built-In Device Speech card (offline packs & contextual biasing)
+                    item(key = "stt_device_speech_card") {
+                        val support = androidSupportInfo
+                        val packStatus = support?.status ?: AndroidLanguagePackStatus.UNAVAILABLE
+                        val targetTag = support?.targetTag ?: AndroidLiveSpeechEngine.resolveBcp47Tag(config.language)
+                        Card(
+                            shape = RoundedCornerShape(26.dp),
+                            colors = CardDefaults.cardColors(containerColor = cardBackground),
+                            border = cardBorder,
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Device Speech",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (packStatus == AndroidLanguagePackStatus.INSTALLED) {
+                                            MaterialTheme.colorScheme.inverseSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        }
+                                    ) {
+                                        Text(
+                                            text = "$targetTag · ${packStatus.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (packStatus == AndroidLanguagePackStatus.INSTALLED) {
+                                                MaterialTheme.colorScheme.inverseOnSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (support?.onDeviceAvailable == true &&
+                                        (packStatus == AndroidLanguagePackStatus.DOWNLOADABLE ||
+                                            packStatus == AndroidLanguagePackStatus.PENDING ||
+                                            packStatus == AndroidLanguagePackStatus.UNAVAILABLE)
+                                    ) {
+                                        SttActionPill(
+                                            label = if (isDownloadingAndroidPack) "Downloading $androidPackProgress%" else "Download Pack",
+                                            icon = Icons.Filled.Download,
+                                            emphasized = true,
+                                            onClick = {
+                                                if (isDownloadingAndroidPack) return@SttActionPill
+                                                scope.launch {
+                                                    isDownloadingAndroidPack = true
+                                                    androidPackProgress = 0
+                                                    androidPackStatusNote = null
+                                                    val res = AndroidLiveSpeechEngine.triggerLanguagePackDownload(
+                                                        context = appCtx,
+                                                        language = config.language,
+                                                        onProgress = { pct ->
+                                                            scope.launch(Dispatchers.Main) {
+                                                                androidPackProgress = pct
+                                                            }
+                                                        }
+                                                    )
+                                                    isDownloadingAndroidPack = false
+                                                    androidPackStatusNote = res.fold(
+                                                        onSuccess = { it },
+                                                        onFailure = { it.message ?: "Download failed" }
+                                                    )
+                                                    androidSupportInfo = AndroidLiveSpeechEngine.checkOfflineLanguageSupport(
+                                                        appCtx,
+                                                        config.language
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                    SttActionPill(
+                                        label = "Check",
+                                        icon = Icons.Outlined.Refresh,
+                                        onClick = {
+                                            scope.launch {
+                                                androidPackStatusNote = null
+                                                androidSupportInfo = AndroidLiveSpeechEngine.checkOfflineLanguageSupport(
+                                                    appCtx,
+                                                    config.language
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+
+                                if (isDownloadingAndroidPack) {
+                                    LinearProgressIndicator(
+                                        progress = { (androidPackProgress / 100f).coerceIn(0f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                    )
+                                }
+
+                                androidPackStatusNote?.let { note ->
+                                    Text(
+                                        text = note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                )
+
+                                OutlinedTextField(
+                                    value = biasingPhrasesInput,
+                                    onValueChange = { biasingPhrasesInput = it },
+                                    placeholder = { Text("Biasing terms (comma-separated)") },
+                                    singleLine = false,
+                                    maxLines = 3,
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = sttTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    SttActionPill(
+                                        label = "Save Terms",
+                                        icon = Icons.Outlined.Check,
+                                        emphasized = biasingPhrasesInput.trim() != config.biasingPhrases,
+                                        onClick = {
+                                            SpeechToTextSettings.setBiasingPhrases(appCtx, biasingPhrasesInput)
+                                            Toast.makeText(context, "Saved", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    if (biasingPhrasesInput.isNotBlank() || config.biasingPhrases.isNotBlank()) {
+                                        SttActionPill(
+                                            label = "Clear",
+                                            icon = Icons.Outlined.Close,
+                                            onClick = {
+                                                biasingPhrasesInput = ""
+                                                SpeechToTextSettings.setBiasingPhrases(appCtx, "")
+                                                Toast.makeText(context, "Cleared", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

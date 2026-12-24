@@ -96,6 +96,17 @@ object SpeechToTextEngine {
         val lang = languageOverride ?: cfg.language
         val mode = modeOverride ?: cfg.engineMode
 
+        // 0. Android Built-In On-Device Recognizer when DEVICE mode is selected
+        if (mode == SpeechEngineMode.DEVICE) {
+            return@withContext AndroidLiveSpeechEngine.transcribePcm16k(
+                context = appCtx,
+                pcm16k = trimmed,
+                language = lang,
+                autoPunctuation = cfg.autoPunctuation,
+                biasingStrings = cfg.parsedBiasingStrings()
+            )
+        }
+
         // 1. Local Whisper ONNX when LOCAL or AUTO (if installed)
         if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
             if (WhisperOnnxEngine.anyTierInstalled(appCtx) != null) {
@@ -138,6 +149,18 @@ object SpeechToTextEngine {
             }
         }
 
+        // 3. AUTO fallback to Android Built-In On-Device Recognizer (API 33+)
+        if (mode == SpeechEngineMode.AUTO && AndroidLiveSpeechEngine.supportsAudioSourcePipe(appCtx)) {
+            val deviceRes = AndroidLiveSpeechEngine.transcribePcm16k(
+                context = appCtx,
+                pcm16k = trimmed,
+                language = lang,
+                autoPunctuation = cfg.autoPunctuation,
+                biasingStrings = cfg.parsedBiasingStrings()
+            )
+            if (deviceRes.text.isNotBlank()) return@withContext deviceRes
+        }
+
         SpeechTranscriptResult("", "none", "No speech engine produced a transcript")
     }
 
@@ -157,6 +180,11 @@ object SpeechToTextEngine {
         val cfg = SpeechToTextSettings.current(appCtx)
         val lang = languageOverride ?: cfg.language
         val mode = cfg.engineMode
+
+        // 0. Explicit Android Built-In On-Device mode (API 33+ EXTRA_AUDIO_SOURCE streaming)
+        if (mode == SpeechEngineMode.DEVICE) {
+            return@withContext transcribeAudioFileWithAndroidOnDevice(appCtx, file, lang, cfg)
+        }
 
         // Prefer local Whisper ONNX if installed and allowed (streaming 4-min windows up to 3 hours)
         if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
@@ -247,7 +275,62 @@ object SpeechToTextEngine {
             }
         }
 
-        SpeechTranscriptResult("", "none", "No local Whisper model or cloud API configured")
+        // AUTO fallback to Android Built-In On-Device Recognizer (API 33+)
+        if (mode == SpeechEngineMode.AUTO && AndroidLiveSpeechEngine.supportsAudioSourcePipe(appCtx)) {
+            val deviceRes = transcribeAudioFileWithAndroidOnDevice(appCtx, file, lang, cfg)
+            if (deviceRes.text.isNotBlank()) return@withContext deviceRes
+        }
+
+        SpeechTranscriptResult("", "none", "No local Whisper model, device recognizer, or cloud API configured")
+    }
+
+    private suspend fun transcribeAudioFileWithAndroidOnDevice(
+        appCtx: Context,
+        file: File,
+        lang: SpeechLanguage,
+        cfg: SpeechToTextConfig
+    ): SpeechTranscriptResult {
+        if (!AndroidLiveSpeechEngine.supportsAudioSourcePipe(appCtx)) {
+            return SpeechTranscriptResult(
+                "",
+                "Android On-Device",
+                "On-device audio file transcription requires Android 13+ with Speech Services"
+            )
+        }
+        val out = StringBuilder()
+        var lastErr: String? = null
+        val streamed = WhisperOnnxEngine.decodeMediaInWindows(
+            file = file,
+            windowSeconds = 90,
+            maxDurationSeconds = 10_800
+        ) { offsetSec, slice ->
+            val trimmed = trimSilence(slice)
+            if (trimmed.size >= WhisperOnnxEngine.SAMPLE_RATE / 4) {
+                val res = AndroidLiveSpeechEngine.transcribePcm16k(
+                    context = appCtx,
+                    pcm16k = trimmed,
+                    language = lang,
+                    autoPunctuation = cfg.autoPunctuation,
+                    biasingStrings = cfg.parsedBiasingStrings()
+                )
+                if (res.text.isNotBlank()) {
+                    if (out.isNotEmpty()) out.append(if (cfg.includeTimestamps) "\n" else " ")
+                    if (cfg.includeTimestamps) {
+                        out.append(WhisperOnnxEngine.formatTimestampTag(offsetSec)).append(' ')
+                    }
+                    out.append(res.text.trim())
+                } else if (res.error != null) {
+                    lastErr = res.error
+                }
+            }
+            true
+        }
+        val text = out.toString().trim()
+        return if (streamed && text.isNotBlank()) {
+            SpeechTranscriptResult(text, "Android On-Device")
+        } else {
+            SpeechTranscriptResult("", "Android On-Device", lastErr ?: "No speech detected")
+        }
     }
 
     private fun transcribeFileWithCloud(
@@ -534,7 +617,8 @@ object SpeechToTextEngine {
             autoStopOnSilence: Boolean = true,
             silenceTimeoutMs: Long = 1_500L,
             maxDurationMs: Long = 600_000L,
-            onAutoStop: (() -> Unit)? = null
+            onAutoStop: (() -> Unit)? = null,
+            onPcmBytes: ((ByteArray, Int) -> Unit)? = null
         ): Boolean {
             if (!recording.compareAndSet(false, true)) return false
             pcmOut.reset()
@@ -578,9 +662,11 @@ object SpeechToTextEngine {
                                 sumSq += s.toDouble() * s.toDouble()
                                 byteBuf.putShort(s)
                             }
+                            val byteLen = read * 2
                             synchronized(pcmOut) {
-                                pcmOut.write(byteBuf.array(), 0, read * 2)
+                                pcmOut.write(byteBuf.array(), 0, byteLen)
                             }
+                            onPcmBytes?.invoke(byteBuf.array(), byteLen)
                             val rms = sqrt(sumSq / read) / 32768.0
                             val db = if (rms > 1e-5) (20.0 * log10(rms) + 60.0).toFloat().coerceIn(0f, 60f) else 0f
                             onRmsDb(db / 6f)

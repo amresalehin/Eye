@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class SpeechEngineMode(val id: String, val label: String) {
     AUTO("auto", "Auto"),
+    DEVICE("device", "Device"),
     LOCAL("local", "Local"),
     CLOUD("cloud", "Cloud");
 
@@ -115,10 +116,20 @@ data class SpeechToTextConfig(
     val autoStopOnSilence: Boolean = true,
     val includeTimestamps: Boolean = true,
     val enableSpeakerDiarization: Boolean = true,
+    val autoPunctuation: Boolean = true,
+    val liveAndroidPreview: Boolean = true,
+    val biasingPhrases: String = "",
     val cloudEndpointOverride: String = "",
     val cloudApiKeyOverride: String = "",
     val cloudModelOverride: String = ""
-)
+) {
+    fun parsedBiasingStrings(): List<String> = biasingPhrases
+        .split(',', '\n', ';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(100)
+}
 
 object SpeechToTextSettings {
     private const val PREFS_NAME = "speech_to_text_prefs"
@@ -130,6 +141,9 @@ object SpeechToTextSettings {
     private const val KEY_AUTO_STOP_SILENCE = "auto_stop_silence"
     private const val KEY_INCLUDE_TIMESTAMPS = "include_timestamps"
     private const val KEY_SPEAKER_DIARIZATION = "speaker_diarization"
+    private const val KEY_AUTO_PUNCTUATION = "auto_punctuation"
+    private const val KEY_LIVE_ANDROID_PREVIEW = "live_android_preview"
+    private const val KEY_BIASING_PHRASES = "biasing_phrases"
     private const val KEY_CLOUD_ENDPOINT = "cloud_endpoint"
     private const val KEY_CLOUD_API_KEY = "cloud_api_key"
     private const val KEY_CLOUD_MODEL = "cloud_model"
@@ -153,6 +167,9 @@ object SpeechToTextSettings {
             autoStopOnSilence = prefs.getBoolean(KEY_AUTO_STOP_SILENCE, true),
             includeTimestamps = prefs.getBoolean(KEY_INCLUDE_TIMESTAMPS, true),
             enableSpeakerDiarization = prefs.getBoolean(KEY_SPEAKER_DIARIZATION, true),
+            autoPunctuation = prefs.getBoolean(KEY_AUTO_PUNCTUATION, true),
+            liveAndroidPreview = prefs.getBoolean(KEY_LIVE_ANDROID_PREVIEW, true),
+            biasingPhrases = prefs.getString(KEY_BIASING_PHRASES, "").orEmpty(),
             cloudEndpointOverride = prefs.getString(KEY_CLOUD_ENDPOINT, "").orEmpty(),
             cloudApiKeyOverride = prefs.getString(KEY_CLOUD_API_KEY, "").orEmpty(),
             cloudModelOverride = prefs.getString(KEY_CLOUD_MODEL, "").orEmpty()
@@ -206,6 +223,25 @@ object SpeechToTextSettings {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_SPEAKER_DIARIZATION, enabled).apply()
         _state.value = current(context).copy(enableSpeakerDiarization = enabled)
+    }
+
+    fun setAutoPunctuation(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_AUTO_PUNCTUATION, enabled).apply()
+        _state.value = current(context).copy(autoPunctuation = enabled)
+    }
+
+    fun setLiveAndroidPreview(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_LIVE_ANDROID_PREVIEW, enabled).apply()
+        _state.value = current(context).copy(liveAndroidPreview = enabled)
+    }
+
+    fun setBiasingPhrases(context: Context, phrases: String) {
+        val clean = phrases.trim()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_BIASING_PHRASES, clean).apply()
+        _state.value = current(context).copy(biasingPhrases = clean)
     }
 
     fun setCloudOverrides(

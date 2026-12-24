@@ -2675,8 +2675,10 @@ class IndexingForegroundService : Service() {
                     val speechConfig = com.amresalehin.emregallery.speech.SpeechToTextSettings.current(appCtx)
                     val localReady = com.amresalehin.emregallery.speech.WhisperOnnxEngine.anyTierInstalled(appCtx) != null
                     val cloudReady = com.amresalehin.emregallery.speech.SpeechToTextEngine.isCloudSttConfigured(appCtx)
+                    val deviceReady = com.amresalehin.emregallery.speech.AndroidLiveSpeechEngine.supportsAudioSourcePipe(appCtx)
                     when (speechConfig.engineMode) {
-                        com.amresalehin.emregallery.speech.SpeechEngineMode.AUTO -> localReady || cloudReady
+                        com.amresalehin.emregallery.speech.SpeechEngineMode.AUTO -> localReady || cloudReady || deviceReady
+                        com.amresalehin.emregallery.speech.SpeechEngineMode.DEVICE -> deviceReady
                         com.amresalehin.emregallery.speech.SpeechEngineMode.LOCAL -> localReady
                         com.amresalehin.emregallery.speech.SpeechEngineMode.CLOUD -> cloudReady
                     }

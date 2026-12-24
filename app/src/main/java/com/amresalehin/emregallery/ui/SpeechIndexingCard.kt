@@ -318,15 +318,19 @@ fun SpeechIndexingCard(
     }
 
     val failedAudioFiles = audioCounts.failedAudioFiles
+    val deviceSpeechReady = remember(context) {
+        com.amresalehin.emregallery.speech.AndroidLiveSpeechEngine.supportsAudioSourcePipe(context)
+    }
     val engineReady = when (config.engineMode) {
-        SpeechEngineMode.AUTO -> whisperAvailable || cloudReady
+        SpeechEngineMode.AUTO -> whisperAvailable || cloudReady || deviceSpeechReady
+        SpeechEngineMode.DEVICE -> deviceSpeechReady
         SpeechEngineMode.LOCAL -> whisperAvailable
         SpeechEngineMode.CLOUD -> cloudReady
     }
     val needsCloudConfiguration = config.engineMode == SpeechEngineMode.CLOUD && !cloudReady
     val needsModelDownload = !whisperAvailable && (
         config.engineMode == SpeechEngineMode.LOCAL ||
-            (config.engineMode == SpeechEngineMode.AUTO && !cloudReady)
+            (config.engineMode == SpeechEngineMode.AUTO && !cloudReady && !deviceSpeechReady)
         )
 
     val liveProcessed = when {
@@ -381,7 +385,7 @@ fun SpeechIndexingCard(
     }
 
     fun toggleWhisperModel() {
-        if (isTaskActive || config.engineMode == SpeechEngineMode.CLOUD) return
+        if (isTaskActive || config.engineMode == SpeechEngineMode.CLOUD || config.engineMode == SpeechEngineMode.DEVICE) return
         val tier = config.whisperTier
         activeJob = scope.launch(Dispatchers.IO) {
             val deleting = whisperInstalled
@@ -824,7 +828,7 @@ fun SpeechIndexingCard(
                         }
                     )
 
-                    if (config.engineMode != SpeechEngineMode.CLOUD) {
+                    if (config.engineMode != SpeechEngineMode.CLOUD && config.engineMode != SpeechEngineMode.DEVICE) {
                         Text(
                             text = "Model",
                             style = MaterialTheme.typography.bodyMedium.copy(
@@ -1007,7 +1011,7 @@ fun SpeechIndexingCard(
                                     )
                                 )
                             }
-                            if (config.engineMode != SpeechEngineMode.CLOUD) {
+                            if (config.engineMode != SpeechEngineMode.CLOUD && config.engineMode != SpeechEngineMode.DEVICE) {
                                 add(
                                     IndexingCardAction(
                                         label = if (whisperInstalled) "Delete Model" else "Download",

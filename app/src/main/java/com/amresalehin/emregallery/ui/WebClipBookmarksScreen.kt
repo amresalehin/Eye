@@ -1136,13 +1136,11 @@ fun WebClipBookmarksScreen(
 
             // Single Triage & Active #tag Filter Row
             if (clips.isNotEmpty() || trashedClips.isNotEmpty() || activeTagFilter != null) {
-                Row(
+                CenteredScrollablePillRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    spacing = 8.dp
                 ) {
                     activeTagFilter?.takeIf { selected ->
                         tagFilterPills.none { it.first.equals(selected, ignoreCase = true) }
@@ -1653,13 +1651,11 @@ fun WebClipBookmarksScreen(
                 }
 
                 // Source Filter Pills (All / Custom / AI) + Expand/Collapse All (matches TagTreeScreen)
-                Row(
+                CenteredScrollablePillRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    spacing = 8.dp
                 ) {
                     TagSourceFilter.entries.forEach { filter ->
                         val selected = tagsSourceFilter == filter
@@ -2908,11 +2904,9 @@ fun WebClipBookmarksScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    CenteredScrollablePillRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 6.dp
                     ) {
                         listOf("URL", "Note", "Image", "PDF").forEach { tab ->
                             val selected = captureTab == tab
@@ -3310,9 +3304,9 @@ fun WebClipBookmarksScreen(
                     )
                     if (settings.lists.isNotEmpty()) {
                         Text("Parent (optional)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        CenteredScrollablePillRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            spacing = 6.dp
                         ) {
                             listOf<Pair<String?, String>>(null to "Root")
                                 .plus(settings.lists.map { it.id to WebClipperEngine.formatListDisplayPath(settings.lists, it.id) })
@@ -3484,9 +3478,9 @@ fun WebClipBookmarksScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    CenteredScrollablePillRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 6.dp
                     ) {
                         WebClipRuleTrigger.entries.forEach { trig ->
                             val selected = selectedTrigger == trig
@@ -3528,9 +3522,9 @@ fun WebClipBookmarksScreen(
                         label = { Text("Has tag") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    CenteredScrollablePillRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 6.dp
                     ) {
                         listOf<Pair<String?, String>>(null to "Any type", "link" to "Link", "note" to "Note", "image" to "Image", "pdf" to "PDF").forEach { (typeVal, label) ->
                             val selected = clipTypeFilter == typeVal
@@ -3557,9 +3551,9 @@ fun WebClipBookmarksScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (settings.lists.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        CenteredScrollablePillRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            spacing = 6.dp
                         ) {
                             listOf<Pair<String?, String>>(null to "No list")
                                 .plus(settings.lists.map { it.id to WebClipperEngine.formatListDisplayPath(settings.lists, it.id) })

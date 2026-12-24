@@ -409,8 +409,8 @@ class IndexingForegroundService : Service() {
         TASK_SEMANTIC -> "Semantic"
         TASK_SEMANTIC_MODEL -> "CLIP Model"
         TASK_KNOWLEDGE -> "Knowledge"
-        TASK_SPEECH -> "Speech to Text"
-        TASK_VISUAL_GRAPH -> "Visual Graph"
+        TASK_SPEECH -> "Speech"
+        TASK_VISUAL_GRAPH -> "Graph"
         else -> "Indexing"
     }
 
@@ -1341,7 +1341,7 @@ class IndexingForegroundService : Service() {
         )
         postProgress(
             TASK_SPEECH,
-            "Speech to Text",
+            "Speech",
             if (targetFiles.isEmpty()) "No audio files" else "0 / ${targetFiles.size}",
             0,
             targetFiles.size,
@@ -1411,7 +1411,7 @@ class IndexingForegroundService : Service() {
             refreshWakeLockLease()
             postProgress(
                 TASK_SPEECH,
-                "Speech to Text",
+                "Speech",
                 "$processed / ${targetFiles.size}",
                 processed,
                 targetFiles.size,
@@ -1448,7 +1448,7 @@ class IndexingForegroundService : Service() {
         )
         postProgress(
             TASK_SPEECH,
-            "Speech to Text",
+            "Speech",
             "${targetFiles.size} / ${targetFiles.size}",
             targetFiles.size,
             targetFiles.size,
@@ -1470,7 +1470,7 @@ class IndexingForegroundService : Service() {
                         mediaStore.listIndexedDocuments(
                             modelId = profile.knowledgeModelId,
                             onlyFilesAndNotes = true,
-                            limit = 500
+                            limit = Int.MAX_VALUE
                         )
                     }
                     updateState(
@@ -1483,7 +1483,7 @@ class IndexingForegroundService : Service() {
                         currentItemName = "",
                         error = null
                     )
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
                     var addedTotal = 0
                     for ((index, doc) in docs.withIndex()) {
                         currentCoroutineContext().ensureActive()
@@ -1514,7 +1514,7 @@ class IndexingForegroundService : Service() {
                         )
                         postProgress(
                             TASK_VISUAL_GRAPH,
-                            "Visual Graph",
+                            "Graph",
                             "${doc.title} · ${processed}/${docs.size}",
                             processed,
                             docs.size
@@ -1530,7 +1530,7 @@ class IndexingForegroundService : Service() {
                         stage = "Linking similar documents",
                         currentItemName = ""
                     )
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Linking similar documents…", -1, 0, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "Linking similar documents…", -1, 0, force = true)
                     awaitResume(TASK_VISUAL_GRAPH)
                     val similarLinks = extractor.linkSemanticallySimilarDocuments(appCtx)
                     com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
@@ -1543,18 +1543,27 @@ class IndexingForegroundService : Service() {
                         stage = "Rebuild complete",
                         currentItemStatus = summary
                     )
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", summary, docs.size, docs.size, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", summary, docs.size, docs.size, force = true)
                     null
                 }
 
                 VISUAL_GRAPH_MODE_ENRICH -> {
                     val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-                    val docs = withContext(Dispatchers.IO) {
+                    val allDocs = withContext(Dispatchers.IO) {
                         MediaKnowledgeStore.getInstance(appCtx).listIndexedDocuments(
                             modelId = profile.knowledgeModelId,
                             onlyFilesAndNotes = true,
-                            limit = 25
+                            limit = Int.MAX_VALUE
                         )
+                    }
+                    val docs = allDocs.filterNot { doc ->
+                        extractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
+                    }
+                    if (docs.isEmpty()) {
+                        val summary = if (allDocs.isEmpty()) "No indexed documents" else "All ${allDocs.size} documents already enriched"
+                        updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "Enrichment complete", currentItemStatus = summary)
+                        postProgress(TASK_VISUAL_GRAPH, "Graph", summary, 1, 1, force = true)
+                        return null
                     }
                     updateState(
                         task = TASK_VISUAL_GRAPH,
@@ -1562,10 +1571,10 @@ class IndexingForegroundService : Service() {
                         paused = false,
                         processed = 0,
                         total = docs.size,
-                        stage = "AI enriching",
+                        stage = "Enriching",
                         error = null
                     )
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
                     var addedTotal = 0
                     var llmHits = 0
                     for ((index, doc) in docs.withIndex()) {
@@ -1579,6 +1588,7 @@ class IndexingForegroundService : Service() {
                         )
                         addedTotal += result.triplesAdded
                         if (result.usedLlm) llmHits++
+                        extractor.markSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
                         val processed = index + 1
                         updateState(
                             task = TASK_VISUAL_GRAPH,
@@ -1586,17 +1596,17 @@ class IndexingForegroundService : Service() {
                             paused = pauseSignalFor(TASK_VISUAL_GRAPH).value,
                             processed = processed,
                             total = docs.size,
-                            stage = "AI enriching",
+                            stage = "Enriching",
                             currentItemName = doc.title,
                             currentItemStatus = result.message
                         )
-                        postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "${doc.title} · ${processed}/${docs.size}", processed, docs.size)
+                        postProgress(TASK_VISUAL_GRAPH, "Graph", "${doc.title} · ${processed}/${docs.size}", processed, docs.size)
                     }
                     com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
-                    val summary = if (llmHits > 0) "AI enriched ${llmHits}/${docs.size} · ${addedTotal} links"
+                    val summary = if (llmHits > 0) "Enriched ${llmHits}/${docs.size} · ${addedTotal} links"
                         else "Local pass on ${docs.size} · ${addedTotal} links"
-                    updateState(task = TASK_VISUAL_GRAPH, processed = docs.size, total = docs.size, stage = "Enrichment complete", currentItemStatus = summary)
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", summary, docs.size, docs.size, force = true)
+                    updateState(task = TASK_VISUAL_GRAPH, running = true, processed = docs.size, total = docs.size, stage = "Enrichment complete", currentItemStatus = summary)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", summary, docs.size, docs.size, force = true)
                     null
                 }
 
@@ -1610,7 +1620,7 @@ class IndexingForegroundService : Service() {
                         stage = "Deduplicating",
                         error = null
                     )
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Deduplicating entities…", 0, 1, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "Deduplicating entities…", 0, 1, force = true)
                     val merged = extractor.deduplicateEntitiesWithEmbeddings(
                         context = appCtx,
                         beforeEachBatch = { awaitResume(TASK_VISUAL_GRAPH, waitForUiIdle = false) },
@@ -1623,12 +1633,12 @@ class IndexingForegroundService : Service() {
                                 total = total,
                                 stage = "Deduplicating"
                             )
-                            postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Comparing entities · ${processed}/${total}", processed, total)
+                            postProgress(TASK_VISUAL_GRAPH, "Graph", "Comparing entities · ${processed}/${total}", processed, total)
                         }
                     )
                     com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
                     updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "Deduplication complete", currentItemStatus = "Merged ${merged} duplicates")
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Merged ${merged} duplicates", 1, 1, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "Merged ${merged} duplicates", 1, 1, force = true)
                     null
                 }
 
@@ -1642,14 +1652,14 @@ class IndexingForegroundService : Service() {
                         stage = "Removing GLiNER",
                         error = null
                     )
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Removing GLiNER model…", 0, 1, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "Removing GLiNER model…", 0, 1, force = true)
                     awaitResume(TASK_VISUAL_GRAPH)
                     val removed = withContext(Dispatchers.IO) {
                         com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.deleteModel(appCtx)
                     }
                     if (!removed) "Could not remove GLiNER model" else {
                         updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "GLiNER removed", currentItemStatus = "GLiNER model removed")
-                        postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "GLiNER model removed", 1, 1, force = true)
+                        postProgress(TASK_VISUAL_GRAPH, "Graph", "GLiNER model removed", 1, 1, force = true)
                         null
                     }
                 }
@@ -1664,7 +1674,7 @@ class IndexingForegroundService : Service() {
                         stage = "Downloading GLiNER",
                         error = null
                     )
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "Downloading GLiNER…", 0, 100, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "Downloading GLiNER…", 0, 100, force = true)
                     val result = com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.downloadModel(
                         context = appCtx,
                         awaitIfResumed = { awaitResume(TASK_VISUAL_GRAPH, waitForUiIdle = false) },
@@ -1687,13 +1697,13 @@ class IndexingForegroundService : Service() {
                             } else {
                                 AppNotifications.formatCompactBytes(downloaded)
                             }
-                            postProgress(TASK_VISUAL_GRAPH, "Visual Graph", sizeText, pct, 100)
+                            postProgress(TASK_VISUAL_GRAPH, "Graph", sizeText, pct, 100)
                         }
                     )
                     val error = result.exceptionOrNull()
                     if (error != null) throw error
                     updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 100, total = 100, stage = "GLiNER ready", currentItemStatus = "GLiNER NER ready for offline indexing")
-                    postProgress(TASK_VISUAL_GRAPH, "Visual Graph", "GLiNER ready", 100, 100, force = true)
+                    postProgress(TASK_VISUAL_GRAPH, "Graph", "GLiNER ready", 100, 100, force = true)
                     null
                 }
 

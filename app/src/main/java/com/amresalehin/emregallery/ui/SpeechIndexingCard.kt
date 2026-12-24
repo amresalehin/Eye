@@ -500,7 +500,7 @@ fun SpeechIndexingCard(
                 Spacer(Modifier.width(16.dp))
 
                 Text(
-                    text = "Speech to Text",
+                    text = "Speech",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -826,7 +826,7 @@ fun SpeechIndexingCard(
 
                     if (config.engineMode != SpeechEngineMode.CLOUD) {
                         Text(
-                            text = "Whisper model",
+                            text = "Model",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,

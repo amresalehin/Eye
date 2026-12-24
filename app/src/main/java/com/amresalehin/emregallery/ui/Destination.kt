@@ -33,6 +33,7 @@ enum class Destination {
     STORAGE_DATA,
     METADATA_SETTINGS,
     SEARCH_SETTINGS,
+    SPEECH_TO_TEXT,
     ABOUT,
     SEARCH,
     VIEWER,

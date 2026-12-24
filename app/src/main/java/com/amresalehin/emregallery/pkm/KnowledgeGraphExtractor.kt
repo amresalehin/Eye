@@ -424,14 +424,14 @@ object KnowledgeGraphExtractor {
     suspend fun deduplicateEntitiesWithEmbeddings(
         context: Context,
         similarityThreshold: Float = 0.88f,
-        maxEntitiesPerKind: Int = 350,
+        maxEntitiesPerKind: Int = 5_000,
         beforeEachBatch: suspend () -> Unit = {},
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): Int = withContext(Dispatchers.Default) {
         val appCtx = context.applicationContext
         val store = KnowledgeGraphStore.getInstance(appCtx)
-        val allEntities = store.getAllEntities(limit = 2500)
-        val allRelations = store.getAllRelations(limit = 12000)
+        val allEntities = store.getAllEntities(limit = 50_000)
+        val allRelations = store.getAllRelations(limit = 200_000)
 
         val degreeById = HashMap<String, Int>(allEntities.size)
         for (rel in allRelations) {
@@ -560,11 +560,29 @@ object KnowledgeGraphExtractor {
      * Batch-links semantically related notes, files, and web clips across the entire vault
      * by computing top-[topK] cosine neighbors over stored E5-Base / MiniLM embeddings.
      */
+    private const val ENRICHED_PREFS = "kg_enriched_sources"
+
+    fun isSourceEnriched(context: Context, sourceUri: String, fingerprint: String): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(ENRICHED_PREFS, Context.MODE_PRIVATE)
+        val saved = prefs.getString(sourceUri, null) ?: return false
+        return saved == fingerprint.ifBlank { "v1" }
+    }
+
+    fun markSourceEnriched(context: Context, sourceUri: String, fingerprint: String) {
+        val prefs = context.applicationContext.getSharedPreferences(ENRICHED_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString(sourceUri, fingerprint.ifBlank { "v1" }).apply()
+    }
+
+    fun clearEnrichedHistory(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(ENRICHED_PREFS, Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+    }
+
     suspend fun linkSemanticallySimilarDocuments(
         context: Context,
         topK: Int = 3,
         minSimilarity: Float? = null,
-        maxDocs: Int = 400
+        maxDocs: Int = 5_000
     ): Int = withContext(Dispatchers.Default) {
         val appCtx = context.applicationContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)

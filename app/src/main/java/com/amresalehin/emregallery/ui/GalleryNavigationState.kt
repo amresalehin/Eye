@@ -694,6 +694,7 @@ class GalleryNavigationController {
             Destination.STORAGE_DATA,
             Destination.METADATA_SETTINGS,
             Destination.SEARCH_SETTINGS,
+            Destination.SPEECH_TO_TEXT,
             Destination.ABOUT
         )
     }

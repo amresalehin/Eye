@@ -157,7 +157,7 @@ object SpeechToTextEngine {
                         pcm16k = pcm,
                         language = lang,
                         tier = cfg.whisperTier,
-                        includeTimestamps = true
+                        includeTimestamps = cfg.includeTimestamps
                     )
                     if (text.isNotBlank()) {
                         return@withContext SpeechTranscriptResult(text, "Whisper Local")

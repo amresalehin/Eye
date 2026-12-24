@@ -117,6 +117,8 @@ object KnowledgeGraphEvents {
 class KnowledgeGraphStore private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
+    private val appContext: Context = context.applicationContext
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.enableWriteAheadLogging()
@@ -970,6 +972,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
             } finally {
                 db.endTransaction()
             }
+            KnowledgeGraphExtractor.clearEnrichedHistory(appContext)
             KnowledgeGraphEvents.notifyChanged()
         }
     }

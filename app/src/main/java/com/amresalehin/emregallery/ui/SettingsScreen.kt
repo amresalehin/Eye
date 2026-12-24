@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Close
@@ -106,6 +107,12 @@ fun SettingsScreen(
                 routeKey = "Indexing Status",
                 icon = Icons.Outlined.Storage,
                 keywords = listOf("Indexing Status", "Scan", "OCR", "Faces", "Semantic")
+            ),
+            SettingsTileEntry(
+                title = "Speech",
+                routeKey = "Speech to Text",
+                icon = Icons.Outlined.Audiotrack,
+                keywords = listOf("Speech to Text", "STT", "Whisper", "Transcribe", "Voice", "Audio", "Transcript", "Dictate")
             ),
             SettingsTileEntry(
                 title = "Metadata",

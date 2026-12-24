@@ -88,6 +88,7 @@ fun GalleryUtilityDestinationHost(
                         "People" -> viewModel.navigation.navigateTo(Destination.PEOPLE)
                         "AI & API Key" -> viewModel.navigation.openAiSettings(AiSettingsDestination.HUB)
                         "Indexing Status" -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
+                        "Speech to Text" -> viewModel.navigation.navigateTo(Destination.SPEECH_TO_TEXT)
                         "Backup & Restore" -> viewModel.navigation.navigateTo(Destination.BACKUP_RESTORE)
                         "Metadata & Sidecars" -> viewModel.navigation.navigateTo(Destination.METADATA_SETTINGS)
                         "Batch Organizer" -> viewModel.navigation.openBatchOrganizer()
@@ -169,6 +170,12 @@ fun GalleryUtilityDestinationHost(
             onMetadataCachesCleared = { viewModel.refreshMedia(userInitiated = false) }
         )
         Destination.METADATA_SETTINGS -> MetadataSettingsScreen(media = media, onBack = onBack)
+        Destination.SPEECH_TO_TEXT -> SpeechToTextScreen(
+            onOpenAiSettings = { viewModel.navigation.openAiSettings(AiSettingsDestination.HUB) },
+            onOpenIndexingStatus = { viewModel.navigation.navigateTo(Destination.INDEXING_STATUS) },
+            onBack = onBack
+        )
+
         Destination.SEARCH_SETTINGS -> SearchSettingsScreen(
             onClearHistory = { viewModel.clearRecentSearches() },
             onBack = onBack

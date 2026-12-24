@@ -100,6 +100,7 @@ data class SpeechToTextConfig(
     val whisperTier: WhisperModelTier = WhisperModelTier.TINY_MULTILINGUAL,
     val audioTranscriptionFolders: Set<String> = emptySet(),
     val autoStopOnSilence: Boolean = true,
+    val includeTimestamps: Boolean = true,
     val enableSpeakerDiarization: Boolean = true,
     val cloudEndpointOverride: String = "",
     val cloudApiKeyOverride: String = "",
@@ -114,6 +115,7 @@ object SpeechToTextSettings {
     private const val KEY_AUTO_VAULT_AUDIO = "auto_vault_audio"
     private const val KEY_AUDIO_FOLDERS = "audio_transcription_folders"
     private const val KEY_AUTO_STOP_SILENCE = "auto_stop_silence"
+    private const val KEY_INCLUDE_TIMESTAMPS = "include_timestamps"
     private const val KEY_SPEAKER_DIARIZATION = "speaker_diarization"
     private const val KEY_CLOUD_ENDPOINT = "cloud_endpoint"
     private const val KEY_CLOUD_API_KEY = "cloud_api_key"
@@ -136,6 +138,7 @@ object SpeechToTextSettings {
             whisperTier = WhisperModelTier.fromId(prefs.getString(KEY_WHISPER_TIER, null)),
             audioTranscriptionFolders = prefs.getStringSet(KEY_AUDIO_FOLDERS, emptySet()).orEmpty().toSet(),
             autoStopOnSilence = prefs.getBoolean(KEY_AUTO_STOP_SILENCE, true),
+            includeTimestamps = prefs.getBoolean(KEY_INCLUDE_TIMESTAMPS, true),
             enableSpeakerDiarization = prefs.getBoolean(KEY_SPEAKER_DIARIZATION, true),
             cloudEndpointOverride = prefs.getString(KEY_CLOUD_ENDPOINT, "").orEmpty(),
             cloudApiKeyOverride = prefs.getString(KEY_CLOUD_API_KEY, "").orEmpty(),
@@ -178,5 +181,39 @@ object SpeechToTextSettings {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_AUTO_STOP_SILENCE, enabled).apply()
         _state.value = current(context).copy(autoStopOnSilence = enabled)
+    }
+
+    fun setIncludeTimestamps(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_INCLUDE_TIMESTAMPS, enabled).apply()
+        _state.value = current(context).copy(includeTimestamps = enabled)
+    }
+
+    fun setEnableSpeakerDiarization(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_SPEAKER_DIARIZATION, enabled).apply()
+        _state.value = current(context).copy(enableSpeakerDiarization = enabled)
+    }
+
+    fun setCloudOverrides(
+        context: Context,
+        endpoint: String,
+        apiKey: String,
+        model: String
+    ) {
+        val cleanEndpoint = endpoint.trim()
+        val cleanKey = apiKey.trim()
+        val cleanModel = model.trim()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_CLOUD_ENDPOINT, cleanEndpoint)
+            .putString(KEY_CLOUD_API_KEY, cleanKey)
+            .putString(KEY_CLOUD_MODEL, cleanModel)
+            .apply()
+        _state.value = current(context).copy(
+            cloudEndpointOverride = cleanEndpoint,
+            cloudApiKeyOverride = cleanKey,
+            cloudModelOverride = cleanModel
+        )
     }
 }

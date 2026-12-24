@@ -292,7 +292,7 @@ fun KnowledgeGraphIndexingCard(
                 Spacer(Modifier.width(16.dp))
 
                 Text(
-                    text = "Visual Graph",
+                    text = "Graph",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -630,7 +630,7 @@ fun KnowledgeGraphIndexingCard(
                             )
                             add(
                                 IndexingCardAction(
-                                    label = "AI Enrich (25)",
+                                    label = "Enrich",
                                     leadingIcon = Icons.Outlined.AutoAwesome,
                                     enabled = !isTaskActive && !isClearing,
                                     onClick = { startBatchAiEnrich() },

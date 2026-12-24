@@ -1985,27 +1985,28 @@ fun DownloaderResultsContent(
                 .padding(horizontal = 14.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Category Pills (Images, Videos, Audio, Streams)
-            LazyRow(
-                flingBehavior = rememberGalleryFlingBehavior(),
+            // Category choices expand when they fit and scroll when the list grows.
+            CenteredScrollablePillRow(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                spacing = 8.dp
             ) {
-                items(categories) { (categoryName, icon, count) ->
+                categories.forEach { (categoryName, icon, count) ->
                     val isSelected = selectedFilter == categoryName
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
+                            .height(36.dp)
                             .clickable {
                                 selectedFilter = if (isSelected) null else categoryName
                             }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = icon,
@@ -2013,6 +2014,7 @@ fun DownloaderResultsContent(
                                 tint = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(16.dp)
                             )
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "$count",
                                 fontWeight = FontWeight.SemiBold,

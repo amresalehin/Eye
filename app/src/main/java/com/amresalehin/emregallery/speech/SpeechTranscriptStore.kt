@@ -55,7 +55,7 @@ data class SpeechTranscriptRecord(
  * Local persistent history and editor store for Speech-to-Text transcripts.
  * Stores atomic JSON + `.bak` under `filesDir/speech_transcripts/history.json`,
  * manages local playback audio under `filesDir/speech_audio/`, supports one-tap
- * export to Knowledge Vault (`transcripts/*.md`), `.srt` formatting, batch `.txt`
+ * export to Knowledge Vault (Markdown files under `transcripts/`), `.srt` formatting, batch `.txt`
  * export, and importing already-indexed audio transcripts from `MediaKnowledgeStore`.
  */
 object SpeechTranscriptStore {
@@ -269,7 +269,7 @@ object SpeechTranscriptStore {
         var imported = 0
 
         docs.forEach { doc ->
-            val rawPath = KnowledgeUri.extractFilePath(doc.mediaUri).orEmpty()
+            val rawPath = KnowledgeUri.extractLocalPath(doc.mediaUri) ?: doc.mediaUri
             val ext = rawPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
             if (ext !in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS) return@forEach
             if (rawPath in existingSources || doc.mediaUri in existingSources) return@forEach

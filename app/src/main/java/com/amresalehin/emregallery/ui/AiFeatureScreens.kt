@@ -2077,45 +2077,13 @@ internal fun AiSpeechScreen(
 
         AiSectionLabel("Engine")
         AiGroupedCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SpeechEngineMode.entries.forEach { mode ->
-                    val selected = sttConfig.engineMode == mode
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.inverseSurface
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { SpeechToTextSettings.setEngineMode(appCtx, mode) }
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(vertical = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.inverseOnSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
+            FileToolScrollableChoicePillRow(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                options = SpeechEngineMode.entries,
+                selectedOption = sttConfig.engineMode,
+                labelFor = { it.label },
+                onSelect = { SpeechToTextSettings.setEngineMode(appCtx, it) }
+            )
         }
 
         AiSectionLabel("Options")

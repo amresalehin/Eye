@@ -467,7 +467,7 @@ object IntelligentLinkEngine {
             val crossModalBonus = if (a.kind != b.kind) 0.10f else 0f
             val folderA = KnowledgeUri.extractFolderScope(a.sourceUri.ifBlank { a.id })
             val folderB = KnowledgeUri.extractFolderScope(b.sourceUri.ifBlank { b.id })
-            val crossFolderBonus = if (folderA != null && folderB != null && !folderA.equals(folderB, true)) 0.06f else 0f
+            val crossFolderBonus = if (folderA != null && folderB != null && !folderA.equals(folderB, ignoreCase = true)) 0.06f else 0f
             val novelty = sim + crossModalBonus + crossFolderBonus
 
             // Order newer entity first so temporal `supersedes` direction is natural

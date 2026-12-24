@@ -1376,11 +1376,9 @@ private fun PersonalizeAiConfigCard(
                     }
 
                     if (showAdvancedOptions) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        CenteredScrollablePillRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            spacing = 6.dp
                         ) {
                             listOf("auto" to "Auto", "openai" to "OpenAI", "anthropic" to "Anthropic", "gemini" to "Gemini", "ollama" to "Ollama").forEach { (key, label) ->
                                 val selected = protocolOverride.equals(key, ignoreCase = true)

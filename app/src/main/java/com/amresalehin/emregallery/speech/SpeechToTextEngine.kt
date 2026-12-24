@@ -70,7 +70,7 @@ object SpeechToTextEngine {
             )
         }
         val remote = runCatching {
-            AiPreferencesManager(context.applicationContext).currentConfigFor(AiFeatureSlot.ASK_EMRE)
+            AiPreferencesManager(context.applicationContext).currentConfigFor(AiFeatureSlot.SPEECH_TRANSCRIPTION)
         }.getOrNull() ?: return null
         if (!remote.enabled || remote.apiKey.isBlank() || remote.baseUrl.isBlank()) return null
         if (LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remote.baseUrl)) return null

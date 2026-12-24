@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +30,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,9 +42,11 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
@@ -92,6 +97,8 @@ enum class AiSettingsDestination(val title: String) {
     ASK_EMRE("Ask Emre"),
     BOOKMARKS("Bookmarks"),
     OCR_DEEP_READ("OCR & Deep Read"),
+    GRAPH("Graph"),
+    SPEECH("Speech"),
     KNOWLEDGE_INDEXING("Knowledge Indexing")
 }
 
@@ -269,6 +276,24 @@ fun AiSettingsScreen(
             bottomBar = topLevelBottomBar
         )
 
+        AiSettingsDestination.GRAPH -> AiVisualGraphScreen(
+            configuredProviders = configuredProviders,
+            assignedProviderId = featureAssignments[AiFeatureSlot.VISUAL_GRAPH],
+            defaultProvider = graphFallbackProvider,
+            prefs = prefs,
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
+        )
+
+        AiSettingsDestination.SPEECH -> AiSpeechScreen(
+            configuredProviders = configuredProviders,
+            assignedProviderId = featureAssignments[AiFeatureSlot.SPEECH_TRANSCRIPTION],
+            defaultProvider = graphFallbackProvider,
+            prefs = prefs,
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
+        )
+
         AiSettingsDestination.KNOWLEDGE_INDEXING -> AiKnowledgeIndexingScreen(
             configuredProviders = configuredProviders,
             assignedProviderId = featureAssignments[AiFeatureSlot.VISUAL_GRAPH],
@@ -420,8 +445,11 @@ private fun AiBottomNavigationBar(
         Triple(AiSettingsDestination.MEDIA_ANALYSIS, "Media", Icons.Filled.Image),
         Triple(AiSettingsDestination.ASK_EMRE, "Ask", Icons.Outlined.Search),
         Triple(AiSettingsDestination.BOOKMARKS, "Bookmarks", Icons.Filled.Language),
-        Triple(AiSettingsDestination.OCR_DEEP_READ, "OCR", Icons.Filled.TextFields)
+        Triple(AiSettingsDestination.OCR_DEEP_READ, "OCR", Icons.Filled.TextFields),
+        Triple(AiSettingsDestination.GRAPH, "Graph", Icons.Outlined.Layers),
+        Triple(AiSettingsDestination.SPEECH, "Speech", Icons.Outlined.Audiotrack)
     )
+    val navScrollState = rememberScrollState()
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -436,8 +464,9 @@ private fun AiBottomNavigationBar(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .horizontalScroll(navScrollState)
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEach { (dest, label, icon) ->
@@ -454,7 +483,7 @@ private fun AiBottomNavigationBar(
                 )
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .widthIn(min = 64.dp)
                         .graphicsLayer {
                             scaleX = scale
                             scaleY = scale
@@ -465,7 +494,7 @@ private fun AiBottomNavigationBar(
                             indication = ripple(bounded = true, radius = 32.dp),
                             onClick = { onSelectDestination(dest) }
                         )
-                        .padding(vertical = 4.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                         .testTag("ai_bottom_nav_${label.lowercase(Locale.ROOT).replace(" ", "_")}"),
                     contentAlignment = Alignment.Center
                 ) {

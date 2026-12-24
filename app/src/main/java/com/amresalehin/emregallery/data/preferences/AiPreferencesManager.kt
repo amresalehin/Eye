@@ -43,7 +43,8 @@ enum class AiFeatureSlot(val key: String, val label: String) {
     ASK_EMRE("ask_emre", "Ask Emre"),
     BOOKMARKS("bookmarks", "Bookmarks"),
     OCR_DEEP_READ("ocr_deep_read", "OCR & Deep Read"),
-    VISUAL_GRAPH("visual_graph", "Graph");
+    VISUAL_GRAPH("visual_graph", "Graph"),
+    SPEECH_TRANSCRIPTION("speech_transcription", "Speech");
 
     companion object {
         fun fromKey(raw: String?): AiFeatureSlot? =
@@ -451,7 +452,11 @@ class AiPreferencesManager(private val context: Context) {
         val profiles = profilesOf(prefs)
         val assignments = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey])
         val assignedId = assignments[slot]
-            ?: if (slot == AiFeatureSlot.VISUAL_GRAPH) assignments[AiFeatureSlot.ASK_EMRE] else null
+            ?: if (slot == AiFeatureSlot.VISUAL_GRAPH || slot == AiFeatureSlot.SPEECH_TRANSCRIPTION) {
+                assignments[AiFeatureSlot.ASK_EMRE]
+            } else {
+                null
+            }
         val defaultId = prefs[aiActiveProfileIdKey]
         val selected = profiles.firstOrNull { it.id == assignedId }
             ?: profiles.firstOrNull { it.id == defaultId }

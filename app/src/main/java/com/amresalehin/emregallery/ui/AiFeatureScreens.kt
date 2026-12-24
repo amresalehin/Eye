@@ -87,6 +87,8 @@ import com.amresalehin.emregallery.pkm.VaultWorkspace
 import com.amresalehin.emregallery.semantic.IndexedKnowledgeDoc
 import androidx.compose.material.icons.outlined.Delete
 import com.amresalehin.emregallery.pkm.WebClipperEngine
+import com.amresalehin.emregallery.speech.SpeechEngineMode
+import com.amresalehin.emregallery.speech.SpeechToTextSettings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -2000,6 +2002,144 @@ internal fun AiKnowledgeIndexingScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun AiVisualGraphScreen(
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
+) {
+    AiScreenScaffold(title = "Graph", onBack = onBack, bottomBar = bottomBar) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.VISUAL_GRAPH,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs,
+            sectionLabel = "Model",
+            defaultOptionPrefix = "Ask Emre"
+        )
+
+        AiSectionLabel("Pipeline")
+        AiGroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Entity & Relation Extraction",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Uses this cloud model for structured entity, relation, and temporal supersedes extraction, plus intelligent link verification. Falls back to Ask Emre when unassigned and to on-device GLiNER offline.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AiSpeechScreen(
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val appCtx = context.applicationContext
+    LaunchedEffect(Unit) { SpeechToTextSettings.load(appCtx) }
+    val sttConfig by SpeechToTextSettings.state.collectAsStateWithLifecycle()
+
+    AiScreenScaffold(title = "Speech", onBack = onBack, bottomBar = bottomBar) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.SPEECH_TRANSCRIPTION,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs,
+            sectionLabel = "Model",
+            defaultOptionPrefix = "Ask Emre"
+        )
+
+        AiSectionLabel("Engine")
+        AiGroupedCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpeechEngineMode.entries.forEach { mode ->
+                    val selected = sttConfig.engineMode == mode
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.inverseSurface
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { SpeechToTextSettings.setEngineMode(appCtx, mode) }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.inverseOnSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        AiSectionLabel("Options")
+        AiGroupedCard {
+            AiSwitchRow(
+                icon = Icons.Outlined.Tune,
+                title = "Timestamps",
+                checked = sttConfig.includeTimestamps,
+                onCheckedChange = { SpeechToTextSettings.setIncludeTimestamps(appCtx, it) }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Speaker Diarization",
+                checked = sttConfig.enableSpeakerDiarization,
+                onCheckedChange = { SpeechToTextSettings.setEnableSpeakerDiarization(appCtx, it) }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                icon = Icons.Outlined.Tune,
+                title = "Auto-stop on Silence",
+                checked = sttConfig.autoStopOnSilence,
+                onCheckedChange = { SpeechToTextSettings.setAutoStopOnSilence(appCtx, it) }
+            )
         }
     }
 }

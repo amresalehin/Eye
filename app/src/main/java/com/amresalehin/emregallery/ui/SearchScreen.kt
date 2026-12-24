@@ -390,16 +390,18 @@ fun SearchScreen(
         }
     }
 
-    // Auto-focus input when in Discovery or Typing mode
-    LaunchedEffect(stage) {
-        if (stage == SearchStage.DISCOVERY || stage == SearchStage.TYPING) {
+    // Reliably focus and open the keyboard on fresh Discovery entry (after the first layout frame
+    // so BasicTextField is attached), and dismiss it whenever showing results or an active filter.
+    LaunchedEffect(stage, isResultsScreen, initialFilter) {
+        if (isResultsScreen || initialFilter != null) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        } else if (stage == SearchStage.DISCOVERY) {
+            withFrameNanos { }
             runCatching {
                 focusRequester.requestFocus()
                 keyboardController?.show()
             }
-        } else {
-            focusManager.clearFocus()
-            keyboardController?.hide()
         }
     }
 
@@ -609,7 +611,7 @@ fun SearchScreen(
                 },
                 onClearQuery = {
                     onQueryChange("")
-                    focusRequester.requestFocus()
+                    runCatching { focusRequester.requestFocus() }
                     keyboardController?.show()
                 },
                 onBack = {
@@ -986,8 +988,19 @@ private fun DiscoveryContent(
     val cardSurface = searchCardSurfaceColor(isDark)
     val dividerCol = searchDividerColor(isDark)
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val discoveryListState = rememberLazyListState()
+
+    LaunchedEffect(discoveryListState.isScrollInProgress) {
+        if (discoveryListState.isScrollInProgress) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
 
     LazyColumn(
+        state = discoveryListState,
         flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -1633,8 +1646,19 @@ private fun TypingLiveSuggestionsContent(
 ) {
     val textColor = searchPrimaryTextColor(isDark)
     val secondaryText = searchSecondaryTextColor(isDark)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val suggestionsListState = rememberLazyListState()
+
+    LaunchedEffect(suggestionsListState.isScrollInProgress) {
+        if (suggestionsListState.isScrollInProgress) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
 
     LazyColumn(
+        state = suggestionsListState,
         flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),

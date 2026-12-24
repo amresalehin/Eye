@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -115,6 +117,11 @@ fun SearchBarCapsule(
     val textColor = searchPrimaryTextColor(isDark)
     val secondaryText = searchSecondaryTextColor(isDark)
     val dividerCol = searchDividerColor(isDark)
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusInputAndShowKeyboard = {
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+    }
     val voiceController = rememberVoiceInputController(
         onPartialResult = { partial -> onQueryChange(partial) },
         onFinalResult = { finalText ->
@@ -158,6 +165,11 @@ fun SearchBarCapsule(
                 contentDescription = null,
                 tint = secondaryText,
                 modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = focusInputAndShowKeyboard
+                    )
                     .padding(start = 2.dp, end = 8.dp)
                     .size(20.dp)
             )
@@ -186,27 +198,23 @@ fun SearchBarCapsule(
                 }
             }
 
-            // Search Input with visible caret
+            // Search Input with full-height tap target and reliable keyboard re-open
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = focusInputAndShowKeyboard
+                    ),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = if (!activeFilterLabel.isNullOrBlank()) "Refine search…" else placeholder,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 BasicTextField(
                     value = query,
                     onValueChange = onQueryChange,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .focusRequester(focusRequester)
                         .testTag("search_input_field"),
                     textStyle = TextStyle(
@@ -223,9 +231,28 @@ fun SearchBarCapsule(
                         onSearch = {
                             if (query.isNotBlank()) {
                                 onSearchSubmit(query.trim())
+                            } else {
+                                keyboardController?.hide()
                             }
                         }
-                    )
+                    ),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = if (!activeFilterLabel.isNullOrBlank()) "Refine search…" else placeholder,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                                    color = secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        }
+                    }
                 )
             }
 

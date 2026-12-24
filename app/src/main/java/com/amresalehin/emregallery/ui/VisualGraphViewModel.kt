@@ -1,17 +1,18 @@
 package com.amresalehin.emregallery.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.amresalehin.emregallery.pkm.AssociativeRecallHit
 import com.amresalehin.emregallery.pkm.GraphEntity
 import com.amresalehin.emregallery.pkm.GraphNodeKind
 import com.amresalehin.emregallery.pkm.GraphRelation
 import com.amresalehin.emregallery.pkm.GraphRelationType
-import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
-import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
-import com.amresalehin.emregallery.pkm.AssociativeRecallHit
 import com.amresalehin.emregallery.pkm.IntelligentLinkEngine
 import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
+import com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
+import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
 import com.amresalehin.emregallery.pkm.KnowledgeUri
 import com.amresalehin.emregallery.pkm.SuggestedGraphLink
 import com.amresalehin.emregallery.semantic.VisualGraphBounds
@@ -42,6 +43,34 @@ enum class VisualViewMode(val label: String) {
     GRAPH("Graph"),
     LIST("List"),
     TIMELINE("Timeline")
+}
+
+data class VisualGraphDisplayOptions(
+    val showLabels: Boolean = true,
+    val showEdges: Boolean = true,
+    val showEdgeLabels: Boolean = true,
+    val showClusters: Boolean = true,
+    val showThumbnails: Boolean = true,
+    val showGrid: Boolean = true,
+    val showMiniMap: Boolean = true,
+    val showFilters: Boolean = true
+) {
+    val isAllVisible: Boolean
+        get() = showLabels && showEdges && showEdgeLabels && showClusters &&
+            showThumbnails && showGrid && showMiniMap && showFilters
+
+    companion object {
+        val MINIMAL = VisualGraphDisplayOptions(
+            showLabels = true,
+            showEdges = true,
+            showEdgeLabels = false,
+            showClusters = false,
+            showThumbnails = false,
+            showGrid = false,
+            showMiniMap = false,
+            showFilters = false
+        )
+    }
 }
 
 data class VisualGraphNeighbor(
@@ -95,7 +124,9 @@ data class VisualGraphUiState(
     val enrichStatusMessage: String? = null,
     val searchQuery: String = "",
     val searchMatchIds: List<String> = emptyList(),
+    val searchMatchSet: Set<String> = emptySet(),
     val activeSearchIndex: Int = 0,
+    val displayOptions: VisualGraphDisplayOptions = VisualGraphDisplayOptions(),
     val showEdgeLabels: Boolean = true,
     val cameraFocus: VisualGraphCameraFocus? = null,
     val sortedListNodes: List<VisualGraphNode> = emptyList(),
@@ -107,8 +138,16 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
 
     private val appCtx = application.applicationContext
     private val store = KnowledgeGraphStore.getInstance(appCtx)
+    private val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _uiState = MutableStateFlow(VisualGraphUiState())
+    private val initialDisplayOptions = loadDisplayOptions()
+
+    private val _uiState = MutableStateFlow(
+        VisualGraphUiState(
+            displayOptions = initialDisplayOptions,
+            showEdgeLabels = initialDisplayOptions.showEdgeLabels
+        )
+    )
     val uiState: StateFlow<VisualGraphUiState> = _uiState.asStateFlow()
 
     @Volatile
@@ -124,6 +163,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     private var pinSaveJob: Job? = null
     private var recallJob: Job? = null
     private var discoveryJob: Job? = null
+    private var secondaryViewJob: Job? = null
 
     @Volatile
     private var cachedOpenableLocalIds: Set<String> = emptySet()
@@ -134,11 +174,61 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     @Volatile
     private var cachedNodeIndexById: Map<String, Int> = emptyMap()
 
+    @Volatile
+    private var secondaryViewsDirty: Boolean = true
+
     init {
         viewModelScope.launch {
             KnowledgeGraphEvents.version.collectLatest {
                 reloadFromStore(fitAfter = cachedEntities.isEmpty())
             }
+        }
+    }
+
+    private fun loadDisplayOptions(): VisualGraphDisplayOptions = VisualGraphDisplayOptions(
+        showLabels = prefs.getBoolean(KEY_SHOW_LABELS, true),
+        showEdges = prefs.getBoolean(KEY_SHOW_EDGES, true),
+        showEdgeLabels = prefs.getBoolean(KEY_SHOW_EDGE_LABELS, true),
+        showClusters = prefs.getBoolean(KEY_SHOW_CLUSTERS, true),
+        showThumbnails = prefs.getBoolean(KEY_SHOW_THUMBNAILS, true),
+        showGrid = prefs.getBoolean(KEY_SHOW_GRID, true),
+        showMiniMap = prefs.getBoolean(KEY_SHOW_MINIMAP, true),
+        showFilters = prefs.getBoolean(KEY_SHOW_FILTERS, true)
+    )
+
+    private fun persistDisplayOptions(opts: VisualGraphDisplayOptions) {
+        prefs.edit()
+            .putBoolean(KEY_SHOW_LABELS, opts.showLabels)
+            .putBoolean(KEY_SHOW_EDGES, opts.showEdges)
+            .putBoolean(KEY_SHOW_EDGE_LABELS, opts.showEdgeLabels)
+            .putBoolean(KEY_SHOW_CLUSTERS, opts.showClusters)
+            .putBoolean(KEY_SHOW_THUMBNAILS, opts.showThumbnails)
+            .putBoolean(KEY_SHOW_GRID, opts.showGrid)
+            .putBoolean(KEY_SHOW_MINIMAP, opts.showMiniMap)
+            .putBoolean(KEY_SHOW_FILTERS, opts.showFilters)
+            .apply()
+    }
+
+    fun updateDisplayOptions(transform: (VisualGraphDisplayOptions) -> VisualGraphDisplayOptions) {
+        val next = transform(_uiState.value.displayOptions)
+        if (next == _uiState.value.displayOptions) return
+        persistDisplayOptions(next)
+        _uiState.update {
+            it.copy(
+                displayOptions = next,
+                showEdgeLabels = next.showEdgeLabels
+            )
+        }
+    }
+
+    fun setDisplayOptions(options: VisualGraphDisplayOptions) {
+        if (options == _uiState.value.displayOptions) return
+        persistDisplayOptions(options)
+        _uiState.update {
+            it.copy(
+                displayOptions = options,
+                showEdgeLabels = options.showEdgeLabels
+            )
         }
     }
 
@@ -175,6 +265,32 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     fun setViewMode(mode: VisualViewMode) {
         if (_uiState.value.viewMode == mode) return
         _uiState.update { it.copy(viewMode = mode) }
+        if (mode != VisualViewMode.GRAPH && secondaryViewsDirty) {
+            rebuildSecondaryViewsAsync()
+        }
+    }
+
+    private fun rebuildSecondaryViewsAsync() {
+        secondaryViewJob?.cancel()
+        val state = _uiState.value
+        val nodesSnap = state.nodes
+        val matchSetSnap = state.searchMatchSet
+        secondaryViewJob = viewModelScope.launch(Dispatchers.Default) {
+            val sortedList = buildSortedListNodes(nodesSnap, matchSetSnap)
+            val timeline = buildTimelineBuckets(nodesSnap, matchSetSnap)
+            ensureActive()
+            secondaryViewsDirty = false
+            _uiState.update { current ->
+                if (current.nodes !== nodesSnap || current.searchMatchSet != matchSetSnap) {
+                    current
+                } else {
+                    current.copy(
+                        sortedListNodes = sortedList,
+                        timelineBuckets = timeline
+                    )
+                }
+            }
+        }
     }
 
     fun setLayout(layout: VisualGraphLayout) {
@@ -460,12 +576,15 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 state.selectedNeighbors
             }
             val matchSet = if (matches.isEmpty()) emptySet() else matches.toHashSet()
-            val sortedList = buildSortedListNodes(nodes, matchSet)
-            val timeline = buildTimelineBuckets(nodes, matchSet)
+            val computeSecondary = state.viewMode != VisualViewMode.GRAPH
+            val sortedList = if (computeSecondary) buildSortedListNodes(nodes, matchSet) else state.sortedListNodes
+            val timeline = if (computeSecondary) buildTimelineBuckets(nodes, matchSet) else state.timelineBuckets
+            secondaryViewsDirty = !computeSecondary
             ensureActive()
             _uiState.update { current ->
                 if (current.searchQuery != query) current else current.copy(
                     searchMatchIds = matches,
+                    searchMatchSet = matchSet,
                     activeSearchIndex = 0,
                     selectedNodeId = firstId ?: current.selectedNodeId,
                     selectedNeighbors = if (firstId != null) neighbors else current.selectedNeighbors,
@@ -511,7 +630,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         }
         pinSaveJob?.cancel()
         pinSaveJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(220L)
+            delay(180L)
             runCatching { store.savePinnedPosition(nodeId, layoutKey, newX, newY) }
         }
     }
@@ -564,8 +683,10 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         }
         val safeSearchIdx = if (matches.isEmpty()) 0 else state.activeSearchIndex.coerceIn(0, matches.lastIndex)
         val matchSet = if (matches.isEmpty()) emptySet() else matches.toHashSet()
-        val sortedList = buildSortedListNodes(snapshot.nodes, matchSet)
-        val timeline = buildTimelineBuckets(snapshot.nodes, matchSet)
+        val computeSecondary = state.viewMode != VisualViewMode.GRAPH
+        val sortedList = if (computeSecondary) buildSortedListNodes(snapshot.nodes, matchSet) else emptyList()
+        val timeline = if (computeSecondary) buildTimelineBuckets(snapshot.nodes, matchSet) else emptyList()
+        secondaryViewsDirty = !computeSecondary
         val openableLocalIds = cachedOpenableLocalIds
         _uiState.update { current ->
             current.copy(
@@ -583,6 +704,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 selectedNodeId = validSelected,
                 selectedNeighbors = neighbors,
                 searchMatchIds = matches,
+                searchMatchSet = matchSet,
                 activeSearchIndex = safeSearchIdx,
                 sortedListNodes = sortedList,
                 timelineBuckets = timeline,
@@ -680,5 +802,17 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
             map.getOrPut(bucket) { ArrayList() }.add(node)
         }
         return map.entries.map { VisualTimelineBucket(label = it.key, nodes = it.value) }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "visual_graph_prefs"
+        private const val KEY_SHOW_LABELS = "show_labels"
+        private const val KEY_SHOW_EDGES = "show_edges"
+        private const val KEY_SHOW_EDGE_LABELS = "show_edge_labels"
+        private const val KEY_SHOW_CLUSTERS = "show_clusters"
+        private const val KEY_SHOW_THUMBNAILS = "show_thumbnails"
+        private const val KEY_SHOW_GRID = "show_grid"
+        private const val KEY_SHOW_MINIMAP = "show_minimap"
+        private const val KEY_SHOW_FILTERS = "show_filters"
     }
 }

@@ -521,19 +521,14 @@ fun OcrIndexingCard(
                         .fillMaxWidth()
                         .height(44.dp)
                 ) {
-                    BoxWithConstraints(
+                    CenteredScrollablePillRow(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(3.dp)
+                            .padding(3.dp),
+                        rowModifier = Modifier.fillMaxHeight(),
+                        spacing = 4.dp,
+                        outlinedRow = false
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .horizontalScroll(rememberScrollState())
-                                .widthIn(min = maxWidth),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                         SegmentOption(
                             text = "Deep Read",
                             isSelected = selectedEngineOption == DeepReadOcrEngine.ENGINE_ID,
@@ -542,12 +537,6 @@ fun OcrIndexingCard(
                             },
                             modifier = Modifier.testTag("ocr_engine_deep_read")
                         )
-
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxHeight(0.6f).width(1.dp)
-                        )
-
                         SegmentOption(
                             text = "PP-OCRv5",
                             isSelected = selectedEngineOption == "pp_ocrv5",
@@ -555,12 +544,6 @@ fun OcrIndexingCard(
                                 if (!ocrState.isRunning) onEngineChange(PpOcrV5Engine.ENGINE_ID)
                             }
                         )
-
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxHeight(0.6f).width(1.dp)
-                        )
-
                         SegmentOption(
                             text = "ML Kit",
                             isSelected = selectedEngineOption == "mlkit",
@@ -568,12 +551,6 @@ fun OcrIndexingCard(
                                 if (!ocrState.isRunning) onEngineChange("google_mlkit")
                             }
                         )
-
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxHeight(0.6f).width(1.dp)
-                        )
-
                         SegmentOption(
                             text = "Tess-Best",
                             isSelected = selectedEngineOption == "tess_best",
@@ -584,12 +561,6 @@ fun OcrIndexingCard(
                                 }
                             }
                         )
-
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier.fillMaxHeight(0.6f).width(1.dp)
-                        )
-
                         SegmentOption(
                             text = "Tess-Fast",
                             isSelected = selectedEngineOption == "tess_fast",
@@ -600,7 +571,6 @@ fun OcrIndexingCard(
                                 }
                             }
                         )
-                        }
                     }
                 }
 

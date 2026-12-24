@@ -747,12 +747,18 @@ class IntelligenceBackupTest {
         try {
             val kbDb = File(tempDir, "emre_media_knowledge.db")
             android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(kbDb, null).use { db ->
-                // Legacy v3/v4 schema without doc_title column
-                db.execSQL("CREATE TABLE media_knowledge_docs (media_uri TEXT PRIMARY KEY, doc_type TEXT DEFAULT '')")
-                db.execSQL("CREATE TABLE media_knowledge_chunks (chunk_id TEXT PRIMARY KEY, media_uri TEXT NOT NULL, heading TEXT DEFAULT '', body TEXT DEFAULT '')")
-                db.execSQL("CREATE VIRTUAL TABLE media_knowledge_fts USING fts4(chunk_id, media_uri, heading, body, doc_title)")
-                db.execSQL("INSERT INTO media_knowledge_docs VALUES ('uri://old/1', 'pdf')")
-                db.execSQL("INSERT INTO media_knowledge_chunks VALUES ('c1', 'uri://old/1', 'Anatomy', 'cardiac output formula')")
+                // Legacy v3/v4 schema without doc_title column on media_knowledge_docs
+                db.execSQL(
+                    "CREATE TABLE media_knowledge_docs (media_uri TEXT NOT NULL, model_id TEXT NOT NULL, PRIMARY KEY (media_uri, model_id))"
+                )
+                db.execSQL(
+                    "CREATE TABLE media_knowledge_chunks (media_uri TEXT NOT NULL, model_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, field_type TEXT NOT NULL, chunk_text TEXT NOT NULL, PRIMARY KEY (media_uri, model_id, chunk_index, field_type))"
+                )
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE media_knowledge_fts USING fts4(media_uri, model_id, chunk_index, doc_title, chunk_text)"
+                )
+                db.execSQL("INSERT INTO media_knowledge_docs VALUES ('uri://old/1', 'm1')")
+                db.execSQL("INSERT INTO media_knowledge_chunks VALUES ('uri://old/1', 'm1', 0, 'search_doc', 'cardiac output formula')")
             }
 
             BackupDatabaseRewriter.rewriteStagedDatabase(

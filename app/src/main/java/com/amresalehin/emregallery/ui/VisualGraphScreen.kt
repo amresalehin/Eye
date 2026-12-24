@@ -1256,17 +1256,18 @@ private fun VisualChoicePill(
         onClick = onClick,
         shape = CircleShape,
         color = containerColor,
-        modifier = modifier.height(34.dp)
+        modifier = modifier
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 14.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = contentColor,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
@@ -1597,35 +1598,24 @@ private fun VisualTypedManualLinkDialog(
                     labelFor = { VisualKnowledgeGraphEngine.formatRelationLabel(it).replaceFirstChar { c -> c.uppercase() } },
                     onSelect = { selectedType = it }
                 )
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    ) {
-                        if (reason.isEmpty()) {
-                            Text(
-                                text = "Reason (optional)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                            )
-                        }
-                        BasicTextField(
-                            value = reason,
-                            onValueChange = { reason = it.take(160) },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-                            maxLines = 2,
-                            modifier = Modifier.fillMaxWidth()
+                FileToolTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(160) },
+                    placeholder = {
+                        Text(
+                            text = "Reason (optional)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
+                    },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    singleLine = false,
+                    minLines = 1,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
@@ -1696,96 +1686,132 @@ private fun VisualGraphTuneSheet(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Elements",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("visual_elements_toggle_row")
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    VisualChoicePill(
-                        label = "Labels",
-                        selected = displayOptions.showLabels,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showLabels = !it.showLabels) } }
+                    Text(
+                        text = "Elements",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    VisualChoicePill(
-                        label = "Edges",
-                        selected = displayOptions.showEdges,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showEdges = !it.showEdges) } }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("visual_elements_toggle_row")
+                    ) {
+                        VisualChoicePill(
+                            label = "Labels",
+                            selected = displayOptions.showLabels,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showLabels = !it.showLabels) } }
+                        )
+                        VisualChoicePill(
+                            label = "Edges",
+                            selected = displayOptions.showEdges,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showEdges = !it.showEdges) } }
+                        )
+                        VisualChoicePill(
+                            label = "Edge labels",
+                            selected = displayOptions.showEdgeLabels,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showEdgeLabels = !it.showEdgeLabels) } }
+                        )
+                        VisualChoicePill(
+                            label = "Clusters",
+                            selected = displayOptions.showClusters,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showClusters = !it.showClusters) } }
+                        )
+                        VisualChoicePill(
+                            label = "Thumbnails",
+                            selected = displayOptions.showThumbnails,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showThumbnails = !it.showThumbnails) } }
+                        )
+                        VisualChoicePill(
+                            label = "Grid",
+                            selected = displayOptions.showGrid,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showGrid = !it.showGrid) } }
+                        )
+                        VisualChoicePill(
+                            label = "Mini-map",
+                            selected = displayOptions.showMiniMap,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showMiniMap = !it.showMiniMap) } }
+                        )
+                        VisualChoicePill(
+                            label = "Filters",
+                            selected = displayOptions.showFilters,
+                            filledUnselected = true,
+                            onClick = { onUpdateDisplayOptions { it.copy(showFilters = !it.showFilters) } }
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Layout",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    VisualChoicePill(
-                        label = "Edge labels",
-                        selected = displayOptions.showEdgeLabels,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showEdgeLabels = !it.showEdgeLabels) } }
-                    )
-                    VisualChoicePill(
-                        label = "Clusters",
-                        selected = displayOptions.showClusters,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showClusters = !it.showClusters) } }
-                    )
-                    VisualChoicePill(
-                        label = "Thumbnails",
-                        selected = displayOptions.showThumbnails,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showThumbnails = !it.showThumbnails) } }
-                    )
-                    VisualChoicePill(
-                        label = "Grid",
-                        selected = displayOptions.showGrid,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showGrid = !it.showGrid) } }
-                    )
-                    VisualChoicePill(
-                        label = "Mini-map",
-                        selected = displayOptions.showMiniMap,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showMiniMap = !it.showMiniMap) } }
-                    )
-                    VisualChoicePill(
-                        label = "Filters",
-                        selected = displayOptions.showFilters,
-                        filledUnselected = true,
-                        onClick = { onUpdateDisplayOptions { it.copy(showFilters = !it.showFilters) } }
+                    FileToolScrollableChoicePillRow(
+                        options = VisualGraphLayout.entries,
+                        selectedOption = layout,
+                        labelFor = { it.label },
+                        onSelect = onSelectLayout
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Layout",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FileToolScrollableChoicePillRow(
-                    options = VisualGraphLayout.entries,
-                    selectedOption = layout,
-                    labelFor = { it.label },
-                    onSelect = onSelectLayout
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Links",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FileToolScrollableChoicePillRow(
-                    options = VisualLinkFilter.entries,
-                    selectedOption = linkFilter,
-                    labelFor = { it.label },
-                    onSelect = onSelectLinkFilter
-                )
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Links",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = VisualLinkFilter.entries,
+                        selectedOption = linkFilter,
+                        labelFor = { it.label },
+                        onSelect = onSelectLinkFilter
+                    )
+                }
             }
 
             Row(
@@ -1997,55 +2023,56 @@ private data class ResolvedVisualEdge(
 
 private val VISUAL_KIND_COUNT = GraphNodeKind.entries.size
 
-private val VISUAL_CLUSTER_PALETTE_DARK = intArrayOf(
-    0xFF38BDF8.toInt(), // Sky
-    0xFFFBBF24.toInt(), // Amber
-    0xFF34D399.toInt(), // Emerald
-    0xFFFB7185.toInt(), // Rose
-    0xFFC084FC.toInt(), // Violet
-    0xFF22D3EE.toInt(), // Cyan
-    0xFFFB923C.toInt(), // Orange
-    0xFF818CF8.toInt()  // Indigo
+// Strictly monochrome neutral palettes aligned with Theme.kt (pure grays, R == G == B).
+internal val VISUAL_CLUSTER_PALETTE_DARK = intArrayOf(
+    0xFFE2E2E2.toInt(),
+    0xFFD0D0D0.toInt(),
+    0xFFBEBEBE.toInt(),
+    0xFFACACAC.toInt(),
+    0xFF9A9A9A.toInt(),
+    0xFFD8D8D8.toInt(),
+    0xFFC6C6C6.toInt(),
+    0xFFB4B4B4.toInt()
 )
 
-private val VISUAL_CLUSTER_PALETTE_LIGHT = intArrayOf(
-    0xFF0284C7.toInt(), // Sky
-    0xFFD97706.toInt(), // Amber
-    0xFF059669.toInt(), // Emerald
-    0xFFE11D48.toInt(), // Rose
-    0xFF7C3AED.toInt(), // Violet
-    0xFF0891B2.toInt(), // Cyan
-    0xFFEA580C.toInt(), // Orange
-    0xFF4F46E5.toInt()  // Indigo
+internal val VISUAL_CLUSTER_PALETTE_LIGHT = intArrayOf(
+    0xFF242424.toInt(),
+    0xFF383838.toInt(),
+    0xFF4C4C4C.toInt(),
+    0xFF606060.toInt(),
+    0xFF747474.toInt(),
+    0xFF2E2E2E.toInt(),
+    0xFF424242.toInt(),
+    0xFF565656.toInt()
 )
 
-private fun visualKindColorArgb(kind: GraphNodeKind, isDark: Boolean): Int = if (isDark) {
+internal fun visualKindColorArgb(kind: GraphNodeKind, isDark: Boolean): Int = if (isDark) {
     when (kind) {
-        GraphNodeKind.PHOTO -> 0xFF38BDF8.toInt()
-        GraphNodeKind.NOTE -> 0xFFFBBF24.toInt()
-        GraphNodeKind.PERSON -> 0xFFFB7185.toInt()
-        GraphNodeKind.LOCATION -> 0xFF34D399.toInt()
-        GraphNodeKind.WEB_CLIP -> 0xFF22D3EE.toInt()
-        GraphNodeKind.FILE -> 0xFF818CF8.toInt()
-        GraphNodeKind.CONCEPT -> 0xFFC084FC.toInt()
-        GraphNodeKind.EVENT -> 0xFFFB923C.toInt()
-        GraphNodeKind.DATE -> 0xFF94A3B8.toInt()
-        GraphNodeKind.TAG -> 0xFFA3E635.toInt()
-        GraphNodeKind.CAMERA -> 0xFFD6D3D1.toInt()
+        GraphNodeKind.PHOTO -> 0xFFEDEDED.toInt()
+        GraphNodeKind.NOTE -> 0xFFE0E0E0.toInt()
+        GraphNodeKind.PERSON -> 0xFFD4D4D4.toInt()
+        GraphNodeKind.LOCATION -> 0xFFC8C8C8.toInt()
+        GraphNodeKind.WEB_CLIP -> 0xFFBCBCBC.toInt()
+        GraphNodeKind.FILE -> 0xFFB0B0B0.toInt()
+        GraphNodeKind.CONCEPT -> 0xFFDADADA.toInt()
+        GraphNodeKind.EVENT -> 0xFFC2C2C2.toInt()
+        GraphNodeKind.DATE -> 0xFFA4A4A4.toInt()
+        GraphNodeKind.TAG -> 0xFF989898.toInt()
+        GraphNodeKind.CAMERA -> 0xFF8C8C8C.toInt()
     }
 } else {
     when (kind) {
-        GraphNodeKind.PHOTO -> 0xFF0284C7.toInt()
-        GraphNodeKind.NOTE -> 0xFFD97706.toInt()
-        GraphNodeKind.PERSON -> 0xFFE11D48.toInt()
-        GraphNodeKind.LOCATION -> 0xFF059669.toInt()
-        GraphNodeKind.WEB_CLIP -> 0xFF0891B2.toInt()
-        GraphNodeKind.FILE -> 0xFF4F46E5.toInt()
-        GraphNodeKind.CONCEPT -> 0xFF7C3AED.toInt()
-        GraphNodeKind.EVENT -> 0xFFEA580C.toInt()
-        GraphNodeKind.DATE -> 0xFF475569.toInt()
-        GraphNodeKind.TAG -> 0xFF65A30D.toInt()
-        GraphNodeKind.CAMERA -> 0xFF57534E.toInt()
+        GraphNodeKind.PHOTO -> 0xFF141414.toInt()
+        GraphNodeKind.NOTE -> 0xFF202020.toInt()
+        GraphNodeKind.PERSON -> 0xFF2C2C2C.toInt()
+        GraphNodeKind.LOCATION -> 0xFF383838.toInt()
+        GraphNodeKind.WEB_CLIP -> 0xFF444444.toInt()
+        GraphNodeKind.FILE -> 0xFF505050.toInt()
+        GraphNodeKind.CONCEPT -> 0xFF262626.toInt()
+        GraphNodeKind.EVENT -> 0xFF3E3E3E.toInt()
+        GraphNodeKind.DATE -> 0xFF585858.toInt()
+        GraphNodeKind.TAG -> 0xFF626262.toInt()
+        GraphNodeKind.CAMERA -> 0xFF6C6C6C.toInt()
     }
 }
 
@@ -2754,7 +2781,7 @@ private fun VisualGraphCanvas(
                 val baseEdgeAlpha = if (hasPath || hasFocus) 0.10f else 0.30f
                 baseEdgePaint.color = colorOutline.copy(alpha = baseEdgeAlpha).toArgb()
                 baseEdgePaint.pathEffect = null
-                val simBaseArgb = if (isDarkTheme) 0xFF818CF8.toInt() else 0xFF4F46E5.toInt()
+                val simBaseArgb = if (isDarkTheme) 0xFFA8A8A8.toInt() else 0xFF5C5C5C.toInt()
                 val simAlphaInt = if (hasPath || hasFocus) 32 else (if (isDarkTheme) 118 else 102)
                 similarEdgePaint.color = withArgbAlpha(simBaseArgb, simAlphaInt)
                 similarEdgePaint.pathEffect = if (!isInteracting && camZoom >= 0.65f && baseEdges.size <= 3500) dashEffect else null
@@ -2819,7 +2846,7 @@ private fun VisualGraphCanvas(
 
             // 1b. Highlighted Focus / Path Edges
             if (highlightedEdges.isNotEmpty() && (displayOptions.showEdges || hasPath || hasFocus)) {
-                val pathEdgeArgb = if (isDarkTheme) 0xFF38BDF8.toInt() else 0xFF0284C7.toInt()
+                val pathEdgeArgb = if (isDarkTheme) 0xFFEDEDED.toInt() else 0xFF141414.toInt()
                 val edgePath = scratch.edgePath
                 val arrowPath = scratch.arrowPath
 
@@ -2905,8 +2932,8 @@ private fun VisualGraphCanvas(
 
             val colorOnSurfaceArgb = colorOnSurface.toArgb()
             val colorSurfaceArgb = colorSurface.toArgb()
-            val selectedRingArgb = if (isDarkTheme) 0xFFFFFFFF.toInt() else 0xFF0F172A.toInt()
-            val selectedGlyphArgb = if (isDarkTheme) 0xFF0B0F19.toInt() else 0xFFFFFFFF.toInt()
+            val selectedRingArgb = if (isDarkTheme) 0xFFFFFFFF.toInt() else 0xFF141414.toInt()
+            val selectedGlyphArgb = if (isDarkTheme) 0xFF101010.toInt() else 0xFFFFFFFF.toInt()
             val hexPath = scratch.hexPath
             val dstRect = scratch.dstRect
             val showThumbs = displayOptions.showThumbnails && camZoom >= 0.42f
@@ -3315,21 +3342,17 @@ private fun VisualNodeThumbnail(
         GraphNodeKind.FILE -> Icons.Outlined.Folder
     }
 
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    val isDark = (surfaceColor.red * 0.299f + surfaceColor.green * 0.587f + surfaceColor.blue * 0.114f) < 0.5f
-    val kindTint = Color(visualKindColorArgb(node.kind, isDark))
-
     Surface(
         shape = shape,
-        color = kindTint.copy(alpha = if (isDark) 0.16f else 0.12f),
-        border = BorderStroke(1.dp, kindTint.copy(alpha = 0.32f)),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = modifier.size(size)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
                 imageVector = fallbackIcon,
                 contentDescription = null,
-                tint = kindTint,
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(iconSize)
             )
             if (imageRequest != null) {

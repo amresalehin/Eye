@@ -118,7 +118,7 @@ fun SearchBarCapsule(
     val secondaryText = searchSecondaryTextColor(isDark)
     val dividerCol = searchDividerColor(isDark)
     val keyboardController = LocalSoftwareKeyboardController.current
-    val focusInputAndShowKeyboard = {
+    val focusInputAndShowKeyboard: () -> Unit = {
         runCatching { focusRequester.requestFocus() }
         keyboardController?.show()
     }

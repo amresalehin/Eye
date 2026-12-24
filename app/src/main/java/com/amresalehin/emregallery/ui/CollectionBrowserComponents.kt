@@ -72,7 +72,7 @@ fun CollectionBrowserSearchBar(
     val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val focusInputAndShowKeyboard = {
+    val focusInputAndShowKeyboard: () -> Unit = {
         runCatching { focusRequester.requestFocus() }
         keyboardController?.show()
     }

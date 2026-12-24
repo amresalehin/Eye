@@ -27,6 +27,7 @@ class FaceClusterStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
     internal val appContext: Context = context.applicationContext
+    internal val dbWriteLock = Any()
 
     internal val cache = FaceStoreCache()
     internal val dbHelpers = FaceStoreDbHelpers(this)
@@ -487,6 +488,37 @@ class FaceClusterStore(context: Context) :
         birthday: String = ""
     ) =
         identityStore.updatePersonProfile(personId, name, relationship, aliases, birthday)
+
+    fun savePersonProfile(
+        personId: String,
+        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        name: String? = null,
+        relationship: String = "",
+        aliases: String = "",
+        birthday: String = "",
+        isPinned: Boolean,
+        isMe: Boolean,
+        isPet: Boolean,
+        showLess: Boolean,
+        allowRecognition: Boolean,
+        allowMemories: Boolean,
+        allowSearch: Boolean
+    ) =
+        identityStore.savePersonProfile(
+            personId = personId,
+            engineId = engineId,
+            name = name,
+            relationship = relationship,
+            aliases = aliases,
+            birthday = birthday,
+            isPinned = isPinned,
+            isMe = isMe,
+            isPet = isPet,
+            showLess = showLess,
+            allowRecognition = allowRecognition,
+            allowMemories = allowMemories,
+            allowSearch = allowSearch
+        )
 
     fun setPersonCoverFace(
         personId: String,

@@ -54,7 +54,13 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
                 """SELECT 1 FROM people p
                    WHERE p.engine_id = ?
                      AND p.cover_face_id IS NULL
-                     AND EXISTS (SELECT 1 FROM faces f WHERE f.person_id = p.id AND f.engine_id = p.engine_id)
+                     AND EXISTS (
+                         SELECT 1 FROM faces f
+                         WHERE f.person_id = p.id
+                           AND f.engine_id = p.engine_id
+                           AND f.face_id IS NOT NULL
+                           AND f.face_id != ''
+                     )
                    LIMIT 1""".trimIndent(),
                 arrayOf(engineId)
             ).use { it.moveToFirst() }
@@ -67,9 +73,12 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
         backgroundMaintenanceScope.launch {
             try {
                 if (!FaceProcessingCoordinator.isProcessingActive.value) {
-                    ensurePersonCovers(engineId)
-                    store.cache.clearPeopleMemoryCache()
-                    FaceStoreEvents.notifyPeopleUpdated()
+                    val updated = ensurePersonCovers(engineId)
+                    if (updated > 0) {
+                        store.cache.clearPeopleMemoryCache()
+                        FaceStoreEvents.notifyPeopleUpdated()
+                    }
+                    store.cache.coversEnsuredVersionByEngine[engineId] = FaceStoreEvents.currentVersion()
                 }
             } catch (_: Throwable) {
                 // Non-fatal: will retry on next idle load
@@ -82,11 +91,11 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
     /**
      * Keep a single representative face for each person. Explicit cover selection sets
      * cover_face_id directly; otherwise choose the highest-quality observation deterministically.
+     * Returns the number of person rows whose `cover_face_id` was updated.
      */
-    @Synchronized
-    fun ensurePersonCovers(engineId: String) {
+    fun ensurePersonCovers(engineId: String): Int = synchronized(store.dbWriteLock) {
         val versionBefore = FaceStoreEvents.currentVersion()
-        if (store.cache.coversEnsuredVersionByEngine[engineId] == versionBefore) return
+        if (store.cache.coversEnsuredVersionByEngine[engineId] == versionBefore) return@synchronized 0
         val db = store.writableDatabase
         db.execSQL(
             """UPDATE people
@@ -95,6 +104,8 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
                    FROM faces best_face
                    WHERE best_face.person_id = people.id
                      AND best_face.engine_id = people.engine_id
+                     AND best_face.face_id IS NOT NULL
+                     AND best_face.face_id != ''
                    ORDER BY best_face.quality_score DESC,
                             best_face.detection_confidence DESC,
                             ((best_face.box_right - best_face.box_left) *
@@ -105,7 +116,10 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
                WHERE people.engine_id = ?
                  AND EXISTS (
                     SELECT 1 FROM faces f
-                    WHERE f.person_id = people.id AND f.engine_id = people.engine_id
+                    WHERE f.person_id = people.id
+                      AND f.engine_id = people.engine_id
+                      AND f.face_id IS NOT NULL
+                      AND f.face_id != ''
                  )
                  AND (
                     people.cover_face_id IS NULL OR
@@ -118,8 +132,39 @@ internal class FaceStoreDbHelpers(private val store: FaceClusterStore) {
                  )""".trimIndent(),
             arrayOf(engineId)
         )
+        val updatedRows = db.rawQuery("SELECT changes()", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
         if (FaceStoreEvents.currentVersion() == versionBefore) {
             store.cache.coversEnsuredVersionByEngine[engineId] = versionBefore
+        }
+        updatedRows
+    }
+
+    /**
+     * Keep `grouping_state.face_count` synchronized with live `faces` counts after manual
+     * dismiss/restore/add edits so `isGroupingRequired` does not trigger a full recluster.
+     */
+    internal fun syncGroupingFaceCountIfCompleted(
+        db: SQLiteDatabase,
+        engineId: String,
+        modelVersions: Collection<String>
+    ) {
+        val distinctVersions = modelVersions.map { it.ifBlank { BuffaloLFaceEngine.MODEL_VERSION } }.distinct()
+        if (distinctVersions.isEmpty()) return
+        val now = System.currentTimeMillis()
+        for (mv in distinctVersions) {
+            db.execSQL(
+                """UPDATE grouping_state
+                   SET face_count = (
+                       SELECT COUNT(*) FROM faces
+                       WHERE engine_id = grouping_state.engine_id
+                         AND model_version = grouping_state.model_version
+                   ),
+                   updated_at = ?
+                   WHERE engine_id = ? AND model_version = ? AND status = 'completed'""".trimIndent(),
+                arrayOf<Any>(now, engineId, mv)
+            )
         }
     }
 

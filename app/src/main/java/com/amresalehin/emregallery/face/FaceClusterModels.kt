@@ -64,13 +64,37 @@ object FaceStoreEvents {
     private const val COALESCE_MS = 64L
     private val notifyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val pendingAll = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingPeopleMetadata = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /**
+     * Increment [mutationVersion] synchronously at commit time so immediate UI reloads cache
+     * under the new version and the coalesced Flow broadcast does not trigger a second reload.
+     */
     fun scheduleNotifyAllUpdated() {
+        mutationVersion.incrementAndGet()
         if (!pendingAll.compareAndSet(false, true)) return
         notifyScope.launch {
             delay(COALESCE_MS)
             pendingAll.set(false)
-            notifyAllUpdated()
+            _versionFlow.value = mutationVersion.get()
+            _mediaUpdates.tryEmit("")
+            _peopleUpdates.tryEmit(Unit)
+        }
+    }
+
+    /**
+     * Metadata-only people update (cover/avatar, rename, pin, hide, profile, privacy):
+     * bumps [mutationVersion] synchronously and coalesces people/version broadcasts without
+     * emitting media-level invalidations.
+     */
+    fun scheduleNotifyPeopleMetadataUpdated() {
+        mutationVersion.incrementAndGet()
+        if (!pendingPeopleMetadata.compareAndSet(false, true)) return
+        notifyScope.launch {
+            delay(COALESCE_MS)
+            pendingPeopleMetadata.set(false)
+            _versionFlow.value = mutationVersion.get()
+            _peopleUpdates.tryEmit(Unit)
         }
     }
 }

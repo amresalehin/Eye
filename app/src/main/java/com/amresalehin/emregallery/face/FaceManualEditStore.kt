@@ -8,8 +8,7 @@ import org.json.JSONObject
 
 internal class FaceManualEditStore(private val store: FaceClusterStore) {
 
-    @Synchronized
-    fun ensurePersonForFace(mediaUri: String, faceIndex: Int, engineId: String): String {
+    fun ensurePersonForFace(mediaUri: String, faceIndex: Int, engineId: String): String = synchronized(store.dbWriteLock) {
         if (FaceProcessingCoordinator.isBusy()) {
             val db = store.readableDatabase
             val existingPersonId = db.rawQuery(
@@ -21,7 +20,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             // Never return "" as a person id — callers treat the result as a real identity key.
             // When indexing/grouping is active and the face has no person yet, surface the
             // cluster id (if any) or refuse rather than inventing work under a busy lock.
-            if (!existingPersonId.isNullOrBlank()) return existingPersonId
+            if (!existingPersonId.isNullOrBlank()) return@synchronized existingPersonId
             val existingClusterId = db.rawQuery(
                 "SELECT cluster_id FROM faces WHERE media_uri=? AND face_index=? AND engine_id=?",
                 arrayOf(mediaUri, faceIndex.toString(), engineId)
@@ -30,9 +29,9 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             }
             if (!existingClusterId.isNullOrBlank()) {
                 val clusterPerson = store.dbHelpers.getPersonIdForCluster(existingClusterId)
-                if (!clusterPerson.isNullOrBlank()) return clusterPerson
+                if (!clusterPerson.isNullOrBlank()) return@synchronized clusterPerson
             }
-            return ""
+            return@synchronized ""
         }
         val db = store.writableDatabase
         var resolvedId: String? = null
@@ -111,14 +110,13 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.scheduleNotifyAllUpdated()
         }
-        return resolvedId!!
+        return@synchronized resolvedId!!
     }
 
     /**
      * Dismisses one or more false/incorrect face detections, records their boxes in
      * dismissed_face_boxes so re-indexing won't re-add them, and returns count dismissed.
      */
-    @Synchronized
     fun dismissFaces(
         faces: Collection<Pair<String, Int>>,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
@@ -127,7 +125,6 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
     /**
      * Same as [dismissFaces], returning the full [StoredFace] snapshots so callers can offer Undo.
      */
-    @Synchronized
     fun dismissFacesWithSnapshot(
         faces: Collection<Pair<String, Int>>,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
@@ -137,12 +134,11 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
      * Same as [dismissFacesWithSnapshot], also returning the persisted `correction_history` ID
      * (if recorded) so UI Undo actions can revert through [undoCorrectionById].
      */
-    @Synchronized
     fun dismissFacesWithHistoryId(
         faces: Collection<Pair<String, Int>>,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): Pair<List<StoredFace>, String?> {
-        if (faces.isEmpty()) return emptyList<StoredFace>() to null
+    ): Pair<List<StoredFace>, String?> = synchronized(store.dbWriteLock) {
+        if (faces.isEmpty()) return@synchronized emptyList<StoredFace>() to null
         val db = store.writableDatabase
         val affectedClusters = mutableMapOf<String, String>()
         val affectedClusterEmbeddings = mutableMapOf<String, MutableList<FloatArray>>()
@@ -261,25 +257,31 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             }
 
             if (dismissedSnapshots.isNotEmpty()) {
-                val basePayload = CorrectionHistoryCodec.encodeDismissFacesPayload(
-                    DismissFacesUndoPayload(engineId = engineId, dismissedFaces = dismissedSnapshots)
-                )
-                val payloadWithPeople = if (removedPeople.isNotEmpty()) {
-                    JSONObject(basePayload).apply {
-                        put("removedPeople", store.correctionHistoryStore.encodeRestorablePeopleArray(removedPeople))
-                    }.toString()
-                } else {
-                    basePayload
-                }
-                val recordedId = store.recordCorrectionHistory(
+                store.dbHelpers.syncGroupingFaceCountIfCompleted(
                     db = db,
                     engineId = engineId,
-                    actionType = CorrectionActionType.DISMISS_FACES,
-                    summary = "Dismissed ${dismissedSnapshots.size} face${if (dismissedSnapshots.size == 1) "" else "s"}",
-                    payloadJson = payloadWithPeople
+                    modelVersions = dismissedSnapshots.map { it.modelVersion }
                 )
-                if (payloadWithPeople.length <= 1_000_000) {
-                    historyId = recordedId
+                if (dismissedSnapshots.size <= FaceCorrectionHistoryStore.MAX_HISTORY_FACES) {
+                    val basePayload = CorrectionHistoryCodec.encodeDismissFacesPayload(
+                        DismissFacesUndoPayload(engineId = engineId, dismissedFaces = dismissedSnapshots)
+                    )
+                    val payloadWithPeople = if (removedPeople.isNotEmpty()) {
+                        JSONObject(basePayload).apply {
+                            put("removedPeople", store.correctionHistoryStore.encodeRestorablePeopleArray(removedPeople))
+                        }.toString()
+                    } else {
+                        basePayload
+                    }
+                    if (store.correctionHistoryStore.isPayloadWithinBudget(payloadWithPeople)) {
+                        historyId = store.recordCorrectionHistory(
+                            db = db,
+                            engineId = engineId,
+                            actionType = CorrectionActionType.DISMISS_FACES,
+                            summary = "Dismissed ${dismissedSnapshots.size} face${if (dismissedSnapshots.size == 1) "" else "s"}",
+                            payloadJson = payloadWithPeople
+                        )
+                    }
                 }
             }
 
@@ -292,92 +294,108 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.scheduleNotifyAllUpdated()
         }
-        return dismissedSnapshots to historyId
+        return@synchronized dismissedSnapshots to historyId
     }
 
     /**
      * Restores previously dismissed faces (Undo Dismiss) and clears their dismissed_face_boxes entries.
      */
-    @Synchronized
     fun restoreDismissedFaces(
+        faces: List<StoredFace>,
+        engineId: String? = null,
+        removedPeople: List<RestorablePersonRecord> = emptyList()
+    ): Int = synchronized(store.dbWriteLock) {
+        if (faces.isEmpty()) return@synchronized 0
+        val db = store.writableDatabase
+        var restored = 0
+        db.beginTransaction()
+        try {
+            restored = restoreDismissedFacesInTransaction(db, faces, engineId, removedPeople)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (restored > 0) {
+            store.cache.clearPeopleMemoryCache()
+            FaceStoreEvents.scheduleNotifyAllUpdated()
+        }
+        return@synchronized restored
+    }
+
+    internal fun restoreDismissedFacesInTransaction(
+        db: SQLiteDatabase,
         faces: List<StoredFace>,
         engineId: String? = null,
         removedPeople: List<RestorablePersonRecord> = emptyList()
     ): Int {
         if (faces.isEmpty()) return 0
-        val db = store.writableDatabase
         val now = System.currentTimeMillis()
         var restored = 0
         val affectedClusters = mutableMapOf<String, Pair<String, String>>()
+        val versionsByEngine = mutableMapOf<String, MutableSet<String>>()
 
-        db.beginTransaction()
-        try {
-            for (person in removedPeople) {
-                store.correctionHistoryStore.upsertRestorablePerson(db, person, now)
-            }
-            for (face in faces) {
-                val resolvedEngineId = engineId?.takeIf { it.isNotBlank() } ?: face.engineId
-                val pId = face.personId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-                val cId = face.clusterId.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
-                val pVals = ContentValues().apply {
-                    put("id", pId)
-                    put("name", "")
-                    put("engine_id", resolvedEngineId)
-                    put("created_at", now)
-                    put("updated_at", now)
-                }
-                db.insertWithOnConflict("people", null, pVals, SQLiteDatabase.CONFLICT_IGNORE)
-
-                val personName = store.dbHelpers.getPersonName(db, pId)
-                val seedDim = if (face.embedding.isNotEmpty()) face.embedding.size else store.dbHelpers.expectedEmbeddingDim(resolvedEngineId)
-                val cVals = ContentValues().apply {
-                    put("id", cId)
-                    put("person_id", pId)
-                    put("display_name", personName)
-                    put("centroid", FaceVectorMath.floatsToBytes(face.embedding))
-                    put("embedding_dim", seedDim)
-                    put("engine_id", resolvedEngineId)
-                    put("model_version", face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION })
-                    put("face_count", 1)
-                    put("created_at", now)
-                    put("updated_at", now)
-                }
-                db.insertWithOnConflict("clusters", null, cVals, SQLiteDatabase.CONFLICT_IGNORE)
-
-                val fVals = ContentValues().apply {
-                    put("media_uri", face.mediaUri)
-                    put("face_index", face.faceIndex)
-                    put("engine_id", resolvedEngineId)
-                    put("face_id", "$resolvedEngineId#${face.mediaUri}#${face.faceIndex}")
-                    put("cluster_id", cId)
-                    put("person_id", pId)
-                    put("embedding", FaceVectorMath.floatsToBytes(face.embedding))
-                    put("model_version", face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION })
-                    put("embedding_dim", seedDim)
-                    put("box_left", face.boxLeft)
-                    put("box_top", face.boxTop)
-                    put("box_right", face.boxRight)
-                    put("box_bottom", face.boxBottom)
-                    put("detection_confidence", face.confidence)
-                    put("quality_score", face.quality)
-                    put("created_at", now)
-                }
-                db.insertWithOnConflict("faces", null, fVals, SQLiteDatabase.CONFLICT_REPLACE)
-                store.correctionHistoryStore.deleteMatchingDismissedBoxes(db, face.mediaUri, resolvedEngineId, face)
-                affectedClusters[cId] = resolvedEngineId to face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
-                restored++
-            }
-            affectedClusters.forEach { (clusterId, meta) ->
-                store.dbHelpers.recomputeCentroid(db, clusterId, meta.first, meta.second)
-            }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+        for (person in removedPeople) {
+            store.correctionHistoryStore.upsertRestorablePerson(db, person, now)
         }
+        for (face in faces) {
+            val resolvedEngineId = engineId?.takeIf { it.isNotBlank() } ?: face.engineId
+            val mv = face.modelVersion.ifBlank { BuffaloLFaceEngine.MODEL_VERSION }
+            val pId = face.personId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val cId = face.clusterId.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val pVals = ContentValues().apply {
+                put("id", pId)
+                put("name", "")
+                put("engine_id", resolvedEngineId)
+                put("created_at", now)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("people", null, pVals, SQLiteDatabase.CONFLICT_IGNORE)
 
-        if (restored > 0) {
-            store.cache.clearPeopleMemoryCache()
-            FaceStoreEvents.scheduleNotifyAllUpdated()
+            val personName = store.dbHelpers.getPersonName(db, pId)
+            val seedDim = if (face.embedding.isNotEmpty()) face.embedding.size else store.dbHelpers.expectedEmbeddingDim(resolvedEngineId)
+            val cVals = ContentValues().apply {
+                put("id", cId)
+                put("person_id", pId)
+                put("display_name", personName)
+                put("centroid", FaceVectorMath.floatsToBytes(face.embedding))
+                put("embedding_dim", seedDim)
+                put("engine_id", resolvedEngineId)
+                put("model_version", mv)
+                put("face_count", 1)
+                put("created_at", now)
+                put("updated_at", now)
+            }
+            db.insertWithOnConflict("clusters", null, cVals, SQLiteDatabase.CONFLICT_IGNORE)
+
+            val fVals = ContentValues().apply {
+                put("media_uri", face.mediaUri)
+                put("face_index", face.faceIndex)
+                put("engine_id", resolvedEngineId)
+                put("face_id", "$resolvedEngineId#${face.mediaUri}#${face.faceIndex}")
+                put("cluster_id", cId)
+                put("person_id", pId)
+                put("embedding", FaceVectorMath.floatsToBytes(face.embedding))
+                put("model_version", mv)
+                put("embedding_dim", seedDim)
+                put("box_left", face.boxLeft)
+                put("box_top", face.boxTop)
+                put("box_right", face.boxRight)
+                put("box_bottom", face.boxBottom)
+                put("detection_confidence", face.confidence)
+                put("quality_score", face.quality)
+                put("created_at", now)
+            }
+            db.insertWithOnConflict("faces", null, fVals, SQLiteDatabase.CONFLICT_REPLACE)
+            store.correctionHistoryStore.deleteMatchingDismissedBoxes(db, face.mediaUri, resolvedEngineId, face)
+            affectedClusters[cId] = resolvedEngineId to mv
+            versionsByEngine.getOrPut(resolvedEngineId) { mutableSetOf() }.add(mv)
+            restored++
+        }
+        affectedClusters.forEach { (clusterId, meta) ->
+            store.dbHelpers.recomputeCentroid(db, clusterId, meta.first, meta.second)
+        }
+        versionsByEngine.forEach { (engId, mvs) ->
+            store.dbHelpers.syncGroupingFaceCountIfCompleted(db, engId, mvs)
         }
         return restored
     }
@@ -428,7 +446,6 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
      * When [newEmbedding] is supplied (e.g. re-extracted from the corrected crop), updates the stored
      * embedding and recomputes the cluster centroid.
      */
-    @Synchronized
     fun updateFaceBoundingBox(
         mediaUri: String,
         faceIndex: Int,
@@ -438,7 +455,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
         bottom: Float,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID,
         newEmbedding: FloatArray? = null
-    ): Boolean {
+    ): Boolean = synchronized(store.dbWriteLock) {
         val safeLeft = minOf(left, right).coerceAtLeast(0f)
         val safeRight = maxOf(left, right).coerceAtLeast(safeLeft + 4f)
         val safeTop = minOf(top, bottom).coerceAtLeast(0f)
@@ -527,13 +544,12 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.scheduleNotifyAllUpdated()
         }
-        return updated > 0
+        return@synchronized updated > 0
     }
 
     /**
      * Manually adds a missed face tag on a photo with a user-drawn bounding box.
      */
-    @Synchronized
     fun addManualFaceTag(
         mediaUri: String,
         left: Float,
@@ -544,7 +560,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
         newPersonName: String = "",
         rawEmbedding: FloatArray? = null,
         engineId: String = BuffaloLFaceEngine.ENGINE_ID
-    ): Pair<Int, String> {
+    ): Pair<Int, String> = synchronized(store.dbWriteLock) {
         val safeLeft = minOf(left, right).coerceAtLeast(0f)
         val safeRight = maxOf(left, right).coerceAtLeast(safeLeft + 4f)
         val safeTop = minOf(top, bottom).coerceAtLeast(0f)
@@ -678,6 +694,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
                 notes = "manual_add_face",
                 engineId = engineId
             )
+            store.dbHelpers.syncGroupingFaceCountIfCompleted(db, engineId, listOf(resolvedModelVersion))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -685,7 +702,7 @@ internal class FaceManualEditStore(private val store: FaceClusterStore) {
 
         store.cache.clearPeopleMemoryCache()
         FaceStoreEvents.scheduleNotifyAllUpdated()
-        return nextIndex to resolvedPersonId
+        return@synchronized nextIndex to resolvedPersonId
     }
 
 }

@@ -1,7 +1,12 @@
 package com.amresalehin.emregallery.ui
 
+import android.Manifest
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -50,7 +55,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.amresalehin.emregallery.data.AiFilter
+import com.amresalehin.emregallery.data.FaceFilter
+import com.amresalehin.emregallery.data.GpsFilter
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.MediaTypeFilter
+import com.amresalehin.emregallery.data.OcrTextFilter
+import com.amresalehin.emregallery.data.PreferencesRepository
+import com.amresalehin.emregallery.data.SearchEngine
+import com.amresalehin.emregallery.data.SearchFilterState
+import com.amresalehin.emregallery.data.TimeRangeFilter
 import com.amresalehin.emregallery.data.PhotoMapLocationCache
 import com.amresalehin.emregallery.data.PlaceLocationResolver
 import com.amresalehin.emregallery.face.BuffaloLFaceEngine
@@ -93,12 +107,6 @@ import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.RawFaceDetection
 import com.amresalehin.emregallery.face.StoredFace
 import java.util.Locale
-
-private enum class PersonDetailTab {
-    ALL,
-    HIGHLIGHTS,
-    YEARS
-}
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
@@ -169,9 +177,43 @@ fun PeopleScreen(
 
     var detailSearchQuery by remember(selectedPersonId) { mutableStateOf("") }
     var isDetailSearchFocused by remember(selectedPersonId) { mutableStateOf(false) }
-    var detailCoPersonIds by remember(selectedPersonId) { mutableStateOf<List<String>>(emptyList()) }
-    var detailLocationFilter by remember(selectedPersonId) { mutableStateOf<String?>(null) }
-    var detailDateRangeFilter by remember(selectedPersonId) { mutableStateOf<PeopleDateRange?>(null) }
+    var detailFilterState by remember(selectedPersonId) { mutableStateOf(SearchFilterState()) }
+    var showDetailDatePickerDialog by remember(selectedPersonId) { mutableStateOf(false) }
+    var pendingDetailLocationFilter by remember(selectedPersonId) { mutableStateOf<SearchFilterState?>(null) }
+    val detailLocationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val requestedFilter = pendingDetailLocationFilter
+        pendingDetailLocationFilter = null
+        if (granted && PhotoMapLocationCache.hasMediaLocationPermission(context)) {
+            requestedFilter?.let { detailFilterState = it }
+        } else if (requestedFilter != null) {
+            Toast.makeText(
+                context,
+                "Allow media location access to use location filters.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+    fun applyDetailFilter(newFilter: SearchFilterState) {
+        if (
+            newFilter.gpsFilter != GpsFilter.ALL &&
+            !PhotoMapLocationCache.hasMediaLocationPermission(context)
+        ) {
+            pendingDetailLocationFilter = newFilter
+            detailFilterState = newFilter.copy(gpsFilter = GpsFilter.ALL)
+            detailLocationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION)
+        } else {
+            pendingDetailLocationFilter = null
+            detailFilterState = newFilter
+        }
+    }
+    val peoplePrefsRepo = remember(context) {
+        PreferencesRepository.getInstance(context.applicationContext)
+    }
+    val favouritesSet by peoplePrefsRepo.favourites.collectAsStateWithLifecycle(initialValue = emptySet())
+    val customPeopleMap by peoplePrefsRepo.customPeopleMap.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val detailSearchEngine = remember(context) { SearchEngine(context) }
 
     var showPeoplePickerSheet by remember { mutableStateOf(false) }
     var showLocationPickerSheet by remember { mutableStateOf(false) }
@@ -199,9 +241,8 @@ fun PeopleScreen(
     var showCorrectionHistorySheet by remember { mutableStateOf(false) }
     var correctionHistory by remember(selectedEngineId, restoreVersion) { mutableStateOf<List<CorrectionHistoryEntry>>(emptyList()) }
     var selectedCategory by remember(selectedEngineId) { mutableStateOf("all") }
-    var personDetailTab by remember(selectedPersonId) { mutableStateOf(PersonDetailTab.ALL) }
-    var selectedDetailYear by remember(selectedPersonId) { mutableStateOf<Int?>(null) }
     var dataRefreshTick by remember { mutableIntStateOf(0) }
+    var membershipRefreshTick by remember { mutableIntStateOf(0) }
 
     val locationCache = remember(context, restoreVersion) { PhotoMapLocationCache.getInstance(context.applicationContext) }
     var placeByUri by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -282,10 +323,13 @@ fun PeopleScreen(
                         }.getOrNull()
                     } ?: return@launch
                     if (engineId == selectedEngineId && request == reloadGeneration.get()) {
-                        val changed = snapshot.people != allPeople ||
+                        val membershipChanged = snapshot.mediaIndex != personMediaIndex ||
+                            snapshot.people.size != allPeople.size ||
+                            snapshot.hiddenPeople.size != hiddenPeople.size
+                        val changed = membershipChanged ||
+                            snapshot.people != allPeople ||
                             snapshot.hiddenPeople != hiddenPeople ||
-                            snapshot.suggestions != pendingSuggestions ||
-                            snapshot.mediaIndex.size != personMediaIndex.size
+                            snapshot.suggestions != pendingSuggestions
                         allPeople = snapshot.people
                         hiddenPeople = snapshot.hiddenPeople
                         pendingSuggestions = snapshot.suggestions
@@ -293,6 +337,7 @@ fun PeopleScreen(
                         lastAppliedStoreVersion = maxOf(snapshot.version, versionBefore)
                         lastAppliedMediaSignature = sig
                         if (changed || forceRefresh) dataRefreshTick++
+                        if (membershipChanged || forceRefresh) membershipRefreshTick++
                     }
                 } while (pendingReloadDirty.getAndSet(false) && request == reloadGeneration.get())
             } finally {
@@ -336,7 +381,7 @@ fun PeopleScreen(
         }
     }
 
-    LaunchedEffect(selectedPersonId, selectedEngineId, photoByUri, dataRefreshTick, restoreVersion) {
+    LaunchedEffect(selectedPersonId, selectedEngineId, photoByUri, membershipRefreshTick, restoreVersion) {
         val id = selectedPersonId
         if (id == null) {
             personFaces = emptyList()
@@ -355,10 +400,12 @@ fun PeopleScreen(
         hasLoadedPersonFaces = true
     }
 
-    // Load O(N^2) duplicate-person suggestions lazily only when inspecting a person detail view.
-    LaunchedEffect(selectedPersonId != null, selectedEngineId, dataRefreshTick, restoreVersion) {
+    // Load O(N^2) duplicate-person suggestions lazily only when inspecting a person detail view
+    // and only when face/person membership actually changed (never on cover/rename/profile edits).
+    LaunchedEffect(selectedPersonId != null, selectedEngineId, membershipRefreshTick, restoreVersion) {
         if (selectedPersonId == null) return@LaunchedEffect
         if (FaceProcessingCoordinator.isBusy(context)) return@LaunchedEffect
+        delay(250L)
         val engineId = selectedEngineId
         val loadedDuplicates = withContext(Dispatchers.IO) {
             runCatching {
@@ -375,12 +422,10 @@ fun PeopleScreen(
     }
 
     // Defer GPS cache reads and reverse-geocoding until the user actually searches or filters by location.
-    val needsLocationIndex = isVisible && (
+    val needsLocationIndex = isVisible && selectedPersonId == null && (
         showLocationPickerSheet ||
             selectedLocationFilter != null ||
-            detailLocationFilter != null ||
-            searchQuery.isNotBlank() ||
-            detailSearchQuery.isNotBlank()
+            searchQuery.isNotBlank()
         )
     LaunchedEffect(needsLocationIndex, photoByUri, personMediaIndex.size) {
         if (!needsLocationIndex) return@LaunchedEffect
@@ -683,117 +728,90 @@ fun PeopleScreen(
         else activePersonUris.mapNotNull { photoByUri[it] }
     }
 
-    val detailKnownPlaces = remember(allPersonMedia, placeByUri, detailSearchQuery.isNotBlank()) {
-        if (detailSearchQuery.isBlank() || allPersonMedia.isEmpty()) emptyList()
-        else PeopleSearchEngine.buildLocationOptions(allPersonMedia, placeByUri)
+    // Same fast filtering pipeline as Album, Device Folder, and Tag screens in HomeScreen.
+    val hasActiveDetailFilters = remember(detailSearchQuery, detailFilterState) {
+        detailSearchQuery.isNotBlank() || detailFilterState != SearchFilterState()
     }
-    val detailOtherPeople = remember(visiblePeople, selectedPersonId) {
-        visiblePeople.filter { it.id != selectedPersonId }
+    val detailBaseFilteredMedia = remember(
+        allPersonMedia,
+        detailSearchQuery,
+        detailFilterState.mediaType,
+        detailFilterState.favoritesOnly,
+        detailFilterState.timeRange,
+        favouritesSet
+    ) {
+        if (
+            detailSearchQuery.isBlank() &&
+            detailFilterState.mediaType == MediaTypeFilter.ALL &&
+            !detailFilterState.favoritesOnly &&
+            detailFilterState.timeRange is TimeRangeFilter.AllTime
+        ) {
+            allPersonMedia
+        } else {
+            val query = detailSearchQuery.trim()
+            val now = System.currentTimeMillis()
+            allPersonMedia.filter { item ->
+                val matchesQuery = query.isBlank() ||
+                    item.name.contains(query, ignoreCase = true) ||
+                    item.relativePath.contains(query, ignoreCase = true)
+                val matchesType = when (detailFilterState.mediaType) {
+                    MediaTypeFilter.ALL -> true
+                    MediaTypeFilter.PHOTOS -> !item.isVideo && !com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
+                    MediaTypeFilter.VIDEOS -> item.isVideo
+                    MediaTypeFilter.GIFS -> com.amresalehin.emregallery.data.MediaClassifier.isGif(item)
+                }
+                val matchesFav = !detailFilterState.favoritesOnly || item.uri in favouritesSet
+                val itemTimestamp = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
+                val matchesTime = when (val time = detailFilterState.timeRange) {
+                    is TimeRangeFilter.AllTime -> true
+                    is TimeRangeFilter.Last30Days -> itemTimestamp >= now - 30L * 24 * 60 * 60 * 1000L
+                    is TimeRangeFilter.Last90Days -> itemTimestamp >= now - 90L * 24 * 60 * 60 * 1000L
+                    is TimeRangeFilter.Custom -> itemTimestamp in time.startMillis..time.endMillis
+                }
+                matchesQuery && matchesType && matchesFav && matchesTime
+            }
+        }
     }
-    val parsedDetailSearch = remember(detailSearchQuery, detailOtherPeople, detailKnownPlaces) {
-        PeopleSearchEngine.parseQuery(
-            rawQuery = detailSearchQuery,
-            people = detailOtherPeople,
-            knownPlaces = detailKnownPlaces.map { it.name }.toSet()
+    val needsAsyncDetailFilters = selectedPersonId != null && (
+        detailFilterState.gpsFilter != GpsFilter.ALL ||
+            detailFilterState.ocrTextFilter != OcrTextFilter.ALL ||
+            detailFilterState.faceFilter != FaceFilter.ALL ||
+            detailFilterState.aiFilter != AiFilter.ALL
+        )
+    var asyncFilteredDetailMedia by remember(selectedPersonId) { mutableStateOf<List<MediaItem>?>(null) }
+    LaunchedEffect(
+        detailBaseFilteredMedia,
+        detailFilterState.gpsFilter,
+        detailFilterState.ocrTextFilter,
+        detailFilterState.faceFilter,
+        detailFilterState.aiFilter,
+        customPeopleMap,
+        selectedEngineId,
+        membershipRefreshTick,
+        needsAsyncDetailFilters
+    ) {
+        if (!needsAsyncDetailFilters) {
+            asyncFilteredDetailMedia = null
+            return@LaunchedEffect
+        }
+        val asyncOnlyFilter = SearchFilterState(
+            gpsFilter = detailFilterState.gpsFilter,
+            ocrTextFilter = detailFilterState.ocrTextFilter,
+            faceFilter = detailFilterState.faceFilter,
+            aiFilter = detailFilterState.aiFilter
+        )
+        asyncFilteredDetailMedia = detailSearchEngine.filterMediaByAttributes(
+            media = detailBaseFilteredMedia,
+            filter = asyncOnlyFilter,
+            favourites = favouritesSet,
+            customPeopleMap = customPeopleMap,
+            faceEngineId = selectedEngineId
         )
     }
-    val activeDetailCoPersonIds = remember(detailCoPersonIds, parsedDetailSearch) {
-        (detailCoPersonIds + parsedDetailSearch.matchedPeople.map { it.id }).distinct()
-    }
-    val activeDetailCoPeopleSummaries = remember(activeDetailCoPersonIds, peopleById) {
-        activeDetailCoPersonIds.mapNotNull { peopleById[it] }
-    }
-    val activeDetailLocation = remember(detailLocationFilter, parsedDetailSearch) {
-        detailLocationFilter?.trim()?.takeIf { it.isNotEmpty() }
-            ?: parsedDetailSearch.locationQuery
-            ?: parsedDetailSearch.remainingText.takeIf { it.isNotBlank() }
-    }
-    val activeDetailDateRangeMillis = remember(detailDateRangeFilter, parsedDetailSearch) {
-        detailDateRangeFilter?.toMillisRange() ?: parsedDetailSearch.dateRangeMillis
-    }
-    val activeDetailDateRangeLabel = remember(detailDateRangeFilter, parsedDetailSearch) {
-        detailDateRangeFilter?.label ?: parsedDetailSearch.dateRangeLabel
-    }
-    val hasActiveDetailFilters = remember(
-        detailSearchQuery,
-        detailCoPersonIds,
-        detailLocationFilter,
-        detailDateRangeFilter
-    ) {
-        detailSearchQuery.isNotBlank() ||
-            detailCoPersonIds.isNotEmpty() ||
-            !detailLocationFilter.isNullOrBlank() ||
-            detailDateRangeFilter != null
-    }
-
-    // Only run async filtering when filters are active; unfiltered person detail resolves on frame 0.
-    val filteredDetailMedia by produceState<List<MediaItem>>(
-        initialValue = emptyList(),
-        selectedPersonId,
-        hasActiveDetailFilters,
-        photoByUri,
-        personMediaIndex,
-        placeByUri,
-        activeDetailCoPersonIds,
-        activeDetailLocation,
-        activeDetailDateRangeMillis,
-        fallbackPersonUris
-    ) {
-        val anchorId = selectedPersonId
-        if (anchorId == null || !hasActiveDetailFilters) {
-            value = emptyList()
-        } else {
-            if (detailSearchQuery.isNotBlank()) {
-                delay(50L)
-            }
-            value = withContext(Dispatchers.Default) {
-                PeopleSearchEngine.filterPeoplePhotos(
-                    photoByUri = photoByUri,
-                    personMediaIndex = personMediaIndex,
-                    placeByUri = placeByUri,
-                    selectedPersonIds = listOf(anchorId) + activeDetailCoPersonIds,
-                    locationQuery = activeDetailLocation,
-                    dateRangeMillis = activeDetailDateRangeMillis,
-                    fallbackUriLookup = { id ->
-                        if (id == anchorId) fallbackPersonUris else emptySet()
-                    }
-                )
-            }
-        }
-    }
-    val detailBaseMedia = if (!hasActiveDetailFilters) allPersonMedia else filteredDetailMedia
-
-    val detailYearGroups by produceState<List<PersonYearGroup>>(
-        initialValue = emptyList(),
-        detailBaseMedia
-    ) {
-        value = if (detailBaseMedia.isEmpty()) {
-            emptyList()
-        } else {
-            withContext(Dispatchers.Default) {
-                PeopleSearchEngine.groupPersonMediaByYear(detailBaseMedia)
-            }
-        }
-    }
-    LaunchedEffect(detailYearGroups, selectedDetailYear) {
-        val yr = selectedDetailYear
-        if (yr != null && detailYearGroups.isNotEmpty() && detailYearGroups.none { it.year == yr }) {
-            selectedDetailYear = null
-            if (personDetailTab == PersonDetailTab.YEARS) {
-                personDetailTab = PersonDetailTab.ALL
-            }
-        }
-    }
-    val detailMedia = when (personDetailTab) {
-        PersonDetailTab.HIGHLIGHTS -> remember(detailBaseMedia, personFaces) {
-            PeopleSearchEngine.buildPersonHighlights(detailBaseMedia, personFaces)
-        }
-        PersonDetailTab.YEARS -> remember(detailBaseMedia, selectedDetailYear, detailYearGroups) {
-            val yr = selectedDetailYear
-            if (yr != null) detailYearGroups.firstOrNull { it.year == yr }?.media.orEmpty()
-            else detailBaseMedia
-        }
-        PersonDetailTab.ALL -> detailBaseMedia
+    val detailMedia = if (needsAsyncDetailFilters) {
+        asyncFilteredDetailMedia ?: emptyList()
+    } else {
+        detailBaseFilteredMedia
     }
 
     var detailPinchGridColumns by remember {
@@ -851,9 +869,9 @@ fun PeopleScreen(
         }
     }
 
-    // Build rows synchronously on frame 0 for typical person sizes (<= 500 items); offload larger
-    // collections to a single background pass without an intermediate blank hop.
-    val useSyncDetailGrouping = detailMedia.size <= 500
+    // Build rows synchronously on frame 0 only for small people (<= 80 items); offload larger
+    // collections to Dispatchers.Default so edits/merges never stall the main thread.
+    val useSyncDetailGrouping = detailMedia.size <= 80
     val syncDetailGroupedRows = remember(
         useSyncDetailGrouping,
         detailMedia,
@@ -951,9 +969,7 @@ fun PeopleScreen(
     fun handleDetailTopBarBack() {
         if (isDetailSearchFocused || hasActiveDetailFilters) {
             detailSearchQuery = ""
-            detailCoPersonIds = emptyList()
-            detailLocationFilter = null
-            detailDateRangeFilter = null
+            detailFilterState = SearchFilterState()
             isDetailSearchFocused = false
             focusManager.clearFocus()
             keyboardController?.hide()
@@ -1458,84 +1474,17 @@ fun PeopleScreen(
                 enter = expandVertically(tween(180)) + fadeIn(tween(140)),
                 exit = shrinkVertically(tween(180)) + fadeOut(tween(120))
             ) {
-                PeopleSearchFilterRow(
-                    selectedPeople = activeDetailCoPeopleSummaries,
-                    selectedLocation = activeDetailLocation,
-                    selectedDateRangeLabel = activeDetailDateRangeLabel,
-                    isPersonDetailMode = true,
-                    onOpenPeoplePicker = { showPeoplePickerSheet = true },
-                    onOpenLocationPicker = { showLocationPickerSheet = true },
-                    onOpenDateRangePicker = { showDateRangePickerSheet = true },
-                    onClearPeople = {
-                        if (detailCoPersonIds.isNotEmpty()) detailCoPersonIds = emptyList()
-                        else detailSearchQuery = ""
-                    },
-                    onClearLocation = {
-                        if (!detailLocationFilter.isNullOrBlank()) detailLocationFilter = null
-                        else detailSearchQuery = ""
-                    },
-                    onClearDateRange = {
-                        if (detailDateRangeFilter != null) detailDateRangeFilter = null
-                        else detailSearchQuery = ""
-                    },
-                    onClearAll = {
-                        detailSearchQuery = ""
-                        detailCoPersonIds = emptyList()
-                        detailLocationFilter = null
-                        detailDateRangeFilter = null
-                        personDetailTab = PersonDetailTab.ALL
-                        selectedDetailYear = null
-                    },
-                    hasExtraActiveFilter = personDetailTab != PersonDetailTab.ALL,
-                    extraPills = if (detailBaseMedia.size > 3) {
-                        {
-                            item(key = "tab_highlights") {
-                                val isHighlights = personDetailTab == PersonDetailTab.HIGHLIGHTS
-                                PeopleMinimalPill(
-                                    label = "Highlights",
-                                    selected = isHighlights,
-                                    leadingIcon = Icons.Outlined.AutoAwesome,
-                                    onClick = {
-                                        personDetailTab = if (isHighlights) PersonDetailTab.ALL else PersonDetailTab.HIGHLIGHTS
-                                        selectedDetailYear = null
-                                    },
-                                    onClear = if (isHighlights) {
-                                        {
-                                            personDetailTab = PersonDetailTab.ALL
-                                            selectedDetailYear = null
-                                        }
-                                    } else null
-                                )
-                            }
-                            if (detailYearGroups.size > 1) {
-                                rowItems(detailYearGroups, key = { "yr_${it.year}" }) { group ->
-                                    val isYearSelected = personDetailTab == PersonDetailTab.YEARS && selectedDetailYear == group.year
-                                    PeopleMinimalPill(
-                                        label = group.label,
-                                        selected = isYearSelected,
-                                        onClick = {
-                                            if (isYearSelected) {
-                                                personDetailTab = PersonDetailTab.ALL
-                                                selectedDetailYear = null
-                                            } else {
-                                                personDetailTab = PersonDetailTab.YEARS
-                                                selectedDetailYear = group.year
-                                            }
-                                        },
-                                        onClear = if (isYearSelected) {
-                                            {
-                                                personDetailTab = PersonDetailTab.ALL
-                                                selectedDetailYear = null
-                                            }
-                                        } else null
-                                    )
-                                }
-                            }
-                        }
-                    } else null,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
+                SearchFilterChipsRow(
+                    filterState = detailFilterState,
+                    onFilterChange = { applyDetailFilter(it) },
+                    dynamicChips = emptyList(),
+                    onToggleDynamicChip = {},
+                    onRequestCustomDatePicker = { showDetailDatePickerDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp)
+                )
+            }
 
             val detailDensity = LocalDensity.current
             val detailFlingBehavior = rememberGalleryFlingBehavior()
@@ -1816,6 +1765,10 @@ fun PeopleScreen(
                                         }
                                     },
                                     onDismissDuplicate = { personAId, personBId ->
+                                        duplicateSuggestions = duplicateSuggestions.filterNot {
+                                            (it.personAId == personAId && it.personBId == personBId) ||
+                                                (it.personAId == personBId && it.personBId == personAId)
+                                        }
                                         reloadScope.launch(Dispatchers.IO) {
                                             store.dismissMergeSuggestion(
                                                 personAId,
@@ -1869,9 +1822,7 @@ fun PeopleScreen(
                                         TextButton(
                                             onClick = {
                                                 detailSearchQuery = ""
-                                                detailCoPersonIds = emptyList()
-                                                detailLocationFilter = null
-                                                detailDateRangeFilter = null
+                                                detailFilterState = SearchFilterState()
                                             }
                                         ) {
                                             Text("Clear filters")
@@ -2046,37 +1997,39 @@ fun PeopleScreen(
         )
     }
 
-    if (showPeoplePickerSheet) {
-        val pinnedIds = selectedPersonId?.let { setOf(it) }.orEmpty()
-        val initialSelection = if (selectedPersonId != null) detailCoPersonIds else selectedPeopleFilterIds
-        PeopleMultiSelectSheet(
-            title = if (selectedPersonId != null) {
-                "Photos with ${selectedPerson?.takeIf { it.isNamed }?.displayName ?: "this person"}"
-            } else {
-                "People appearing together"
+    if (showDetailDatePickerDialog && selectedPersonId != null) {
+        val isDarkDetailTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        CustomDateRangeDialog(
+            onDismiss = { showDetailDatePickerDialog = false },
+            onDateRangeSelected = { startMillis, endMillis ->
+                detailFilterState = detailFilterState.copy(
+                    timeRange = TimeRangeFilter.Custom(startMillis, endMillis)
+                )
+                showDetailDatePickerDialog = false
             },
+            isDark = isDarkDetailTheme
+        )
+    }
+
+    if (showPeoplePickerSheet && selectedPersonId == null) {
+        PeopleMultiSelectSheet(
+            title = "People appearing together",
             allPeople = visiblePeople,
-            pinnedPersonIds = pinnedIds,
-            initialSelectedIds = initialSelection,
+            pinnedPersonIds = emptySet(),
+            initialSelectedIds = selectedPeopleFilterIds,
             personMediaIndex = personMediaIndex,
             availablePhotoUris = photoByUri.keys,
             onDismiss = { showPeoplePickerSheet = false },
             onApply = { chosenIds ->
-                if (selectedPersonId != null) {
-                    detailCoPersonIds = chosenIds
-                } else {
-                    selectedPeopleFilterIds = chosenIds
-                }
+                selectedPeopleFilterIds = chosenIds
                 showPeoplePickerSheet = false
             }
         )
     }
 
-    if (showLocationPickerSheet) {
-        val locationScopeMedia = remember(selectedPersonId, allPersonMedia, activeMainPeopleIds, photoByUri, personMediaIndex) {
-            if (selectedPersonId != null) {
-                allPersonMedia
-            } else if (activeMainPeopleIds.isNotEmpty()) {
+    if (showLocationPickerSheet && selectedPersonId == null) {
+        val locationScopeMedia = remember(activeMainPeopleIds, photoByUri, personMediaIndex) {
+            if (activeMainPeopleIds.isNotEmpty()) {
                 PeopleSearchEngine.intersectPersonMediaUris(activeMainPeopleIds, personMediaIndex)
                     .mapNotNull { photoByUri[it] }
             } else {
@@ -2088,30 +2041,22 @@ fun PeopleScreen(
         }
         PeopleLocationPickerSheet(
             locations = locationOptions,
-            selectedLocation = if (selectedPersonId != null) detailLocationFilter else selectedLocationFilter,
+            selectedLocation = selectedLocationFilter,
             isLoadingLocations = isLoadingLocations,
             onDismiss = { showLocationPickerSheet = false },
             onSelectLocation = { chosenLocation ->
-                if (selectedPersonId != null) {
-                    detailLocationFilter = chosenLocation
-                } else {
-                    selectedLocationFilter = chosenLocation
-                }
+                selectedLocationFilter = chosenLocation
                 showLocationPickerSheet = false
             }
         )
     }
 
-    if (showDateRangePickerSheet) {
+    if (showDateRangePickerSheet && selectedPersonId == null) {
         PeopleDateRangePickerSheet(
-            selectedDateRange = if (selectedPersonId != null) detailDateRangeFilter else selectedDateRangeFilter,
+            selectedDateRange = selectedDateRangeFilter,
             onDismiss = { showDateRangePickerSheet = false },
             onSelectDateRange = { chosenRange ->
-                if (selectedPersonId != null) {
-                    detailDateRangeFilter = chosenRange
-                } else {
-                    selectedDateRangeFilter = chosenRange
-                }
+                selectedDateRangeFilter = chosenRange
                 showDateRangePickerSheet = false
             }
         )
@@ -2383,21 +2328,17 @@ fun PeopleScreen(
                 val targetId = selectedPerson.id
                 showPersonProfileSheet = false
                 reloadScope.launch(Dispatchers.IO) {
-                    if (name.isNotBlank()) {
-                        store.renamePerson(targetId, name)
-                    }
-                    store.updatePersonProfile(
+                    store.savePersonProfile(
                         personId = targetId,
+                        engineId = selectedEngineId,
+                        name = name.takeIf { it.isNotBlank() },
                         relationship = relationship,
                         aliases = aliases,
-                        birthday = birthday
-                    )
-                    store.setPersonPinned(targetId, isPinned)
-                    store.setPersonIsMe(targetId, isMe, engineId = selectedEngineId)
-                    store.setPersonIsPet(targetId, isPet)
-                    store.setPersonShowLess(targetId, showLess)
-                    store.setPersonPrivacy(
-                        personId = targetId,
+                        birthday = birthday,
+                        isPinned = isPinned,
+                        isMe = isMe,
+                        isPet = isPet,
+                        showLess = showLess,
                         allowRecognition = allowRecognition,
                         allowMemories = allowMemories,
                         allowSearch = allowSearch

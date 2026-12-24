@@ -251,6 +251,7 @@ object FaceDbSchema {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_faces_cluster_engine_model ON faces(cluster_id, engine_id, model_version)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_faces_person_media ON faces(person_id, media_uri)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_faces_engine_person_media ON faces(engine_id, person_id, media_uri)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_faces_engine_person_quality ON faces(engine_id, person_id, quality_score DESC, detection_confidence DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_faces_media_engine ON faces(media_uri, engine_id)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_clusters_engine_person ON clusters(engine_id, person_id)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_faces_face_id ON faces(face_id)")

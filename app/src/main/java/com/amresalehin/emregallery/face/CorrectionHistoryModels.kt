@@ -106,19 +106,49 @@ data class FaceBoxUndoPayload(
  */
 object CorrectionHistoryCodec {
 
-    fun encodeMergeSnapshot(snapshot: MergeUndoSnapshot): String {
+    fun encodeMergeSnapshotObject(
+        snapshot: MergeUndoSnapshot,
+        removedPeopleArray: JSONArray? = null
+    ): JSONObject {
         val root = JSONObject()
         root.put("targetPersonId", snapshot.targetPersonId)
         root.put("engineId", snapshot.engineId)
         root.put("previousTargetName", snapshot.previousTargetName)
-        root.put("removedPeople", JSONArray().apply {
-            snapshot.removedPeople.forEach { put(encodePerson(it)) }
-        })
+        root.put(
+            "removedPeople",
+            removedPeopleArray ?: JSONArray().apply {
+                snapshot.removedPeople.forEach { put(encodePerson(it)) }
+            }
+        )
         root.put("movedFaces", JSONArray().apply {
             snapshot.movedFaces.forEach { put(encodeFace(it, includeEmbedding = false)) }
         })
-        return root.toString()
+        if (snapshot.migratedVideoTracks.isNotEmpty()) {
+            root.put("migratedVideoTracks", JSONArray().apply {
+                snapshot.migratedVideoTracks.forEach { t ->
+                    put(JSONObject().apply {
+                        put("trackId", t.trackId)
+                        put("previousPersonId", t.previousPersonId)
+                        put("previousClusterId", t.previousClusterId ?: JSONObject.NULL)
+                    })
+                }
+            })
+        }
+        if (snapshot.migratedPetDetections.isNotEmpty()) {
+            root.put("migratedPetDetections", JSONArray().apply {
+                snapshot.migratedPetDetections.forEach { pd ->
+                    put(JSONObject().apply {
+                        put("detectionId", pd.detectionId)
+                        put("previousPersonId", pd.previousPersonId)
+                    })
+                }
+            })
+        }
+        return root
     }
+
+    fun encodeMergeSnapshot(snapshot: MergeUndoSnapshot): String =
+        encodeMergeSnapshotObject(snapshot).toString()
 
     fun decodeMergeSnapshot(json: String): MergeUndoSnapshot {
         val root = JSONObject(json)

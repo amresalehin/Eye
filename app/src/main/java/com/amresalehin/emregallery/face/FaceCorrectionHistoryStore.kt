@@ -9,6 +9,16 @@ import org.json.JSONObject
 
 internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
 
+    companion object {
+        // Strict UTF-8 byte budget well below Android's 2MB SQLite CursorWindow limit.
+        internal const val MAX_HISTORY_PAYLOAD_BYTES = 500_000
+        internal const val MAX_HISTORY_FACES = 2_000
+        private const val LIST_VISUAL_MAX_BYTES = 32_768
+    }
+
+    internal fun isPayloadWithinBudget(payloadJson: String): Boolean =
+        payloadJson.toByteArray(Charsets.UTF_8).size <= MAX_HISTORY_PAYLOAD_BYTES
+
     internal fun recordCorrectionHistory(
         db: SQLiteDatabase,
         engineId: String,
@@ -17,8 +27,8 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
         payloadJson: String
     ): String {
         val id = UUID.randomUUID().toString()
-        // Guard against Android SQLite 2MB CursorWindow limit on readback.
-        if (payloadJson.length > 1_000_000) {
+        // Guard against Android SQLite 2MB CursorWindow limit on readback using UTF-8 bytes.
+        if (!isPayloadWithinBudget(payloadJson)) {
             return id
         }
         val vals = ContentValues().apply {
@@ -56,7 +66,8 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
         val out = mutableListOf<CorrectionHistoryEntry>()
         val statusClause = if (includeReverted) "" else "AND status='${CorrectionHistoryEntry.STATUS_APPLIED}'"
         store.readableDatabase.rawQuery(
-            """SELECT id, engine_id, action_type, summary, status, created_at, reverted_at, payload_json
+            """SELECT id, engine_id, action_type, summary, status, created_at, reverted_at,
+                      CASE WHEN LENGTH(CAST(payload_json AS BLOB)) <= $LIST_VISUAL_MAX_BYTES THEN payload_json ELSE NULL END
                FROM correction_history
                WHERE engine_id=? $statusClause
                ORDER BY created_at DESC, rowid DESC
@@ -84,9 +95,8 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
     /**
      * Recovers and reverses a persisted correction by ID, even after an app restart.
      */
-    @Synchronized
-    fun undoCorrectionById(correctionId: String): Boolean {
-        if (correctionId.isBlank()) return false
+    fun undoCorrectionById(correctionId: String): Boolean = synchronized(store.dbWriteLock) {
+        if (correctionId.isBlank()) return@synchronized false
         val db = store.writableDatabase
         var actionType: CorrectionActionType? = null
         var payloadJson: String? = null
@@ -102,7 +112,7 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
             }
         }
         if (actionType == null || payloadJson.isNullOrBlank() || status != CorrectionHistoryEntry.STATUS_APPLIED) {
-            return false
+            return@synchronized false
         }
 
         var invalidatedFaceBoxUri: String? = null
@@ -113,7 +123,7 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
                 CorrectionActionType.MERGE_PEOPLE -> {
                     val baseSnap = CorrectionHistoryCodec.decodeMergeSnapshot(payloadJson!!)
                     val enrichedSnap = enrichMergeSnapshotFromPayload(baseSnap, payloadJson!!)
-                    store.undoMerge(enrichedSnap)
+                    store.identityStore.undoMergeInTransaction(db, enrichedSnap)
                 }
                 CorrectionActionType.RENAME_PERSON -> {
                     val p = CorrectionHistoryCodec.decodeRenamePayload(payloadJson!!)
@@ -185,7 +195,7 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
                 CorrectionActionType.DISMISS_FACES -> {
                     val p = CorrectionHistoryCodec.decodeDismissFacesPayload(payloadJson!!)
                     val removedPeople = decodeRestorablePeopleFromPayload(payloadJson!!)
-                    val restored = store.restoreDismissedFaces(p.dismissedFaces, p.engineId, removedPeople) > 0
+                    val restored = store.manualEditStore.restoreDismissedFacesInTransaction(db, p.dismissedFaces, p.engineId, removedPeople) > 0
                     if (restored) {
                         for (face in p.dismissedFaces) {
                             val shortFaceId = "${face.mediaUri}#${face.faceIndex}"
@@ -201,7 +211,8 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
                 }
                 CorrectionActionType.UPDATE_PRIVACY -> {
                     val p = CorrectionHistoryCodec.decodePrivacyPayload(payloadJson!!)
-                    store.setPersonPrivacy(
+                    store.privacyStore.setPersonPrivacyInTransaction(
+                        db = db,
                         personId = p.personId,
                         allowRecognition = p.prevAllowRecognition,
                         allowMemories = p.prevAllowMemories,
@@ -248,11 +259,10 @@ internal class FaceCorrectionHistoryStore(private val store: FaceClusterStore) {
             store.cache.clearPeopleMemoryCache()
             FaceStoreEvents.notifyAllUpdated()
         }
-        return undone
+        return@synchronized undone
     }
 
-    @Synchronized
-    fun clearCorrectionHistory(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
+    fun clearCorrectionHistory(engineId: String = BuffaloLFaceEngine.ENGINE_ID) = synchronized(store.dbWriteLock) {
         store.writableDatabase.delete("correction_history", "engine_id=?", arrayOf(engineId))
     }
 

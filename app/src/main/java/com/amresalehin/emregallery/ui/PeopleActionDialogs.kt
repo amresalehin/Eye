@@ -1,8 +1,8 @@
 package com.amresalehin.emregallery.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,37 +69,37 @@ internal fun PeopleMergePersonDialog(
                     "Select the person to combine with ${if (sourcePerson.isNamed) sourcePerson.displayName else "this person"}:",
                     style = MaterialTheme.typography.bodySmall
                 )
-                Column(
+                LazyColumn(
                     modifier = Modifier
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                mergeCandidates.forEach { candidate ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selectedTargetMergeId == candidate.id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectTarget(candidate.id) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    items(mergeCandidates, key = { it.id }) { candidate ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selectedTargetMergeId == candidate.id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectTarget(candidate.id) }
                         ) {
-                            RadioButton(
-                                selected = selectedTargetMergeId == candidate.id,
-                                onClick = { onSelectTarget(candidate.id) }
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                if (candidate.isNamed) candidate.displayName else "Unnamed (${candidate.faceCount} photos)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selectedTargetMergeId == candidate.id,
+                                    onClick = { onSelectTarget(candidate.id) }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    if (candidate.isNamed) candidate.displayName else "Unnamed (${candidate.faceCount} photos)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
-                }
                 }
             }
         },

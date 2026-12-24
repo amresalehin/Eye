@@ -2051,19 +2051,14 @@ fun ActionsTabContent(
                         .height(44.dp)
                         .testTag("viewer_ocr_engine_selector")
                 ) {
-                    BoxWithConstraints(
+                    CenteredScrollablePillRow(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(3.dp)
+                            .padding(3.dp),
+                        rowModifier = Modifier.fillMaxHeight(),
+                        spacing = 4.dp,
+                        outlinedRow = false
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .horizontalScroll(rememberScrollState())
-                                .widthIn(min = maxWidth),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
                         SegmentOption(
                             text = "Deep Read",
                             isSelected = isDeepRead,
@@ -2074,12 +2069,6 @@ fun ActionsTabContent(
                                 }
                             },
                             modifier = Modifier.testTag("viewer_ocr_engine_deep_read")
-                        )
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier
-                                .fillMaxHeight(0.6f)
-                                .width(1.dp)
                         )
                         SegmentOption(
                             text = "PP-OCRv5",
@@ -2092,12 +2081,6 @@ fun ActionsTabContent(
                             },
                             modifier = Modifier.testTag("viewer_ocr_engine_ppocrv5")
                         )
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier
-                                .fillMaxHeight(0.6f)
-                                .width(1.dp)
-                        )
                         SegmentOption(
                             text = "ML Kit",
                             isSelected = isMlKit,
@@ -2108,12 +2091,6 @@ fun ActionsTabContent(
                                 }
                             },
                             modifier = Modifier.testTag("viewer_ocr_engine_mlkit")
-                        )
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier
-                                .fillMaxHeight(0.6f)
-                                .width(1.dp)
                         )
                         SegmentOption(
                             text = "Tess-Best",
@@ -2127,12 +2104,6 @@ fun ActionsTabContent(
                             },
                             modifier = Modifier.testTag("viewer_ocr_engine_tess_best")
                         )
-                        VerticalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                            modifier = Modifier
-                                .fillMaxHeight(0.6f)
-                                .width(1.dp)
-                        )
                         SegmentOption(
                             text = "Tess-Fast",
                             isSelected = !isDeepRead && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
@@ -2145,7 +2116,6 @@ fun ActionsTabContent(
                             },
                             modifier = Modifier.testTag("viewer_ocr_engine_tess_fast")
                         )
-                        }
                     }
                 }
 

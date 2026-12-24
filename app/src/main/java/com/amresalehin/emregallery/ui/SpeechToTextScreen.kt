@@ -191,7 +191,7 @@ fun SpeechToTextScreen(
     val appCtx = context.applicationContext
     val scope = rememberCoroutineScope()
 
-    val config by SpeechToTextSettings.config.collectAsState()
+    val config by SpeechToTextSettings.state.collectAsState()
     val history by SpeechTranscriptStore.records.collectAsState()
 
     var activeTabName by rememberSaveable { mutableStateOf(SpeechStudioTab.TRANSCRIBE.name) }
@@ -276,7 +276,7 @@ fun SpeechToTextScreen(
     fun refreshModelAndStoreState() {
         scope.launch {
             val (tiers, bytesMap, cloud) = withContext(Dispatchers.IO) {
-                SpeechToTextSettings.refresh(appCtx)
+                SpeechToTextSettings.load(appCtx)
                 SpeechTranscriptStore.load(appCtx)
                 val map = mutableMapOf<WhisperModelTier, Long>()
                 val installed = WhisperModelTier.entries.filter { tier ->
@@ -287,7 +287,7 @@ fun SpeechToTextScreen(
                     }
                     ok
                 }.toSet()
-                val hasCloud = SpeechToTextEngine.isCloudConfigured(appCtx)
+                val hasCloud = SpeechToTextEngine.isCloudSttConfigured(appCtx)
                 Triple(installed, map.toMap(), hasCloud)
             }
             installedTiers = tiers
@@ -332,9 +332,7 @@ fun SpeechToTextScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            if (recorder.isRecording) {
-                runCatching { recorder.stopAndGetPcm16k() }
-            }
+            recorder.cancel()
             transcribeJob?.cancel()
             downloadJob?.cancel()
             releasePlayer()
@@ -466,7 +464,7 @@ fun SpeechToTextScreen(
                     SpeechTranscriptStore.savePcm16kAsWav(appCtx, newId, pcm)
                 }
                 val result = SpeechToTextEngine.transcribePcm16k(appCtx, pcm)
-                if (result.success && result.text.isNotBlank()) {
+                if (result.error == null && result.text.isNotBlank()) {
                     val saved = withContext(Dispatchers.IO) {
                         SpeechTranscriptStore.upsert(
                             appCtx,
@@ -478,14 +476,14 @@ fun SpeechToTextScreen(
                                 audioPath = savedWavPath,
                                 sourceKind = SpeechTranscriptRecord.SOURCE_RECORDED,
                                 engineUsed = result.engineUsed,
-                                languageIso = result.languageIso,
+                                languageIso = config.language.isoCode,
                                 durationSeconds = capturedSeconds
                             )
                         )
                     }
                     openRecordInEditor(saved, switchToTranscribe = false)
                 } else {
-                    statusBanner = result.errorMessage ?: "No speech detected"
+                    statusBanner = result.error ?: "No speech detected"
                 }
             } catch (_: CancellationException) {
                 statusBanner = "Cancelled"
@@ -500,8 +498,8 @@ fun SpeechToTextScreen(
         releasePlayer()
         statusBanner = null
         val started = recorder.start(
-            onRms = { level -> recordingLevel = level },
-            onAutoSilenceStop = {
+            onRmsDb = { level -> recordingLevel = level },
+            onAutoStop = {
                 scope.launch { stopRecordingAndTranscribe() }
             },
             autoStopOnSilence = config.autoStopOnSilence
@@ -573,7 +571,7 @@ fun SpeechToTextScreen(
                             SpeechTranscriptStore.copyAudioForPlayback(appCtx, newId, tempFile, displayName)
                         }
                         val result = SpeechToTextEngine.transcribeAudioFile(appCtx, tempFile)
-                        if (result.success && result.text.isNotBlank()) {
+                        if (result.error == null && result.text.isNotBlank()) {
                             val title = displayName.substringBeforeLast('.').ifBlank { displayName }
                             val saved = withContext(Dispatchers.IO) {
                                 SpeechTranscriptStore.upsert(
@@ -587,14 +585,14 @@ fun SpeechToTextScreen(
                                         audioPath = retainedAudio,
                                         sourceKind = SpeechTranscriptRecord.SOURCE_IMPORTED,
                                         engineUsed = result.engineUsed,
-                                        languageIso = result.languageIso
+                                        languageIso = config.language.isoCode
                                     )
                                 )
                             }
                             lastSaved = saved
                             successCount++
                         } else {
-                            lastError = result.errorMessage ?: "Failed to transcribe $displayName"
+                            lastError = result.error ?: "Failed to transcribe $displayName"
                         }
                     } finally {
                         runCatching { tempFile.delete() }
@@ -630,7 +628,7 @@ fun SpeechToTextScreen(
             statusBanner = null
             try {
                 val result = SpeechToTextEngine.transcribeAudioFile(appCtx, audioFile)
-                if (result.success && result.text.isNotBlank()) {
+                if (result.error == null && result.text.isNotBlank()) {
                     val existing = history.firstOrNull { it.id == activeRecordId }
                     val saved = withContext(Dispatchers.IO) {
                         SpeechTranscriptStore.upsert(
@@ -644,7 +642,7 @@ fun SpeechToTextScreen(
                                 audioPath = path,
                                 sourceKind = existing?.resolvedSourceKind() ?: SpeechTranscriptRecord.SOURCE_RECORDED,
                                 engineUsed = result.engineUsed,
-                                languageIso = result.languageIso,
+                                languageIso = config.language.isoCode,
                                 durationSeconds = editorDurationSec,
                                 createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis()
                             )
@@ -653,7 +651,7 @@ fun SpeechToTextScreen(
                     openRecordInEditor(saved, switchToTranscribe = false)
                     Toast.makeText(context, "Re-transcribed", Toast.LENGTH_SHORT).show()
                 } else {
-                    statusBanner = result.errorMessage ?: "Re-transcription failed"
+                    statusBanner = result.error ?: "Re-transcription failed"
                 }
             } catch (_: CancellationException) {
                 statusBanner = "Cancelled"
@@ -2089,7 +2087,7 @@ fun SpeechToTextScreen(
                                                 apiKey = remoteApiKeyInput,
                                                 model = remoteModelInput
                                             )
-                                            cloudConfigured = SpeechToTextEngine.isCloudConfigured(appCtx)
+                                            scope.launch { cloudConfigured = withContext(Dispatchers.IO) { SpeechToTextEngine.isCloudSttConfigured(appCtx) } }
                                             Toast.makeText(context, "Endpoint saved", Toast.LENGTH_SHORT).show()
                                         }
                                     )
@@ -2108,7 +2106,7 @@ fun SpeechToTextScreen(
                                                 remoteModelInput = ""
                                                 remoteTestStatus = null
                                                 SpeechToTextSettings.setCloudOverrides(appCtx, "", "", "")
-                                                cloudConfigured = SpeechToTextEngine.isCloudConfigured(appCtx)
+                                                scope.launch { cloudConfigured = withContext(Dispatchers.IO) { SpeechToTextEngine.isCloudSttConfigured(appCtx) } }
                                                 Toast.makeText(context, "Cleared", Toast.LENGTH_SHORT).show()
                                             }
                                         )

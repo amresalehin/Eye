@@ -960,9 +960,9 @@ internal fun VaultWorkspaceEditorDialog(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    CenteredScrollablePillRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 6.dp
                     ) {
                         availableFolders.forEach { (path, label) ->
                             val isSelected = path in selectedFolders

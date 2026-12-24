@@ -216,9 +216,9 @@ fun MetadataEditorBottomSheet(
             Spacer(Modifier.height(10.dp))
 
             // Section selector pills
-            Row(
+            CenteredScrollablePillRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                spacing = 8.dp
             ) {
                 FilterChip(
                     selected = activeSection == 0,

@@ -1146,13 +1146,11 @@ fun AskEmreScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Row(
+                    CenteredScrollablePillRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .testTag("ask_emre_prompt_profile_selector"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        spacing = 8.dp
                     ) {
                         AskEmrePromptProfile.entries.forEach { profile ->
                             val selected = profile == selectedPromptProfile

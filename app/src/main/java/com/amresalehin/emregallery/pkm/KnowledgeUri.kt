@@ -70,6 +70,18 @@ object KnowledgeUri {
         }?.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * Returns the normalized parent folder for local note/file URIs.
+     * Non-local sources and paths without a parent have no folder scope.
+     */
+    fun extractFolderScope(uri: String): String? {
+        val path = extractLocalPath(uri) ?: return null
+        return File(path).parent
+            ?.replace('\\', '/')
+            ?.trimEnd('/')
+            ?.takeIf { it.isNotBlank() }
+    }
+
     fun extractWebUrl(uri: String): String? {
         val trimmed = uri.trim()
         return if (trimmed.startsWith(KnowledgeKind.WEB.schemePrefix, ignoreCase = true)) {

@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
@@ -385,7 +384,7 @@ fun SpeechIndexingCard(
                                 needsModelDownload -> Icons.Default.Download
                                 failedAudioFiles.isNotEmpty() && engineReady -> Icons.Outlined.Refresh
                                 hasCompletedRun -> Icons.Outlined.Refresh
-                                else -> Icons.Outlined.Mic
+                                else -> Icons.Outlined.Refresh
                             }
                             Icon(
                                 imageVector = actionIcon,
@@ -579,7 +578,7 @@ fun SpeechIndexingCard(
                                     },
                                     enabled = !isRunning && engineReady && availableFolders.isNotEmpty(),
                                     leadingIcon = if (hasCompletedRun) Icons.Outlined.Refresh
-                                        else Icons.Outlined.Mic,
+                                        else Icons.Outlined.Refresh,
                                     testTag = "speech_action_transcribe"
                                 )
                             )

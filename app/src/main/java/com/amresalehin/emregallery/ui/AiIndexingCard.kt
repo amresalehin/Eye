@@ -485,29 +485,16 @@ fun AiIndexingCard(
                                     }
                                 }
                             } else {
-                                BoxWithConstraints(
+                                CenteredScrollablePillRow(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(3.dp)
+                                        .padding(3.dp),
+                                    rowModifier = Modifier.fillMaxHeight(),
+                                    spacing = 4.dp,
+                                    outlinedRow = false
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .horizontalScroll(rememberScrollState())
-                                            .widthIn(min = maxWidth),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        aiState.configuredProviders.forEachIndexed { index, provider ->
-                                            if (index > 0) {
-                                                VerticalDivider(
-                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                                    modifier = Modifier
-                                                        .fillMaxHeight(0.6f)
-                                                        .width(1.dp)
-                                                )
-                                            }
-                                            val selected = provider.id == aiState.selectedProviderId
+                                    aiState.configuredProviders.forEach { provider ->
+                                        val selected = provider.id == aiState.selectedProviderId
                                             Surface(
                                                 onClick = { onSelectProvider(provider.id) },
                                                 enabled = !aiState.isRunning,
@@ -537,15 +524,7 @@ fun AiIndexingCard(
                                                 }
                                             }
                                         }
-                                        unconfiguredLocalVlms.forEachIndexed { localIdx, localModel ->
-                                            if (aiState.configuredProviders.isNotEmpty() || localIdx > 0) {
-                                                VerticalDivider(
-                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                                                    modifier = Modifier
-                                                        .fillMaxHeight(0.6f)
-                                                        .width(1.dp)
-                                                )
-                                            }
+                                    unconfiguredLocalVlms.forEach { localModel ->
                                             val isThisDownloading = aiState.downloadingLocalVlmId == localModel.id
                                             Surface(
                                                 onClick = { onDownloadLocalVlm(localModel) },
@@ -604,7 +583,6 @@ fun AiIndexingCard(
                                                 }
                                             }
                                         }
-                                    }
                                 }
                             }
                         }

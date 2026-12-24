@@ -914,12 +914,11 @@ internal fun AiAskEmreScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
+                CenteredScrollablePillRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .testTag("ai_prompt_profile_selector"),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    spacing = 6.dp
                 ) {
                     AskEmrePromptProfile.entries.forEach { profile ->
                         val selected = profile.storageKey == selectedProfileKey
@@ -1086,35 +1085,21 @@ internal fun AiAskEmreScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    KnowledgeIndexingSettings.QA_CONTEXT_WINDOW_PRESETS.forEach { preset ->
-                        val selected = qaContextWindow == preset
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { qaContextWindow = preset; qaFeedback = null }
-                        ) {
-                            Text(
-                                text = when {
-                                    preset == 0 -> "Auto"
-                                    preset < 1024 -> "$preset"
-                                    else -> "${preset / 1024}K"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                FileToolScrollableChoicePillRow(
+                    options = KnowledgeIndexingSettings.QA_CONTEXT_WINDOW_PRESETS,
+                    selectedOption = qaContextWindow,
+                    labelFor = { preset ->
+                        when {
+                            preset == 0 -> "Auto"
+                            preset < 1024 -> "$preset"
+                            else -> "${preset / 1024}K"
                         }
+                    },
+                    onSelect = {
+                        qaContextWindow = it
+                        qaFeedback = null
                     }
-                }
+                )
 
                 Text(
                     text = "Source Chunks · $qaMaxSources",

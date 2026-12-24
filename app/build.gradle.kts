@@ -21,28 +21,43 @@ val explicitChaquopyBuildPython = providers.gradleProperty("chaquopyBuildPython"
     .orNull
     ?.takeIf { it.isNotEmpty() }
 
-val detectedPython311Path = providers.exec {
+val explicitChaquopyPythonVersion = providers.gradleProperty("chaquopyPythonVersion")
+    .map { it.trim() }
+    .orNull
+    ?.takeIf { it.isNotEmpty() }
+
+// Auto-detect any Chaquopy 17.2 supported Python (3.11, 3.12, 3.13, 3.10, 3.14, 3.15)
+// installed on the build host so Gradle always matches the local interpreter.
+val detectedChaquopyPython = providers.exec {
     isIgnoreExitValue = true
     commandLine(
         "sh",
         "-c",
-        "for py in python3.11 python3 python; do " +
-            "\"\$py\" -c \"import sys; sys.exit(0 if sys.version_info[:2] == (3, 11) else 1)\" >/dev/null 2>&1 && " +
-            "\"\$py\" -m pip --version >/dev/null 2>&1 && " +
-            "\"\$py\" -c \"import sys; print(sys.executable)\" && exit 0; " +
+        "for py in python3.11 python3.12 python3.13 python3.10 python3.14 python3.15 python3 python; do " +
+            "command -v \"\$py\" >/dev/null 2>&1 || continue; " +
+            "\"\$py\" -c \"import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 15) else 1)\" >/dev/null 2>&1 || continue; " +
+            "\"\$py\" -m pip --version >/dev/null 2>&1 || continue; " +
+            "\"\$py\" -c \"import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}|{sys.executable}')\" && exit 0; " +
             "done; exit 1"
     )
 }.standardOutput.asText.get().trim()
 
-val resolvedChaquopyBuildPython = explicitChaquopyBuildPython ?: detectedPython311Path
-val hasPython311 = resolvedChaquopyBuildPython.isNotEmpty()
+val detectedParts = detectedChaquopyPython.split("|", limit = 2)
+val detectedPythonVersion = detectedParts.getOrNull(0)?.trim().orEmpty()
+val detectedPythonPath = detectedParts.getOrNull(1)?.trim().orEmpty()
+
+val resolvedChaquopyBuildPython = explicitChaquopyBuildPython ?: detectedPythonPath
+val resolvedChaquopyPythonVersion = explicitChaquopyPythonVersion
+    ?: detectedPythonVersion.ifEmpty { "3.11" }
+val hasSupportedPython = resolvedChaquopyBuildPython.isNotEmpty()
 
 val enableChaquopy = providers.gradleProperty("enableChaquopy")
     .map { it.trim().toBooleanStrictOrNull() }
     .orNull
-    ?: hasPython311
+    ?: hasSupportedPython
 
 if (enableChaquopy) {
+    extra["chaquopyPythonVersionValue"] = resolvedChaquopyPythonVersion
     if (resolvedChaquopyBuildPython.isNotEmpty()) {
         extra["chaquopyBuildPythonPath"] = resolvedChaquopyBuildPython
     }

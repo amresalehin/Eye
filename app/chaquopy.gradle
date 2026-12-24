@@ -2,7 +2,12 @@ apply plugin: "com.chaquo.python"
 
 chaquopy {
     defaultConfig {
-        version = "3.11"
+        def pyVer = project.findProperty("chaquopyPythonVersion")?.toString()?.trim()
+        if (!pyVer && project.hasProperty("chaquopyPythonVersionValue")) {
+            pyVer = project.property("chaquopyPythonVersionValue")?.toString()?.trim()
+        }
+        version = pyVer ?: "3.11"
+
         def py = project.findProperty("chaquopyBuildPython")?.toString()?.trim()
         if (!py && project.hasProperty("chaquopyBuildPythonPath")) {
             py = project.property("chaquopyBuildPythonPath")?.toString()?.trim()

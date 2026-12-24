@@ -269,7 +269,7 @@ object SpeechTranscriptStore {
         var imported = 0
 
         docs.forEach { doc ->
-            val rawPath = KnowledgeUri.extractFilePath(doc.mediaUri).orEmpty()
+            val rawPath = KnowledgeUri.extractLocalPath(doc.mediaUri) ?: doc.mediaUri
             val ext = rawPath.substringAfterLast('.', "").lowercase(Locale.ROOT)
             if (ext !in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS) return@forEach
             if (rawPath in existingSources || doc.mediaUri in existingSources) return@forEach

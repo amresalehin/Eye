@@ -11,10 +11,7 @@ import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -302,24 +299,20 @@ object SpeechToTextEngine {
         }
         val out = StringBuilder()
         var lastErr: String? = null
-        val callerJob = coroutineContext[Job]
         val streamed = WhisperOnnxEngine.decodeMediaInWindows(
             file = file,
             windowSeconds = 90,
             maxDurationSeconds = 10_800
         ) { offsetSec, slice ->
-            if (callerJob?.isActive == false) return@decodeMediaInWindows false
             val trimmed = trimSilence(slice)
             if (trimmed.size >= WhisperOnnxEngine.SAMPLE_RATE / 4) {
-                val res = runBlocking {
-                    AndroidLiveSpeechEngine.transcribePcm16k(
-                        context = appCtx,
-                        pcm16k = trimmed,
-                        language = lang,
-                        autoPunctuation = cfg.autoPunctuation,
-                        biasingStrings = cfg.parsedBiasingStrings()
-                    )
-                }
+                val res = AndroidLiveSpeechEngine.transcribePcm16k(
+                    context = appCtx,
+                    pcm16k = trimmed,
+                    language = lang,
+                    autoPunctuation = cfg.autoPunctuation,
+                    biasingStrings = cfg.parsedBiasingStrings()
+                )
                 if (res.text.isNotBlank()) {
                     if (out.isNotEmpty()) out.append(if (cfg.includeTimestamps) "\n" else " ")
                     if (cfg.includeTimestamps) {

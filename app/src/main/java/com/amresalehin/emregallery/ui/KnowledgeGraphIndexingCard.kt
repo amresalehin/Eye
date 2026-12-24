@@ -2,10 +2,6 @@ package com.amresalehin.emregallery.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -24,10 +20,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Layers
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,29 +49,32 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.IndexingForegroundService
+import com.amresalehin.emregallery.backup.BackupRestoreEvents
 import com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine
 import com.amresalehin.emregallery.pkm.GraphNodeKind
+import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStats
 import com.amresalehin.emregallery.pkm.KnowledgeGraphStore
-import com.amresalehin.emregallery.pkm.KnowledgeGraphEvents
 import com.amresalehin.emregallery.semantic.VisualKnowledgeGraphEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
-import com.amresalehin.emregallery.IndexingForegroundService
+import kotlin.math.roundToInt
 
 @Composable
 private fun KnowledgeGraphIcon(
@@ -108,19 +115,24 @@ private fun KnowledgeGraphIcon(
 
 /**
  * Dedicated Indexing Status card for the Visual Knowledge Graph (`KnowledgeGraphStore`).
- * Matches `OcrIndexingCard`, `AiIndexingCard`, `SemanticIndexingCard`, and `KnowledgeVaultIndexingCard`
- * in icon frame, 26dp card shape, 40dp dynamic corner box, integrated 2dp divider progress bar,
- * and outlined choice pill rows.
+ * Matches `OcrIndexingCard`, `AiIndexingCard`, `SemanticIndexingCard`, `FaceRecognitionCard`,
+ * and `KnowledgeVaultIndexingCard` in header layout, corner box pause/resume/rerun behavior,
+ * expand chevron, inset 2dp divider progress bar, and shared `IndexingCardActionButtonGrid`.
  */
 @Composable
 fun KnowledgeGraphIndexingCard(
     cardBackground: Color,
     cardBorder: BorderStroke,
     numberFormat: NumberFormat,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    refreshTrigger: Int = 0
 ) {
     val context = LocalContext.current
-    val kgStore = remember(context) { KnowledgeGraphStore.getInstance(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+    val restoreVersion by BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val kgStore = remember(context, restoreVersion) {
+        KnowledgeGraphStore.getInstance(context.applicationContext)
+    }
     val kgVersion by KnowledgeGraphEvents.version.collectAsState()
     val allTaskStates by IndexingForegroundService.taskStates.collectAsState()
     val graphTask = allTaskStates[IndexingForegroundService.TASK_VISUAL_GRAPH]
@@ -128,17 +140,23 @@ fun KnowledgeGraphIndexingCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var lastError by remember { mutableStateOf<String?>(null) }
     var glinerInstalled by remember { mutableStateOf(false) }
+    var isClearing by remember { mutableStateOf(false) }
 
-    val isRunning = graphTask?.running == true
-    val isPaused = graphTask?.paused == true
+    val isTaskActive = graphTask?.running == true
+    val isPaused = isTaskActive && graphTask?.paused == true
+    val isRunning = isTaskActive && !isPaused
     val progressCurrent = graphTask?.processed ?: 0
     val progressTotal = graphTask?.total ?: 0
     val runModeLabel = graphTask?.stage.orEmpty()
+    val isDownloadingGliner = isRunning && runModeLabel == "Downloading GLiNER"
 
-    LaunchedEffect(kgVersion, graphTask?.running) {
+    LaunchedEffect(kgVersion, restoreVersion, refreshTrigger, graphTask?.running) {
         val (loadedStats, hasGliner) = withContext(Dispatchers.IO) {
-            kgStore.getGraphStats() to GlinerOnnxNerEngine.isInstalled(context.applicationContext)
+            runCatching {
+                kgStore.getGraphStats() to GlinerOnnxNerEngine.isInstalled(context.applicationContext)
+            }.getOrDefault(stats to glinerInstalled)
         }
         stats = loadedStats
         glinerInstalled = hasGliner
@@ -146,29 +164,49 @@ fun KnowledgeGraphIndexingCard(
 
     LaunchedEffect(graphTask?.running, graphTask?.error, graphTask?.stage, graphTask?.currentItemStatus) {
         val taskError = graphTask?.error
-        statusMessage = when {
-            !taskError.isNullOrBlank() && taskError != "Cancelled" -> taskError
-            taskError == "Cancelled" -> "Stopped"
-            isRunning -> graphTask?.stage?.takeIf { it.isNotBlank() }
+        when {
+            !taskError.isNullOrBlank() && taskError != "Cancelled" -> {
+                lastError = taskError
+                statusMessage = null
+            }
+            taskError == "Cancelled" -> {
+                lastError = null
+                statusMessage = "Stopped"
+            }
+            isTaskActive -> {
+                lastError = null
+                statusMessage = graphTask?.currentItemStatus?.takeIf { it.isNotBlank() }
+                    ?: graphTask?.stage?.takeIf { it.isNotBlank() }
+            }
             graphTask?.stage?.endsWith("complete", ignoreCase = true) == true ||
                 graphTask?.stage == "GLiNER ready" ||
-                graphTask?.stage == "GLiNER removed" ->
-                graphTask?.currentItemStatus?.takeIf { it.isNotBlank() } ?: graphTask?.stage.orEmpty()
-            else -> statusMessage
+                graphTask?.stage == "GLiNER removed" -> {
+                lastError = null
+                statusMessage = graphTask?.currentItemStatus?.takeIf { it.isNotBlank() }
+                    ?: graphTask?.stage.orEmpty()
+            }
         }
     }
 
-    val rawProgress = if (isRunning && progressTotal > 0) {
+    val rawProgress = if (isTaskActive && progressTotal > 0) {
         (progressCurrent.toFloat() / progressTotal.toFloat()).coerceIn(0f, 1f)
-    } else if (!isRunning && stats.totalEntities > 0) {
+    } else if (!isTaskActive && stats.totalEntities > 0) {
         1f
     } else {
         0f
     }
+    val progressPercent = when {
+        isDownloadingGliner -> (rawProgress * 100f).roundToInt().coerceIn(0, 100)
+        progressTotal <= 0 -> 0
+        progressCurrent >= progressTotal -> 100
+        else -> (rawProgress * 100f).toInt().coerceIn(0, 99)
+    }
     val animatedProgress by animateFloatAsState(targetValue = rawProgress, label = "kg_index_progress")
+    val isCompleted = !isTaskActive && stats.totalEntities > 0
 
     fun startOperation(mode: String) {
-        if (isRunning) return
+        if (isTaskActive || isClearing) return
+        lastError = null
         statusMessage = null
         IndexingForegroundService.startVisualGraph(context.applicationContext, mode)
     }
@@ -196,7 +234,7 @@ fun KnowledgeGraphIndexingCard(
     }
 
     fun togglePause() {
-        if (!isRunning) return
+        if (!isTaskActive) return
         if (isPaused) {
             IndexingForegroundService.resume(context.applicationContext, IndexingForegroundService.TASK_VISUAL_GRAPH)
         } else {
@@ -205,9 +243,23 @@ fun KnowledgeGraphIndexingCard(
     }
 
     fun stopOperation() {
-        if (!isRunning) return
+        if (!isTaskActive) return
         statusMessage = "Stopping…"
         IndexingForegroundService.cancel(context.applicationContext, IndexingForegroundService.TASK_VISUAL_GRAPH)
+    }
+
+    fun clearGraphData() {
+        if (isTaskActive || isClearing) return
+        isClearing = true
+        lastError = null
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                kgStore.clearAll()
+            }
+            stats = KnowledgeGraphStats(0, 0, emptyMap())
+            statusMessage = "Graph data cleared"
+            isClearing = false
+        }
     }
 
     Card(
@@ -219,7 +271,7 @@ fun KnowledgeGraphIndexingCard(
             .testTag("knowledge_graph_card")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: pixel-identical to OcrIndexingCard, SemanticIndexingCard & KnowledgeVaultIndexingCard
+            // Header Row: pixel-identical to OcrIndexingCard, AiIndexingCard, SemanticIndexingCard & KnowledgeVaultIndexingCard
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -251,18 +303,7 @@ fun KnowledgeGraphIndexingCard(
                     modifier = Modifier.weight(1f)
                 )
 
-                if (isRunning) {
-                    IconButton(
-                        onClick = { togglePause() },
-                        modifier = Modifier.size(34.dp).testTag("knowledge_graph_pause_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                            contentDescription = if (isPaused) "Resume" else "Pause",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                if (isTaskActive) {
                     IconButton(
                         onClick = { stopOperation() },
                         modifier = Modifier
@@ -279,26 +320,28 @@ fun KnowledgeGraphIndexingCard(
                     Spacer(Modifier.width(6.dp))
                 }
 
-                // Dynamic Corner Box matching sibling cards
+                // Dynamic Corner Box matching sibling cards (tap to Start / Pause / Resume / Rerun)
                 Surface(
                     onClick = {
-                        if (!isRunning) {
-                            startRebuildFromVault()
+                        when {
+                            isDownloadingGliner -> stopOperation()
+                            isTaskActive -> togglePause()
+                            else -> startRebuildFromVault()
                         }
                     },
-                    enabled = !isRunning,
+                    enabled = !isClearing,
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isRunning) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    color = when {
+                        isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        isPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     border = BorderStroke(
                         1.dp,
-                        if (isRunning) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        when {
+                            isRunning -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            isPaused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         }
                     ),
                     modifier = Modifier
@@ -312,7 +355,7 @@ fun KnowledgeGraphIndexingCard(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         when {
-                            isRunning -> {
+                            isDownloadingGliner -> {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(13.dp),
                                     strokeWidth = 2.dp,
@@ -320,23 +363,62 @@ fun KnowledgeGraphIndexingCard(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (isPaused) "Paused" else if (progressTotal > 0) "$progressCurrent/$progressTotal" else runModeLabel,
+                                    text = "$progressPercent% · Saving",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 )
                             }
-                            stats.totalEntities > 0 -> {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                            isRunning -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "${numberFormat.format(stats.totalEntities)} · ${numberFormat.format(stats.totalRelations)}",
+                                    text = if (progressTotal > 0) "$progressPercent%" else runModeLabel.ifBlank { "Working" },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    ),
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Pause,
+                                    contentDescription = "Pause",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            isPaused -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.PlayArrow,
+                                    contentDescription = "Resume",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (progressTotal > 0) "Resume ($progressPercent%)" else "Resume",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                )
+                            }
+                            isCompleted -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Rerun",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Rerun",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -348,11 +430,11 @@ fun KnowledgeGraphIndexingCard(
                                     imageVector = Icons.Outlined.PlayArrow,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "Build",
+                                    text = "Start",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -362,18 +444,36 @@ fun KnowledgeGraphIndexingCard(
                         }
                     }
                 }
+
+                Spacer(Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
-            // Integrated 2dp Divider Progress Bar matching sibling cards
-            if (expanded || isRunning) {
+            // Minimalist Divider with integrated 2dp Progress Indicator matching sibling cards
+            if (expanded || rawProgress > 0f || isTaskActive) {
                 Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.CenterStart
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
                 ) {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-                    )
+                    if (expanded) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     if (isRunning && progressTotal <= 0) {
                         LinearProgressIndicator(
                             modifier = Modifier
@@ -395,234 +495,179 @@ fun KnowledgeGraphIndexingCard(
                 }
             }
 
-            // Expanded Body: Outlined choice pill rows matching app design
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
+            // Unified Minimal Body matching sibling cards
+            AnimatedVisibility(visible = expanded) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val nonZeroKinds = remember(stats.countsByKind) {
                         GraphNodeKind.entries.filter { (stats.countsByKind[it] ?: 0) > 0 }
                     }
-                    if (nonZeroKinds.isNotEmpty()) {
-                        CenteredScrollablePillRow(
-                            rowModifier = Modifier.testTag("knowledge_graph_kinds_row"),
-                            spacing = 6.dp,
-                            outlinedRow = true
+                    if (stats.totalEntities > 0 || stats.totalRelations > 0) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            nonZeroKinds.forEach { kind ->
-                                val count = stats.countsByKind[kind] ?: 0
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                    ),
-                                    modifier = Modifier.height(34.dp)
+                            Text(
+                                text = "Graph",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    Text(
+                                        text = "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+
+                        if (nonZeroKinds.isNotEmpty()) {
+                            Spacer(Modifier.height(2.dp))
+                            CenteredScrollablePillRow(
+                                rowModifier = Modifier.testTag("knowledge_graph_kinds_row"),
+                                spacing = 8.dp
+                            ) {
+                                nonZeroKinds.forEach { kind ->
+                                    val count = stats.countsByKind[kind] ?: 0
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        ),
+                                        modifier = Modifier.height(36.dp)
                                     ) {
-                                        Text(
-                                            text = "${VisualKnowledgeGraphEngine.formatKindLabel(kind)} ${numberFormat.format(count)}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Text(
+                                                text = "${VisualKnowledgeGraphEngine.formatKindLabel(kind)} ${numberFormat.format(count)}",
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontSize = 13.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Outlined Choice Pill Action Row
-                    CenteredScrollablePillRow(
-                        rowModifier = Modifier.testTag("knowledge_graph_actions_row"),
-                        spacing = 6.dp,
-                        outlinedRow = true
-                    ) {
-                        if (isRunning) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { togglePause() }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = if (isPaused) "Resume" else "Pause",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { stopOperation() }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                ) {
-                                    Text(
-                                        text = "Stop",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { startRebuildFromVault() }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                ) {
-                                    Text(
-                                        text = "Rebuild",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                ),
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { startBatchAiEnrich() }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                ) {
-                                    Text(
-                                        text = "AI Enrich (25)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                ),
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { startDeduplicate() }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                ) {
-                                    Text(
-                                        text = "Dedupe",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (glinerInstalled) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                ),
-                                contentColor = if (glinerInstalled) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { toggleGlinerModel() }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp)
-                                ) {
-                                    Text(
-                                        text = if (glinerInstalled) "GLiNER On" else "Get GLiNER",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (!statusMessage.isNullOrBlank()) {
+                    if (!lastError.isNullOrBlank()) {
+                        Text(
+                            text = lastError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (!statusMessage.isNullOrBlank()) {
                         Text(
                             text = statusMessage.orEmpty(),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    IndexingCardActionButtonGrid(
+                        modifier = Modifier.testTag("knowledge_graph_actions_grid"),
+                        actions = buildList {
+                            if (isTaskActive) {
+                                add(
+                                    IndexingCardAction(
+                                        label = if (isDownloadingGliner) "Cancel" else "Stop",
+                                        leadingIcon = if (isDownloadingGliner) Icons.Outlined.Close else Icons.Default.Stop,
+                                        isDestructive = true,
+                                        onClick = { stopOperation() },
+                                        testTag = "knowledge_graph_action_stop"
+                                    )
+                                )
+                            }
+                            add(
+                                IndexingCardAction(
+                                    label = if (isCompleted) "Rebuild" else "Build",
+                                    leadingIcon = Icons.Outlined.Refresh,
+                                    enabled = !isTaskActive && !isClearing,
+                                    onClick = { startRebuildFromVault() },
+                                    testTag = "knowledge_graph_action_rebuild"
+                                )
+                            )
+                            add(
+                                IndexingCardAction(
+                                    label = "AI Enrich (25)",
+                                    leadingIcon = Icons.Outlined.AutoAwesome,
+                                    enabled = !isTaskActive && !isClearing,
+                                    onClick = { startBatchAiEnrich() },
+                                    testTag = "knowledge_graph_action_enrich"
+                                )
+                            )
+                            add(
+                                IndexingCardAction(
+                                    label = "Dedupe",
+                                    leadingIcon = Icons.Outlined.CleaningServices,
+                                    enabled = !isTaskActive && !isClearing && stats.totalEntities > 0,
+                                    onClick = { startDeduplicate() },
+                                    testTag = "knowledge_graph_action_dedupe"
+                                )
+                            )
+                            add(
+                                IndexingCardAction(
+                                    label = if (glinerInstalled) "Delete GLiNER" else "Download GLiNER",
+                                    leadingIcon = if (glinerInstalled) Icons.Outlined.DeleteForever else Icons.Default.Download,
+                                    enabled = !isTaskActive && !isClearing,
+                                    isDestructive = glinerInstalled,
+                                    onClick = { toggleGlinerModel() },
+                                    testTag = "knowledge_graph_action_gliner"
+                                )
+                            )
+                            add(
+                                IndexingCardAction(
+                                    label = "Clear Data",
+                                    leadingIcon = Icons.Outlined.DeleteOutline,
+                                    enabled = !isTaskActive && !isClearing && (stats.totalEntities > 0 || stats.totalRelations > 0),
+                                    isDestructive = true,
+                                    onClick = { clearGraphData() },
+                                    testTag = "knowledge_graph_action_clear"
+                                )
+                            )
+                        }
+                    )
                 }
             }
         }

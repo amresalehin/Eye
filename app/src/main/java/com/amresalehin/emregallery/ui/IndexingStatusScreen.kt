@@ -84,6 +84,7 @@ fun IndexingStatusScreen(
     var showModelRequiredDialog by remember { mutableStateOf(false) }
     var showComparisonDialog by remember { mutableStateOf(false) }
     var comparisonResult by remember { mutableStateOf<EngineComparisonResult?>(null) }
+    var manualRefreshTick by remember { mutableIntStateOf(0) }
 
     val availableFolders = remember(media) {
         media.filterNot { it.isVideo }
@@ -449,14 +450,16 @@ fun IndexingStatusScreen(
             KnowledgeGraphIndexingCard(
                 cardBackground = cardBackground,
                 cardBorder = cardBorder,
-                numberFormat = numberFormat
+                numberFormat = numberFormat,
+                refreshTrigger = manualRefreshTick
             )
 
             // 5. Multilingual Speech-to-Text (Local Whisper ONNX & Cloud) Card
             SpeechIndexingCard(
                 cardBackground = cardBackground,
                 cardBorder = cardBorder,
-                onOpenAiSettings = onOpenAiSettings
+                onOpenAiSettings = onOpenAiSettings,
+                refreshTrigger = manualRefreshTick
             )
 
             Spacer(Modifier.navigationBarsPadding())
@@ -496,6 +499,7 @@ fun IndexingStatusScreen(
             Surface(
                 onClick = {
                     indexingNotificationsEnabled = isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING)
+                    manualRefreshTick++
                     onRefreshMedia?.invoke()
                     viewModel.refreshCounts(userInitiated = true)
                 },

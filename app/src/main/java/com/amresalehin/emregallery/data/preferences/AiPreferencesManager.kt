@@ -42,7 +42,8 @@ enum class AiFeatureSlot(val key: String, val label: String) {
     MEDIA_ANALYSIS("media_analysis", "Media Analysis"),
     ASK_EMRE("ask_emre", "Ask Emre"),
     BOOKMARKS("bookmarks", "Bookmarks"),
-    OCR_DEEP_READ("ocr_deep_read", "OCR & Deep Read");
+    OCR_DEEP_READ("ocr_deep_read", "OCR & Deep Read"),
+    VISUAL_GRAPH("visual_graph", "Graph");
 
     companion object {
         fun fromKey(raw: String?): AiFeatureSlot? =
@@ -448,7 +449,9 @@ class AiPreferencesManager(private val context: Context) {
 
     fun configFor(slot: AiFeatureSlot): Flow<AiConfig> = context.galleryDataStore.data.map { prefs ->
         val profiles = profilesOf(prefs)
-        val assignedId = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey])[slot]
+        val assignments = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey])
+        val assignedId = assignments[slot]
+            ?: if (slot == AiFeatureSlot.VISUAL_GRAPH) assignments[AiFeatureSlot.ASK_EMRE] else null
         val defaultId = prefs[aiActiveProfileIdKey]
         val selected = profiles.firstOrNull { it.id == assignedId }
             ?: profiles.firstOrNull { it.id == defaultId }

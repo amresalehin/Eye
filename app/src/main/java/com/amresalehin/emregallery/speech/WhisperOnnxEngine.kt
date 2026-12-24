@@ -53,7 +53,7 @@ object WhisperOnnxEngine {
     private const val N_FRAMES = 3000
     private const val CHUNK_SAMPLES = SAMPLE_RATE * 30
     private const val STRIDE_SAMPLES = SAMPLE_RATE * 28
-    private const val MAX_DECODE_TOKENS = 192
+    private const val MAX_DECODE_TOKENS = 448
 
     private const val ENCODER_FILE = "encoder_model_quantized.onnx"
     private const val DECODER_FILE = "decoder_model_merged_quantized.onnx"
@@ -63,6 +63,7 @@ object WhisperOnnxEngine {
     private const val TOKEN_SOT = 50258
     private const val TOKEN_TRANSCRIBE = 50359
     private const val TOKEN_NOTIMESTAMPS = 50363
+    private const val TOKEN_TIMESTAMP_BEGIN = 50364
     private const val TOKEN_EOT = 50257
 
     private val sessionLock = Any()
@@ -77,7 +78,8 @@ object WhisperOnnxEngine {
         val eotId: Int,
         val sotId: Int,
         val transcribeId: Int,
-        val noTimestampsId: Int
+        val noTimestampsId: Int,
+        val timestampBeginId: Int
     )
 
     fun getModelDir(context: Context, tier: WhisperModelTier): File =
@@ -216,50 +218,331 @@ object WhisperOnnxEngine {
         pcm16k: FloatArray,
         language: SpeechLanguage = SpeechLanguage.AUTO,
         tier: WhisperModelTier = SpeechToTextSettings.current(context).whisperTier,
-        includeTimestamps: Boolean = false
+        includeTimestamps: Boolean = false,
+        baseOffsetSeconds: Int = 0
     ): String {
         if (pcm16k.isEmpty()) return ""
         val activeTier = if (isInstalled(context, tier)) tier else anyTierInstalled(context) ?: return ""
+        val nMels = activeTier.melBins
 
         return synchronized(sessionLock) {
             val (enc, dec, vocab) = ensureLoadedLocked(context, activeTier) ?: return@synchronized ""
             val env = OrtEnvironment.getEnvironment()
             val out = StringBuilder()
             val totalSamples = pcm16k.size
+            // Adaptive noise-floor estimation (15th-percentile 20 ms frame RMS) so steady fans/AC don't fool VAD
+            val adaptiveFloor = estimateNoiseFloor(pcm16k)
+            val vadThreshold = max(0.004f, adaptiveFloor * 1.85f).coerceAtMost(0.035f)
             var offset = 0
             var prevChunkTail = ""
             while (offset < totalSamples) {
-                val len = min(CHUNK_SAMPLES, totalSamples - offset)
-                if (len < SAMPLE_RATE / 4 && offset > 0) break
+                val remaining = totalSamples - offset
+                if (remaining < SAMPLE_RATE / 4 && offset > 0) break
+                // Pause-aware chunking: for windows > 30s, find the quietest 200 ms valley in [20s..30s]
+                // so we split on natural speech pauses rather than mid-word.
+                val len = if (remaining > CHUNK_SAMPLES) {
+                    findQuietSplitLength(pcm16k, offset, remaining)
+                } else {
+                    remaining
+                }
                 val chunkRms = computeRms(pcm16k, offset, len)
-                // Energy VAD gate: skip near-silent 30s windows to prevent Whisper hallucinations
-                if (chunkRms >= 0.004f) {
+                val peakFrameRms = computePeakFrameRms(pcm16k, offset, len)
+                if (chunkRms >= vadThreshold || peakFrameRms >= vadThreshold * 1.6f) {
                     val slice = FloatArray(CHUNK_SAMPLES)
                     System.arraycopy(pcm16k, offset, slice, 0, len)
-                    val mel = computeLogMelSpectrogram(slice, activeSamples = len)
-                    val rawChunk = runChunkInference(env, enc, dec, vocab, mel, language).trim()
+                    val mel = computeLogMelSpectrogram(slice, activeSamples = len, nMels = nMels)
+                    val chunkOffsetSec = baseOffsetSeconds + (offset / SAMPLE_RATE)
+                    val rawChunk = runChunkInference(
+                        env = env,
+                        enc = enc,
+                        dec = dec,
+                        vocab = vocab,
+                        mel = mel,
+                        nMels = nMels,
+                        language = language,
+                        includeTimestamps = includeTimestamps,
+                        chunkOffsetSeconds = chunkOffsetSec
+                    ).trim()
                     val cleaned = if (isLikelyHallucination(rawChunk, chunkRms)) "" else rawChunk
-                    val merged = if (prevChunkTail.isNotEmpty() && cleaned.isNotEmpty()) {
+                    val merged = if (prevChunkTail.isNotEmpty() && cleaned.isNotEmpty() && !includeTimestamps) {
                         stripOverlapPrefix(prevChunkTail, cleaned)
                     } else {
                         cleaned
                     }
                     if (merged.isNotBlank()) {
                         if (out.isNotEmpty()) out.append(if (includeTimestamps) "\n" else " ")
-                        if (includeTimestamps && totalSamples > CHUNK_SAMPLES) {
-                            val sec = offset / SAMPLE_RATE
-                            out.append(String.format(Locale.ROOT, "[%02d:%02d] ", sec / 60, sec % 60))
+                        if (includeTimestamps && !merged.startsWith("[")) {
+                            out.append(formatTimestampTag(chunkOffsetSec)).append(' ')
                         }
                         out.append(merged)
                         prevChunkTail = merged.takeLast(120)
                     }
                 }
-                if (offset + CHUNK_SAMPLES >= totalSamples) break
-                offset += STRIDE_SAMPLES
+                if (offset + len >= totalSamples) break
+                // Advance cleanly past pause split (or small 0.5s overlap if forced 30s split)
+                offset += if (len < CHUNK_SAMPLES) len else (CHUNK_SAMPLES - SAMPLE_RATE / 2)
             }
             out.toString().trim()
         }
     }
+
+    /**
+     * Streams any audio/video file in bounded [windowSeconds] PCM windows (up to [maxDurationSeconds],
+     * default 3 hours) so long lectures and meetings never hit OOM on mobile devices.
+     */
+    fun decodeMediaInWindows(
+        file: File,
+        windowSeconds: Int = 240,
+        maxDurationSeconds: Int = 10_800,
+        onWindow: (offsetSeconds: Int, pcm16k: FloatArray) -> Boolean
+    ): Boolean {
+        if (!file.exists() || !file.isFile) return false
+        val safeWindowSec = windowSeconds.coerceIn(30, 600)
+        val windowSamplesOut = SAMPLE_RATE * safeWindowSec
+        val maxSamplesOut = SAMPLE_RATE.toLong() * maxDurationSeconds.coerceAtLeast(safeWindowSec)
+
+        // Fast streaming path for standard 16-bit PCM WAV files
+        if (file.extension.equals("wav", ignoreCase = true)) {
+            if (tryStreamWavWindows(file, safeWindowSec, maxDurationSeconds, onWindow)) return true
+        }
+
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        return runCatching {
+            extractor.setDataSource(file.absolutePath)
+            var audioTrack = -1
+            var inputFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrack = i
+                    inputFormat = fmt
+                    break
+                }
+            }
+            if (audioTrack < 0 || inputFormat == null) return false
+            extractor.selectTrack(audioTrack)
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return false
+            var srcSampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var srcChannels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+            } else {
+                1
+            }
+
+            codec = MediaCodec.createDecoderByType(mime).apply {
+                configure(inputFormat, null, null, 0)
+                start()
+            }
+            val activeCodec = codec!!
+            val info = MediaCodec.BufferInfo()
+            val monoChunks = ArrayList<FloatArray>()
+            var bufferedSrcFrames = 0
+            var emittedOutSamples = 0L
+            var sawInputEos = false
+            var sawOutputEos = false
+            var emittedAny = false
+
+            fun flushWindow(force: Boolean): Boolean {
+                val srcPerWindow = srcSampleRate * safeWindowSec
+                if (!force && bufferedSrcFrames < srcPerWindow) return true
+                if (bufferedSrcFrames <= 0) return true
+                val combined = FloatArray(bufferedSrcFrames)
+                var pos = 0
+                for (c in monoChunks) {
+                    val copyLen = min(c.size, combined.size - pos)
+                    if (copyLen <= 0) break
+                    System.arraycopy(c, 0, combined, pos, copyLen)
+                    pos += copyLen
+                }
+                monoChunks.clear()
+                bufferedSrcFrames = 0
+
+                val remainingAllowed = (maxSamplesOut - emittedOutSamples).coerceAtMost(windowSamplesOut.toLong()).toInt()
+                if (remainingAllowed <= 0) return false
+                val pcm16k = if (srcSampleRate == SAMPLE_RATE) {
+                    combined.copyOf(min(pos, remainingAllowed))
+                } else {
+                    resampleLinear(combined, pos, srcSampleRate, SAMPLE_RATE, remainingAllowed)
+                }
+                if (pcm16k.isEmpty()) return true
+                val offsetSec = (emittedOutSamples / SAMPLE_RATE).toInt()
+                emittedOutSamples += pcm16k.size
+                emittedAny = true
+                return onWindow(offsetSec, pcm16k)
+            }
+
+            while (!sawOutputEos && emittedOutSamples < maxSamplesOut) {
+                if (!sawInputEos) {
+                    val inIdx = activeCodec.dequeueInputBuffer(10_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = activeCodec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                activeCodec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                sawInputEos = true
+                            } else {
+                                activeCodec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+                val outIdx = activeCodec.dequeueOutputBuffer(info, 10_000L)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFmt = activeCodec.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+                        }
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = activeCodec.getOutputBuffer(outIdx)
+                        if (outBuf != null && info.size > 0) {
+                            outBuf.position(info.offset)
+                            outBuf.limit(info.offset + info.size)
+                            val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            val frames = shortBuf.remaining() / srcChannels
+                            if (frames > 0) {
+                                val mono = FloatArray(frames)
+                                val invScale = 1f / (32768f * srcChannels)
+                                for (f in 0 until frames) {
+                                    var sum = 0f
+                                    for (ch in 0 until srcChannels) {
+                                        sum += shortBuf.get()
+                                    }
+                                    mono[f] = (sum * invScale).coerceIn(-1f, 1f)
+                                }
+                                monoChunks.add(mono)
+                                bufferedSrcFrames += frames
+                            }
+                        }
+                        activeCodec.releaseOutputBuffer(outIdx, false)
+                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            sawOutputEos = true
+                        }
+                        if (bufferedSrcFrames >= srcSampleRate * safeWindowSec) {
+                            if (!flushWindow(force = false)) break
+                        }
+                    }
+                }
+            }
+            if (emittedOutSamples < maxSamplesOut && bufferedSrcFrames > 0) {
+                flushWindow(force = true)
+            }
+            emittedAny
+        }.getOrDefault(false).also {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun tryStreamWavWindows(
+        file: File,
+        windowSeconds: Int,
+        maxDurationSeconds: Int,
+        onWindow: (offsetSeconds: Int, pcm16k: FloatArray) -> Boolean
+    ): Boolean = runCatching {
+        FileInputStream(file).use { fis ->
+            val hdr = ByteArray(12)
+            if (fis.read(hdr) != 12) return false
+            if (hdr[0] != 'R'.code.toByte() || hdr[1] != 'I'.code.toByte() ||
+                hdr[2] != 'F'.code.toByte() || hdr[3] != 'F'.code.toByte()
+            ) return false
+            fun u16(b: ByteArray, o: Int): Int = (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8)
+            fun u32(b: ByteArray, o: Int): Int = (b[o].toInt() and 0xFF) or
+                ((b[o + 1].toInt() and 0xFF) shl 8) or
+                ((b[o + 2].toInt() and 0xFF) shl 16) or
+                ((b[o + 3].toInt() and 0xFF) shl 24)
+            var audioFmt = 0
+            var channels = 1
+            var sampleRate = 0
+            var bitsPerSample = 0
+            var dataBytesRemaining = -1L
+            val chunkHdr = ByteArray(8)
+            while (fis.read(chunkHdr) == 8) {
+                val id = String(chunkHdr, 0, 4, StandardCharsets.US_ASCII)
+                val len = u32(chunkHdr, 4).toLong() and 0xFFFFFFFFL
+                if (id == "fmt ") {
+                    val fmtBuf = ByteArray(len.toInt().coerceAtLeast(16))
+                    if (fis.read(fmtBuf, 0, len.toInt()) != len.toInt()) return false
+                    audioFmt = u16(fmtBuf, 0)
+                    channels = u16(fmtBuf, 2).coerceAtLeast(1)
+                    sampleRate = u32(fmtBuf, 4)
+                    bitsPerSample = u16(fmtBuf, 14)
+                } else if (id == "data") {
+                    dataBytesRemaining = len
+                    break
+                } else {
+                    var toSkip = len
+                    while (toSkip > 0L) {
+                        val skipped = fis.skip(toSkip)
+                        if (skipped <= 0L) break
+                        toSkip -= skipped
+                    }
+                }
+            }
+            if (audioFmt != 1 || bitsPerSample != 16 || sampleRate <= 0 || dataBytesRemaining <= 0L) return false
+            val frameBytes = 2 * channels
+            val maxSrcFrames = sampleRate.toLong() * maxDurationSeconds
+            val windowSrcFrames = sampleRate * windowSeconds
+            val invScale = 1f / (32768f * channels)
+            var totalReadFrames = 0L
+            var emittedOutSamples = 0L
+            var emittedAny = false
+            val ioBuf = ByteArray(min(65_536, windowSrcFrames * frameBytes).coerceAtLeast(frameBytes))
+
+            while (dataBytesRemaining > 0L && totalReadFrames < maxSrcFrames) {
+                val wantFrames = min(
+                    windowSrcFrames.toLong(),
+                    min(dataBytesRemaining / frameBytes, maxSrcFrames - totalReadFrames)
+                ).toInt()
+                if (wantFrames <= 0) break
+                val mono = FloatArray(wantFrames)
+                var filled = 0
+                while (filled < wantFrames) {
+                    val bytesWanted = min(ioBuf.size, (wantFrames - filled) * frameBytes)
+                    val aligned = (bytesWanted / frameBytes) * frameBytes
+                    if (aligned <= 0) break
+                    val n = fis.read(ioBuf, 0, aligned)
+                    if (n <= 0) break
+                    val gotFrames = n / frameBytes
+                    var p = 0
+                    for (f in 0 until gotFrames) {
+                        var sum = 0f
+                        for (c in 0 until channels) {
+                            val sample = ((ioBuf[p].toInt() and 0xFF) or (ioBuf[p + 1].toInt() shl 8)).toShort()
+                            sum += sample
+                            p += 2
+                        }
+                        mono[filled + f] = (sum * invScale).coerceIn(-1f, 1f)
+                    }
+                    filled += gotFrames
+                    dataBytesRemaining -= gotFrames.toLong() * frameBytes
+                    totalReadFrames += gotFrames
+                }
+                if (filled <= 0) break
+                val pcm16k = if (sampleRate == SAMPLE_RATE) {
+                    if (filled == mono.size) mono else mono.copyOf(filled)
+                } else {
+                    resampleLinear(mono, filled, sampleRate, SAMPLE_RATE, SAMPLE_RATE * windowSeconds)
+                }
+                if (pcm16k.isNotEmpty()) {
+                    val offsetSec = (emittedOutSamples / SAMPLE_RATE).toInt()
+                    emittedOutSamples += pcm16k.size
+                    emittedAny = true
+                    if (!onWindow(offsetSec, pcm16k)) break
+                }
+            }
+            emittedAny
+        }
+    }.getOrDefault(false)
 
     /**
      * Decodes any Android-supported audio or video file (MP3, M4A, AAC, WAV, OGG, FLAC, OPUS,
@@ -497,13 +780,16 @@ object WhisperOnnxEngine {
         dec: OrtSession,
         vocab: WhisperVocab,
         mel: FloatArray,
-        language: SpeechLanguage
+        nMels: Int,
+        language: SpeechLanguage,
+        includeTimestamps: Boolean,
+        chunkOffsetSeconds: Int
     ): String {
         val encInputName = enc.inputNames.firstOrNull() ?: "input_features"
         val melTensor = OnnxTensor.createTensor(
             env,
             FloatBuffer.wrap(mel),
-            longArrayOf(1L, N_MELS.toLong(), N_FRAMES.toLong())
+            longArrayOf(1L, nMels.toLong(), N_FRAMES.toLong())
         )
         var encResult: OrtSession.Result? = null
         try {
@@ -525,15 +811,29 @@ object WhisperOnnxEngine {
             }
             if (langTok != null) prompt.add(langTok)
             prompt.add(vocab.transcribeId)
-            prompt.add(vocab.noTimestampsId)
+            if (!includeTimestamps) {
+                prompt.add(vocab.noTimestampsId)
+            }
 
             if (useCacheName != null) {
-                return runCachedDecoderLoop(env, dec, idsName, hiddenName, useCacheName, hiddenTensor, prompt, vocab)
+                return runCachedDecoderLoop(
+                    env = env,
+                    dec = dec,
+                    idsName = idsName,
+                    hiddenName = hiddenName,
+                    useCacheName = useCacheName,
+                    hiddenTensor = hiddenTensor,
+                    prompt = prompt,
+                    vocab = vocab,
+                    includeTimestamps = includeTimestamps,
+                    chunkOffsetSeconds = chunkOffsetSeconds
+                )
             }
 
             val generated = ArrayList<Int>(MAX_DECODE_TOKENS)
             val seq = ArrayList<Long>(prompt.size + MAX_DECODE_TOKENS)
             for (p in prompt) seq.add(p.toLong())
+            var lastTimestampTok = vocab.timestampBeginId - 1
 
             for (step in 0 until MAX_DECODE_TOKENS) {
                 val idsArr = LongArray(seq.size) { seq[it] }
@@ -547,13 +847,24 @@ object WhisperOnnxEngine {
                     inputs[idsName] = idsTensor
                     inputs[hiddenName] = hiddenTensor
                     dec.run(inputs).use { decOut ->
-                        val nextId = extractArgMaxLastToken(decOut[0].value)
-                        if (nextId < 0 || nextId == vocab.eotId) return decodeTokens(generated, vocab)
-                        if (isRepetitionLoop(generated, nextId)) {
-                            return decodeTokens(generated, vocab)
+                        val nextId = extractNextToken(
+                            rawLogits = decOut[0].value,
+                            vocab = vocab,
+                            includeTimestamps = includeTimestamps,
+                            generated = generated,
+                            lastTimestampTok = lastTimestampTok
+                        )
+                        if (nextId < 0 || nextId == vocab.eotId) {
+                            return formatDecodedSequence(generated, vocab, includeTimestamps, chunkOffsetSeconds)
+                        }
+                        if (nextId < vocab.eotId && isRepetitionLoop(generated, nextId)) {
+                            return formatDecodedSequence(generated, vocab, includeTimestamps, chunkOffsetSeconds)
                         }
                         seq.add(nextId.toLong())
-                        if (nextId < vocab.eotId) {
+                        if (nextId >= vocab.timestampBeginId) {
+                            lastTimestampTok = nextId
+                            if (includeTimestamps) generated.add(nextId)
+                        } else if (nextId < vocab.eotId) {
                             generated.add(nextId)
                         }
                     }
@@ -561,7 +872,7 @@ object WhisperOnnxEngine {
                     idsTensor.close()
                 }
             }
-            return decodeTokens(generated, vocab)
+            return formatDecodedSequence(generated, vocab, includeTimestamps, chunkOffsetSeconds)
         } catch (_: Throwable) {
             return ""
         } finally {
@@ -570,14 +881,72 @@ object WhisperOnnxEngine {
         }
     }
 
+    /**
+     * Selects the next token using Whisper's standard timestamp rules when [includeTimestamps] is
+     * enabled: first token must be a timestamp, timestamps are strictly monotonic, and paired
+     * open/close timestamps suppress invalid back-to-back loops.
+     */
     @Suppress("UNCHECKED_CAST")
-    private fun extractArgMaxLastToken(rawLogits: Any?): Int {
+    private fun extractNextToken(
+        rawLogits: Any?,
+        vocab: WhisperVocab,
+        includeTimestamps: Boolean,
+        generated: List<Int>,
+        lastTimestampTok: Int
+    ): Int {
         val arr3d = rawLogits as? Array<Array<FloatArray>> ?: return -1
         if (arr3d.isEmpty() || arr3d[0].isEmpty()) return -1
         val lastStep = arr3d[0][arr3d[0].lastIndex]
+        val tsBegin = vocab.timestampBeginId
+
+        if (!includeTimestamps) {
+            var bestIdx = -1
+            var bestVal = Float.NEGATIVE_INFINITY
+            for (i in lastStep.indices) {
+                if (i >= tsBegin) break
+                val v = lastStep[i]
+                if (v > bestVal) {
+                    bestVal = v
+                    bestIdx = i
+                }
+            }
+            return bestIdx
+        }
+
+        val lastWasTs = generated.isNotEmpty() && generated.last() >= tsBegin
+        val penultimateWasTs = generated.size >= 2 && generated[generated.size - 2] >= tsBegin
+
+        // Rule 1: Very first token of a timestamped chunk must be a timestamp (typically <|0.00|>)
+        if (generated.isEmpty()) {
+            var bestIdx = tsBegin
+            var bestVal = Float.NEGATIVE_INFINITY
+            val maxInitialTs = min(lastStep.lastIndex, tsBegin + 50) // within first 1.0s
+            for (i in tsBegin..maxInitialTs) {
+                if (lastStep[i] > bestVal) {
+                    bestVal = lastStep[i]
+                    bestIdx = i
+                }
+            }
+            return bestIdx
+        }
+
         var bestIdx = -1
         var bestVal = Float.NEGATIVE_INFINITY
         for (i in lastStep.indices) {
+            // Suppress non-timestamp special tokens other than EOT
+            if (i > vocab.eotId && i < tsBegin) continue
+            val isTs = i >= tsBegin
+            if (isTs) {
+                // Monotonicity: never jump backward in time
+                if (i < lastTimestampTok) continue
+                // Never emit 3 consecutive timestamp tokens
+                if (lastWasTs && penultimateWasTs) continue
+                // Immediately after an opening timestamp, require text (or EOT) rather than closing at same time
+                if (lastWasTs && i == lastTimestampTok) continue
+            } else if (lastWasTs && penultimateWasTs && i == vocab.eotId) {
+                // After a closed segment pair [start][text][end][nextStart], allow text
+                continue
+            }
             val v = lastStep[i]
             if (v > bestVal) {
                 bestVal = v
@@ -600,7 +969,9 @@ object WhisperOnnxEngine {
         useCacheName: String,
         hiddenTensor: OnnxTensor,
         prompt: List<Int>,
-        vocab: WhisperVocab
+        vocab: WhisperVocab,
+        includeTimestamps: Boolean,
+        chunkOffsetSeconds: Int
     ): String {
         val generated = ArrayList<Int>(MAX_DECODE_TOKENS)
         val pastNames = dec.inputNames.filter { it.startsWith("past_key_values.") }
@@ -612,6 +983,7 @@ object WhisperOnnxEngine {
         var prevResult: OrtSession.Result? = null
         var prefillResult: OrtSession.Result? = null
         var nextToken = -1
+        var lastTimestampTok = vocab.timestampBeginId - 1
 
         try {
             // Step 0: Prefill prompt with use_cache_branch = false
@@ -624,15 +996,20 @@ object WhisperOnnxEngine {
                 inputs[useCacheName] = falseBranch
                 for ((k, v) in emptyPast) inputs[k] = v
                 prefillResult = dec.run(inputs)
-                nextToken = extractArgMaxLastToken(prefillResult[0].value)
+                nextToken = extractNextToken(prefillResult[0].value, vocab, includeTimestamps, generated, lastTimestampTok)
             } finally {
                 promptTensor.close()
             }
 
             if (nextToken < 0 || nextToken == vocab.eotId) {
-                return decodeTokens(generated, vocab)
+                return formatDecodedSequence(generated, vocab, includeTimestamps, chunkOffsetSeconds)
             }
-            if (nextToken < vocab.eotId) generated.add(nextToken)
+            if (nextToken >= vocab.timestampBeginId) {
+                lastTimestampTok = nextToken
+                if (includeTimestamps) generated.add(nextToken)
+            } else if (nextToken < vocab.eotId) {
+                generated.add(nextToken)
+            }
 
             // Map present.* output indices to past_key_values.* input names
             val outIndexByPastName = HashMap<String, Int>(pastNames.size)
@@ -664,17 +1041,25 @@ object WhisperOnnxEngine {
                 } finally {
                     singleTensor.close()
                 }
-                val cand = extractArgMaxLastToken(stepResult[0].value)
+                val cand = extractNextToken(stepResult[0].value, vocab, includeTimestamps, generated, lastTimestampTok)
                 runCatching { prevResult?.close() }
                 prevResult = stepResult
 
-                if (cand < 0 || cand == vocab.eotId || isRepetitionLoop(generated, cand)) {
+                if (cand < 0 || cand == vocab.eotId) {
                     break
                 }
-                if (cand < vocab.eotId) generated.add(cand)
+                if (cand < vocab.eotId && isRepetitionLoop(generated, cand)) {
+                    break
+                }
+                if (cand >= vocab.timestampBeginId) {
+                    lastTimestampTok = cand
+                    if (includeTimestamps) generated.add(cand)
+                } else if (cand < vocab.eotId) {
+                    generated.add(cand)
+                }
                 nextToken = cand
             }
-            return decodeTokens(generated, vocab)
+            return formatDecodedSequence(generated, vocab, includeTimestamps, chunkOffsetSeconds)
         } finally {
             runCatching { prevResult?.close() }
             runCatching { prefillResult?.close() }
@@ -792,6 +1177,105 @@ object WhisperOnnxEngine {
         return kotlin.math.sqrt(sumSq / (end - offset).coerceAtLeast(1)).toFloat()
     }
 
+    private fun estimateNoiseFloor(pcm: FloatArray): Float {
+        val frameSize = SAMPLE_RATE / 50 // 20 ms
+        val step = frameSize * 2 // sample every 40 ms for speed
+        val count = pcm.size / step
+        if (count < 8) return 0.003f
+        val rmsList = FloatArray(count)
+        for (i in 0 until count) {
+            rmsList[i] = computeRms(pcm, i * step, frameSize)
+        }
+        rmsList.sort()
+        return rmsList[(count * 0.15f).toInt().coerceIn(0, count - 1)]
+    }
+
+    private fun computePeakFrameRms(pcm: FloatArray, offset: Int, len: Int): Float {
+        val frameSize = SAMPLE_RATE / 20 // 50 ms
+        val end = min(pcm.size, offset + len)
+        var peak = 0f
+        var pos = offset
+        while (pos + frameSize <= end) {
+            val r = computeRms(pcm, pos, frameSize)
+            if (r > peak) peak = r
+            pos += frameSize
+        }
+        return peak
+    }
+
+    /**
+     * Finds the lowest-energy 200 ms valley inside [20s..30s] of the current chunk so Whisper splits
+     * cleanly between sentences/pauses instead of slicing mid-word.
+     */
+    private fun findQuietSplitLength(pcm: FloatArray, offset: Int, remaining: Int): Int {
+        val minSplit = SAMPLE_RATE * 20
+        val maxSplit = min(CHUNK_SAMPLES, remaining)
+        if (maxSplit <= minSplit + SAMPLE_RATE / 2) return maxSplit
+        val win = SAMPLE_RATE / 5 // 200 ms
+        val step = SAMPLE_RATE / 20 // 50 ms
+        var bestSplit = maxSplit
+        var bestRms = Float.MAX_VALUE
+        var rel = minSplit
+        while (rel + win <= maxSplit) {
+            val r = computeRms(pcm, offset + rel, win)
+            if (r < bestRms) {
+                bestRms = r
+                bestSplit = rel + win / 2
+            }
+            rel += step
+        }
+        return bestSplit
+    }
+
+    internal fun formatTimestampTag(totalSeconds: Int): String {
+        val safe = totalSeconds.coerceAtLeast(0)
+        val hrs = safe / 3600
+        val mins = (safe % 3600) / 60
+        val secs = safe % 60
+        return if (hrs > 0) {
+            String.format(Locale.ROOT, "[%d:%02d:%02d]", hrs, mins, secs)
+        } else {
+            String.format(Locale.ROOT, "[%02d:%02d]", mins, secs)
+        }
+    }
+
+    private fun formatDecodedSequence(
+        tokens: List<Int>,
+        vocab: WhisperVocab,
+        includeTimestamps: Boolean,
+        chunkOffsetSeconds: Int
+    ): String {
+        if (!includeTimestamps) return decodeTokens(tokens, vocab)
+        val tsBegin = vocab.timestampBeginId
+        val sb = StringBuilder()
+        val segTokens = ArrayList<Int>(64)
+        var segStartSec = chunkOffsetSeconds
+
+        fun flushSegment() {
+            if (segTokens.isEmpty()) return
+            val text = decodeTokens(segTokens, vocab).trim()
+            segTokens.clear()
+            if (text.isNotEmpty()) {
+                if (sb.isNotEmpty()) sb.append('\n')
+                sb.append(formatTimestampTag(segStartSec)).append(' ').append(text)
+            }
+        }
+
+        for (tok in tokens) {
+            if (tok >= tsBegin) {
+                val relSec = ((tok - tsBegin) * 0.02f).toInt().coerceIn(0, 30)
+                if (segTokens.isNotEmpty()) {
+                    flushSegment()
+                }
+                segStartSec = chunkOffsetSeconds + relSec
+            } else {
+                segTokens.add(tok)
+            }
+        }
+        flushSegment()
+        return sb.toString().trim()
+    }
+
     private val SILENCE_HALLUCINATIONS = setOf(
         "thank you", "thank you.", "thanks for watching", "thanks for watching.",
         "thank you for watching", "thank you for watching.", "you", "you.",
@@ -895,7 +1379,8 @@ object WhisperOnnxEngine {
             eotId = special["<|endoftext|>"] ?: TOKEN_EOT,
             sotId = special["<|startoftranscript|>"] ?: TOKEN_SOT,
             transcribeId = special["<|transcribe|>"] ?: TOKEN_TRANSCRIBE,
-            noTimestampsId = special["<|notimestamps|>"] ?: TOKEN_NOTIMESTAMPS
+            noTimestampsId = special["<|notimestamps|>"] ?: TOKEN_NOTIMESTAMPS,
+            timestampBeginId = special["<|0.00|>"] ?: TOKEN_TIMESTAMP_BEGIN
         )
     }
 
@@ -944,8 +1429,12 @@ object WhisperOnnxEngine {
         FloatArray(N_FFT) { i -> (0.5 * (1.0 - cos(2.0 * PI * i / N_FFT))).toFloat() }
     }
 
-    private val melFilters: Array<FloatArray> by lazy {
-        buildSlaneyMelFilterbank(SAMPLE_RATE, N_FFT, N_MELS)
+    private val melFilters80: Array<FloatArray> by lazy {
+        buildSlaneyMelFilterbank(SAMPLE_RATE, N_FFT, 80)
+    }
+
+    private val melFilters128: Array<FloatArray> by lazy {
+        buildSlaneyMelFilterbank(SAMPLE_RATE, N_FFT, 128)
     }
 
     // Exact 400-point DFT twiddle tables (201 frequency bins x 400 samples) matching OpenAI whisper/audio.py
@@ -967,14 +1456,18 @@ object WhisperOnnxEngine {
         }
     }
 
-    private fun computeLogMelSpectrogram(pcm: FloatArray, activeSamples: Int = pcm.size): FloatArray {
+    private fun computeLogMelSpectrogram(
+        pcm: FloatArray,
+        activeSamples: Int = pcm.size,
+        nMels: Int = N_MELS
+    ): FloatArray {
         val nFreqs = N_FFT / 2 + 1
         val halfPad = N_FFT / 2
-        val melSpec = FloatArray(N_MELS * N_FRAMES) { -10.0f }
+        val melSpec = FloatArray(nMels * N_FRAMES) { -10.0f }
         val windowed = FloatArray(N_FFT)
         val magSq = FloatArray(nFreqs)
         val win = hannWindow
-        val filters = melFilters
+        val filters = if (nMels == 128) melFilters128 else melFilters80
         val cosT = dftCos
         val sinT = dftSin
         val activeFrames = ((activeSamples + halfPad) / HOP_LENGTH + 2).coerceIn(1, N_FRAMES)
@@ -1000,7 +1493,7 @@ object WhisperOnnxEngine {
                 }
                 magSq[k] = re * re + im * im
             }
-            for (m in 0 until N_MELS) {
+            for (m in 0 until nMels) {
                 val f = filters[m]
                 var energy = 0f
                 for (k in 0 until nFreqs) {

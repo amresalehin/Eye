@@ -139,6 +139,15 @@ fun AiSettingsScreen(
     val defaultProvider = remember(configuredProviders, config.providerId) {
         configuredProviders.firstOrNull { it.id == config.providerId } ?: configuredProviders.firstOrNull()
     }
+    val graphFallbackProvider = remember(configuredProviders, featureAssignments, defaultProvider) {
+        featureAssignments[AiFeatureSlot.ASK_EMRE]
+            ?.let { id -> configuredProviders.firstOrNull { it.id == id } }
+            ?: defaultProvider
+    }
+    val graphAssignedProvider = remember(configuredProviders, featureAssignments) {
+        featureAssignments[AiFeatureSlot.VISUAL_GRAPH]
+            ?.let { id -> configuredProviders.firstOrNull { it.id == id } }
+    }
 
     val topLevelBottomBar: @Composable () -> Unit = {
         AiBottomNavigationBar(
@@ -196,7 +205,7 @@ fun AiSettingsScreen(
                     AiNavRow(
                         icon = Icons.Outlined.Folder,
                         title = "Knowledge Indexing",
-                        trailingValue = null,
+                        trailingValue = graphAssignedProvider?.name ?: graphFallbackProvider?.name,
                         onClick = { destination = AiSettingsDestination.KNOWLEDGE_INDEXING },
                         modifier = Modifier.testTag("ai_nav_knowledge_indexing")
                     )
@@ -261,6 +270,10 @@ fun AiSettingsScreen(
         )
 
         AiSettingsDestination.KNOWLEDGE_INDEXING -> AiKnowledgeIndexingScreen(
+            configuredProviders = configuredProviders,
+            assignedProviderId = featureAssignments[AiFeatureSlot.VISUAL_GRAPH],
+            defaultProvider = graphFallbackProvider,
+            prefs = prefs,
             onBack = navigateBack,
             bottomBar = null
         )

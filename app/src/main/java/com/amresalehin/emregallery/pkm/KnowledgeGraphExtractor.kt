@@ -303,7 +303,7 @@ object KnowledgeGraphExtractor {
 
     /**
      * Enriches a specific source URI in [KnowledgeGraphStore] using multi-chunk structured LLM
-     * extraction (`AiFeatureSlot.ASK_EMRE`), falling back cleanly to on-device GLiNER NER /
+     * extraction (`AiFeatureSlot.VISUAL_GRAPH`, falling back to `ASK_EMRE`), and on-device GLiNER NER /
      * heuristic extraction if no remote LLM is configured or reachable.
      */
     suspend fun enrichSource(
@@ -319,7 +319,7 @@ object KnowledgeGraphExtractor {
         }
 
         val remoteConfig = runCatching {
-            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.ASK_EMRE)
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.VISUAL_GRAPH)
         }.getOrNull()
         val cloudReady = remoteConfig != null &&
             remoteConfig.enabled &&

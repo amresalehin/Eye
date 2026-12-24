@@ -97,7 +97,9 @@ internal fun AiFeatureProviderSelector(
     configuredProviders: List<AiProviderProfile>,
     assignedProviderId: String?,
     defaultProvider: AiProviderProfile?,
-    prefs: PreferencesRepository
+    prefs: PreferencesRepository,
+    sectionLabel: String = "Model",
+    defaultOptionPrefix: String = "Default"
 ) {
     val scope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
@@ -105,7 +107,7 @@ internal fun AiFeatureProviderSelector(
         assignedProviderId?.let { id -> configuredProviders.firstOrNull { it.id == id } }
     }
 
-    AiSectionLabel("Model")
+    AiSectionLabel(sectionLabel)
     AiGroupedCard(
         modifier = Modifier.testTag("ai_slot_${slot.key}_selector_card")
     ) {
@@ -124,7 +126,7 @@ internal fun AiFeatureProviderSelector(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = assignedProvider?.name ?: "Default",
+                        text = assignedProvider?.name ?: defaultOptionPrefix,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -158,7 +160,7 @@ internal fun AiFeatureProviderSelector(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = defaultProvider?.let { "Default (${it.name})" } ?: "Default",
+                            text = defaultProvider?.let { "$defaultOptionPrefix (${it.name})" } ?: defaultOptionPrefix,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1534,6 +1536,10 @@ internal fun AiOcrScreen(
 
 @Composable
 internal fun AiKnowledgeIndexingScreen(
+    configuredProviders: List<AiProviderProfile> = emptyList(),
+    assignedProviderId: String? = null,
+    defaultProvider: AiProviderProfile? = null,
+    prefs: PreferencesRepository? = null,
     onBack: () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null
 ) {
@@ -1585,6 +1591,17 @@ internal fun AiKnowledgeIndexingScreen(
     }
 
     AiScreenScaffold(title = "Knowledge Indexing", onBack = onBack, bottomBar = bottomBar) {
+        if (prefs != null) {
+            AiFeatureProviderSelector(
+                slot = AiFeatureSlot.VISUAL_GRAPH,
+                configuredProviders = configuredProviders,
+                assignedProviderId = assignedProviderId,
+                defaultProvider = defaultProvider,
+                prefs = prefs,
+                sectionLabel = "Graph",
+                defaultOptionPrefix = "Ask Emre"
+            )
+        }
         AiCollapsibleCard(
             title = "Chunking & Limits",
             icon = Icons.Outlined.Tune,

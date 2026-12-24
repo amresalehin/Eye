@@ -25,7 +25,8 @@ enum class WhisperModelTier(
     val decoderUrl: String,
     val tokenizerUrl: String,
     val minEncoderBytes: Long,
-    val minDecoderBytes: Long
+    val minDecoderBytes: Long,
+    val melBins: Int = 80
 ) {
     TINY_MULTILINGUAL(
         id = "whisper_tiny_q8",
@@ -59,6 +60,18 @@ enum class WhisperModelTier(
         tokenizerUrl = "https://huggingface.co/onnx-community/whisper-small/resolve/main/tokenizer.json",
         minEncoderBytes = 75_000_000L,
         minDecoderBytes = 140_000_000L
+    ),
+    LARGE_V3_TURBO(
+        id = "whisper_large_v3_turbo_q8",
+        shortLabel = "Large v3 Turbo (1.05 GB)",
+        sizeLabel = "1.05 GB",
+        subdir = "models/whisper_large_v3_turbo_q8",
+        encoderUrl = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/main/onnx/encoder_model_quantized.onnx",
+        decoderUrl = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/main/onnx/decoder_model_merged_quantized.onnx",
+        tokenizerUrl = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/main/tokenizer.json",
+        minEncoderBytes = 500_000_000L,
+        minDecoderBytes = 350_000_000L,
+        melBins = 128
     );
 
     companion object {

@@ -510,7 +510,7 @@ object IntelligentLinkEngine {
 
         // Try LLM recognition-memory verification on top 12 candidates if configured
         val remoteConfig = runCatching {
-            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.ASK_EMRE)
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.VISUAL_GRAPH)
         }.getOrNull()
         val cloudReady = remoteConfig != null &&
             remoteConfig.enabled &&

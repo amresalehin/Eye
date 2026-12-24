@@ -202,6 +202,7 @@ fun SpeechToTextScreen(
     val recorder = remember { SpeechToTextEngine.LivePcmRecorder() }
     var isRecording by remember { mutableStateOf(false) }
     var recordingSeconds by remember { mutableIntStateOf(0) }
+    var livePartialText by remember { mutableStateOf("") }
     var recordingLevel by remember { mutableFloatStateOf(0f) }
 
     var isTranscribing by remember { mutableStateOf(false) }
@@ -342,12 +343,45 @@ fun SpeechToTextScreen(
     LaunchedEffect(isRecording) {
         if (!isRecording) {
             recordingLevel = 0f
+            livePartialText = ""
             return@LaunchedEffect
         }
         val startMs = System.currentTimeMillis()
         while (isActive && isRecording) {
             recordingSeconds = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
             delay(250L)
+        }
+    }
+
+    LaunchedEffect(isRecording, config.engineMode, config.language, config.whisperTier, installedTiers) {
+        if (!isRecording || config.engineMode == SpeechEngineMode.CLOUD || installedTiers.isEmpty()) {
+            return@LaunchedEffect
+        }
+        var lastSamples = 0
+        while (isActive && isRecording) {
+            delay(2_200L)
+            if (!isRecording) break
+            val snap = withContext(Dispatchers.IO) { recorder.snapshotPcm16k() }
+            if (snap.size >= lastSamples + WhisperOnnxEngine.SAMPLE_RATE) {
+                lastSamples = snap.size
+                // Decode rolling last 24 seconds for fast low-latency live preview
+                val windowLen = minOf(snap.size, WhisperOnnxEngine.SAMPLE_RATE * 24)
+                val slice = snap.copyOfRange(snap.size - windowLen, snap.size)
+                val partial = withContext(Dispatchers.IO) {
+                    val trimmed = SpeechToTextEngine.trimSilence(slice)
+                    if (trimmed.size < WhisperOnnxEngine.SAMPLE_RATE / 2) ""
+                    else WhisperOnnxEngine.transcribePcm16k(
+                        context = appCtx,
+                        pcm16k = trimmed,
+                        language = config.language,
+                        tier = config.whisperTier,
+                        includeTimestamps = false
+                    )
+                }
+                if (partial.isNotBlank() && isRecording) {
+                    livePartialText = partial
+                }
+            }
         }
     }
 
@@ -1030,15 +1064,30 @@ fun SpeechToTextScreen(
                                         targetValue = recordingLevel.coerceIn(0.05f, 1f),
                                         label = "stt_rms_level"
                                     )
-                                    LinearProgressIndicator(
-                                        progress = { animatedLevel },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(5.dp)
-                                            .clip(CircleShape),
-                                        color = MaterialTheme.colorScheme.error,
-                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        LinearProgressIndicator(
+                                            progress = { animatedLevel },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(5.dp)
+                                                .clip(CircleShape),
+                                            color = MaterialTheme.colorScheme.error,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                        )
+                                        if (livePartialText.isNotBlank()) {
+                                            Text(
+                                                text = livePartialText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
                                 }
 
                                 AnimatedVisibility(visible = isTranscribing) {

@@ -99,7 +99,13 @@ object SpeechToTextEngine {
         // 1. Local Whisper ONNX when LOCAL or AUTO (if installed)
         if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
             if (WhisperOnnxEngine.anyTierInstalled(appCtx) != null) {
-                val localText = WhisperOnnxEngine.transcribePcm16k(appCtx, trimmed, lang, cfg.whisperTier)
+                val localText = WhisperOnnxEngine.transcribePcm16k(
+                    context = appCtx,
+                    pcm16k = trimmed,
+                    language = lang,
+                    tier = cfg.whisperTier,
+                    includeTimestamps = cfg.includeTimestamps && trimmed.size > WhisperOnnxEngine.SAMPLE_RATE * 12
+                )
                 if (localText.isNotBlank()) {
                     return@withContext SpeechTranscriptResult(localText, "Whisper Local")
                 }
@@ -116,7 +122,12 @@ object SpeechToTextEngine {
                 val wavFile = File(appCtx.cacheDir, "stt_live_${System.nanoTime()}.wav")
                 try {
                     writePcm16kToWav(trimmed, wavFile)
-                    val res = transcribeFileWithCloud(wavFile, cloudCfg, lang)
+                    val res = transcribeFileWithCloud(
+                        audioFile = wavFile,
+                        config = cloudCfg,
+                        language = lang,
+                        includeTimestamps = cfg.includeTimestamps && trimmed.size > WhisperOnnxEngine.SAMPLE_RATE * 12
+                    )
                     if (res.text.isNotBlank()) return@withContext res
                     if (mode == SpeechEngineMode.CLOUD) return@withContext res
                 } finally {
@@ -147,21 +158,32 @@ object SpeechToTextEngine {
         val lang = languageOverride ?: cfg.language
         val mode = cfg.engineMode
 
-        // Prefer local Whisper ONNX if installed and allowed
+        // Prefer local Whisper ONNX if installed and allowed (streaming 4-min windows up to 3 hours)
         if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
             if (WhisperOnnxEngine.anyTierInstalled(appCtx) != null) {
-                val pcm = WhisperOnnxEngine.decodeMediaToPcm16k(file, maxDurationSeconds = 600)
-                if (pcm.isNotEmpty()) {
-                    val text = WhisperOnnxEngine.transcribePcm16k(
+                val out = StringBuilder()
+                WhisperOnnxEngine.decodeMediaInWindows(
+                    file = file,
+                    windowSeconds = 240,
+                    maxDurationSeconds = 10_800
+                ) { offsetSec, pcm ->
+                    val piece = WhisperOnnxEngine.transcribePcm16k(
                         context = appCtx,
                         pcm16k = pcm,
                         language = lang,
                         tier = cfg.whisperTier,
-                        includeTimestamps = cfg.includeTimestamps
+                        includeTimestamps = cfg.includeTimestamps,
+                        baseOffsetSeconds = offsetSec
                     )
-                    if (text.isNotBlank()) {
-                        return@withContext SpeechTranscriptResult(text, "Whisper Local")
+                    if (piece.isNotBlank()) {
+                        if (out.isNotEmpty()) out.append(if (cfg.includeTimestamps) "\n" else " ")
+                        out.append(piece.trim())
                     }
+                    true
+                }
+                val text = out.toString().trim()
+                if (text.isNotBlank()) {
+                    return@withContext SpeechTranscriptResult(text, "Whisper Local")
                 }
             }
             if (mode == SpeechEngineMode.LOCAL) {
@@ -169,46 +191,58 @@ object SpeechToTextEngine {
             }
         }
 
-        // Cloud STT fallback or explicit CLOUD mode
+        // Cloud STT fallback or explicit CLOUD mode (direct upload <= 20 MB, or streaming 4-min windows up to 3 hours)
         val cloudCfg = resolveCloudConfig(appCtx)
         if (cloudCfg != null && (mode == SpeechEngineMode.CLOUD || mode == SpeechEngineMode.AUTO)) {
-            // Re-encode large or non-WAV files to compact 16 kHz mono WAV when needed (<= 24 MB)
             val ext = file.extension.lowercase()
             if (ext in setOf("mp3", "m4a", "wav", "ogg", "flac", "webm") && file.length() <= 20L * 1024L * 1024L &&
                 !cloudCfg.baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true)
             ) {
-                return@withContext transcribeFileWithCloud(file, cloudCfg, lang, diarize = cfg.enableSpeakerDiarization)
+                return@withContext transcribeFileWithCloud(
+                    audioFile = file,
+                    config = cloudCfg,
+                    language = lang,
+                    diarize = cfg.enableSpeakerDiarization,
+                    includeTimestamps = cfg.includeTimestamps,
+                    offsetSeconds = 0
+                )
             }
-            val pcm = WhisperOnnxEngine.decodeMediaToPcm16k(file, maxDurationSeconds = 1800)
-            if (pcm.isNotEmpty()) {
-                val chunkSamples = WhisperOnnxEngine.SAMPLE_RATE * 240 // 4 min (~7.6 MB WAV per chunk)
-                val out = StringBuilder()
-                var offset = 0
-                var lastEngine = "Cloud STT"
-                var lastErr: String? = null
-                while (offset < pcm.size) {
-                    val len = minOf(chunkSamples, pcm.size - offset)
-                    val slice = pcm.copyOfRange(offset, offset + len)
-                    val tmpWav = File(appCtx.cacheDir, "stt_file_${System.nanoTime()}.wav")
-                    try {
-                        writePcm16kToWav(slice, tmpWav)
-                        val res = transcribeFileWithCloud(tmpWav, cloudCfg, lang, diarize = cfg.enableSpeakerDiarization)
-                        lastEngine = res.engineUsed
-                        if (res.text.isNotBlank()) {
-                            if (out.isNotEmpty()) out.append("\n")
-                            if (pcm.size > chunkSamples) {
-                                val sec = offset / WhisperOnnxEngine.SAMPLE_RATE
-                                out.append(String.format(java.util.Locale.ROOT, "[%02d:%02d] ", sec / 60, sec % 60))
-                            }
-                            out.append(res.text.trim())
-                        } else if (res.error != null) {
-                            lastErr = res.error
+            val out = StringBuilder()
+            var lastEngine = "Cloud STT"
+            var lastErr: String? = null
+            val streamed = WhisperOnnxEngine.decodeMediaInWindows(
+                file = file,
+                windowSeconds = 240,
+                maxDurationSeconds = 10_800
+            ) { offsetSec, slice ->
+                val tmpWav = File(appCtx.cacheDir, "stt_file_${System.nanoTime()}.wav")
+                try {
+                    writePcm16kToWav(slice, tmpWav)
+                    val res = transcribeFileWithCloud(
+                        audioFile = tmpWav,
+                        config = cloudCfg,
+                        language = lang,
+                        diarize = cfg.enableSpeakerDiarization,
+                        includeTimestamps = cfg.includeTimestamps,
+                        offsetSeconds = offsetSec
+                    )
+                    lastEngine = res.engineUsed
+                    if (res.text.isNotBlank()) {
+                        if (out.isNotEmpty()) out.append("\n")
+                        val trimmedText = res.text.trim()
+                        if (cfg.includeTimestamps && !trimmedText.startsWith("[")) {
+                            out.append(WhisperOnnxEngine.formatTimestampTag(offsetSec)).append(' ')
                         }
-                    } finally {
-                        runCatching { if (tmpWav.exists()) tmpWav.delete() }
+                        out.append(trimmedText)
+                    } else if (res.error != null) {
+                        lastErr = res.error
                     }
-                    offset += len
+                } finally {
+                    runCatching { if (tmpWav.exists()) tmpWav.delete() }
                 }
+                true
+            }
+            if (streamed) {
                 return@withContext SpeechTranscriptResult(out.toString().trim(), lastEngine, if (out.isEmpty()) lastErr else null)
             }
         }
@@ -220,19 +254,36 @@ object SpeechToTextEngine {
         audioFile: File,
         config: AiConfig,
         language: SpeechLanguage,
-        diarize: Boolean = false
+        diarize: Boolean = false,
+        includeTimestamps: Boolean = true,
+        offsetSeconds: Int = 0
     ): SpeechTranscriptResult {
         val base = config.baseUrl.trim().trimEnd('/')
         if (base.contains("generativelanguage.googleapis.com", ignoreCase = true)) {
-            return transcribeWithGeminiNativeAudio(audioFile, config, language, diarize = diarize)
+            return transcribeWithGeminiNativeAudio(
+                audioFile = audioFile,
+                config = config,
+                language = language,
+                diarize = diarize,
+                includeTimestamps = includeTimestamps,
+                offsetSeconds = offsetSeconds
+            )
         }
-        return transcribeWithOpenAiCompatibleWhisper(audioFile, config, language)
+        return transcribeWithOpenAiCompatibleWhisper(
+            audioFile = audioFile,
+            config = config,
+            language = language,
+            includeTimestamps = includeTimestamps,
+            offsetSeconds = offsetSeconds
+        )
     }
 
     private fun transcribeWithOpenAiCompatibleWhisper(
         audioFile: File,
         config: AiConfig,
-        language: SpeechLanguage
+        language: SpeechLanguage,
+        includeTimestamps: Boolean = true,
+        offsetSeconds: Int = 0
     ): SpeechTranscriptResult = runCatching {
         val base = config.baseUrl.trim().trimEnd('/')
         val url = when {
@@ -256,36 +307,72 @@ object SpeechToTextEngine {
             "webm" -> "audio/webm"
             else -> "audio/wav"
         }
-        val bodyBuilder = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart("file", audioFile.name, audioFile.asRequestBody(mime.toMediaType()))
-            .addFormDataPart("model", sttModel)
-            .addFormDataPart("response_format", "json")
-        if (language.isoCode.isNotEmpty()) {
-            bodyBuilder.addFormDataPart("language", language.isoCode)
-        }
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${config.apiKey.trim()}")
-            .post(bodyBuilder.build())
-            .build()
-        httpClient.newCall(request).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                return SpeechTranscriptResult("", "Cloud Whisper", "HTTP ${resp.code}: ${raw.take(120)}")
+        val supportsVerbose = includeTimestamps && !sttModel.contains("gpt-4o", ignoreCase = true)
+
+        fun executeCall(useVerbose: Boolean): Pair<Int, String> {
+            val bodyBuilder = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("file", audioFile.name, audioFile.asRequestBody(mime.toMediaType()))
+                .addFormDataPart("model", sttModel)
+                .addFormDataPart("response_format", if (useVerbose) "verbose_json" else "json")
+            if (useVerbose) {
+                bodyBuilder.addFormDataPart("timestamp_granularities[]", "segment")
             }
-            val text = runCatching { JSONObject(raw).optString("text", "") }.getOrDefault(raw).trim()
-            SpeechTranscriptResult(text, "Cloud Whisper")
+            if (language.isoCode.isNotEmpty()) {
+                bodyBuilder.addFormDataPart("language", language.isoCode)
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${config.apiKey.trim()}")
+                .post(bodyBuilder.build())
+                .build()
+            return httpClient.newCall(request).execute().use { resp ->
+                resp.code to resp.body?.string().orEmpty()
+            }
         }
+
+        var (code, raw) = executeCall(supportsVerbose)
+        if (supportsVerbose && (code == 400 || code == 422)) {
+            val retry = executeCall(false)
+            code = retry.first
+            raw = retry.second
+        }
+        if (code !in 200..299) {
+            return SpeechTranscriptResult("", "Cloud Whisper", "HTTP $code: ${raw.take(120)}")
+        }
+        val text = parseWhisperJsonResponse(raw, includeTimestamps, offsetSeconds)
+        SpeechTranscriptResult(text, "Cloud Whisper")
     }.getOrElse { e ->
         SpeechTranscriptResult("", "Cloud Whisper", e.message ?: "Cloud transcription failed")
+    }
+
+    private fun parseWhisperJsonResponse(raw: String, includeTimestamps: Boolean, offsetSeconds: Int): String {
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return raw.trim()
+        if (includeTimestamps) {
+            val segments = json.optJSONArray("segments")
+            if (segments != null && segments.length() > 0) {
+                val sb = StringBuilder()
+                for (i in 0 until segments.length()) {
+                    val seg = segments.optJSONObject(i) ?: continue
+                    val segText = seg.optString("text", "").trim()
+                    if (segText.isEmpty()) continue
+                    val startSec = offsetSeconds + seg.optDouble("start", 0.0).toInt().coerceAtLeast(0)
+                    if (sb.isNotEmpty()) sb.append('\n')
+                    sb.append(WhisperOnnxEngine.formatTimestampTag(startSec)).append(' ').append(segText)
+                }
+                if (sb.isNotEmpty()) return sb.toString().trim()
+            }
+        }
+        return json.optString("text", "").trim()
     }
 
     private fun transcribeWithGeminiNativeAudio(
         audioFile: File,
         config: AiConfig,
         language: SpeechLanguage,
-        diarize: Boolean = false
+        diarize: Boolean = false,
+        includeTimestamps: Boolean = true,
+        offsetSeconds: Int = 0
     ): SpeechTranscriptResult = runCatching {
         val model = config.modelId.ifBlank { "gemini-2.5-flash" }
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${config.apiKey.trim()}"
@@ -300,7 +387,12 @@ object SpeechToTextEngine {
         } else {
             ""
         }
-        val prompt = "${langHint}${speakerHint}Transcribe the audio accurately in its original script and language. Output ONLY the transcript text with no commentary."
+        val tsHint = if (includeTimestamps) {
+            "Prefix each natural sentence group or speaker turn on a new line with a [MM:SS] timestamp relative to the start of this clip. "
+        } else {
+            ""
+        }
+        val prompt = "${langHint}${speakerHint}${tsHint}Transcribe the audio accurately in its original script and language. Output ONLY the transcript text with no commentary."
         val payload = JSONObject().put(
             "contents",
             JSONArray().put(
@@ -328,7 +420,7 @@ object SpeechToTextEngine {
             if (!resp.isSuccessful) {
                 return SpeechTranscriptResult("", "Gemini Audio", "HTTP ${resp.code}: ${raw.take(120)}")
             }
-            val text = JSONObject(raw)
+            val rawText = JSONObject(raw)
                 .optJSONArray("candidates")
                 ?.optJSONObject(0)
                 ?.optJSONObject("content")
@@ -337,10 +429,30 @@ object SpeechToTextEngine {
                 ?.optString("text", "")
                 .orEmpty()
                 .trim()
+            val text = if (includeTimestamps && offsetSeconds > 0) {
+                shiftLeadingTimestamps(rawText, offsetSeconds)
+            } else {
+                rawText
+            }
             SpeechTranscriptResult(text, "Gemini Audio")
         }
     }.getOrElse { e ->
         SpeechTranscriptResult("", "Gemini Audio", e.message ?: "Gemini audio transcription failed")
+    }
+
+    private fun shiftLeadingTimestamps(text: String, offsetSeconds: Int): String {
+        val rx = Regex("^\[(\d{1,2}):(\d{2})\]")
+        return text.lines().joinToString("\n") { line ->
+            val match = rx.find(line.trimStart())
+            if (match != null) {
+                val m = match.groupValues[1].toIntOrNull() ?: 0
+                val s = match.groupValues[2].toIntOrNull() ?: 0
+                val shifted = WhisperOnnxEngine.formatTimestampTag(offsetSeconds + m * 60 + s)
+                line.trimStart().replaceFirst(rx, shifted)
+            } else {
+                line
+            }
+        }
     }
 
     fun writePcm16kToWav(pcm16k: FloatArray, outFile: File) {
@@ -421,7 +533,7 @@ object SpeechToTextEngine {
             onRmsDb: (Float) -> Unit,
             autoStopOnSilence: Boolean = true,
             silenceTimeoutMs: Long = 1_500L,
-            maxDurationMs: Long = 45_000L,
+            maxDurationMs: Long = 600_000L,
             onAutoStop: (() -> Unit)? = null
         ): Boolean {
             if (!recording.compareAndSet(false, true)) return false

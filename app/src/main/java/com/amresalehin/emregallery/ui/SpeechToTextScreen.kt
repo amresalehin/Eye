@@ -1602,19 +1602,12 @@ fun SpeechToTextScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
 
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    HistorySourceFilter.entries.forEach { filter ->
-                                        SttCompactPill(
-                                            label = filter.label,
-                                            selected = historyFilter == filter,
-                                            onClick = { historyFilterName = filter.name }
-                                        )
-                                    }
-                                }
+                                FileToolScrollableChoicePillRow(
+                                    options = HistorySourceFilter.entries,
+                                    selectedOption = historyFilter,
+                                    labelFor = { it.label },
+                                    onSelect = { historyFilterName = it.name }
+                                )
 
                                 if (filteredHistory.isEmpty()) {
                                     Text(
@@ -1773,20 +1766,13 @@ fun SpeechToTextScreen(
                                     )
                                 }
 
-                                // Scrib-style model filter chips
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    ModelFilter.entries.forEach { filter ->
-                                        SttCompactPill(
-                                            label = filter.label,
-                                            selected = modelFilter == filter,
-                                            onClick = { modelFilterName = filter.name }
-                                        )
-                                    }
-                                }
+                                // Adaptive model filters: expand when they fit, scroll when they do not.
+                                FileToolScrollableChoicePillRow(
+                                    options = ModelFilter.entries,
+                                    selectedOption = modelFilter,
+                                    labelFor = { it.label },
+                                    onSelect = { modelFilterName = it.name }
+                                )
 
                                 if (filteredModels.isEmpty()) {
                                     Text(

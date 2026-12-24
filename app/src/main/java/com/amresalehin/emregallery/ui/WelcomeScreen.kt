@@ -810,56 +810,31 @@ private fun PersonalizeOcrCard(
 
                     Spacer(Modifier.height(8.dp))
 
-                    // Engine Segmented Buttons: Deep Read | PP-OCRv5 | ML Kit | Tesseract
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color(0x0F000000),
-                        border = BorderStroke(1.dp, Color(0x1F000000)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
+                    // Engine choices use the shared adaptive pill sizing and scrolling behavior.
+                    WelcomeSegmentedPillRow(
+                        rowModifier = Modifier.testTag("welcome_ocr_engine_row")
                     ) {
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(3.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .horizontalScroll(rememberScrollState())
-                                    .widthIn(min = maxWidth),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                            SegmentButton(
-                                text = "Deep Read",
-                                isSelected = selectedEngine == DeepReadOcrEngine.ENGINE_ID,
-                                onClick = { onSelectEngine(DeepReadOcrEngine.ENGINE_ID) },
-                                modifier = Modifier.testTag("welcome_ocr_engine_deep_read")
-                            )
-
-                            SegmentButton(
-                                text = "PP-OCRv5",
-                                isSelected = selectedEngine == PpOcrV5Engine.ENGINE_ID,
-                                onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) }
-                            )
-
-                            // ML Kit Option
-                            SegmentButton(
-                                text = "ML Kit",
-                                isSelected = selectedEngine == "mlkit",
-                                onClick = { onSelectEngine("mlkit") }
-                            )
-
-                            // Tesseract Option
-                            SegmentButton(
-                                text = "Tesseract",
-                                isSelected = selectedEngine == "tesseract",
-                                onClick = { onSelectEngine("tesseract") }
-                            )
-                            }
-                        }
+                        SegmentButton(
+                            text = "Deep Read",
+                            isSelected = selectedEngine == DeepReadOcrEngine.ENGINE_ID,
+                            onClick = { onSelectEngine(DeepReadOcrEngine.ENGINE_ID) },
+                            modifier = Modifier.testTag("welcome_ocr_engine_deep_read")
+                        )
+                        SegmentButton(
+                            text = "PP-OCRv5",
+                            isSelected = selectedEngine == PpOcrV5Engine.ENGINE_ID,
+                            onClick = { onSelectEngine(PpOcrV5Engine.ENGINE_ID) }
+                        )
+                        SegmentButton(
+                            text = "ML Kit",
+                            isSelected = selectedEngine == "mlkit",
+                            onClick = { onSelectEngine("mlkit") }
+                        )
+                        SegmentButton(
+                            text = "Tesseract",
+                            isSelected = selectedEngine == "tesseract",
+                            onClick = { onSelectEngine("tesseract") }
+                        )
                     }
 
                     if (selectedEngine == "tesseract") {
@@ -1573,7 +1548,7 @@ private fun PersonalizeAiConfigCard(
 @Composable
 private fun WelcomeSegmentedPillRow(
     rowModifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit
+    content: @Composable () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -1583,21 +1558,15 @@ private fun WelcomeSegmentedPillRow(
             .fillMaxWidth()
             .height(44.dp)
     ) {
-        BoxWithConstraints(
+        CenteredScrollablePillRow(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(3.dp)
-        ) {
-            Row(
-                modifier = rowModifier
-                    .fillMaxHeight()
-                    .horizontalScroll(rememberScrollState())
-                    .widthIn(min = maxWidth),
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-                content = content
-            )
-        }
+                .padding(3.dp),
+            rowModifier = rowModifier.fillMaxHeight(),
+            spacing = 4.dp,
+            outlinedRow = false,
+            content = content
+        )
     }
 }
 

@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.ui
 
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.MetadataNameNormalizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,7 +50,18 @@ internal fun isGalleryFolderHidden(folderPath: String, hiddenFolders: Set<String
 }
 
 object GalleryMediaFilter {
+    const val TAG_FILTER_PREFIX = "tag:"
     private const val RECENTLY_ADDED_WINDOW_MILLIS = 30L * 24 * 60 * 60 * 1000
+
+    fun encodeTagFilter(tagPath: String): String {
+        val normalized = MetadataNameNormalizer.normalizeTagPath(tagPath)
+        return if (normalized.isNotEmpty()) "$TAG_FILTER_PREFIX$normalized" else "$TAG_FILTER_PREFIX${tagPath.trim()}"
+    }
+
+    fun extractTagFilterPath(albumFilter: String?): String? {
+        if (albumFilter == null || !albumFilter.startsWith(TAG_FILTER_PREFIX)) return null
+        return albumFilter.removePrefix(TAG_FILTER_PREFIX).trim().takeIf { it.isNotEmpty() }
+    }
 
     private val SPECIAL_FILTER_KEYS = setOf(
         "Hidden", "Bin", "Archive", "Favourites", "Videos",
@@ -84,14 +96,17 @@ object GalleryMediaFilter {
         customAlbums: List<CustomAlbum>,
         isDeviceFolderCollection: Boolean,
         nowMillis: Long = System.currentTimeMillis(),
-        hiddenFolders: Set<String> = emptySet()
+        hiddenFolders: Set<String> = emptySet(),
+        customTagsMap: Map<String, Set<String>> = emptyMap(),
+        tagMatchedUris: Set<String> = emptySet()
     ): List<MediaItem> {
         val nowCutoff = nowMillis - RECENTLY_ADDED_WINDOW_MILLIS
         val isFolderScope = isDeviceFolderCollection ||
             albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
             albumFilterReturnDestination == Destination.HIDDEN_FOLDERS
+        val activeTagPath = if (!isFolderScope) extractTagFilterPath(albumFilter) else null
         // Resolve the custom album once (O(M)) instead of scanning customAlbums for every media item (O(N*M)).
-        val matchedCustomAlbum = if (!isFolderScope && albumFilter != null && albumFilter !in SPECIAL_FILTER_KEYS) {
+        val matchedCustomAlbum = if (!isFolderScope && activeTagPath == null && albumFilter != null && albumFilter !in SPECIAL_FILTER_KEYS) {
             customAlbums.firstOrNull {
                 it.id == albumFilter || it.fullPath == albumFilter || it.name == albumFilter
             }
@@ -132,6 +147,11 @@ object GalleryMediaFilter {
                 else -> {
                     if (normalizedFolderFilter != null) {
                         matchesDeviceFolderPath(item.relativePath, normalizedFolderFilter)
+                    } else if (activeTagPath != null) {
+                        item.uri in tagMatchedUris ||
+                            customTagsMap[item.uri]?.any { rawTag ->
+                                MetadataNameNormalizer.tagPathMatches(rawTag, activeTagPath, includeDescendants = true)
+                            } == true
                     } else if (matchedAlbumUris != null) {
                         item.uri in matchedAlbumUris
                     } else {
@@ -206,6 +226,7 @@ object GalleryMediaFilter {
     ): String? = when {
         isDeviceFolderCollection && albumFilter != null -> "folder"
         albumFilter != null && albumFilterReturnDestination in setOf(Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS) -> "folder"
+        extractTagFilterPath(albumFilter) != null -> "tag"
         activeCustomAlbum != null -> "album"
         else -> null
     }
@@ -219,6 +240,7 @@ object GalleryMediaFilter {
         if (isDeviceFolderCollection || albumFilterReturnDestination in setOf(Destination.DEVICE_FOLDERS, Destination.HIDDEN_FOLDERS)) {
             return albumFilter
         }
+        extractTagFilterPath(albumFilter)?.let { return it }
         return activeCustomAlbum?.fullPath ?: when (albumFilter) {
             "Hidden" -> "Locked folder"
             "Bin" -> "Bin"
@@ -366,7 +388,9 @@ class DeviceFolderCollectionLoader(
         albumFilterReturnDestination: Destination,
         customAlbums: List<CustomAlbum>,
         isDeviceFolderCollection: Boolean,
-        hiddenFolders: Set<String> = emptySet()
+        hiddenFolders: Set<String> = emptySet(),
+        customTagsMap: Map<String, Set<String>> = emptyMap(),
+        tagMatchedUris: Set<String> = emptySet()
     ): List<MediaItem> = if (media.size <= 150) {
         GalleryMediaFilter.filterVisibleMedia(
             media = media,
@@ -378,7 +402,9 @@ class DeviceFolderCollectionLoader(
             albumFilterReturnDestination = albumFilterReturnDestination,
             customAlbums = customAlbums,
             isDeviceFolderCollection = isDeviceFolderCollection,
-            hiddenFolders = hiddenFolders
+            hiddenFolders = hiddenFolders,
+            customTagsMap = customTagsMap,
+            tagMatchedUris = tagMatchedUris
         )
     } else {
         withContext(Dispatchers.Default) {
@@ -392,7 +418,9 @@ class DeviceFolderCollectionLoader(
                 albumFilterReturnDestination = albumFilterReturnDestination,
                 customAlbums = customAlbums,
                 isDeviceFolderCollection = isDeviceFolderCollection,
-                hiddenFolders = hiddenFolders
+                hiddenFolders = hiddenFolders,
+                customTagsMap = customTagsMap,
+                tagMatchedUris = tagMatchedUris
             )
         }
     }

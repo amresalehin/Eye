@@ -71,7 +71,7 @@ class GalleryPreferencesCoordinator(
     fun setCollectionListView(collectionMediaType: String?, enabled: Boolean) {
         scope.launch {
             when (collectionMediaType) {
-                "album" -> prefs.setAlbumContentListView(enabled)
+                "album", "tag" -> prefs.setAlbumContentListView(enabled)
                 "folder" -> prefs.setFolderContentListView(enabled)
             }
         }
@@ -80,7 +80,7 @@ class GalleryPreferencesCoordinator(
     fun setCollectionSortOrder(collectionMediaType: String?, value: String) {
         scope.launch {
             when (collectionMediaType) {
-                "album" -> prefs.setAlbumContentSortOrder(value)
+                "album", "tag" -> prefs.setAlbumContentSortOrder(value)
                 "folder" -> prefs.setFolderContentSortOrder(value)
             }
         }
@@ -89,7 +89,7 @@ class GalleryPreferencesCoordinator(
     fun setCollectionGroupBy(collectionMediaType: String?, value: String) {
         scope.launch {
             when (collectionMediaType) {
-                "album" -> prefs.setAlbumContentGroupBy(value)
+                "album", "tag" -> prefs.setAlbumContentGroupBy(value)
                 "folder" -> prefs.setFolderContentGroupBy(value)
             }
         }
@@ -98,7 +98,7 @@ class GalleryPreferencesCoordinator(
     fun setCollectionGridColumns(collectionMediaType: String?, value: Int) {
         scope.launch {
             when (collectionMediaType) {
-                "album" -> prefs.setAlbumContentGridColumns(value)
+                "album", "tag" -> prefs.setAlbumContentGridColumns(value)
                 "folder" -> prefs.setFolderContentGridColumns(value)
             }
         }
@@ -107,7 +107,7 @@ class GalleryPreferencesCoordinator(
     fun setCollectionGridStyle(collectionMediaType: String?, value: String) {
         scope.launch {
             when (collectionMediaType) {
-                "album" -> prefs.setAlbumContentGridStyle(value)
+                "album", "tag" -> prefs.setAlbumContentGridStyle(value)
                 "folder" -> prefs.setFolderContentGridStyle(value)
             }
         }

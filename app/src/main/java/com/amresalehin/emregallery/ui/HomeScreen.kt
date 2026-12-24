@@ -376,7 +376,7 @@ fun HomeScreen(
         }
     }
     val selectionMode = selectedUris.isNotEmpty()
-    val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder"
+    val isCollectionMediaView = collectionMediaType == "album" || collectionMediaType == "folder" || collectionMediaType == "tag"
     val showCollectionFilterRow = rememberAutoHideFilterRow(
         listState = listState,
         enabled = isVisible && isCollectionMediaView,
@@ -1600,16 +1600,24 @@ fun HomeScreen(
                                 Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
                                 Spacer(Modifier.height(12.dp))
                                 Text(
-                                    if (hasCollectionQueryOrFilter) "No matching media" else if (collectionMediaType == "folder") "No media in this folder" else "No photos in this album",
+                                    when {
+                                        hasCollectionQueryOrFilter -> "No matching media"
+                                        collectionMediaType == "folder" -> "No media in this folder"
+                                        collectionMediaType == "tag" -> "No photos with this tag"
+                                        else -> "No photos in this album"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
-                                    if (hasCollectionQueryOrFilter) "Try adjusting your search or filters."
-                                    else if (collectionMediaType == "folder") "This folder does not contain accessible photos or videos."
-                                    else "Add photos from your gallery to populate this album.",
+                                    when {
+                                        hasCollectionQueryOrFilter -> "Try adjusting your search or filters."
+                                        collectionMediaType == "folder" -> "This folder does not contain accessible photos or videos."
+                                        collectionMediaType == "tag" -> "No accessible photos or videos match this tag."
+                                        else -> "Add photos from your gallery to populate this album."
+                                    },
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -1783,7 +1791,11 @@ fun HomeScreen(
                 CollectionBrowserSearchBar(
                     query = collectionSearchQuery,
                     onQueryChange = { collectionSearchQuery = it },
-                    placeholder = "Search in " + (albumTitle ?: if (collectionMediaType == "album") "album" else "folder") + "…",
+                    placeholder = "Search in " + (albumTitle ?: when (collectionMediaType) {
+                        "album" -> "album"
+                        "tag" -> "tag"
+                        else -> "folder"
+                    }) + "…",
                     onBack = onClearAlbumFilter,
                     onOpenViewOptions = { showCollectionViewOptions = true },
                     focusRequester = collectionSearchFocusRequester,

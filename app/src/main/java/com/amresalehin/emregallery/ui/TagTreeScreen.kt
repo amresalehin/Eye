@@ -266,7 +266,7 @@ fun TagTreeScreen(
     customTagsMap: Map<String, Set<String>>,
     isRefreshing: Boolean = false,
     onRefresh: (() -> Unit)? = null,
-    onOpenTag: (String) -> Unit,
+    onOpenTag: (String, Set<String>) -> Unit,
     onBack: () -> Unit,
     onAddPhotosToTag: ((String, List<String>) -> Unit)? = null,
     onRenameTag: ((String, String) -> Unit)? = null,
@@ -706,7 +706,7 @@ fun TagTreeScreen(
                                                 expandedPaths + node.fullPath
                                             }
                                         },
-                                        onClick = { onOpenTag(node.fullPath) },
+                                        onClick = { onOpenTag(node.fullPath, node.allMediaUris) },
                                         onAddPhotos = onAddPhotosToTag?.let {
                                             {
                                                 addPhotosTargetTag = node.fullPath
@@ -744,7 +744,7 @@ fun TagTreeScreen(
                                                             expandedPaths + node.fullPath
                                                         }
                                                     },
-                                                    onClick = { onOpenTag(node.fullPath) },
+                                                    onClick = { onOpenTag(node.fullPath, node.allMediaUris) },
                                                     onAddPhotos = onAddPhotosToTag?.let {
                                                         {
                                                             addPhotosTargetTag = node.fullPath

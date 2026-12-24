@@ -666,7 +666,7 @@ fun GalleryDestinationHost(
                 customTagsMap = collections.customTagsMap,
                 isRefreshing = mediaState.isRefreshing,
                 onRefresh = { viewModel.refreshMedia(userInitiated = true) },
-                onOpenTag = { tag -> viewModel.navigation.openSearchTagFromViewer(tag) },
+                onOpenTag = { tagPath, uris -> viewModel.openTagCollection(tagPath, uris, Destination.TAG_TREE) },
                 onBack = onBack,
                 onAddPhotosToTag = { tagPath, uris -> viewModel.addTagForMediaBatch(uris, tagPath) },
                 onRenameTag = { oldPath, newPath -> viewModel.renameTagPath(oldPath, newPath) },
@@ -1039,7 +1039,7 @@ private fun CollectionMediaHost(
             if (activeCollectionMediaType == "folder") navState.folderOpenGeneration else navState.collectionOpenGeneration
         ) {
             val activePresentation = when (activeCollectionMediaType) {
-                "album" -> homeAndCollections.albumContent
+                "album", "tag" -> homeAndCollections.albumContent
                 "folder" -> homeAndCollections.folderContent
                 else -> homeAndCollections.home
             }

@@ -4,7 +4,9 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.amresalehin.emregallery.ai.AiMetadataStore
 import com.amresalehin.emregallery.data.CustomAlbum
+import com.amresalehin.emregallery.data.MetadataNameNormalizer
 import com.amresalehin.emregallery.data.HiddenMediaScanner
 import com.amresalehin.emregallery.data.LockedVaultManager
 import com.amresalehin.emregallery.data.MediaItem
@@ -44,7 +46,9 @@ private data class VisibleFilterInputs(
     val albumFilterReturnDestination: Destination,
     val customAlbums: List<CustomAlbum>,
     val isDeviceFolderCollection: Boolean,
-    val hiddenFolderMediaReady: Boolean = true
+    val hiddenFolderMediaReady: Boolean = true,
+    val customTagsMap: Map<String, Set<String>> = emptyMap(),
+    val tagMatchedUris: Set<String> = emptySet()
 )
 
 /**
@@ -83,6 +87,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     private var completedFilterIdentity: Triple<String?, Destination, Boolean>? = null
     private var filterJob: Job? = null
     private var peopleFilterJob: Job? = null
+    private var tagAiLoadJob: Job? = null
+    private val activeTagMatchedUris = MutableStateFlow<Set<String>>(emptySet())
     // Full hidden-folder contents are loaded only after the user opens that folder.
     // They stay scoped to folder collections and never enter the Home media catalogue.
     private val hiddenFolderMediaByPath = MutableStateFlow<Map<String, List<MediaItem>>>(emptyMap())
@@ -196,11 +202,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 albumFilter = navFilter.first,
                 albumFilterReturnDestination = navFilter.second,
                 customAlbums = collections.customAlbums,
-                isDeviceFolderCollection = navFilter.third
+                isDeviceFolderCollection = navFilter.third,
+                customTagsMap = collections.customTagsMap
             )
         }
-        val inputsFlow = combine(baseInputsFlow, hiddenFolderMediaByPath) { inputs, cachedHiddenMedia ->
-            attachHiddenFolderMedia(inputs, cachedHiddenMedia)
+        val inputsFlow = combine(
+            baseInputsFlow,
+            hiddenFolderMediaByPath,
+            activeTagMatchedUris
+        ) { inputs, cachedHiddenMedia, tagUris ->
+            attachHiddenFolderMedia(inputs.copy(tagMatchedUris = tagUris), cachedHiddenMedia)
         }.distinctUntilChanged()
 
         viewModelScope.launch {
@@ -227,7 +238,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         albumFilterReturnDestination = inputs.albumFilterReturnDestination,
                         customAlbums = inputs.customAlbums,
                         isDeviceFolderCollection = inputs.isDeviceFolderCollection,
-                        hiddenFolders = inputs.hiddenFolders
+                        hiddenFolders = inputs.hiddenFolders,
+                        customTagsMap = inputs.customTagsMap,
+                        tagMatchedUris = inputs.tagMatchedUris
                     )
                     standardVisibleMedia = filtered
                     completedFilterInputs = inputs
@@ -252,7 +265,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                         albumFilter = nav.albumFilter,
                         albumFilterReturnDestination = nav.albumFilterReturnDestination,
                         customAlbums = collections.customAlbums,
-                        isDeviceFolderCollection = nav.isDeviceFolderCollection
+                        isDeviceFolderCollection = nav.isDeviceFolderCollection,
+                        customTagsMap = collections.customTagsMap,
+                        tagMatchedUris = activeTagMatchedUris.value
                     ),
                     hiddenFolderMediaByPath.value
                 )
@@ -375,6 +390,9 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     // --- Navigation Actions Coordinated with Folder Loader ---
     fun openCollection(filter: String, returnDestination: Destination) {
         folderLoader.cancelAndClear()
+        tagAiLoadJob?.cancel()
+        tagAiLoadJob = null
+        activeTagMatchedUris.value = emptySet()
         val media = mediaState.value.media
         if (media.size <= 1_000) {
             val c = prefsSlices.collections.value
@@ -389,7 +407,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 albumFilter = filter,
                 albumFilterReturnDestination = returnDestination,
                 customAlbums = c.customAlbums,
-                isDeviceFolderCollection = false
+                isDeviceFolderCollection = false,
+                customTagsMap = c.customTagsMap
             )
             val inputs = VisibleFilterInputs(
                 media = media,
@@ -401,7 +420,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 albumFilter = filter,
                 albumFilterReturnDestination = returnDestination,
                 customAlbums = c.customAlbums,
-                isDeviceFolderCollection = false
+                isDeviceFolderCollection = false,
+                customTagsMap = c.customTagsMap
             )
             standardVisibleMedia = immediate
             completedFilterInputs = inputs
@@ -426,9 +446,109 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         navigation.openCollection(filter, returnDestination)
     }
 
+    fun openTagCollection(
+        tagPath: String,
+        precomputedUris: Set<String>? = null,
+        returnDestination: Destination = Destination.TAG_TREE
+    ) {
+        val normalizedPath = MetadataNameNormalizer.normalizeTagPath(tagPath).ifEmpty { tagPath.trim() }
+        if (normalizedPath.isEmpty()) return
+        val tagFilter = GalleryMediaFilter.encodeTagFilter(normalizedPath)
+        folderLoader.cancelAndClear()
+        tagAiLoadJob?.cancel()
+        tagAiLoadJob = null
+
+        val seededUris = precomputedUris ?: emptySet()
+        activeTagMatchedUris.value = seededUris
+
+        val media = mediaState.value.media
+        if (media.size <= 1_000) {
+            val c = prefsSlices.collections.value
+            val hiddenFolders = prefsSlices.general.value.hiddenFolders
+            val immediate = GalleryMediaFilter.filterVisibleMedia(
+                media = media,
+                hidden = c.hidden,
+                inBin = c.inBin,
+                archive = c.archive,
+                hiddenFolders = hiddenFolders,
+                favourites = c.favourites,
+                albumFilter = tagFilter,
+                albumFilterReturnDestination = returnDestination,
+                customAlbums = c.customAlbums,
+                isDeviceFolderCollection = false,
+                customTagsMap = c.customTagsMap,
+                tagMatchedUris = seededUris
+            )
+            val inputs = VisibleFilterInputs(
+                media = media,
+                hidden = c.hidden,
+                inBin = c.inBin,
+                archive = c.archive,
+                hiddenFolders = hiddenFolders,
+                favourites = c.favourites,
+                albumFilter = tagFilter,
+                albumFilterReturnDestination = returnDestination,
+                customAlbums = c.customAlbums,
+                isDeviceFolderCollection = false,
+                customTagsMap = c.customTagsMap,
+                tagMatchedUris = seededUris
+            )
+            standardVisibleMedia = immediate
+            completedFilterInputs = inputs
+            completedFilterIdentity = Triple(tagFilter, returnDestination, false)
+            _visibleMediaState.update {
+                it.copy(
+                    visibleMediaForCurrentFilter = immediate,
+                    visibleMediaLoading = false,
+                    folderCollectionLoading = false
+                )
+            }
+        } else {
+            _visibleMediaState.update {
+                it.copy(
+                    visibleMediaForCurrentFilter = emptyList(),
+                    visibleMediaLoading = true,
+                    folderCollectionLoading = false
+                )
+            }
+        }
+
+        navigation.openCollection(tagFilter, returnDestination)
+
+        if (precomputedUris == null) {
+            tagAiLoadJob = viewModelScope.launch {
+                val aiMatchedUris = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val store = AiMetadataStore.getInstance(appContext)
+                        val matched = HashSet<String>()
+                        store.getAllCompleted().forEach { (uri, analysis) ->
+                            if (analysis.tags.any { rawTag ->
+                                    MetadataNameNormalizer.tagPathMatches(
+                                        rawTag = rawTag,
+                                        targetPath = normalizedPath,
+                                        includeDescendants = true
+                                    )
+                                }
+                            ) {
+                                matched += uri
+                            }
+                        }
+                        matched
+                    }.getOrDefault(emptySet())
+                }
+                if (navigationState.value.albumFilter == tagFilter) {
+                    activeTagMatchedUris.value = aiMatchedUris
+                }
+            }
+        }
+    }
+
     fun openDeviceFolder(folderPath: String, returnDestination: Destination) {
         val requestedPath = normalizeDeviceFolderPath(folderPath)
         folderLoader.cancelAndClear()
+        tagAiLoadJob?.cancel()
+        tagAiLoadJob = null
+        activeTagMatchedUris.value = emptySet()
         if (returnDestination == Destination.HIDDEN_FOLDERS) {
             ensureHiddenFolderMediaLoaded(requestedPath)
         }

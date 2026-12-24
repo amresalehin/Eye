@@ -275,6 +275,7 @@ fun GalleryApp(
         val filter = navState.albumFilter
         if (filter == null ||
             navState.isDeviceFolderCollection ||
+            GalleryMediaFilter.extractTagFilterPath(filter) != null ||
             navState.albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
             navState.albumFilterReturnDestination == Destination.HIDDEN_FOLDERS
         ) {

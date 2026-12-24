@@ -441,7 +441,7 @@ object SpeechToTextEngine {
     }
 
     private fun shiftLeadingTimestamps(text: String, offsetSeconds: Int): String {
-        val rx = Regex("^\[(\d{1,2}):(\d{2})\]")
+        val rx = Regex("""^\[(\d{1,2}):(\d{2})\]""")
         return text.lines().joinToString("\n") { line ->
             val match = rx.find(line.trimStart())
             if (match != null) {

@@ -26,6 +26,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emregallery.studio.imagetoolbox.develop.EmreDevelopEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -240,13 +241,21 @@ object ImageToolboxEngine {
     fun renderStudioSnapshot(
         source: Bitmap,
         snapshot: StudioEditSnapshot,
-        watermarkBitmap: Bitmap? = null
+        watermarkBitmap: Bitmap? = null,
+        draftPreview: Boolean = false
     ): Bitmap {
         var current = source
         var ownsCurrent = false
 
         if (!snapshot.transform.isIdentity) {
             val next = applyTransform(current, snapshot.transform)
+            if (ownsCurrent && next !== current) current.recycle()
+            current = next
+            ownsCurrent = true
+        }
+
+        if (!snapshot.develop.isIdentity) {
+            val next = EmreDevelopEngine.render(current, snapshot.develop, draft = draftPreview)
             if (ownsCurrent && next !== current) current.recycle()
             current = next
             ownsCurrent = true

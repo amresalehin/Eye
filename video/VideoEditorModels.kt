@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.studio.video
 
 import android.net.Uri
 import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmEditSpec
 
 /** Launch payload for Emre's built-in Video Editor destination. */
 data class VideoEditorRequest(
@@ -74,6 +75,7 @@ data class VideoEditSpec(
     val hue: Float = 0f,
     val resolution: VideoExportResolution = VideoExportResolution.ORIGINAL,
     val codec: VideoExportCodec = VideoExportCodec.H264,
+    val film: EmreFilmEditSpec = EmreFilmEditSpec(),
 ) {
     fun hasEdits(durationMs: Long): Boolean {
         val trimmed = durationMs > 0L && (startMs > 50L || (endMs > 0L && endMs < durationMs - 50L))
@@ -93,7 +95,8 @@ data class VideoEditSpec(
             kotlin.math.abs(saturation) > 0.01f ||
             kotlin.math.abs(hue) > 0.5f ||
             resolution != VideoExportResolution.ORIGINAL ||
-            codec != VideoExportCodec.H264
+            codec != VideoExportCodec.H264 ||
+            film.hasEdits
     }
 }
 

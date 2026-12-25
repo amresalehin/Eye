@@ -44,6 +44,10 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmAudioDsp
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmCaptionsAndTime
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmColorPipeline
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmScopes
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -222,7 +226,10 @@ object VideoEditorEngine {
 
     /** Builds only the live OpenGL color & filter effects for real-time ExoPlayer canvas preview. */
     @OptIn(UnstableApi::class)
-    fun buildPreviewColorEffects(spec: VideoEditSpec): List<Effect> {
+    fun buildPreviewColorEffects(
+        spec: VideoEditSpec,
+        customLut: EmreFilmColorPipeline.ParsedLut? = null,
+    ): List<Effect> {
         val effects = mutableListOf<Effect>()
         when (spec.filterPreset) {
             VideoFilterPreset.ORIGINAL -> Unit
@@ -265,11 +272,20 @@ object VideoEditorEngine {
                     .build()
             )
         }
+        EmreFilmColorPipeline.buildMedia3LutEffect(spec.film.grade, customLut, forExport = false)?.let {
+            effects.add(it)
+        }
         return effects
     }
 
     @OptIn(UnstableApi::class)
-    fun buildVideoEffects(spec: VideoEditSpec, metadata: VideoMetadataInfo): List<Effect> {
+    fun buildVideoEffects(
+        spec: VideoEditSpec,
+        metadata: VideoMetadataInfo,
+        customLut: EmreFilmColorPipeline.ParsedLut? = null,
+        clipDurationMs: Long = metadata.durationMs,
+        clipStartOffsetMs: Long = 0L,
+    ): List<Effect> {
         val effects = mutableListOf<Effect>()
 
         // 1. Speed
@@ -344,11 +360,21 @@ object VideoEditorEngine {
             )
         }
 
-        // 6. Baked Text / Watermark Overlay
+        // 5b. Emre Cinema (FilmCraft) 33^3 Hardware 3D LUT (Log De-Log + Grade + Wheels + Curves + .cube/.3dl)
+        EmreFilmColorPipeline.buildMedia3LutEffect(spec.film.grade, customLut, forExport = true)?.let {
+            effects.add(it)
+        }
+
+        val effW = if (normRot % 180 == 90) metadata.displayHeight else metadata.displayWidth
+        val effH = if (normRot % 180 == 90) metadata.displayWidth else metadata.displayHeight
+
+        // 6. Baked Text / Watermark, Cinema Letterbox/Vignette, Timed Captions, and Video Fades
+        val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
+        EmreFilmCaptionsAndTime.renderStaticVfxOverlayBitmap(spec.film.vfx, effW, effH)?.let { vfxBmp ->
+            overlays.add(BitmapOverlay.createStaticBitmapOverlay(vfxBmp))
+        }
         val trimmedOverlay = spec.overlayText.trim()
         if (trimmedOverlay.isNotEmpty()) {
-            val effW = if (normRot % 180 == 90) metadata.displayHeight else metadata.displayWidth
-            val effH = if (normRot % 180 == 90) metadata.displayWidth else metadata.displayHeight
             val bitmap = renderTextOverlayBitmap(
                 text = trimmedOverlay,
                 darkPill = spec.overlayDarkPill,
@@ -356,7 +382,31 @@ object VideoEditorEngine {
                 frameWidth = effW,
                 frameHeight = effH,
             )
-            effects.add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(bitmap))))
+            overlays.add(BitmapOverlay.createStaticBitmapOverlay(bitmap))
+        }
+        if (spec.film.burnInCaptions && spec.film.captions.isNotEmpty()) {
+            overlays.add(
+                EmreFilmCaptionsAndTime.TimedCaptionBitmapOverlay(
+                    cues = spec.film.captions,
+                    style = spec.film.captionStyle,
+                    frameWidth = effW,
+                    frameHeight = effH,
+                    clipStartOffsetMs = clipStartOffsetMs,
+                )
+            )
+        }
+        if (spec.film.vfx.fadeInVideoMs > 0L || spec.film.vfx.fadeOutVideoMs > 0L) {
+            overlays.add(
+                EmreFilmCaptionsAndTime.TimedFadeBitmapOverlay(
+                    fadeInMs = spec.film.vfx.fadeInVideoMs,
+                    fadeOutMs = spec.film.vfx.fadeOutVideoMs,
+                    clipDurationMs = clipDurationMs,
+                    fadeToWhite = spec.film.vfx.fadeToWhite,
+                )
+            )
+        }
+        if (overlays.isNotEmpty()) {
+            effects.add(OverlayEffect(overlays))
         }
 
         // 7. Target Export Resolution
@@ -371,14 +421,21 @@ object VideoEditorEngine {
     }
 
     @OptIn(UnstableApi::class)
-    fun buildAudioProcessors(spec: VideoEditSpec): List<AudioProcessor> {
-        if (spec.muteAudio || abs(spec.speed - 1f) <= 0.01f) return emptyList()
-        val factor = spec.speed.coerceIn(0.25f, 4f)
-        val provider = object : SpeedProvider {
-            override fun getSpeed(timeUs: Long): Float = factor
-            override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+    fun buildAudioProcessors(spec: VideoEditSpec, clipDurationMs: Long = 0L): List<AudioProcessor> {
+        if (spec.muteAudio) return emptyList()
+        val processors = mutableListOf<AudioProcessor>()
+        if (abs(spec.speed - 1f) > 0.01f) {
+            val factor = spec.speed.coerceIn(0.25f, 4f)
+            val provider = object : SpeedProvider {
+                override fun getSpeed(timeUs: Long): Float = factor
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+            }
+            processors.add(SpeedChangingAudioProcessor(provider))
         }
-        return listOf(SpeedChangingAudioProcessor(provider))
+        if (!spec.film.audioDsp.isIdentity) {
+            processors.add(EmreFilmAudioDsp.EmreFilmAudioProcessor(spec.film.audioDsp, clipDurationMs))
+        }
+        return processors
     }
 
     /**
@@ -392,12 +449,17 @@ object VideoEditorEngine {
         spec: VideoEditSpec,
         primaryMetadata: VideoMetadataInfo,
         onProgress: (Float) -> Unit,
+        customLut: EmreFilmColorPipeline.ParsedLut? = null,
     ): VideoSaveResult {
         require(uris.isNotEmpty()) { "No video clips selected." }
         val exportDir = File(context.cacheDir, "video_exports").apply { mkdirs() }
         val tempFile = File(exportDir, "emre_export_${System.currentTimeMillis()}.mp4")
-        val videoEffects = buildVideoEffects(spec, primaryMetadata)
-        val audioProcessors = buildAudioProcessors(spec)
+        val effectiveDur = if (spec.endMs > spec.startMs) (spec.endMs - spec.startMs) else primaryMetadata.durationMs
+        val resolvedLut = customLut ?: spec.film.grade.customLutUri?.let {
+            EmreFilmColorPipeline.loadLutFromUri(context, it, spec.film.grade.customLutName)
+        }
+        val videoEffects = buildVideoEffects(spec, primaryMetadata, resolvedLut, effectiveDur, spec.startMs)
+        val audioProcessors = buildAudioProcessors(spec, effectiveDur)
         val effects = Effects(audioProcessors, videoEffects)
 
         val editedItems: List<EditedMediaItem> = if (uris.size == 1 && primaryMetadata.durationMs > 0L) {
@@ -571,6 +633,56 @@ object VideoEditorEngine {
                 mainHandler.postDelayed(pollRunnable, 200L)
             }
         }
+    }
+
+    /** Decodes a preview frame at [positionMs], applies the active FilmCraft grade, and computes live video scopes. */
+    suspend fun sampleVideoScopes(
+        context: Context,
+        uri: Uri,
+        positionMs: Long,
+        spec: VideoEditSpec,
+        customLut: EmreFilmColorPipeline.ParsedLut? = null,
+    ): EmreFilmScopes.ScopeSnapshot? = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = decodeFrameBitmap(context, uri, positionMs)
+            try {
+                val grade = spec.film.grade
+                if (grade.isIdentity && customLut == null) {
+                    EmreFilmScopes.analyze(raw)
+                } else {
+                    val sw = 192
+                    val sh = ((raw.height.toFloat() / raw.width.coerceAtLeast(1)) * sw).toInt().coerceIn(64, 192)
+                    val scaled = Bitmap.createScaledBitmap(raw, sw, sh, true)
+                    try {
+                        val pixels = IntArray(sw * sh)
+                        scaled.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+                        val out = FloatArray(3)
+                        for (i in pixels.indices) {
+                            val px = pixels[i]
+                            EmreFilmColorPipeline.evaluatePixel(
+                                Color.red(px) / 255f,
+                                Color.green(px) / 255f,
+                                Color.blue(px) / 255f,
+                                grade,
+                                customLut,
+                                out,
+                            )
+                            pixels[i] = Color.rgb(
+                                (out[0] * 255f).toInt().coerceIn(0, 255),
+                                (out[1] * 255f).toInt().coerceIn(0, 255),
+                                (out[2] * 255f).toInt().coerceIn(0, 255),
+                            )
+                        }
+                        scaled.setPixels(pixels, 0, sw, 0, 0, sw, sh)
+                        EmreFilmScopes.analyze(scaled)
+                    } finally {
+                        if (scaled !== raw) scaled.recycle()
+                    }
+                }
+            } finally {
+                raw.recycle()
+            }
+        }.getOrNull()
     }
 
     /** Captures a still JPEG frame at [positionMs] into Pictures/EmreGallery. */

@@ -6,6 +6,7 @@ import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.core.catalog.MediaNoteStore
 import com.amresalehin.emregallery.people.data.FaceClusterStore
+import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import java.io.File
 import java.util.Locale
 
@@ -180,7 +181,8 @@ object SidecarSyncManager {
         val faceRegions = ArrayList<XmpFaceRegion>()
         if (includeFaceRegions && !item.isVideo) {
             runCatching {
-                val faces = FaceClusterStore.getInstance(context).facesForMedia(item.uri)
+                val activeFaceEngine = FaceRecognitionSettings.getActiveEngine(context)
+                val faces = FaceClusterStore.getInstance(context).facesForMedia(item.uri, engineId = activeFaceEngine)
                 val w = item.width.coerceAtLeast(1).toFloat()
                 val h = item.height.coerceAtLeast(1).toFloat()
                 for (f in faces) {

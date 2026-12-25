@@ -714,11 +714,13 @@ class FaceClusterStore private constructor(context: Context) :
             put("indexed_at", System.currentTimeMillis())
         }
         writableDatabase.insertWithOnConflict("indexed_media", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        FaceStoreEvents.notifyMediaUpdated(mediaUri)
     }
 
     fun clearIndexedMediaForRescan(engineId: String = YoloFaceConstants.ENGINE_ID) {
         writableDatabase.delete("indexed_media", "engine_id = ?", arrayOf(engineId))
         invalidateCaches(engineId)
+        FaceStoreEvents.notifyAllUpdated()
     }
 
     fun deleteMediaCompletely(mediaUris: Collection<String>) {

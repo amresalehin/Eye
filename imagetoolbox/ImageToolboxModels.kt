@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.studio.imagetoolbox
 
 import androidx.compose.runtime.Immutable
 import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emregallery.studio.imagetoolbox.develop.EmreDevelopSettings
 
 enum class ImageToolboxCategory(val label: String) {
     ALL("All"),
@@ -429,12 +430,14 @@ data class PaletteColorSwatch(
 @Immutable
 data class StudioEditSnapshot(
     val transform: TransformState = TransformState(),
+    val develop: EmreDevelopSettings = EmreDevelopSettings(),
     val adjustments: ImageAdjustments = ImageAdjustments(),
     val strokes: List<MarkupStroke> = emptyList(),
     val watermark: WatermarkOptions = WatermarkOptions()
 ) {
     val hasChanges: Boolean
         get() = !transform.isIdentity ||
+            !develop.isIdentity ||
             !adjustments.isIdentity ||
             strokes.isNotEmpty() ||
             watermark.isActive

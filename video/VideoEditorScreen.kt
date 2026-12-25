@@ -134,6 +134,14 @@ import com.amresalehin.emregallery.studio.imagetoolbox.PickerFloatingSearchBar
 import com.amresalehin.emregallery.studio.imagetoolbox.ToolboxAdaptivePillRow
 import com.amresalehin.emregallery.studio.imagetoolbox.ToolboxPillChip
 import com.amresalehin.emregallery.studio.imagetoolbox.ToolboxSliderRow
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmAudioDspControls
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmCaptionsAndTime
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmCaptionsControls
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmColorPipeline
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmEditSpec
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmGradeControls
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmScopes
+import com.amresalehin.emregallery.studio.video.filmcraft.EmreFilmTimecodeAndMarkersCard
 
 private enum class VideoStudioTab(val label: String, val icon: ImageVector) {
     TRIM("Trim", Icons.Outlined.Tune),
@@ -504,6 +512,51 @@ private fun VideoEditorStudio(
 
     val hasEdits = spec.hasEdits(metadata.durationMs)
 
+    var parsedCustomLut by remember(uris) { mutableStateOf<EmreFilmColorPipeline.ParsedLut?>(null) }
+    var scopeSnapshot by remember(uris) { mutableStateOf<EmreFilmScopes.ScopeSnapshot?>(null) }
+    var copiedFilmRecipe by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(spec.film.grade.customLutUri) {
+        val lutUri = spec.film.grade.customLutUri
+        parsedCustomLut = if (lutUri != null) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                EmreFilmColorPipeline.loadLutFromUri(context, lutUri, spec.film.grade.customLutName)
+            }
+        } else null
+    }
+
+    val lutPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { lutUri ->
+        if (lutUri != null) {
+            val name = resolveDisplayName(context, lutUri) ?: "Custom LUT"
+            spec = spec.copy(
+                film = spec.film.copy(
+                    grade = spec.film.grade.copy(customLutUri = lutUri, customLutName = name)
+                )
+            )
+            statusMessage = "Loaded LUT: $name"
+        }
+    }
+
+    val subtitlePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { subUri ->
+        if (subUri != null) {
+            scope.launch {
+                val cues = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    EmreFilmCaptionsAndTime.loadSubtitlesFromUri(context, subUri)
+                }
+                if (cues.isNotEmpty()) {
+                    spec = spec.copy(film = spec.film.copy(captions = cues))
+                    statusMessage = "Imported ${cues.size} captions"
+                } else {
+                    statusMessage = "No valid SRT/VTT cues found"
+                }
+            }
+        }
+    }
+
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { audioUri ->
@@ -565,9 +618,9 @@ private fun VideoEditorStudio(
     }
 
     // Keep background music player synced with video playback & Compare Original toggle
-    LaunchedEffect(bgmPlayer, isPlaying, showOriginalCompare) {
+    LaunchedEffect(bgmPlayer, isPlaying, showOriginalCompare, spec.film.audioDsp.bgmVolume) {
         val bgm = bgmPlayer ?: return@LaunchedEffect
-        bgm.volume = if (showOriginalCompare) 0f else 0.85f
+        bgm.volume = if (showOriginalCompare) 0f else spec.film.audioDsp.bgmVolume.coerceIn(0f, 1f)
         if (isPlaying && !showOriginalCompare) {
             if (!bgm.isPlaying) bgm.play()
         } else {
@@ -597,12 +650,14 @@ private fun VideoEditorStudio(
         spec.contrast,
         spec.saturation,
         spec.hue,
+        spec.film.grade,
+        parsedCustomLut,
         showOriginalCompare,
     ) {
         val effects = if (showOriginalCompare) {
             emptyList()
         } else {
-            VideoEditorEngine.buildPreviewColorEffects(spec)
+            VideoEditorEngine.buildPreviewColorEffects(spec, parsedCustomLut)
         }
         if (effects.isEmpty() && !hasAttachedVideoEffects) return@LaunchedEffect
         delay(90L)
@@ -651,6 +706,7 @@ private fun VideoEditorStudio(
                     spec = spec,
                     primaryMetadata = metadata,
                     onProgress = { p -> exportProgress = p },
+                    customLut = parsedCustomLut,
                 )
             }.onSuccess { saved ->
                 isProcessing = false
@@ -880,6 +936,52 @@ private fun VideoEditorStudio(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = if (spec.overlayDarkPill) Color.White else Color(0xFF141414),
                                         maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            // Live Cinema Vignette & Anamorphic Letterbox Preview
+                            if (!showOriginalCompare && (!spec.film.vfx.isIdentity)) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    if (spec.film.vfx.vignetteAmount >= 0.5f) {
+                                        val alpha = (spec.film.vfx.vignetteAmount / 100f).coerceIn(0f, 1f) * 0.72f
+                                        drawRect(
+                                            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = alpha)),
+                                                center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                                radius = maxOf(size.width, size.height) * 0.72f,
+                                            ),
+                                        )
+                                    }
+                                    spec.film.vfx.letterbox.ratio?.let { targetRatio ->
+                                        val curRatio = size.width / size.height.coerceAtLeast(1f)
+                                        if (targetRatio > curRatio + 0.02f) {
+                                            val barH = ((size.height - (size.width / targetRatio)) * 0.5f).coerceAtLeast(0f)
+                                            drawRect(Color.Black, Offset.Zero, Size(size.width, barH))
+                                            drawRect(Color.Black, Offset(0f, size.height - barH), Size(size.width, barH))
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Live Timed Caption Preview
+                            val liveCaption = if (showOriginalCompare || !spec.film.burnInCaptions) null
+                            else EmreFilmCaptionsAndTime.activeCueAt(spec.film.captions, currentPositionMs)
+                            if (liveCaption != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 54.dp, start = 14.dp, end = 14.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xC8121212))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = liveCaption.text,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color.White,
+                                        maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
@@ -1207,6 +1309,20 @@ private fun VideoEditorStudio(
 
                 when (activeTab) {
                     VideoStudioTab.TRIM -> {
+                        item {
+                            val totalMs = (exoPlayer.duration.takeIf { it > 0L } ?: metadata.durationMs).coerceAtLeast(1L)
+                            EmreFilmTimecodeAndMarkersCard(
+                                filmSpec = spec.film,
+                                currentPositionMs = currentPositionMs,
+                                durationMs = totalMs,
+                                onFilmSpecChange = { spec = spec.copy(film = it) },
+                                onSeekTo = { target ->
+                                    exoPlayer.seekTo(target)
+                                    bgmPlayer?.seekTo(target)
+                                    currentPositionMs = target
+                                },
+                            )
+                        }
                         if (uris.size > 1) {
                             item {
                                 Text(
@@ -1477,6 +1593,18 @@ private fun VideoEditorStudio(
                                 )
                             }
                         }
+                        item {
+                            EmreFilmCaptionsControls(
+                                filmSpec = spec.film,
+                                currentPositionMs = currentPositionMs,
+                                onFilmSpecChange = { spec = spec.copy(film = it) },
+                                onImportSubtitleFile = { subtitlePicker.launch(arrayOf("text/*", "application/x-subrip", "*/*")) },
+                                onSeekTo = { target ->
+                                    exoPlayer.seekTo(target)
+                                    currentPositionMs = target
+                                },
+                            )
+                        }
                     }
 
                     VideoStudioTab.AUDIO -> {
@@ -1582,54 +1710,124 @@ private fun VideoEditorStudio(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        item {
+                            EmreFilmAudioDspControls(
+                                audioDsp = spec.film.audioDsp,
+                                hasBgm = spec.backgroundAudioUri != null,
+                                onChange = { dsp -> spec = spec.copy(film = spec.film.copy(audioDsp = dsp)) },
+                            )
+                        }
                     }
 
                     VideoStudioTab.COLOR -> {
                         item {
-                            Text(
-                                text = "Filter Presets",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onSurface,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            ToolboxAdaptivePillRow(
-                                items = VideoFilterPreset.entries,
-                                label = { it.label },
-                                selected = { spec.filterPreset == it },
-                                onClick = { spec = spec.copy(filterPreset = it) },
+                            EmreFilmGradeControls(
+                                filmSpec = spec.film,
+                                scopeSnapshot = scopeSnapshot,
+                                copiedRecipeJson = copiedFilmRecipe,
+                                onFilmSpecChange = { spec = spec.copy(film = it) },
+                                onPickLutFile = { lutPicker.launch(arrayOf("*/*")) },
+                                onCopyRecipe = {
+                                    copiedFilmRecipe = spec.film.toJsonString()
+                                    statusMessage = "Copied cinema recipe"
+                                },
+                                onPasteRecipe = {
+                                    copiedFilmRecipe?.let { json ->
+                                        EmreFilmEditSpec.fromJsonString(json)?.let { parsed ->
+                                            spec = spec.copy(film = parsed.copy(captions = spec.film.captions, markers = spec.film.markers))
+                                            statusMessage = "Pasted cinema recipe"
+                                        }
+                                    }
+                                },
+                                onRefreshScopes = {
+                                    scope.launch {
+                                        scopeSnapshot = VideoEditorEngine.sampleVideoScopes(
+                                            context = context,
+                                            uri = uris.first(),
+                                            positionMs = currentPositionMs,
+                                            spec = spec,
+                                            customLut = parsedCustomLut,
+                                        )
+                                    }
+                                },
                             )
                         }
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ToolboxSliderRow(
-                                    label = "Brightness",
-                                    value = spec.brightness,
-                                    valueRange = -0.6f..0.6f,
-                                    valueText = "%+.0f%%".format(spec.brightness * 100f),
-                                    onValueChange = { spec = spec.copy(brightness = it) },
-                                )
-                                ToolboxSliderRow(
-                                    label = "Contrast",
-                                    value = spec.contrast,
-                                    valueRange = -0.6f..0.6f,
-                                    valueText = "%+.0f%%".format(spec.contrast * 100f),
-                                    onValueChange = { spec = spec.copy(contrast = it) },
-                                )
-                                ToolboxSliderRow(
-                                    label = "Saturation",
-                                    value = spec.saturation,
-                                    valueRange = -1f..1f,
-                                    valueText = "%+.0f%%".format(spec.saturation * 100f),
-                                    onValueChange = { spec = spec.copy(saturation = it) },
-                                )
-                                ToolboxSliderRow(
-                                    label = "Hue",
-                                    value = spec.hue,
-                                    valueRange = -180f..180f,
-                                    valueText = "%+.0f°".format(spec.hue),
-                                    onValueChange = { spec = spec.copy(hue = it) },
-                                )
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.surfaceContainerLow,
+                                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = "Filters",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.onSurface,
+                                    )
+                                    ToolboxAdaptivePillRow(
+                                        items = VideoFilterPreset.entries,
+                                        label = { it.label },
+                                        selected = { spec.filterPreset == it },
+                                        onClick = { spec = spec.copy(filterPreset = it) },
+                                    )
+                                }
+                            }
+                        }
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.surfaceContainerLow,
+                                border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = "Adjust",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.onSurface,
+                                    )
+                                    ToolboxSliderRow(
+                                        label = "Brightness",
+                                        value = spec.brightness,
+                                        valueRange = -0.6f..0.6f,
+                                        valueText = "%+.0f%%".format(spec.brightness * 100f),
+                                        onValueChange = { spec = spec.copy(brightness = it) },
+                                    )
+                                    ToolboxSliderRow(
+                                        label = "Contrast",
+                                        value = spec.contrast,
+                                        valueRange = -0.6f..0.6f,
+                                        valueText = "%+.0f%%".format(spec.contrast * 100f),
+                                        onValueChange = { spec = spec.copy(contrast = it) },
+                                    )
+                                    ToolboxSliderRow(
+                                        label = "Saturation",
+                                        value = spec.saturation,
+                                        valueRange = -1f..1f,
+                                        valueText = "%+.0f%%".format(spec.saturation * 100f),
+                                        onValueChange = { spec = spec.copy(saturation = it) },
+                                    )
+                                    ToolboxSliderRow(
+                                        label = "Hue",
+                                        value = spec.hue,
+                                        valueRange = -180f..180f,
+                                        valueText = "%+.0f°".format(spec.hue),
+                                        onValueChange = { spec = spec.copy(hue = it) },
+                                    )
+                                }
                             }
                         }
                     }

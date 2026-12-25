@@ -200,6 +200,23 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             }
         }
         viewModelScope.launch {
+            var firstFaceEvent = true
+            FaceStoreEvents.versionFlow.collect {
+                if (firstFaceEvent) {
+                    firstFaceEvent = false
+                    return@collect
+                }
+                val s = _uiState.value
+                val faceBusy = s.yoloFaceFinding.isRunning ||
+                    s.faceFinding.isRunning ||
+                    s.yoloClustering.isClusteringRunning ||
+                    s.clustering.isClusteringRunning
+                if (!faceBusy) {
+                    refreshCounts()
+                }
+            }
+        }
+        viewModelScope.launch {
             var first = true
             com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.dataVersion.collect {
                 if (first) {

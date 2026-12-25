@@ -133,9 +133,15 @@ import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
 import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
 import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emregallery.people.ui.PeopleMinimalPill
+import com.amresalehin.emregallery.studio.imagetoolbox.develop.DevelopHistogram
+import com.amresalehin.emregallery.studio.imagetoolbox.develop.EmreDevelopControls
+import com.amresalehin.emregallery.studio.imagetoolbox.develop.EmreDevelopEngine
+import com.amresalehin.emregallery.studio.imagetoolbox.develop.EmreDevelopPresets
+import com.amresalehin.emregallery.studio.imagetoolbox.develop.EmreDevelopRecipeClipboard
 import com.amresalehin.emregallery.people.ui.formatHistoryRelativeTime
 
 private enum class StudioSubTab(val label: String) {
+    DEVELOP("Develop"),
     CROP("Crop"),
     FILTERS("Filters"),
     ADJUST("Adjust"),
@@ -175,6 +181,37 @@ private fun studioEditActionLabel(
     if (oldTransform.rotationDegrees != newTransform.rotationDegrees) return "Rotate"
     if (oldTransform.straightenDegrees != newTransform.straightenDegrees) return "Straighten"
     if (oldTransform.flipHorizontal != newTransform.flipHorizontal || oldTransform.flipVertical != newTransform.flipVertical) return "Flip"
+
+    val oldDev = before.develop
+    val newDev = after.develop
+    if (oldDev != newDev) {
+        return when {
+            oldDev.activePresetId != newDev.activePresetId && newDev.activePresetId != null ->
+                EmreDevelopPresets.ALL.firstOrNull { it.id == newDev.activePresetId }?.name ?: "Develop preset"
+            oldDev.treatment != newDev.treatment -> newDev.treatment.label
+            oldDev.wb != newDev.wb -> "White balance"
+            oldDev.light != newDev.light -> "Develop light"
+            oldDev.curve != newDev.curve -> "Tone curve"
+            oldDev.color != newDev.color -> "Develop color"
+            oldDev.mixer != newDev.mixer -> "Color mixer"
+            oldDev.grading != newDev.grading -> "Color grading"
+            oldDev.effects != newDev.effects -> "Develop effects"
+            oldDev.vignette != newDev.vignette -> "Vignette"
+            oldDev.grain != newDev.grain -> "Film grain"
+            oldDev.detail != newDev.detail -> "Detail"
+            oldDev.pointColors != newDev.pointColors -> "Point color"
+            oldDev.masks != newDev.masks -> "Mask"
+            oldDev.lensBlur != newDev.lensBlur -> "Lens blur"
+            oldDev.optics != newDev.optics -> "Optics"
+            oldDev.geometry != newDev.geometry -> "Geometry"
+            oldDev.spots != newDev.spots -> "Heal / Clone"
+            oldDev.redEyes != newDev.redEyes -> "Red eye"
+            oldDev.calibration != newDev.calibration -> "Calibration"
+            oldDev.channelMixer != newDev.channelMixer -> "Channel mixer"
+            oldDev.negative != newDev.negative -> "Film negative"
+            else -> "Develop"
+        }
+    }
 
     val oldAdjustments = before.adjustments
     val newAdjustments = after.adjustments
@@ -258,7 +295,9 @@ fun ImageToolboxScreen(
     val historyEvents = remember { mutableStateListOf<StudioHistoryEvent>() }
     val historyId = remember { mutableLongStateOf(0L) }
     var allowHistoryCoalescing by remember { mutableStateOf(false) }
-    var studioSubTab by remember { mutableStateOf(StudioSubTab.FILTERS) }
+    var studioSubTab by remember { mutableStateOf(StudioSubTab.DEVELOP) }
+    var developHistogram by remember { mutableStateOf<DevelopHistogram?>(null) }
+    var copiedRecipeVersion by remember { mutableIntStateOf(0) }
     var showOriginalCompare by remember { mutableStateOf(false) }
 
     // Resize / Convert / Weight Resize options
@@ -517,7 +556,7 @@ fun ImageToolboxScreen(
             (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.RESIZE)
 
         val rendered = withContext(Dispatchers.Default) {
-            val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshotToRender, logoToRender)
+            val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshotToRender, logoToRender, draftPreview = true)
             if (!isResizePreview) {
                 edited
             } else {
@@ -553,6 +592,11 @@ fun ImageToolboxScreen(
         renderedPreviewBitmap = rendered
         renderedPreviewTransform = snapshotToRender.transform
         renderedStrokeCount = snapshotToRender.strokes.size
+        if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DEVELOP) {
+            developHistogram = withContext(Dispatchers.Default) {
+                EmreDevelopEngine.computeHistogram(rendered)
+            }
+        }
         if (old != null && old !== rendered && !old.isRecycled) {
             // Let Compose complete a frame with the replacement before releasing the old bitmap.
             withFrameNanos { }
@@ -1171,6 +1215,40 @@ fun ImageToolboxScreen(
                                 )
                             }
 
+                            activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DEVELOP -> {
+                                val hasCopied = remember(copiedRecipeVersion) {
+                                    EmreDevelopRecipeClipboard.copiedRecipe != null
+                                }
+                                EmreDevelopControls(
+                                    settings = snapshot.develop,
+                                    histogram = developHistogram,
+                                    onChange = { nextDev -> pushSnapshot(snapshot.copy(develop = nextDev)) },
+                                    onAutoDevelop = {
+                                        val srcBmp = primarySourceBitmap ?: return@EmreDevelopControls
+                                        scope.launch {
+                                            val auto = withContext(Dispatchers.Default) {
+                                                EmreDevelopEngine.computeAutoDevelop(srcBmp, snapshot.develop)
+                                            }
+                                            pushSnapshot(snapshot.copy(develop = auto))
+                                            onShowMessage("Auto tone applied")
+                                        }
+                                    },
+                                    onCopyRecipe = {
+                                        EmreDevelopRecipeClipboard.copiedRecipe = snapshot.develop
+                                        copiedRecipeVersion++
+                                        onShowMessage("Develop recipe copied")
+                                    },
+                                    onPasteRecipe = {
+                                        val copied = EmreDevelopRecipeClipboard.copiedRecipe
+                                        if (copied != null) {
+                                            pushSnapshot(snapshot.copy(develop = copied))
+                                            onShowMessage("Develop recipe pasted")
+                                        }
+                                    },
+                                    hasCopiedRecipe = hasCopied
+                                )
+                            }
+
                             activeTool == ImageToolboxTool.FILTERS_ADJUST ||
                                 (activeTool == ImageToolboxTool.SINGLE_EDIT && (studioSubTab == StudioSubTab.FILTERS || studioSubTab == StudioSubTab.ADJUST)) -> {
                                 FiltersAndAdjustControls(
@@ -1493,13 +1571,7 @@ fun ImageToolboxScreen(
                             }
 
                             activeTool == ImageToolboxTool.COMPARE ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE) -> {
-                                Text(
-                                    text = "Drag horizontally across the preview to compare.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE) -> Unit
                         }
                     }
                 }
@@ -2912,6 +2984,7 @@ private fun iconForCategory(category: ImageToolboxCategory): ImageVector = when 
 }
 
 private fun iconForStudioSubTab(tab: StudioSubTab): ImageVector = when (tab) {
+    StudioSubTab.DEVELOP -> Icons.Outlined.Tune
     StudioSubTab.CROP -> Icons.Default.FilterCenterFocus
     StudioSubTab.FILTERS -> Icons.Outlined.AutoAwesome
     StudioSubTab.ADJUST -> Icons.Outlined.Tune

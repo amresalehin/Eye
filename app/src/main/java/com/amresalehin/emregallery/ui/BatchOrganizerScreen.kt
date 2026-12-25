@@ -53,10 +53,19 @@ import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.batchorganizer.*
 import com.amresalehin.emregallery.files.KrokietScanMode
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -419,6 +428,33 @@ fun BatchOrganizerScreen(
                 )
             }
 
+            val batchHaptic = LocalHapticFeedback.current
+            val batchPullState = rememberPullToRefreshState()
+            var isRefreshingBatch by remember { mutableStateOf(false) }
+            PullToRefreshBox(
+                isRefreshing = isRefreshingBatch,
+                onRefresh = {
+                    batchHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    scope.launch {
+                        isRefreshingBatch = true
+                        withContext(Dispatchers.IO) {
+                            BatchOrganizerStore.ensureLoaded(context)
+                        }
+                        onFilesChanged()
+                        kotlinx.coroutines.delay(300L)
+                        isRefreshingBatch = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                state = batchPullState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = batchPullState,
+                        isRefreshing = isRefreshingBatch,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            ) {
             when (activeTab) {
                 BatchOrganizerTab.PRESETS -> {
                     val listState = rememberLazyListState()
@@ -742,6 +778,7 @@ fun BatchOrganizerScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -93,6 +93,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 /**
  * Recognized media platforms with custom brand color and iconography.
@@ -622,6 +628,7 @@ fun DownloaderSearchMainPage(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloaderSearchHistoryPage(
     onBack: () -> Unit,
@@ -757,6 +764,32 @@ fun DownloaderSearchHistoryPage(
                 )
             }
         } else {
+            val histHaptic = LocalHapticFeedback.current
+            val histPullState = rememberPullToRefreshState()
+            var isRefreshingHist by remember { mutableStateOf(false) }
+            val histRefreshScope = rememberCoroutineScope()
+            PullToRefreshBox(
+                isRefreshing = isRefreshingHist,
+                onRefresh = {
+                    histHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    histRefreshScope.launch {
+                        isRefreshingHist = true
+                        kotlinx.coroutines.delay(300L)
+                        isRefreshingHist = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                state = histPullState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = histPullState,
+                        isRefreshing = isRefreshingHist,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = innerPadding.calculateTopPadding())
+                    )
+                }
+            ) {
             LazyColumn(
                 flingBehavior = rememberGalleryFlingBehavior(),
                 modifier = Modifier
@@ -795,6 +828,7 @@ fun DownloaderSearchHistoryPage(
                         )
                     }
                 }
+            }
             }
         }
     }

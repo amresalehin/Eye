@@ -67,6 +67,12 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 internal enum class HistoryFilter(val label: String) {
     ALL("All"),
@@ -128,6 +134,7 @@ private fun CorrectionHistoryFaceRef.toBoundsRect(): RectF? =
  * Dedicated History tab screen showing recoverable face/person management actions
  * with inline visual previews of affected faces, avatars, and before/after changes.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PeopleHistoryView(
     entries: List<CorrectionHistoryEntry>,
@@ -137,7 +144,9 @@ internal fun PeopleHistoryView(
     onUndoEntry: (CorrectionHistoryEntry) -> Unit,
     onClearHistory: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
-    bottomContentPadding: Dp = PEOPLE_FLOATING_BAR_CLEARANCE
+    bottomContentPadding: Dp = PEOPLE_FLOATING_BAR_CLEARANCE,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     var activeFilter by remember { mutableStateOf(HistoryFilter.ALL) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -234,6 +243,24 @@ internal fun PeopleHistoryView(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
+                val historyHaptic = LocalHapticFeedback.current
+                val historyPullState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        historyHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onRefresh?.invoke()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    state = historyPullState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = historyPullState,
+                            isRefreshing = isRefreshing,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                ) {
                 LazyColumn(
                     state = listState,
                     flingBehavior = rememberGalleryFlingBehavior(),
@@ -348,6 +375,7 @@ internal fun PeopleHistoryView(
                             }
                         }
                     }
+                }
                 }
 
                 HomeFastScrollbar(

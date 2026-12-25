@@ -1761,6 +1761,24 @@ fun WebClipBookmarksScreen(
                         )
                     }
                 } else if (tagsGridMode) {
+                    val tagsGridHaptic = LocalHapticFeedback.current
+                    val tagsGridPullState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        isRefreshing = isPullRefreshing,
+                        onRefresh = {
+                            tagsGridHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            refreshClips(fromPull = true)
+                        },
+                        modifier = Modifier.fillMaxSize().weight(1f),
+                        state = tagsGridPullState,
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = tagsGridPullState,
+                                isRefreshing = isPullRefreshing,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    ) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
@@ -1880,7 +1898,26 @@ fun WebClipBookmarksScreen(
                             }
                         }
                     }
+                    }
                 } else {
+                    val tagsListHaptic = LocalHapticFeedback.current
+                    val tagsListPullState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        isRefreshing = isPullRefreshing,
+                        onRefresh = {
+                            tagsListHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            refreshClips(fromPull = true)
+                        },
+                        modifier = Modifier.fillMaxSize().weight(1f),
+                        state = tagsListPullState,
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = tagsListPullState,
+                                isRefreshing = isPullRefreshing,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    ) {
                     LazyColumn(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2033,6 +2070,7 @@ fun WebClipBookmarksScreen(
                             }
                         }
                     }
+                    }
                 }
             }
         }
@@ -2096,6 +2134,24 @@ fun WebClipBookmarksScreen(
                 if (trashedClips.isEmpty()) {
                     EmptyBookmarksPlaceholder(title = "Bin is empty")
                 } else {
+                    val binHaptic = LocalHapticFeedback.current
+                    val binPullState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        isRefreshing = isPullRefreshing,
+                        onRefresh = {
+                            binHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            refreshClips(fromPull = true)
+                        },
+                        modifier = Modifier.fillMaxSize().weight(1f),
+                        state = binPullState,
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = binPullState,
+                                isRefreshing = isPullRefreshing,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    ) {
                     LazyColumn(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2175,6 +2231,7 @@ fun WebClipBookmarksScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

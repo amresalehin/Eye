@@ -64,6 +64,7 @@ import com.amresalehin.emregallery.files.SafMountedRoot
 import com.amresalehin.emregallery.files.SafStorageBridge
 import com.amresalehin.emregallery.files.TrashedFileItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -695,6 +696,8 @@ fun StorageAccessScreen(
 ) {
     val context = LocalContext.current
     var mountedRoots by remember(context) { mutableStateOf(SafStorageBridge.loadMountedRoots(context)) }
+    var isRefreshingRoots by remember { mutableStateOf(false) }
+    val safScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
     Scaffold(
@@ -715,6 +718,31 @@ fun StorageAccessScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val safHaptic = LocalHapticFeedback.current
+            val safPullState = rememberPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = isRefreshingRoots,
+                onRefresh = {
+                    safHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    safScope.launch {
+                        isRefreshingRoots = true
+                        mountedRoots = withContext(Dispatchers.IO) {
+                            SafStorageBridge.loadMountedRoots(context)
+                        }
+                        kotlinx.coroutines.delay(250L)
+                        isRefreshingRoots = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                state = safPullState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = safPullState,
+                        isRefreshing = isRefreshingRoots,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            ) {
             LazyColumn(
                 flingBehavior = rememberGalleryFlingBehavior(),
                 state = listState,
@@ -787,6 +815,7 @@ fun StorageAccessScreen(
                         }
                     }
                 }
+            }
             }
 
             HomeFastScrollbar(

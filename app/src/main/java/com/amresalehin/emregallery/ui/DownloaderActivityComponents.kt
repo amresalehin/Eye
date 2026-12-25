@@ -60,6 +60,13 @@ import com.amresalehin.emregallery.data.DownloadActivityStatus
 import com.amresalehin.emregallery.data.MediaClassifier
 import com.amresalehin.emregallery.data.MediaKind
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 /**
  * Returns a display-friendly format badge text (e.g. JPG, PNG, MP4, WEBP).
@@ -472,6 +479,30 @@ fun DownloaderActivityPage(
 
             // Activities List matching image_ae11436d.png
             if (filteredList.isNotEmpty()) {
+                val activityHaptic = LocalHapticFeedback.current
+                val activityPullState = rememberPullToRefreshState()
+                var isRefreshingActivity by remember { mutableStateOf(false) }
+                val activityRefreshScope = rememberCoroutineScope()
+                PullToRefreshBox(
+                    isRefreshing = isRefreshingActivity,
+                    onRefresh = {
+                        activityHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        activityRefreshScope.launch {
+                            isRefreshingActivity = true
+                            kotlinx.coroutines.delay(350L)
+                            isRefreshingActivity = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    state = activityPullState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = activityPullState,
+                            isRefreshing = isRefreshingActivity,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                ) {
                 LazyColumn(
                     flingBehavior = rememberGalleryFlingBehavior(),
                     modifier = Modifier
@@ -540,6 +571,7 @@ fun DownloaderActivityPage(
                             }
                         }
                     }
+                }
                 }
             } else {
                 // Empty state for current filter

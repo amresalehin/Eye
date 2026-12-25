@@ -1044,6 +1044,30 @@ fun PeopleScreen(
             .navigationBarsPadding()
     ) {
         if (selectedPersonId == null && activeTab == PeopleTab.HIDDEN) {
+            val hiddenPullRefreshState = rememberPullToRefreshState()
+            val effectiveHiddenRefreshing = isRefreshing || isLocalPullRefreshing
+            PullToRefreshBox(
+                isRefreshing = effectiveHiddenRefreshing,
+                onRefresh = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    isLocalPullRefreshing = true
+                    onRefresh?.invoke()
+                    reload(forceRefresh = true)
+                    reloadScope.launch {
+                        kotlinx.coroutines.delay(550L)
+                        isLocalPullRefreshing = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                state = hiddenPullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = hiddenPullRefreshState,
+                        isRefreshing = effectiveHiddenRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            ) {
             HiddenPeopleManagementView(
                 hiddenPeople = hiddenPeople,
                 onBack = { activeTab = PeopleTab.HOME },
@@ -1119,6 +1143,7 @@ fun PeopleScreen(
                 listState = hiddenListState,
                 bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
             )
+            }
         } else if (selectedPersonId == null && activeTab == PeopleTab.HISTORY) {
             PeopleHistoryView(
                 entries = correctionHistory,
@@ -1149,7 +1174,17 @@ fun PeopleScreen(
                     }
                 },
                 listState = historyListState,
-                bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
+                bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE,
+                isRefreshing = isRefreshing || isLocalPullRefreshing,
+                onRefresh = {
+                    isLocalPullRefreshing = true
+                    onRefresh?.invoke()
+                    reload(forceRefresh = true)
+                    reloadScope.launch {
+                        kotlinx.coroutines.delay(550L)
+                        isLocalPullRefreshing = false
+                    }
+                }
             )
         } else if (selectedPersonId == null) {
             // Floating capsule search bar matching FavouritesScreen / BinScreen

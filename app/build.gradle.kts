@@ -195,17 +195,23 @@ android {
             kotlin.directories.addAll(
                 listOf(
                     "../assist",
+                    "../backup",
+                    "../batchorganizer",
                     "../browser",
                     "../core",
+                    "../datefixer",
                     "../files",
                     "../gallery",
+                    "../imagetoolbox",
                     "../intelligence",
+                    "../metadata",
                     "../navigation",
                     "../people",
-                    "../pkm",
                     "../search",
                     "../settings",
-                    "../studio"
+                    "../vault",
+                    "../video",
+                    "../webclipper"
                 )
             )
         }

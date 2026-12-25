@@ -53,11 +53,12 @@ class FaceClusterStore private constructor(context: Context) :
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
-        db.enableWriteAheadLogging()
+        runCatching { db.enableWriteAheadLogging() }
         runCatching {
-            db.rawQuery("PRAGMA synchronous = NORMAL", null).use { }
-            db.rawQuery("PRAGMA temp_store = MEMORY", null).use { }
-            db.rawQuery("PRAGMA cache_size = -8000", null).use { }
+            db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+            db.rawQuery("PRAGMA synchronous = NORMAL", null).use { it.moveToFirst() }
+            db.rawQuery("PRAGMA temp_store = MEMORY", null).use { it.moveToFirst() }
+            db.rawQuery("PRAGMA cache_size = -8000", null).use { it.moveToFirst() }
         }
     }
 
@@ -260,16 +261,372 @@ class FaceClusterStore private constructor(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        onCreate(db)
-        if (oldVersion < 2) {
-            runCatching { db.execSQL("ALTER TABLE people ADD COLUMN is_me INTEGER NOT NULL DEFAULT 0") }
+        ensureSchemaAndMigrate(db)
+    }
+
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Never crash if a restored or pre-existing face_index.db has a higher schema version.
+        ensureSchemaAndMigrate(db)
+    }
+
+    private fun tableColumns(db: SQLiteDatabase, table: String): Set<String> {
+        val cols = LinkedHashSet<String>()
+        runCatching {
+            db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+                val nameIdx = c.getColumnIndex("name")
+                while (c.moveToNext()) {
+                    if (nameIdx >= 0 && !c.isNull(nameIdx)) {
+                        cols.add(c.getString(nameIdx))
+                    }
+                }
+            }
         }
-        if (oldVersion < 3) {
-            runCatching { db.execSQL("ALTER TABLE people ADD COLUMN is_pet INTEGER NOT NULL DEFAULT 0") }
-            runCatching { db.execSQL("ALTER TABLE people ADD COLUMN entity_type TEXT NOT NULL DEFAULT 'human'") }
-            runCatching { db.execSQL("ALTER TABLE people ADD COLUMN pet_species TEXT NOT NULL DEFAULT ''") }
-            runCatching { db.execSQL("ALTER TABLE people ADD COLUMN auto_detected_pet INTEGER NOT NULL DEFAULT 0") }
-            runCatching { db.execSQL("ALTER TABLE people ADD COLUMN pet_confidence REAL NOT NULL DEFAULT 0.0") }
+        return cols
+    }
+
+    private fun normalizeLegacyEngineId(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.equals("buffalo_l", ignoreCase = true)) return "buffalo_l"
+        return YoloFaceConstants.ENGINE_ID
+    }
+
+    private fun ensureSchemaAndMigrate(db: SQLiteDatabase) {
+        val peopleCols = tableColumns(db, "people")
+        val facesCols = tableColumns(db, "faces")
+        val isLegacyPeople = "id" in peopleCols && "person_id" !in peopleCols
+        val isLegacyFaces = facesCols.isNotEmpty() && "score" !in facesCols
+
+        if (isLegacyPeople || isLegacyFaces) {
+            migrateFromLegacySchema(db)
+            return
+        }
+
+        onCreate(db)
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN is_me INTEGER NOT NULL DEFAULT 0") }
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN is_pet INTEGER NOT NULL DEFAULT 0") }
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN entity_type TEXT NOT NULL DEFAULT 'human'") }
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN pet_species TEXT NOT NULL DEFAULT ''") }
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN auto_detected_pet INTEGER NOT NULL DEFAULT 0") }
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN pet_confidence REAL NOT NULL DEFAULT 0.0") }
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN cover_face_id TEXT") }
+        runCatching { db.execSQL("ALTER TABLE people ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0") }
+    }
+
+    private fun migrateFromLegacySchema(db: SQLiteDatabase) {
+        val legacyTables = listOf(
+            "people", "clusters", "faces", "indexed_media", "pet_detections",
+            "correction_history", "face_feedback", "review_suggestions",
+            "face_metrics_v2", "grouping_state", "dismissed_face_boxes", "video_face_tracks"
+        )
+        val legacyIndexes = listOf(
+            "idx_people_engine", "idx_clusters_person", "idx_clusters_engine",
+            "idx_faces_engine_cluster", "idx_faces_engine_person", "idx_faces_media",
+            "idx_faces_engine_media", "idx_indexed_media_engine", "idx_im_engine",
+            "idx_pet_engine_species", "idx_pet_person", "idx_pet_media",
+            "idx_ch_engine", "idx_feedback_source", "idx_feedback_target", "idx_feedback_engine",
+            "idx_suggestions_face"
+        )
+
+        runCatching { db.execSQL("PRAGMA foreign_keys = OFF") }
+        for (idx in legacyIndexes) {
+            runCatching { db.execSQL("DROP INDEX IF EXISTS $idx") }
+        }
+        val renamed = mutableSetOf<String>()
+        for (tbl in legacyTables) {
+            if (tableColumns(db, tbl).isNotEmpty()) {
+                runCatching { db.execSQL("DROP TABLE IF EXISTS _legacy_$tbl") }
+                runCatching {
+                    db.execSQL("ALTER TABLE $tbl RENAME TO _legacy_$tbl")
+                    renamed.add(tbl)
+                }
+            }
+        }
+
+        // Create clean v7 tables & indexes
+        onCreate(db)
+
+        // 1. Migrate legacy people -> people + optional legacy relationship/aliases/birthday facts
+        if ("people" in renamed) {
+            runCatching {
+                val cols = tableColumns(db, "_legacy_people")
+                db.rawQuery("SELECT * FROM _legacy_people", null).use { c ->
+                    fun str(col: String, def: String = ""): String {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getString(i) else def
+                    }
+                    fun intVal(col: String, def: Int = 0): Int {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getInt(i) else def
+                    }
+                    fun longVal(col: String, def: Long = 0L): Long {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getLong(i) else def
+                    }
+                    fun dblVal(col: String, def: Double = 0.0): Double {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getDouble(i) else def
+                    }
+                    while (c.moveToNext()) {
+                        val pid = str("id").ifBlank { str("person_id") }
+                        if (pid.isBlank()) continue
+                        val eng = normalizeLegacyEngineId(str("engine_id", "buffalo_l"))
+                        val name = str("name").ifBlank { str("display_name") }
+                        val updatedAt = longVal("updated_at", System.currentTimeMillis())
+                        val cv = ContentValues().apply {
+                            put("person_id", pid)
+                            put("engine_id", eng)
+                            put("display_name", name)
+                            put("is_hidden", intVal("is_hidden"))
+                            put("is_pinned", intVal("is_pinned"))
+                            put("is_me", intVal("is_me"))
+                            put("is_pet", intVal("is_pet"))
+                            put("entity_type", str("entity_type", "human").ifBlank { "human" })
+                            put("pet_species", str("pet_species"))
+                            put("auto_detected_pet", intVal("auto_detected_pet"))
+                            put("pet_confidence", dblVal("pet_confidence"))
+                            val cover = str("cover_face_id")
+                            if (cover.isNotBlank()) put("cover_face_id", cover) else putNull("cover_face_id")
+                            put("updated_at", updatedAt)
+                        }
+                        db.insertWithOnConflict("people", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+
+                        if ("aliases" in cols) {
+                            str("aliases").split(",", ";").map { it.trim() }.filter { it.isNotEmpty() }.forEach { alias ->
+                                val fcv = ContentValues().apply {
+                                    put("person_id", pid)
+                                    put("engine_id", eng)
+                                    put("fact_key", "Alias")
+                                    put("fact_value", alias)
+                                    put("updated_at", updatedAt)
+                                }
+                                db.insert("person_facts", null, fcv)
+                            }
+                        }
+                        if ("birthday" in cols) {
+                            val bday = str("birthday").trim()
+                            if (bday.isNotEmpty()) {
+                                val fcv = ContentValues().apply {
+                                    put("person_id", pid)
+                                    put("engine_id", eng)
+                                    put("fact_key", "Birthday")
+                                    put("fact_value", bday)
+                                    put("updated_at", updatedAt)
+                                }
+                                db.insert("person_facts", null, fcv)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Migrate legacy clusters -> cluster_person + cluster_summary
+        if ("clusters" in renamed) {
+            runCatching {
+                db.rawQuery("SELECT * FROM _legacy_clusters", null).use { c ->
+                    fun str(col: String, def: String = ""): String {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getString(i) else def
+                    }
+                    fun intVal(col: String, def: Int = 0): Int {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getInt(i) else def
+                    }
+                    val centroidIdx = c.getColumnIndex("centroid")
+                    while (c.moveToNext()) {
+                        val cid = str("id")
+                        if (cid.isBlank()) continue
+                        val eng = normalizeLegacyEngineId(str("engine_id", "buffalo_l"))
+                        val pid = str("person_id")
+                        if (pid.isNotBlank()) {
+                            val cp = ContentValues().apply {
+                                put("cluster_id", cid)
+                                put("person_id", pid)
+                                put("engine_id", eng)
+                            }
+                            db.insertWithOnConflict("cluster_person", null, cp, SQLiteDatabase.CONFLICT_REPLACE)
+                        }
+                        if (centroidIdx >= 0 && !c.isNull(centroidIdx)) {
+                            val blob = c.getBlob(centroidIdx)
+                            if (blob != null && blob.isNotEmpty()) {
+                                val cs = ContentValues().apply {
+                                    put("cluster_id", cid)
+                                    put("engine_id", eng)
+                                    put("avg", blob)
+                                    put("count", intVal("face_count", 1).coerceAtLeast(1))
+                                }
+                                db.insertWithOnConflict("cluster_summary", null, cs, SQLiteDatabase.CONFLICT_REPLACE)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Migrate legacy faces -> faces + face_clusters (+ fallback cluster_person)
+        if ("faces" in renamed) {
+            runCatching {
+                db.rawQuery("SELECT * FROM _legacy_faces", null).use { c ->
+                    fun str(col: String, def: String = ""): String {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getString(i) else def
+                    }
+                    fun intVal(col: String, def: Int = 0): Int {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getInt(i) else def
+                    }
+                    fun longVal(col: String, def: Long = 0L): Long {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getLong(i) else def
+                    }
+                    fun dblVal(col: String, def: Double = 0.0): Double {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getDouble(i) else def
+                    }
+                    val embIdx = c.getColumnIndex("embedding")
+                    while (c.moveToNext()) {
+                        val uri = str("media_uri")
+                        if (uri.isBlank()) continue
+                        val faceIndex = intVal("face_index")
+                        val eng = normalizeLegacyEngineId(str("engine_id", "buffalo_l"))
+                        val faceId = str("face_id").ifBlank { faceKey(eng, uri, faceIndex) }
+                        val emb = if (embIdx >= 0 && !c.isNull(embIdx)) c.getBlob(embIdx) else ByteArray(0)
+                        val score = dblVal("detection_confidence", dblVal("score", 1.0))
+                        val rawQual = dblVal("quality_score", dblVal("blur", 10000.0))
+                        val blur = if (rawQual <= 1.0) 10000.0 else rawQual
+                        val created = longVal("created_at", longVal("creation_time", 0L))
+
+                        val fcv = ContentValues().apply {
+                            put("face_id", faceId)
+                            put("engine_id", eng)
+                            put("media_uri", uri)
+                            put("face_index", faceIndex)
+                            put("box_left", dblVal("box_left"))
+                            put("box_top", dblVal("box_top"))
+                            put("box_right", dblVal("box_right"))
+                            put("box_bottom", dblVal("box_bottom"))
+                            put("embedding", emb)
+                            put("score", score)
+                            put("blur", blur)
+                            put("is_sideways", intVal("is_sideways", 0))
+                            put("creation_time", created)
+                            put("model_version", str("model_version"))
+                        }
+                        db.insertWithOnConflict("faces", null, fcv, SQLiteDatabase.CONFLICT_REPLACE)
+
+                        val cid = str("cluster_id")
+                        val pid = str("person_id")
+                        val effectiveCluster = cid.ifBlank { if (pid.isNotBlank()) "legacy_$pid" else "" }
+                        if (effectiveCluster.isNotBlank()) {
+                            val fc = ContentValues().apply {
+                                put("face_id", faceId)
+                                put("cluster_id", effectiveCluster)
+                                put("engine_id", eng)
+                            }
+                            db.insertWithOnConflict("face_clusters", null, fc, SQLiteDatabase.CONFLICT_REPLACE)
+                            if (pid.isNotBlank()) {
+                                val cp = ContentValues().apply {
+                                    put("cluster_id", effectiveCluster)
+                                    put("person_id", pid)
+                                    put("engine_id", eng)
+                                }
+                                db.insertWithOnConflict("cluster_person", null, cp, SQLiteDatabase.CONFLICT_IGNORE)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Migrate legacy indexed_media -> indexed_media
+        if ("indexed_media" in renamed) {
+            runCatching {
+                db.rawQuery("SELECT * FROM _legacy_indexed_media", null).use { c ->
+                    fun str(col: String, def: String = ""): String {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getString(i) else def
+                    }
+                    fun intVal(col: String, def: Int = 0): Int {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getInt(i) else def
+                    }
+                    fun longVal(col: String, def: Long = 0L): Long {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getLong(i) else def
+                    }
+                    while (c.moveToNext()) {
+                        val uri = str("media_uri")
+                        if (uri.isBlank()) continue
+                        val eng = normalizeLegacyEngineId(str("engine_id", "buffalo_l"))
+                        val cv = ContentValues().apply {
+                            put("media_uri", uri)
+                            put("engine_id", eng)
+                            put("status", str("status", "DONE").ifBlank { "DONE" })
+                            put("face_count", intVal("face_count"))
+                            val err = str("error_message")
+                            if (err.isNotBlank()) put("error_message", err) else putNull("error_message")
+                            put("indexed_at", longVal("indexed_at"))
+                        }
+                        db.insertWithOnConflict("indexed_media", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                    }
+                }
+            }
+        }
+
+        // 5. Migrate legacy pet_detections -> pet_detections
+        if ("pet_detections" in renamed) {
+            runCatching {
+                db.rawQuery("SELECT * FROM _legacy_pet_detections", null).use { c ->
+                    fun str(col: String, def: String = ""): String {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getString(i) else def
+                    }
+                    fun intVal(col: String, def: Int = 0): Int {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getInt(i) else def
+                    }
+                    fun longVal(col: String, def: Long = 0L): Long {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getLong(i) else def
+                    }
+                    fun dblVal(col: String, def: Double = 0.0): Double {
+                        val i = c.getColumnIndex(col)
+                        return if (i >= 0 && !c.isNull(i)) c.getDouble(i) else def
+                    }
+                    val embIdx = c.getColumnIndex("embedding")
+                    while (c.moveToNext()) {
+                        val id = str("id")
+                        val uri = str("media_uri")
+                        if (id.isBlank() || uri.isBlank()) continue
+                        val eng = normalizeLegacyEngineId(str("engine_id", "buffalo_l"))
+                        val emb = if (embIdx >= 0 && !c.isNull(embIdx)) c.getBlob(embIdx) else ByteArray(0)
+                        val cv = ContentValues().apply {
+                            put("id", id)
+                            put("media_uri", uri)
+                            put("pet_index", intVal("pet_index"))
+                            put("person_id", str("person_id"))
+                            put("species", str("species", "Pet").ifBlank { "Pet" })
+                            put("breed_hint", str("breed_hint"))
+                            put("confidence", dblVal("confidence"))
+                            put("detection_source", str("detection_source"))
+                            put("embedding", emb)
+                            put("embedding_dim", intVal("embedding_dim"))
+                            put("box_left", dblVal("box_left", 0.0))
+                            put("box_top", dblVal("box_top", 0.0))
+                            put("box_right", dblVal("box_right", 1.0))
+                            put("box_bottom", dblVal("box_bottom", 1.0))
+                            put("engine_id", eng)
+                            put("created_at", longVal("created_at"))
+                        }
+                        db.insertWithOnConflict("pet_detections", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                    }
+                }
+            }
+        }
+
+        // Clean up temporary legacy tables
+        for (tbl in renamed) {
+            runCatching { db.execSQL("DROP TABLE IF EXISTS _legacy_$tbl") }
         }
     }
 
@@ -2637,7 +2994,7 @@ class FaceClusterStore private constructor(context: Context) :
     companion object {
         const val DB_NAME = "face_index.db"
         const val DATABASE_NAME = DB_NAME
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 7
         private const val KEY_GROUPING_DIRTY = "grouping_dirty"
         private const val KEY_GROUPING_ERROR = "grouping_error"
 

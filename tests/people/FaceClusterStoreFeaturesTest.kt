@@ -339,4 +339,149 @@ class FaceClusterStoreFeaturesTest {
         assertFalse(FaceRecognitionSettings.isPetRecognitionEnabled(context))
         FaceRecognitionSettings.setPetRecognitionEnabled(context, true)
     }
+
+    @Test
+    fun legacyV6DatabaseMigratesCleanlyWithoutCrashAndPreservesData() {
+        FaceClusterStore.resetInstanceForRestore()
+        context.deleteDatabase(FaceClusterStore.DB_NAME)
+        val dbFile = context.getDatabasePath(FaceClusterStore.DB_NAME)
+        dbFile.parentFile?.mkdirs()
+
+        val legacyDb = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        try {
+            legacyDb.execSQL(
+                """CREATE TABLE people (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    cover_face_id TEXT,
+                    cover_media_uri TEXT,
+                    cover_face_index INTEGER,
+                    is_hidden INTEGER NOT NULL DEFAULT 0,
+                    is_pinned INTEGER NOT NULL DEFAULT 0,
+                    is_me INTEGER NOT NULL DEFAULT 0,
+                    is_pet INTEGER NOT NULL DEFAULT 0,
+                    entity_type TEXT NOT NULL DEFAULT 'human',
+                    pet_species TEXT NOT NULL DEFAULT '',
+                    auto_detected_pet INTEGER NOT NULL DEFAULT 0,
+                    pet_confidence REAL NOT NULL DEFAULT 0.0,
+                    aliases TEXT NOT NULL DEFAULT '',
+                    birthday TEXT NOT NULL DEFAULT '',
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )"""
+            )
+            legacyDb.execSQL(
+                """CREATE TABLE clusters (
+                    id TEXT PRIMARY KEY,
+                    person_id TEXT,
+                    display_name TEXT NOT NULL,
+                    centroid BLOB NOT NULL,
+                    embedding_dim INTEGER NOT NULL DEFAULT 512,
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    model_version TEXT NOT NULL DEFAULT 'w600k_r50',
+                    face_count INTEGER NOT NULL DEFAULT 0,
+                    representative_face_id TEXT,
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL
+                )"""
+            )
+            legacyDb.execSQL(
+                """CREATE TABLE faces (
+                    media_uri TEXT NOT NULL,
+                    face_index INTEGER NOT NULL,
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    face_id TEXT,
+                    cluster_id TEXT,
+                    person_id TEXT,
+                    embedding BLOB NOT NULL,
+                    model_version TEXT NOT NULL DEFAULT 'w600k_r50',
+                    embedding_dim INTEGER NOT NULL DEFAULT 512,
+                    format_version INTEGER NOT NULL DEFAULT 1,
+                    box_left REAL NOT NULL DEFAULT 0.0,
+                    box_top REAL NOT NULL DEFAULT 0.0,
+                    box_right REAL NOT NULL DEFAULT 0.0,
+                    box_bottom REAL NOT NULL DEFAULT 0.0,
+                    detection_confidence REAL NOT NULL DEFAULT 1.0,
+                    quality_score REAL NOT NULL DEFAULT 1.0,
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(media_uri, face_index, engine_id)
+                )"""
+            )
+            legacyDb.execSQL(
+                """CREATE TABLE indexed_media (
+                    media_uri TEXT NOT NULL,
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    indexed_at INTEGER NOT NULL,
+                    face_count INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    error_message TEXT,
+                    PRIMARY KEY(media_uri, engine_id)
+                )"""
+            )
+            legacyDb.execSQL(
+                """INSERT INTO people (id, name, is_me, aliases, engine_id, created_at, updated_at)
+                   VALUES ('p-legacy-1', 'Alice', 1, 'Ali', 'buffalo_l', 1000, 2000)"""
+            )
+            val emb = FaceClusterStore.encodeFloatArray(FloatArray(512) { if (it == 0) 1f else 0f })
+            val clusterCv = android.content.ContentValues().apply {
+                put("id", "c-legacy-1")
+                put("person_id", "p-legacy-1")
+                put("display_name", "Alice")
+                put("centroid", emb)
+                put("engine_id", "buffalo_l")
+                put("face_count", 1)
+                put("updated_at", 2000L)
+            }
+            legacyDb.insert("clusters", null, clusterCv)
+            val faceCv = android.content.ContentValues().apply {
+                put("media_uri", "content://media/100")
+                put("face_index", 0)
+                put("engine_id", "buffalo_l")
+                put("face_id", "buffalo_l|content://media/100#0")
+                put("cluster_id", "c-legacy-1")
+                put("person_id", "p-legacy-1")
+                put("embedding", emb)
+                put("box_left", 0.1)
+                put("box_top", 0.1)
+                put("box_right", 0.5)
+                put("box_bottom", 0.5)
+                put("detection_confidence", 0.95)
+                put("quality_score", 0.9)
+                put("created_at", 2000L)
+            }
+            legacyDb.insert("faces", null, faceCv)
+            legacyDb.execSQL(
+                """INSERT INTO indexed_media (media_uri, engine_id, indexed_at, face_count, status)
+                   VALUES ('content://media/100', 'buffalo_l', 2000, 1, 'DONE')"""
+            )
+            legacyDb.version = 6
+        } finally {
+            legacyDb.close()
+        }
+
+        val migratedStore = FaceClusterStore.getInstance(context)
+        val visible = migratedStore.loadVisiblePeopleCached("buffalo_l")
+        assertEquals(1, visible.size)
+        assertEquals("Alice", visible.first().displayName)
+        assertTrue(visible.first().isMe)
+        val faces = migratedStore.facesForMedia("content://media/100", "buffalo_l")
+        assertEquals(1, faces.size)
+        val snapshot = migratedStore.getEngineIndexingSnapshot(setOf("content://media/100"), "buffalo_l")
+        assertEquals(1, snapshot.indexedCount)
+    }
+
+    @Test
+    fun higherVersionDatabaseOpensSafelyViaOnDowngrade() {
+        FaceClusterStore.resetInstanceForRestore()
+        context.deleteDatabase(FaceClusterStore.DB_NAME)
+        val s1 = FaceClusterStore.getInstance(context)
+        s1.writableDatabase.version = 99
+        FaceClusterStore.resetInstanceForRestore()
+
+        val s2 = FaceClusterStore.getInstance(context)
+        val visible = s2.loadVisiblePeopleCached("buffalo_l")
+        assertEquals(0, visible.size)
+    }
+
 }

@@ -193,11 +193,11 @@ class FaceClusterStoreFeaturesTest {
 
     @Test
     fun videoRecognitionSettingsAndKeyframeSampling_workCleanly() {
-        assertFalse(FaceRecognitionSettings.isVideoRecognitionEnabled(context))
-        FaceRecognitionSettings.setVideoRecognitionEnabled(context, true)
         assertTrue(FaceRecognitionSettings.isVideoRecognitionEnabled(context))
         FaceRecognitionSettings.setVideoRecognitionEnabled(context, false)
         assertFalse(FaceRecognitionSettings.isVideoRecognitionEnabled(context))
+        FaceRecognitionSettings.setVideoRecognitionEnabled(context, true)
+        assertTrue(FaceRecognitionSettings.isVideoRecognitionEnabled(context))
 
         val shortTimes = FaceIndexingRepository.computeVideoSampleTimesUs(1_000L)
         assertEquals(listOf(0L), shortTimes)

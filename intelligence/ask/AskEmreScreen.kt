@@ -252,9 +252,16 @@ private fun encodeImageAttachmentBase64(
 private const val ASK_EMRE_UI_PREFS_NAME = "ask_emre_ui_state"
 private const val ASK_EMRE_ACTIVE_WORKSPACE_KEY = "active_workspace_id"
 private const val ASK_EMRE_ACTIVE_THREAD_KEY = "active_thread_id"
-private const val ASK_EMRE_SHOW_BOTTOM_NAV_KEY = "show_bottom_nav_bar"
+private const val ASK_EMRE_SHOW_BOTTOM_NAV_KEY = "show_bottom_nav_bar_v2"
 private const val ASK_EMRE_REVIEW_REQUESTS_KEY = "review_ai_requests_before_send"
-private const val ASK_EMRE_USE_VAULT_CONTEXT_KEY = "use_vault_context"
+private const val ASK_EMRE_USE_VAULT_CONTEXT_KEY = "use_vault_context_v2"
+
+private object AskEmreUiCache {
+    @Volatile var lastEngineSummary: AskLlmEngineSummary? = null
+    @Volatile var lastWorkspaces: List<VaultWorkspace> = emptyList()
+    @Volatile var lastThreadId: String? = null
+    @Volatile var lastChatTurns: List<VaultQaTurn> = emptyList()
+}
 
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
@@ -286,10 +293,10 @@ fun AskEmreScreen(
 
     var composerText by rememberSaveable { mutableStateOf("") }
     var useVaultContext by rememberSaveable {
-        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, true))
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, false))
     }
     var showBottomNavBar by rememberSaveable {
-        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, false))
+        mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, true))
     }
     var reviewRequestsBeforeSend by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_REVIEW_REQUESTS_KEY, false))
@@ -298,16 +305,17 @@ fun AskEmreScreen(
 
     var engineSummary by remember {
         mutableStateOf(
-            AskLlmEngineSummary(
+            AskEmreUiCache.lastEngineSummary ?: AskLlmEngineSummary(
                 cloudModelLabel = null,
                 localModelLabel = null,
-                activeLabel = "Loading…",
-                hasAnyLlm = false
+                activeLabel = "",
+                hasAnyLlm = true
             )
         )
     }
+    var engineSummaryLoaded by remember { mutableStateOf(AskEmreUiCache.lastEngineSummary != null) }
 
-    var workspaces by remember { mutableStateOf<List<VaultWorkspace>>(emptyList()) }
+    var workspaces by remember { mutableStateOf(AskEmreUiCache.lastWorkspaces) }
     var activeWorkspaceId by rememberSaveable {
         mutableStateOf(
             askEmreUiPrefs.getString(ASK_EMRE_ACTIVE_WORKSPACE_KEY, VaultWorkspace.DEFAULT_WORKSPACE_ID)
@@ -318,7 +326,18 @@ fun AskEmreScreen(
     var activeThreadId by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getString(ASK_EMRE_ACTIVE_THREAD_KEY, null))
     }
-    var chatTurns by remember { mutableStateOf<List<VaultQaTurn>>(emptyList()) }
+    var chatTurns by remember {
+        mutableStateOf(
+            if (activeThreadId != null && activeThreadId == AskEmreUiCache.lastThreadId) {
+                AskEmreUiCache.lastChatTurns
+            } else {
+                emptyList()
+            }
+        )
+    }
+    var isLoadingThread by remember(activeThreadId) {
+        mutableStateOf(activeThreadId != null && activeThreadId != AskEmreUiCache.lastThreadId)
+    }
 
     LaunchedEffect(showBottomNavBar) {
         askEmreUiPrefs.edit().putBoolean(ASK_EMRE_SHOW_BOTTOM_NAV_KEY, showBottomNavBar).apply()
@@ -423,13 +442,18 @@ fun AskEmreScreen(
     val effectiveVaultGrounding = useVaultContext || activeWorkspace.isStrictQueryMode
 
     LaunchedEffect(Unit) {
-        workspaces = withContext(Dispatchers.IO) { workspaceStore.listWorkspaces() }
+        val loadedWorkspaces = withContext(Dispatchers.IO) { workspaceStore.listWorkspaces() }
+        workspaces = loadedWorkspaces
+        AskEmreUiCache.lastWorkspaces = loadedWorkspaces
     }
 
     LaunchedEffect(engineMode, resumeNonce) {
-        engineSummary = withContext(Dispatchers.IO) {
+        val resolved = withContext(Dispatchers.IO) {
             VaultGroundedQaEngine.resolveActiveEngineSummary(context.applicationContext, engineMode)
         }
+        engineSummary = resolved
+        engineSummaryLoaded = true
+        AskEmreUiCache.lastEngineSummary = resolved
     }
 
     LaunchedEffect(activeWorkspace.id) {
@@ -438,11 +462,31 @@ fun AskEmreScreen(
 
     // Centralized thread loader: recovers turns after AI Settings / rotation and avoids rapid-switch races
     LaunchedEffect(activeThreadId) {
-        val id = activeThreadId ?: return@LaunchedEffect
-        if (isStreaming) return@LaunchedEffect
+        val id = activeThreadId
+        if (id == null) {
+            isLoadingThread = false
+            AskEmreUiCache.lastThreadId = null
+            AskEmreUiCache.lastChatTurns = emptyList()
+            return@LaunchedEffect
+        }
+        if (isStreaming) {
+            isLoadingThread = false
+            return@LaunchedEffect
+        }
         val loaded = withContext(Dispatchers.IO) { workspaceStore.loadTurns(id) }
         if (activeThreadId == id) {
             chatTurns = loaded
+            isLoadingThread = false
+            AskEmreUiCache.lastThreadId = id
+            AskEmreUiCache.lastChatTurns = loaded
+        }
+    }
+
+    LaunchedEffect(activeThreadId, chatTurns) {
+        val id = activeThreadId
+        if (id != null && !isLoadingThread) {
+            AskEmreUiCache.lastThreadId = id
+            AskEmreUiCache.lastChatTurns = chatTurns
         }
     }
 
@@ -819,12 +863,18 @@ fun AskEmreScreen(
         Spacer(Modifier.height(4.dp))
 
         // 4. Full-Height Chat Message Stream
-        if (chatTurns.isEmpty() && pendingUserPrompt == null) {
+        if (isLoadingThread && chatTurns.isEmpty() && pendingUserPrompt == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        } else if (chatTurns.isEmpty() && pendingUserPrompt == null) {
             AskEmreEmptyChatState(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                hasAnyLlm = engineSummary.hasAnyLlm,
+                hasAnyLlm = if (engineSummaryLoaded) engineSummary.hasAnyLlm else true,
                 onOpenAiSettings = onOpenAiSettings,
                 onPickStarter = { prompt -> sendMessage(prompt) }
             )

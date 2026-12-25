@@ -15,8 +15,8 @@ object FaceRecognitionSettings {
     private const val PREFS_NAME = "face_recognition_settings"
     private const val KEY_ACTIVE_ENGINE = "active_face_engine"
     private const val KEY_ENABLED = "face_recognition_enabled"
-    private const val KEY_VIDEO_ENABLED = "video_face_recognition_enabled"
-    private const val KEY_PET_ENABLED = "pet_recognition_enabled"
+    private const val KEY_VIDEO_ENABLED = "video_face_recognition_enabled_v2"
+    private const val KEY_PET_ENABLED = "pet_recognition_enabled_v2"
     private const val KEY_INDEX_ALL_FOLDERS = "index_all_folders"
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
 
@@ -29,7 +29,7 @@ object FaceRecognitionSettings {
     private val _enabledNonNull = MutableStateFlow(true)
     @Volatile private var enabledLoaded = false
 
-    private val _videoEnabled = MutableStateFlow(false)
+    private val _videoEnabled = MutableStateFlow(true)
     @Volatile private var videoEnabledLoaded = false
 
     private val _petEnabled = MutableStateFlow(true)
@@ -101,7 +101,7 @@ object FaceRecognitionSettings {
 
     fun videoRecognitionEnabledFlow(context: Context): StateFlow<Boolean> {
         if (!videoEnabledLoaded) {
-            _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, false)
+            _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, true)
             videoEnabledLoaded = true
         }
         return _videoEnabled.asStateFlow()
@@ -109,7 +109,7 @@ object FaceRecognitionSettings {
 
     fun isVideoRecognitionEnabled(context: Context): Boolean {
         if (!videoEnabledLoaded) {
-            _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, false)
+            _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, true)
             videoEnabledLoaded = true
         }
         return _videoEnabled.value

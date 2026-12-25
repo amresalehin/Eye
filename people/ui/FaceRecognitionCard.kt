@@ -87,12 +87,6 @@ fun FaceRecognitionCard(
     val isFaceRecognitionEnabled by remember(context) {
         FaceRecognitionSettings.faceRecognitionEnabledFlow(context)
     }.collectAsStateWithLifecycle()
-    val isVideoRecognitionEnabled by remember(context) {
-        FaceRecognitionSettings.videoRecognitionEnabledFlow(context)
-    }.collectAsStateWithLifecycle()
-    val isPetRecognitionEnabled by remember(context) {
-        FaceRecognitionSettings.petRecognitionEnabledFlow(context)
-    }.collectAsStateWithLifecycle()
 
     val selectedEngineId = when {
         activeEngineInSettings == YoloFaceConstants.ENGINE_ID -> YoloFaceConstants.ENGINE_ID
@@ -681,43 +675,7 @@ fun FaceRecognitionCard(
                                 testTag = "face_action_reset_clusters"
                             )
                         )
-                        Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Scan videos",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Switch(
-                            checked = isVideoRecognitionEnabled,
-                            onCheckedChange = { FaceRecognitionSettings.setVideoRecognitionEnabled(context, it) }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Detect pets",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Switch(
-                            checked = isPetRecognitionEnabled,
-                            onCheckedChange = { FaceRecognitionSettings.setPetRecognitionEnabled(context, it) }
-                        )
-                    }
-
-                    if (onComparePipelines != null) {
+                        if (onComparePipelines != null) {
                             add(
                                 IndexingCardAction(
                                     label = "Compare",

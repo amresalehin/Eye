@@ -1,0 +1,812 @@
+package com.amresalehin.emregallery.intelligence.indexing
+
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import com.amresalehin.emregallery.IndexingForegroundService
+import com.amresalehin.emregallery.intelligence.semantic.SemanticModelManager
+import kotlin.math.roundToInt
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.amresalehin.emregallery.pkm.vault.KnowledgeLinkEvents
+import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
+import com.amresalehin.emregallery.pkm.vault.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
+import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.NumberFormat
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emregallery.people.ui.IndexingCardAction
+import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emregallery.pkm.vault.AddIndexedFolderDialog
+import com.amresalehin.emregallery.pkm.vault.VaultFolderPickerDialog
+
+@Composable
+private fun KnowledgeVaultIcon(
+    modifier: Modifier = Modifier,
+    tint: Color = Color.Unspecified
+) {
+    Box(
+        modifier = modifier.size(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 1.6.dp.toPx()
+            val cornerLength = 4.5.dp.toPx()
+            val w = size.width
+            val h = size.height
+
+            // Match the scanner-frame corners used by OCR, Vision, Search, and Face icons.
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(cornerLength, 0f), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(0f, cornerLength), strokeWidth)
+
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, 0f), androidx.compose.ui.geometry.Offset(w - cornerLength, 0f), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, 0f), androidx.compose.ui.geometry.Offset(w, cornerLength), strokeWidth)
+
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, h), androidx.compose.ui.geometry.Offset(cornerLength, h), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(0f, h), androidx.compose.ui.geometry.Offset(0f, h - cornerLength), strokeWidth)
+
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, h), androidx.compose.ui.geometry.Offset(w - cornerLength, h), strokeWidth)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w, h), androidx.compose.ui.geometry.Offset(w, h - cornerLength), strokeWidth)
+        }
+        Icon(
+            imageVector = Icons.Outlined.FolderCopy,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = tint
+        )
+    }
+}
+
+private data class VaultIndexingSnapshot(
+    val totalFiles: Int = 0,
+    val indexedDocs: Int = 0,
+    val vaultPathDisplay: String = "Device Storage",
+    val vaultFullPath: String = "",
+    val fullStorageEnabled: Boolean = true,
+    val fullStoragePath: String = "",
+    val extraFolders: List<File> = emptyList(),
+    val availableFolders: List<File> = emptyList(),
+    val localModelInstalled: Boolean = false
+)
+
+@Composable
+fun KnowledgeVaultIndexingCard(
+    cardBackground: Color,
+    cardBorder: BorderStroke,
+    numberFormat: NumberFormat,
+    modifier: Modifier = Modifier,
+    isModelInstalled: Boolean? = null,
+    isDownloadingModel: Boolean = false,
+    downloadBytes: Long = 0L,
+    downloadTotalBytes: Long = 0L,
+    downloadError: String? = null,
+    onDownloadModel: (() -> Unit)? = null,
+    onStopDownload: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    val allTaskStates by IndexingForegroundService.taskStates.collectAsState()
+    val knowledgeTask = allTaskStates[IndexingForegroundService.TASK_KNOWLEDGE]
+    val isIndexing = knowledgeTask?.running == true && knowledgeTask.paused != true
+    val isPaused = knowledgeTask?.running == true && knowledgeTask.paused == true
+    val isTaskActive = knowledgeTask?.running == true
+    var isCleaning by remember { mutableStateOf(false) }
+    var lastError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(knowledgeTask?.running, knowledgeTask?.processed) {
+        if (knowledgeTask?.running == false) {
+            refreshTick++
+        }
+        val err = knowledgeTask?.error
+        if (!err.isNullOrBlank() && err != "Cancelled") {
+            lastError = err
+        }
+    }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    var showAddFolderDialog by remember { mutableStateOf(false) }
+    var snapshot by remember { mutableStateOf(VaultIndexingSnapshot()) }
+
+    LaunchedEffect(Unit) {
+        KnowledgeLinkEvents.version.collect { refreshTick++ }
+    }
+
+    // Stage 1 (Instant): discover top-level folders + indexed SQLite count without blocking on recursive storage walk.
+    LaunchedEffect(refreshTick, isModelInstalled) {
+        val fastSnapshot = withContext(Dispatchers.IO) {
+            runCatching {
+                val appCtx = context.applicationContext
+                val root = KnowledgeVaultManager.resolveVaultRoot(appCtx)
+                val fullStorageEnabled = KnowledgeVaultManager.isFullStorageIndexingEnabled(appCtx)
+                val fullStorageRoot = KnowledgeVaultManager.resolveFullExternalStorageRoot()
+                val allIndexedExtras = KnowledgeVaultManager.getIndexedFolders(appCtx)
+                val extras = allIndexedExtras
+                    .filter { folder ->
+                        folder.absolutePath != root.absolutePath &&
+                            (!fullStorageEnabled || fullStorageRoot == null ||
+                                !UnifiedKnowledgeIndexer.isPathInsideRoot(folder.absolutePath, fullStorageRoot.absolutePath))
+                    }
+                val discoveredFolders = buildList {
+                    if (root.exists() && root.isDirectory) add(root)
+                    fullStorageRoot
+                        ?.listFiles()
+                        ?.filter { child ->
+                            child.isDirectory &&
+                                child.canRead() &&
+                                !child.name.startsWith(".") &&
+                                !UnifiedKnowledgeIndexer.isIgnoredDirectoryName(child.name)
+                        }
+                        ?.sortedBy { it.name.lowercase() }
+                        ?.forEach { add(it) }
+                    allIndexedExtras
+                        .filter { it.exists() && it.isDirectory }
+                        .forEach { add(it) }
+                }.distinctBy { it.absolutePath }
+                val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+                val modelReady = SemanticModelManager.isInstalled(appCtx, profile)
+                val indexedKeys = MediaKnowledgeStore.getInstance(appCtx)
+                    .getIndexedHashes(profile.knowledgeModelId)
+                    .keys
+                val indexedVault = indexedKeys.count {
+                    it.startsWith("note://", ignoreCase = true) ||
+                        it.startsWith("file://", ignoreCase = true)
+                }
+                snapshot.copy(
+                    indexedDocs = indexedVault,
+                    vaultPathDisplay = root.name.ifBlank { "Device Storage" },
+                    vaultFullPath = root.absolutePath,
+                    fullStorageEnabled = fullStorageEnabled,
+                    fullStoragePath = fullStorageRoot?.absolutePath.orEmpty(),
+                    extraFolders = extras,
+                    availableFolders = discoveredFolders,
+                    localModelInstalled = modelReady
+                )
+            }.getOrDefault(snapshot)
+        }
+        snapshot = fastSnapshot
+
+        // Stage 2 (Background): compute recursive file count asynchronously so folders render immediately.
+        val countedTotal = withContext(Dispatchers.IO) {
+            runCatching {
+                UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context.applicationContext)
+            }.getOrDefault(fastSnapshot.totalFiles)
+        }
+        snapshot = snapshot.copy(totalFiles = countedTotal)
+    }
+
+    val effectiveModelInstalled = isModelInstalled ?: snapshot.localModelInstalled
+    val downloadProgress = if (isDownloadingModel && downloadTotalBytes > 0L) {
+        (downloadBytes.toFloat() / downloadTotalBytes.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val liveTotal = if (isTaskActive && (knowledgeTask?.total ?: 0) > 0) {
+        knowledgeTask!!.total
+    } else {
+        snapshot.totalFiles
+    }
+    val liveProcessed = if (isTaskActive) {
+        knowledgeTask?.processed ?: 0
+    } else {
+        snapshot.indexedDocs
+    }
+    val rawProgress = if (liveTotal > 0) {
+        (liveProcessed.toFloat() / liveTotal.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val effectiveProgress = if (isDownloadingModel) downloadProgress else rawProgress
+    val downloadPercent = (downloadProgress * 100f).roundToInt()
+    val indexPercent = when {
+        liveTotal <= 0 -> 0
+        liveProcessed >= liveTotal -> 100
+        else -> (rawProgress * 100f).toInt().coerceIn(0, 99)
+    }
+    val animatedProgress by animateFloatAsState(targetValue = effectiveProgress, label = "knowledge_index_progress")
+    val isActive = isIndexing || isDownloadingModel
+    val isCompleted = effectiveModelInstalled && !isTaskActive && !isDownloadingModel && snapshot.totalFiles > 0 && snapshot.indexedDocs >= snapshot.totalFiles
+
+    fun requestModelDownload() {
+        lastError = null
+        if (onDownloadModel != null) {
+            onDownloadModel.invoke()
+        } else {
+            IndexingForegroundService.downloadSemanticModel(context.applicationContext, force = false)
+        }
+    }
+
+    fun requestStopDownload() {
+        if (onStopDownload != null) {
+            onStopDownload.invoke()
+        } else {
+            IndexingForegroundService.cancel(context.applicationContext, IndexingForegroundService.TASK_SEMANTIC_MODEL)
+        }
+    }
+
+    fun triggerIndexing(rescanAll: Boolean = false) {
+        if (isDownloadingModel) return
+        if (!effectiveModelInstalled) {
+            requestModelDownload()
+            return
+        }
+        if (isTaskActive) {
+            if (isPaused) {
+                IndexingForegroundService.resume(context.applicationContext, IndexingForegroundService.TASK_KNOWLEDGE)
+            } else {
+                IndexingForegroundService.pause(context.applicationContext, IndexingForegroundService.TASK_KNOWLEDGE)
+            }
+            return
+        }
+        lastError = null
+        IndexingForegroundService.startKnowledge(context.applicationContext, rescanAll = rescanAll)
+    }
+
+    fun triggerCleanSidecars() {
+        if (isCleaning) return
+        isCleaning = true
+        scope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                runCatching {
+                    KnowledgeVaultManager.getAllKnowledgeRoots(context.applicationContext)
+                        .sumOf { (root, _) ->
+                            TagSpacesSidecarCodec.cleanOrphanSidecars(root, dryRun = false)
+                        }
+                }.getOrDefault(0)
+            }
+            isCleaning = false
+            Toast.makeText(
+                context,
+                if (removed > 0) "Cleaned $removed orphan sidecars" else "No orphan sidecars found",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBackground),
+        border = cardBorder,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("knowledge_vault_card")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Header Row: pixel-identical to OcrIndexingCard, SemanticIndexingCard & FaceRecognitionCard
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(start = 18.dp, end = 10.dp, top = 18.dp, bottom = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        KnowledgeVaultIcon(tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+
+                Spacer(Modifier.width(16.dp))
+
+                Text(
+                    text = "Knowledge",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (isDownloadingModel || isTaskActive) {
+                    IconButton(
+                        onClick = {
+                            if (isDownloadingModel) {
+                                requestStopDownload()
+                            } else {
+                                IndexingForegroundService.cancel(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_KNOWLEDGE
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("knowledge_stop_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Cancel",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
+
+                // Dynamic Corner Box matching sibling cards (SemanticIndexingCard / OcrIndexingCard)
+                Surface(
+                    onClick = {
+                        when {
+                            isDownloadingModel -> requestStopDownload()
+                            !effectiveModelInstalled -> requestModelDownload()
+                            isCompleted -> triggerIndexing(rescanAll = true)
+                            else -> triggerIndexing(rescanAll = false)
+                        }
+                    },
+                    enabled = true,
+                    shape = RoundedCornerShape(14.dp),
+                    color = when {
+                        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        isPaused -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            isPaused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .height(40.dp)
+                        .defaultMinSize(minWidth = 92.dp)
+                        .testTag("knowledge_corner_box_action")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        when {
+                            isDownloadingModel -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "$downloadPercent% · Saving",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                            }
+                            !effectiveModelInstalled -> {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Download embedding model",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Download",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            }
+                            isIndexing -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "$indexPercent%",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Pause,
+                                    contentDescription = "Pause",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            isPaused -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.PlayArrow,
+                                    contentDescription = "Resume",
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Resume ($indexPercent%)",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                )
+                            }
+                            isCompleted -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Rerun",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Rerun",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.PlayArrow,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (snapshot.indexedDocs > 0 && snapshot.totalFiles > 0) {
+                                        "Start ($indexPercent%)"
+                                    } else {
+                                        "Start"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Minimalist Divider with integrated 2dp Progress Indicator matching sibling cards
+            if (expanded || effectiveProgress > 0f || isActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                ) {
+                    if (expanded) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            thickness = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if ((isIndexing && liveTotal <= 0) || (isDownloadingModel && downloadTotalBytes <= 0L)) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    } else if (effectiveProgress > 0f) {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.Transparent
+                        )
+                    }
+                }
+            }
+
+            // Unified Minimal Body: Folders ("All folders" pill + scrollable chips) matching sibling cards
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val quickStorageFolders = snapshot.availableFolders
+                    val indexedFolderPaths = remember(snapshot.extraFolders, refreshTick) {
+                        KnowledgeVaultManager.getIndexedFolders(context.applicationContext)
+                            .mapTo(HashSet()) { it.absolutePath }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Folders",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (snapshot.fullStorageEnabled) {
+                                MaterialTheme.colorScheme.inverseSurface
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (snapshot.fullStorageEnabled) {
+                                    MaterialTheme.colorScheme.inverseSurface
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(enabled = !isTaskActive) {
+                                    KnowledgeVaultManager.setFullStorageIndexingEnabled(
+                                        context.applicationContext,
+                                        !snapshot.fullStorageEnabled
+                                    )
+                                    refreshTick++
+                                }
+                                .testTag("knowledge_folders_all_pill")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Text(
+                                    text = "All folders",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = if (snapshot.fullStorageEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (snapshot.fullStorageEnabled) {
+                                            MaterialTheme.colorScheme.inverseOnSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    if (quickStorageFolders.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        CenteredScrollablePillRow(
+                            rowModifier = Modifier.testTag("knowledge_folders_horizontal_row"),
+                            spacing = 8.dp
+                        ) {
+                            quickStorageFolders.forEach { folder ->
+                                val isSelected = !snapshot.fullStorageEnabled && folder.absolutePath in indexedFolderPaths
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.inverseSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) {
+                                            MaterialTheme.colorScheme.inverseSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable(enabled = !isTaskActive) {
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    if (snapshot.fullStorageEnabled) {
+                                                        KnowledgeVaultManager.setFullStorageIndexingEnabled(
+                                                            context.applicationContext,
+                                                            false
+                                                        )
+                                                        KnowledgeVaultManager.addIndexedFolder(
+                                                            context.applicationContext,
+                                                            folder.absolutePath
+                                                        )
+                                                    } else if (isSelected) {
+                                                        KnowledgeVaultManager.removeIndexedFolder(
+                                                            context.applicationContext,
+                                                            folder.absolutePath
+                                                        )
+                                                    } else {
+                                                        KnowledgeVaultManager.addIndexedFolder(
+                                                            context.applicationContext,
+                                                            folder.absolutePath
+                                                        )
+                                                    }
+                                                }
+                                                refreshTick++
+                                            }
+                                        }
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = folder.name.ifBlank { folder.absolutePath },
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.inverseOnSurface
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val activeError = lastError ?: downloadError?.takeIf { !effectiveModelInstalled }
+                    if (!activeError.isNullOrBlank()) {
+                        Text(
+                            text = activeError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    IndexingCardActionButtonGrid(
+                        actions = buildList {
+                            if (!snapshot.fullStorageEnabled) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Add Folder",
+                                        leadingIcon = Icons.Outlined.Add,
+                                        onClick = { showAddFolderDialog = true },
+                                        testTag = "knowledge_action_add_folder"
+                                    )
+                                )
+                            }
+                            add(
+                                IndexingCardAction(
+                                    label = "Notes Folder",
+                                    leadingIcon = Icons.Outlined.Edit,
+                                    onClick = { showFolderPicker = true },
+                                    testTag = "knowledge_action_change_vault"
+                                )
+                            )
+                            add(
+                                IndexingCardAction(
+                                    label = "Clean Sidecars",
+                                    leadingIcon = Icons.Outlined.DeleteOutline,
+                                    enabled = !isCleaning,
+                                    isDestructive = true,
+                                    onClick = { triggerCleanSidecars() },
+                                    testTag = "knowledge_action_clean_sidecars"
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showFolderPicker) {
+        VaultFolderPickerDialog(
+            currentPath = snapshot.vaultFullPath,
+            onDismiss = { showFolderPicker = false },
+            onUpdated = {
+                showFolderPicker = false
+                refreshTick++
+            }
+        )
+    }
+
+    if (showAddFolderDialog) {
+        AddIndexedFolderDialog(
+            onDismiss = { showAddFolderDialog = false },
+            onAdded = {
+                showAddFolderDialog = false
+                refreshTick++
+            }
+        )
+    }
+}

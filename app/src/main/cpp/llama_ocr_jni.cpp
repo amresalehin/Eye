@@ -1379,7 +1379,7 @@ std::string run_text_stream_locked(
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb(
+Java_com_amresalehin_emregallery_intelligence_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb(
     JNIEnv * env,
     jclass /*clazz*/,
     jstring jModelPath,
@@ -1445,7 +1445,7 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateText(
+Java_com_amresalehin_emregallery_intelligence_ocr_vlm_LlamaCppBridge_nativeGenerateText(
     JNIEnv * env,
     jclass /*clazz*/,
     jstring jModelPath,
@@ -1482,7 +1482,7 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateText(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateTextStream(
+Java_com_amresalehin_emregallery_intelligence_ocr_vlm_LlamaCppBridge_nativeGenerateTextStream(
     JNIEnv * env,
     jclass /*clazz*/,
     jstring jModelPath,
@@ -1543,7 +1543,7 @@ Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeGenerateTextStream
 }
 
 JNIEXPORT void JNICALL
-Java_com_amresalehin_emregallery_ocr_vlm_LlamaCppBridge_nativeRelease(
+Java_com_amresalehin_emregallery_intelligence_ocr_vlm_LlamaCppBridge_nativeRelease(
     JNIEnv * /*env*/,
     jclass /*clazz*/
 ) {

@@ -145,7 +145,7 @@ jbyteArray packRpcBytes(JNIEnv* env, int32_t status, const char* data, size_t le
 }  // namespace
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeSetEnv(
+Java_com_amresalehin_emregallery_files_rclone_RcloneNativeBridge_nativeSetEnv(
     JNIEnv* env,
     jclass /* clazz */,
     jstring jKey,
@@ -168,7 +168,7 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeSetEnv(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeInitialize(
+Java_com_amresalehin_emregallery_files_rclone_RcloneNativeBridge_nativeInitialize(
     JNIEnv* /* env */,
     jclass /* clazz */
 ) {
@@ -176,7 +176,7 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeInitialize(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeFinalize(
+Java_com_amresalehin_emregallery_files_rclone_RcloneNativeBridge_nativeFinalize(
     JNIEnv* /* env */,
     jclass /* clazz */
 ) {
@@ -189,7 +189,7 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeFinalize(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeConsumeAuthUrl(
+Java_com_amresalehin_emregallery_files_rclone_RcloneNativeBridge_nativeConsumeAuthUrl(
     JNIEnv* env,
     jclass /* clazz */
 ) {
@@ -213,7 +213,7 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeConsumeAuthUrl(
  * (emojis, supplementary CJK) and eliminates intermediate std::string copies on large listings.
  */
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeRpcBytes(
+Java_com_amresalehin_emregallery_files_rclone_RcloneNativeBridge_nativeRpcBytes(
     JNIEnv* env,
     jclass /* clazz */,
     jstring jMethod,
@@ -266,7 +266,7 @@ Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeRpcBytes(
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_com_amresalehin_emregallery_rclone_RcloneNativeBridge_nativeRpc(
+Java_com_amresalehin_emregallery_files_rclone_RcloneNativeBridge_nativeRpc(
     JNIEnv* env,
     jclass /* clazz */,
     jstring jMethod,

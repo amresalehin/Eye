@@ -25,7 +25,7 @@ std::once_flag g_perl_sys_init_once;
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_amresalehin_emregallery_metadata_RealExifToolBridge_nativeRunExifTool(
+Java_com_amresalehin_emregallery_studio_metadata_RealExifToolBridge_nativeRunExifTool(
     JNIEnv* env,
     jclass /* clazz */,
     jstring jRuntimeDir,

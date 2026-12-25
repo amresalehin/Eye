@@ -10,8 +10,8 @@ import coil.decode.GifDecoder
 import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import com.amresalehin.emregallery.data.MediaStoreThumbnailFetcher
-import com.amresalehin.emregallery.data.OkHttpDownloader
+import com.amresalehin.emregallery.core.media.MediaStoreThumbnailFetcher
+import com.amresalehin.emregallery.core.storage.OkHttpDownloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,7 +68,7 @@ class GalleryApplication : Application() {
         // Clear any stale KEY_RUNNING=true persisted before a prior process death.
         IndexingForegroundService.clearStaleRunningState(this)
         // Restore any persisted Google Maps Timeline session in the background.
-        com.amresalehin.emregallery.data.TimelineImportManager.ensureRestored(this)
+        com.amresalehin.emregallery.gallery.map.TimelineImportManager.ensureRestored(this)
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val isLowRam = activityManager?.isLowRamDevice ?: false
 
@@ -104,11 +104,11 @@ class GalleryApplication : Application() {
                     .build()
             }
             .components {
-                add(com.amresalehin.emregallery.data.FaceThumbnailKeyer())
-                add(com.amresalehin.emregallery.data.FaceThumbnailFetcher.Factory(this@GalleryApplication))
-                add(com.amresalehin.emregallery.files.FilePreviewKeyer())
-                add(com.amresalehin.emregallery.files.FileExplorerThumbnailFetcher.Factory(this@GalleryApplication))
-                add(com.amresalehin.emregallery.data.VaultMediaFetcher.Factory(this@GalleryApplication))
+                add(com.amresalehin.emregallery.people.data.FaceThumbnailKeyer())
+                add(com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.Factory(this@GalleryApplication))
+                add(com.amresalehin.emregallery.files.explorer.FilePreviewKeyer())
+                add(com.amresalehin.emregallery.files.explorer.FileExplorerThumbnailFetcher.Factory(this@GalleryApplication))
+                add(com.amresalehin.emregallery.core.storage.VaultMediaFetcher.Factory(this@GalleryApplication))
                 add(MediaStoreThumbnailFetcher.Factory(this@GalleryApplication))
                 add(VideoFrameDecoder.Factory())
                 add(SvgDecoder.Factory())
@@ -136,8 +136,8 @@ class GalleryApplication : Application() {
         Coil.setImageLoader(imageLoader)
 
         // Deterministic registration of both face recognition engines
-        com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.BuffaloLFaceEngineFactory)
-        com.amresalehin.emregallery.face.FaceEngineRegistry.register(com.amresalehin.emregallery.face.EnteFaceEngineFactory)
+        com.amresalehin.emregallery.people.engine.FaceEngineRegistry.register(com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory)
+        com.amresalehin.emregallery.people.engine.FaceEngineRegistry.register(com.amresalehin.emregallery.people.engine.EnteFaceEngineFactory)
 
 
     }
@@ -153,52 +153,52 @@ class GalleryApplication : Application() {
 
         deferredStartupScope.launch {
             kotlinx.coroutines.delay(250L)
-            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
-            com.amresalehin.emregallery.face.FaceProcessingCoordinator.init(this@GalleryApplication)
-            com.amresalehin.emregallery.face.FaceClusterStore.getInstance(this@GalleryApplication)
+            com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+            com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator.init(this@GalleryApplication)
+            com.amresalehin.emregallery.people.data.FaceClusterStore.getInstance(this@GalleryApplication)
                 .prewarmActivePeopleCache(this@GalleryApplication)
         }
 
         deferredStartupScope.launch {
             kotlinx.coroutines.delay(900L)
-            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+            com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
             launch {
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
-                com.amresalehin.emregallery.ui.SharedLibVlcEngine.warmUp(this@GalleryApplication)
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.gallery.viewer.SharedLibVlcEngine.warmUp(this@GalleryApplication)
             }
             launch {
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
-                com.amresalehin.emregallery.data.AppStorageCleanupManager.pruneWebViewCachesIfOverBudget(this@GalleryApplication)
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.core.storage.AppStorageCleanupManager.pruneWebViewCachesIfOverBudget(this@GalleryApplication)
                 com.arjun.gander.GanderRuntime.warmUpWebView(this@GalleryApplication)
             }
             launch {
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
-                com.amresalehin.emregallery.data.AdBlockEngine.initialize(this@GalleryApplication)
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.browser.adblock.AdBlockEngine.initialize(this@GalleryApplication)
             }
             launch {
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
-                com.amresalehin.emregallery.files.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication)
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.files.explorer.FileExplorerEngine.prewarmPersistentIndex(this@GalleryApplication)
             }
             launch {
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
-                com.amresalehin.emregallery.data.AppStorageCleanupManager.configureBoundedMapTileCache(this@GalleryApplication)
-                com.amresalehin.emregallery.data.DownloadActivityManager.initialize(this@GalleryApplication)
-                com.amresalehin.emregallery.data.DownloadActivityManager.pruneOrphanedMediaThumbnails(this@GalleryApplication)
-                com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
-                com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(this@GalleryApplication)
-                com.amresalehin.emregallery.data.AppStorageCleanupManager.pruneCrashOrphanedTempFiles(this@GalleryApplication)
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.core.storage.AppStorageCleanupManager.configureBoundedMapTileCache(this@GalleryApplication)
+                com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.initialize(this@GalleryApplication)
+                com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.pruneOrphanedMediaThumbnails(this@GalleryApplication)
+                com.amresalehin.emregallery.browser.web.BrowserBlobCaptureStore.pruneUnusedCaptures(this@GalleryApplication)
+                com.amresalehin.emregallery.core.storage.VaultCrypto.pruneTempFiles(this@GalleryApplication)
+                com.amresalehin.emregallery.core.storage.AppStorageCleanupManager.pruneCrashOrphanedTempFiles(this@GalleryApplication)
             }
             runCatching {
-                val prefs = com.amresalehin.emregallery.data.PreferencesRepository.getInstance(this@GalleryApplication)
+                val prefs = com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(this@GalleryApplication)
                 val enabled = prefs.ocrAutoIndexEnabled.first()
-                com.amresalehin.emregallery.ocr.OcrBackgroundScheduler.syncSchedule(
+                com.amresalehin.emregallery.intelligence.ocr.OcrBackgroundScheduler.syncSchedule(
                     context = this@GalleryApplication,
                     enabled = enabled,
                     enqueueCatchUp = false
                 )
             }
             runCatching {
-                com.amresalehin.emregallery.batchorganizer.BatchWorkflowScheduler.syncAll(this@GalleryApplication)
+                com.amresalehin.emregallery.studio.batchorganizer.BatchWorkflowScheduler.syncAll(this@GalleryApplication)
             }
         }
     }
@@ -215,22 +215,22 @@ class GalleryApplication : Application() {
             when {
                 level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_CRITICAL -> {
                     coilCache?.clear()
-                    com.amresalehin.emregallery.data.FaceThumbnailFetcher.clearMetadataCache()
-                    com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
-                    com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
-                    com.amresalehin.emregallery.files.FileExplorerEngine.trimMemoryCache()
+                    com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.clearMetadataCache()
+                    com.amresalehin.emregallery.intelligence.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
+                    com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
+                    com.amresalehin.emregallery.files.explorer.FileExplorerEngine.trimMemoryCache()
                     if (level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL) {
                         CoroutineScope(Dispatchers.IO).launch {
-                            runCatching { com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll() }
-                            runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close() }
-                            runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
-                            runCatching { com.amresalehin.emregallery.capcraft.VideoOnnxCutoutEngine.close() }
+                            runCatching { com.amresalehin.emregallery.intelligence.semantic.ClipOnnxEngine.closeAll() }
+                            runCatching { com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeEmbedder.close() }
+                            runCatching { com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge.release() }
+                            runCatching { com.amresalehin.emregallery.studio.video.VideoOnnxCutoutEngine.close() }
                         }
                     }
                 }
                 level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_LOW -> {
                     coilCache?.trimMemory(level)
-                    com.amresalehin.emregallery.data.FaceThumbnailFetcher.trimMemory(level)
+                    com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.trimMemory(level)
                 }
             }
         }
@@ -240,14 +240,14 @@ class GalleryApplication : Application() {
         super.onLowMemory()
         runCatching {
             Coil.imageLoader(this).memoryCache?.clear()
-            com.amresalehin.emregallery.data.FaceThumbnailFetcher.clearMetadataCache()
-            com.amresalehin.emregallery.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
-            com.amresalehin.emregallery.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
+            com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.clearMetadataCache()
+            com.amresalehin.emregallery.intelligence.semantic.SemanticEmbeddingStore.trimCacheIfInitialized()
+            com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore.trimCacheIfInitialized()
             CoroutineScope(Dispatchers.IO).launch {
-                runCatching { com.amresalehin.emregallery.semantic.ClipOnnxEngine.closeAll() }
-                runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder.close() }
-                runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
-                runCatching { com.amresalehin.emregallery.capcraft.VideoOnnxCutoutEngine.close() }
+                runCatching { com.amresalehin.emregallery.intelligence.semantic.ClipOnnxEngine.closeAll() }
+                runCatching { com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeEmbedder.close() }
+                runCatching { com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge.release() }
+                runCatching { com.amresalehin.emregallery.studio.video.VideoOnnxCutoutEngine.close() }
             }
         }
     }

@@ -279,7 +279,7 @@ def _mux_with_android_media_muxer(video_path, audio_path, target_path):
     """Invokes AndroidMediaMuxer via Chaquopy if running on Android."""
     try:
         from java import jclass
-        muxer_cls = jclass("com.amresalehin.emregallery.data.AndroidMediaMuxer")
+        muxer_cls = jclass("com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer")
         return bool(muxer_cls.muxVideoAndAudioPaths(video_path, audio_path, target_path))
     except Exception:
         return False

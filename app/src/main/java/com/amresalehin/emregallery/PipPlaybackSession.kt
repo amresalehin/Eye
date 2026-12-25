@@ -1,7 +1,7 @@
 package com.amresalehin.emregallery
 
 import android.graphics.Rect
-import com.amresalehin.emregallery.ui.ViewerVideoState
+import com.amresalehin.emregallery.gallery.viewer.ViewerVideoState
 
 /**
  * Process-scoped handoff store that transfers a live [ViewerVideoState] from [MainActivity]'s

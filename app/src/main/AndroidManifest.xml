@@ -75,19 +75,19 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
         <service
-            android:name=".files.FileTransferService"
+            android:name=".files.explorer.FileTransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
-            android:name=".rclone.RcloneTransferService"
+            android:name=".files.rclone.RcloneTransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service
-            android:name=".batchorganizer.BatchFolderWatcherService"
+            android:name=".studio.batchorganizer.BatchFolderWatcherService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <receiver
-            android:name=".batchorganizer.BatchOrganizerBootReceiver"
+            android:name=".studio.batchorganizer.BatchOrganizerBootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -95,7 +95,7 @@
             </intent-filter>
         </receiver>
         <receiver
-            android:name=".batchorganizer.BatchOrganizerTaskerReceiver"
+            android:name=".studio.batchorganizer.BatchOrganizerTaskerReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.amresalehin.emregallery.batch.ACTION_RUN_PRESET" />
@@ -103,7 +103,7 @@
             </intent-filter>
         </receiver>
         <receiver
-            android:name=".data.DownloadNotificationActionReceiver"
+            android:name=".browser.downloader.DownloadNotificationActionReceiver"
             android:exported="false" />
         <activity
             android:name=".MainActivity"

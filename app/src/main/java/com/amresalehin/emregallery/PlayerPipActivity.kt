@@ -55,12 +55,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
-import com.amresalehin.emregallery.ui.VideoPlayerControlsBar
-import com.amresalehin.emregallery.ui.VideoPlayerSurface
-import com.amresalehin.emregallery.ui.ViewerVideoState
-import com.amresalehin.emregallery.ui.mediaPrefersPortraitOrientation
-import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
-import com.amresalehin.emregallery.ui.theme.applyEmreGalleryWindowTheme
+import com.amresalehin.emregallery.gallery.viewer.VideoPlayerControlsBar
+import com.amresalehin.emregallery.gallery.viewer.VideoPlayerSurface
+import com.amresalehin.emregallery.gallery.viewer.ViewerVideoState
+import com.amresalehin.emregallery.gallery.viewer.mediaPrefersPortraitOrientation
+import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.core.ui.theme.applyEmreGalleryWindowTheme
 import kotlin.math.roundToInt
 
 /**

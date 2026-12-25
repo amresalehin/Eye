@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
-import com.amresalehin.emregallery.ocr.OcrIndexingSettings
+import com.amresalehin.emregallery.intelligence.ocr.OcrIndexingSettings
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -17,30 +17,30 @@ import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.amresalehin.emregallery.data.MediaRepository
-import com.amresalehin.emregallery.data.MediaItem
-import com.amresalehin.emregallery.data.PreferencesRepository
-import com.amresalehin.emregallery.face.BuffaloLFaceEngine
-import com.amresalehin.emregallery.face.BuffaloLFaceEngineFactory
-import com.amresalehin.emregallery.face.FaceEngineRegistry
-import com.amresalehin.emregallery.face.FaceClusterStore
-import com.amresalehin.emregallery.face.FaceIndexingRepository
-import com.amresalehin.emregallery.face.FaceProcessingCoordinator
-import com.amresalehin.emregallery.face.FaceProcessingOperation
-import com.amresalehin.emregallery.face.FaceRecognitionSettings
-import com.amresalehin.emregallery.ai.AiMetadataStore
-import com.amresalehin.emregallery.ai.AiIndexingSettings
-import com.amresalehin.emregallery.ai.CustomAiClient
-import com.amresalehin.emregallery.data.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.data.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.ocr.TesseractOcr
-import com.amresalehin.emregallery.semantic.ClipOnnxEngine
-import com.amresalehin.emregallery.semantic.MediaKnowledgeDocumentBuilder
-import com.amresalehin.emregallery.semantic.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.semantic.MediaKnowledgeStore
-import com.amresalehin.emregallery.semantic.SemanticEmbeddingStore
-import com.amresalehin.emregallery.semantic.SemanticIndexingSettings
-import com.amresalehin.emregallery.semantic.SemanticModelManager
+import com.amresalehin.emregallery.core.catalog.MediaRepository
+import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory
+import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
+import com.amresalehin.emregallery.people.data.FaceClusterStore
+import com.amresalehin.emregallery.people.data.FaceIndexingRepository
+import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
+import com.amresalehin.emregallery.people.engine.FaceProcessingOperation
+import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
+import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
+import com.amresalehin.emregallery.intelligence.ask.CustomAiClient
+import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
+import com.amresalehin.emregallery.intelligence.semantic.ClipOnnxEngine
+import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeEmbedder
+import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.intelligence.semantic.SemanticEmbeddingStore
+import com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.intelligence.semantic.SemanticModelManager
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -100,7 +100,7 @@ data class IndexingTaskSnapshot(
 )
 
 class IndexingForegroundService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.backgroundIndexingDispatcher)
+    private val serviceScope = CoroutineScope(SupervisorJob() + com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.backgroundIndexingDispatcher)
     private val taskJobs = ConcurrentHashMap<String, Job>()
     private val pauseSignals = ConcurrentHashMap<String, MutableStateFlow<Boolean>>()
     private val timedOutTasks = ConcurrentHashMap.newKeySet<String>()
@@ -305,7 +305,7 @@ class IndexingForegroundService : Service() {
                     ACTION_START_OCR -> {
                         finalError = runOcr(
                             languages = intent?.getStringArrayListExtra(EXTRA_LANGUAGES)?.ifEmpty { arrayListOf("eng") } ?: arrayListOf("eng"),
-                            mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code) } ?: arrayListOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
+                            mlKitLanguages = intent?.getStringArrayListExtra(EXTRA_MLKIT_LANGUAGES)?.ifEmpty { arrayListOf(com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage.LATIN.code) } ?: arrayListOf(com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage.LATIN.code),
                             ppOcrPacks = intent?.getStringArrayListExtra(EXTRA_PPOCR_PACKS)?.ifEmpty { arrayListOf("en") } ?: arrayListOf("en"),
                             rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
                             modelId = intent?.getStringExtra(EXTRA_MODEL) ?: "fast",
@@ -416,28 +416,28 @@ class IndexingForegroundService : Service() {
 
     private suspend fun runOcr(
         languages: List<String>,
-        mlKitLanguages: List<String> = listOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
+        mlKitLanguages: List<String> = listOf(com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage.LATIN.code),
         ppOcrPacks: List<String> = listOf("en"),
         rescanAll: Boolean,
         modelId: String = "fast",
         engineId: String = "tesseract"
     ): String? {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
-        val isDeepRead = engineId.equals(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+        val isDeepRead = engineId.equals(com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
             engineId.equals("deep_read", ignoreCase = true) ||
             engineId.equals("deepread", ignoreCase = true)
         val isPpOcr = !isDeepRead && (engineId.equals("pp_ocrv5", ignoreCase = true) || engineId.equals("ppocrv5", ignoreCase = true))
         val isMlKit = !isDeepRead && !isPpOcr && (engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true))
-        val model = com.amresalehin.emregallery.ocr.TesseractModel.fromId(modelId)
-        val deepReadModel = com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.getSelectedModel(this)
+        val model = com.amresalehin.emregallery.intelligence.ocr.TesseractModel.fromId(modelId)
+        val deepReadModel = com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager.getSelectedModel(this)
         if (isDeepRead) {
             if (deepReadModel.supportsGeneralVision) {
                 return "${deepReadModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for Deep Read."
             }
-            if (!com.amresalehin.emregallery.ocr.vlm.DeepReadModelManager.isModelInstalled(this, deepReadModel)) {
+            if (!com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager.isModelInstalled(this, deepReadModel)) {
                 return "${deepReadModel.title} is not downloaded. Install it in OCR Settings first."
             }
-            if (!com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.isAvailable()) {
+            if (!com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge.isAvailable()) {
                 return "On-device llama.cpp runtime is not bundled in this APK."
             }
         }
@@ -451,20 +451,20 @@ class IndexingForegroundService : Service() {
             media = allOcrMedia
         ) { it.relativePath }
         val selectedCodes = when {
-            isDeepRead -> listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
+            isDeepRead -> listOf(com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
             isPpOcr -> ppOcrPacks
             isMlKit -> mlKitLanguages
             else -> languages
         }
         val selectedEngineId = when {
-            isDeepRead -> com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
-            isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.ENGINE_ID
+            isDeepRead -> com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
+            isPpOcr -> com.amresalehin.emregallery.intelligence.ocr.PpOcrV5Engine.ENGINE_ID
             isMlKit -> "google_mlkit"
             else -> "tesseract"
         }
         val selectedModelId = when {
             isDeepRead -> deepReadModel.id
-            isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.MODEL_ID
+            isPpOcr -> com.amresalehin.emregallery.intelligence.ocr.PpOcrV5Engine.MODEL_ID
             isMlKit -> ""
             else -> model.id
         }
@@ -497,7 +497,7 @@ class IndexingForegroundService : Service() {
         var failedCount = 0
         var lastFailureMessage: String? = null
         if (isDeepRead) {
-            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+            com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
                 activeNativeVlmUsers.incrementAndGet()
             }
         }
@@ -524,7 +524,7 @@ class IndexingForegroundService : Service() {
                 try {
                     val mediaUri = Uri.parse(item.uri)
                     val results = if (item.isVideo) {
-                        com.amresalehin.emregallery.ocr.VideoOcrRecognizer.recognizeVideo(
+                        com.amresalehin.emregallery.intelligence.ocr.VideoOcrRecognizer.recognizeVideo(
                             context = this,
                             uri = mediaUri,
                             durationMillis = item.durationMillis,
@@ -535,11 +535,11 @@ class IndexingForegroundService : Service() {
                         )
                     } else {
                         when {
-                            isDeepRead -> com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                                listOf(com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
+                            isDeepRead -> com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                listOf(com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadOcrEngine.recognizeDocument(this, mediaUri, deepReadModel))
                             }
-                            isPpOcr -> com.amresalehin.emregallery.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
-                            isMlKit -> com.amresalehin.emregallery.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
+                            isPpOcr -> com.amresalehin.emregallery.intelligence.ocr.PpOcrV5Engine.recognizeResults(this, mediaUri, ppOcrPacks)
+                            isMlKit -> com.amresalehin.emregallery.intelligence.ocr.MlKitOcr.recognizeResults(this, mediaUri, mlKitLanguages)
                             else -> TesseractOcr.recognizeResults(this, mediaUri, languages, model)
                         }
                     }
@@ -548,11 +548,11 @@ class IndexingForegroundService : Service() {
                             this,
                             mediaUri,
                             selectedCodes.map { code ->
-                                com.amresalehin.emregallery.ocr.OcrLanguageResult(
+                                com.amresalehin.emregallery.intelligence.ocr.OcrLanguageResult(
                                     languageCode = code,
                                     languageName = code,
                                     engine = selectedEngineId,
-                                    status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
+                                    status = com.amresalehin.emregallery.intelligence.ocr.OcrResultStatus.FAILED,
                                     errorMessage = "OCR engine returned no results.",
                                     modelId = selectedModelId
                                 )
@@ -562,13 +562,13 @@ class IndexingForegroundService : Service() {
                         TesseractOcr.saveCachedResults(this, mediaUri, results)
                     }
                     itemSucceeded = results.isNotEmpty() && results.all {
-                        it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.SUCCESS ||
-                            it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.EMPTY
+                        it.status == com.amresalehin.emregallery.intelligence.ocr.OcrResultStatus.SUCCESS ||
+                            it.status == com.amresalehin.emregallery.intelligence.ocr.OcrResultStatus.EMPTY
                     }
                     if (!itemSucceeded) {
                         failedCount++
                         lastFailureMessage = results.firstOrNull {
-                            it.status == com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED
+                            it.status == com.amresalehin.emregallery.intelligence.ocr.OcrResultStatus.FAILED
                         }?.errorMessage ?: lastFailureMessage
                     }
                 } catch (cancelled: CancellationException) {
@@ -583,9 +583,9 @@ class IndexingForegroundService : Service() {
                         TesseractOcr.saveCachedResults(
                             this, Uri.parse(item.uri),
                             selectedCodes.map { code ->
-                                com.amresalehin.emregallery.ocr.OcrLanguageResult(
+                                com.amresalehin.emregallery.intelligence.ocr.OcrLanguageResult(
                                     languageCode = code, languageName = code, engine = selectedEngineId,
-                                    status = com.amresalehin.emregallery.ocr.OcrResultStatus.FAILED,
+                                    status = com.amresalehin.emregallery.intelligence.ocr.OcrResultStatus.FAILED,
                                     errorMessage = e.message, modelId = selectedModelId
                                 )
                             }
@@ -605,16 +605,16 @@ class IndexingForegroundService : Service() {
         } finally {
             if (isDeepRead) {
                 withContext(NonCancellable) {
-                    com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                    com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
                         if (activeNativeVlmUsers.decrementAndGet() <= 0) {
                             activeNativeVlmUsers.set(0)
-                            runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                            runCatching { com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge.release() }
                         }
                     }
                 }
             }
             if (isMlKit) {
-                runCatching { com.amresalehin.emregallery.ocr.MlKitOcr.close() }
+                runCatching { com.amresalehin.emregallery.intelligence.ocr.MlKitOcr.close() }
             }
         }
         return if (failedCount > 0 && failedCount == pending.size && pending.isNotEmpty()) {
@@ -831,7 +831,7 @@ class IndexingForegroundService : Service() {
     private suspend fun awaitResume(task: String, waitForUiIdle: Boolean = true) {
         pauseSignalFor(task).first { paused -> !paused }
         if (waitForUiIdle) {
-            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+            com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
         }
         currentCoroutineContext().ensureActive()
     }
@@ -1073,7 +1073,7 @@ class IndexingForegroundService : Service() {
     private suspend fun runLocation(rescanAll: Boolean) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
         val photos = loadPhotos()
-        val cache = com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(applicationContext)
+        val cache = com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.getInstance(applicationContext)
         if (rescanAll) withContext(Dispatchers.IO) { cache.clearAll() }
         val cached = withContext(Dispatchers.IO) { cache.loadAll() }
         val pending = if (rescanAll) photos else photos.filterNot { cached.containsKey(it.uri) }
@@ -1087,7 +1087,7 @@ class IndexingForegroundService : Service() {
             awaitResume(TASK_LOCATION)
             currentCoroutineContext().ensureActive()
             val point = withContext(Dispatchers.IO) {
-                com.amresalehin.emregallery.data.PhotoMapLocationCache.extractLocation(applicationContext, item.uri, isVideo = item.isVideo)
+                com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.extractLocation(applicationContext, item.uri, isVideo = item.isVideo)
             }
             withContext(Dispatchers.IO) {
                 cache.save(item.uri, point)
@@ -1119,9 +1119,9 @@ class IndexingForegroundService : Service() {
         val photos = AiIndexingSettings.filterMediaForAiIndexing(applicationContext, loadPhotos()) { it.relativePath }
         var failedCount = 0
         var lastError: String? = null
-        val isOnDeviceAiVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+        val isOnDeviceAiVlm = com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
         if (isOnDeviceAiVlm) {
-            com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+            com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
                 activeNativeVlmUsers.incrementAndGet()
             }
         }
@@ -1180,7 +1180,7 @@ class IndexingForegroundService : Service() {
                 )
                 try {
                     val result = if (isOnDeviceAiVlm) {
-                        com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                        com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
                             aiClient.analyzeImage(
                                 context = applicationContext,
                                 mediaUri = item.uri,
@@ -1243,7 +1243,7 @@ class IndexingForegroundService : Service() {
                     completed,
                     photos.size
                 )
-                val isOnDeviceVlm = com.amresalehin.emregallery.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+                val isOnDeviceVlm = com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
                 if (!isOnDeviceVlm && config.batchDelayMs > 0L) {
                     delay(config.batchDelayMs)
                 }
@@ -1252,10 +1252,10 @@ class IndexingForegroundService : Service() {
         } finally {
             if (isOnDeviceAiVlm) {
                 withContext(NonCancellable) {
-                    com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                    com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.nativeVlmMutex.withLock {
                         if (activeNativeVlmUsers.decrementAndGet() <= 0) {
                             activeNativeVlmUsers.set(0)
-                            runCatching { com.amresalehin.emregallery.ocr.vlm.LlamaCppBridge.release() }
+                            runCatching { com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge.release() }
                         }
                     }
                 }
@@ -1271,11 +1271,11 @@ class IndexingForegroundService : Service() {
         retryFailedOnly: Boolean
     ): String? {
         val appCtx = applicationContext
-        val config = com.amresalehin.emregallery.speech.SpeechToTextSettings.current(appCtx)
-        val fullStorage = com.amresalehin.emregallery.pkm.KnowledgeVaultManager
+        val config = com.amresalehin.emregallery.intelligence.speech.SpeechToTextSettings.current(appCtx)
+        val fullStorage = com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
             .resolveFullExternalStorageRoot()
         val availableRoots = buildList {
-            com.amresalehin.emregallery.pkm.KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)
+            com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)
                 .forEach { (root, _) ->
                     if (fullStorage != null && root.absolutePath == fullStorage.absolutePath) {
                         val children = root.listFiles()
@@ -1301,12 +1301,12 @@ class IndexingForegroundService : Service() {
             .flatMap { root ->
                 root.walkTopDown()
                     .onEnter { dir ->
-                        !com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer
+                        !com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
                             .isIgnoredDirectoryName(dir.name)
                     }
                     .filter { file ->
                         file.isFile && file.extension.lowercase() in
-                            com.amresalehin.emregallery.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
+                            com.amresalehin.emregallery.intelligence.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
                     }
             }
             .distinctBy { it.absolutePath }
@@ -1322,7 +1322,7 @@ class IndexingForegroundService : Service() {
         }
         val targetFiles = if (retryFailedOnly) {
             audioFiles.filter { file ->
-                com.amresalehin.emregallery.pkm.KnowledgeUri.forFile(file.absolutePath) in initiallyFailedUris
+                com.amresalehin.emregallery.pkm.vault.KnowledgeUri.forFile(file.absolutePath) in initiallyFailedUris
             }
         } else {
             audioFiles
@@ -1364,7 +1364,7 @@ class IndexingForegroundService : Service() {
             return null
         }
 
-        val vaultRoot = com.amresalehin.emregallery.pkm.KnowledgeVaultManager.resolveVaultRoot(appCtx)
+        val vaultRoot = com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.resolveVaultRoot(appCtx)
         var indexed = 0
         var skipped = 0
         var failedByException = 0
@@ -1374,11 +1374,11 @@ class IndexingForegroundService : Service() {
             awaitResume(TASK_SPEECH)
             currentCoroutineContext().ensureActive()
             try {
-                val inVault = com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.isPathInsideRoot(
+                val inVault = com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.isPathInsideRoot(
                     file.absolutePath,
                     vaultRoot.absolutePath
                 )
-                val didIndex = com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexSingleFile(
+                val didIndex = com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.indexSingleFile(
                     context = appCtx,
                     file = file,
                     isVaultRoot = inVault,
@@ -1424,7 +1424,7 @@ class IndexingForegroundService : Service() {
             knowledgeStore.getFailedHashes(profile.knowledgeModelId).keys
         }.getOrDefault(emptySet())
         val failedFiles = targetFiles.filter { file ->
-            com.amresalehin.emregallery.pkm.KnowledgeUri.forFile(file.absolutePath) in failedUris ||
+            com.amresalehin.emregallery.pkm.vault.KnowledgeUri.forFile(file.absolutePath) in failedUris ||
                 file.absolutePath in exceptionPaths
         }
         val reportedFailed = maxOf(failedByException, failedFiles.size)
@@ -1459,7 +1459,7 @@ class IndexingForegroundService : Service() {
 
     private suspend fun runVisualGraph(mode: String): String? {
         val appCtx = applicationContext
-        val extractor = com.amresalehin.emregallery.pkm.KnowledgeGraphExtractor
+        val extractor = com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphExtractor
 
         return try {
             when (mode) {
@@ -1533,7 +1533,7 @@ class IndexingForegroundService : Service() {
                     postProgress(TASK_VISUAL_GRAPH, "Graph", "Linking similar documents…", -1, 0, force = true)
                     awaitResume(TASK_VISUAL_GRAPH)
                     val similarLinks = extractor.linkSemanticallySimilarDocuments(appCtx)
-                    com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
+                    com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphEvents.notifyChanged()
                     val summary = "${addedTotal} extracted · ${similarLinks} similar"
                     updateState(
                         task = TASK_VISUAL_GRAPH,
@@ -1602,7 +1602,7 @@ class IndexingForegroundService : Service() {
                         )
                         postProgress(TASK_VISUAL_GRAPH, "Graph", "${doc.title} · ${processed}/${docs.size}", processed, docs.size)
                     }
-                    com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
+                    com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphEvents.notifyChanged()
                     val summary = if (llmHits > 0) "Enriched ${llmHits}/${docs.size} · ${addedTotal} links"
                         else "Local pass on ${docs.size} · ${addedTotal} links"
                     updateState(task = TASK_VISUAL_GRAPH, running = true, processed = docs.size, total = docs.size, stage = "Enrichment complete", currentItemStatus = summary)
@@ -1636,7 +1636,7 @@ class IndexingForegroundService : Service() {
                             postProgress(TASK_VISUAL_GRAPH, "Graph", "Comparing entities · ${processed}/${total}", processed, total)
                         }
                     )
-                    com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged()
+                    com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphEvents.notifyChanged()
                     updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "Deduplication complete", currentItemStatus = "Merged ${merged} duplicates")
                     postProgress(TASK_VISUAL_GRAPH, "Graph", "Merged ${merged} duplicates", 1, 1, force = true)
                     null
@@ -1655,7 +1655,7 @@ class IndexingForegroundService : Service() {
                     postProgress(TASK_VISUAL_GRAPH, "Graph", "Removing GLiNER model…", 0, 1, force = true)
                     awaitResume(TASK_VISUAL_GRAPH)
                     val removed = withContext(Dispatchers.IO) {
-                        com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.deleteModel(appCtx)
+                        com.amresalehin.emregallery.intelligence.graph.GlinerOnnxNerEngine.deleteModel(appCtx)
                     }
                     if (!removed) "Could not remove GLiNER model" else {
                         updateState(task = TASK_VISUAL_GRAPH, running = true, processed = 1, total = 1, stage = "GLiNER removed", currentItemStatus = "GLiNER model removed")
@@ -1675,7 +1675,7 @@ class IndexingForegroundService : Service() {
                         error = null
                     )
                     postProgress(TASK_VISUAL_GRAPH, "Graph", "Downloading GLiNER…", 0, 100, force = true)
-                    val result = com.amresalehin.emregallery.pkm.GlinerOnnxNerEngine.downloadModel(
+                    val result = com.amresalehin.emregallery.intelligence.graph.GlinerOnnxNerEngine.downloadModel(
                         context = appCtx,
                         awaitIfResumed = { awaitResume(TASK_VISUAL_GRAPH, waitForUiIdle = false) },
                         onProgress = { downloaded, totalBytes ->
@@ -1724,7 +1724,7 @@ class IndexingForegroundService : Service() {
             return "Embedding model (${profile.displayName}) is not installed."
         }
         val totalFiles = withContext(Dispatchers.IO) {
-            com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx)
+            com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx)
         }
         updateState(
             task = TASK_KNOWLEDGE,
@@ -1738,7 +1738,7 @@ class IndexingForegroundService : Service() {
         refreshAggregateNotification(force = true)
 
         return try {
-            com.amresalehin.emregallery.pkm.UnifiedKnowledgeIndexer.indexAllKnowledgeRoots(
+            com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.indexAllKnowledgeRoots(
                 context = appCtx,
                 rescanAll = rescanAll,
                 beforeEachFile = {
@@ -1759,7 +1759,7 @@ class IndexingForegroundService : Service() {
                     refreshAggregateNotification(force = false)
                 }
             )
-            com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged()
+            com.amresalehin.emregallery.pkm.vault.KnowledgeLinkEvents.notifyChanged()
             null
         } catch (ce: CancellationException) {
             throw ce
@@ -1965,13 +1965,13 @@ class IndexingForegroundService : Service() {
                 clipStore.deleteBatch(staleClipUris, profile.visionModelId)
             }
             val staleKnowledgeUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys.filter { uri ->
-                com.amresalehin.emregallery.pkm.KnowledgeUri.kindOf(uri) == com.amresalehin.emregallery.pkm.KnowledgeKind.MEDIA &&
+                com.amresalehin.emregallery.pkm.vault.KnowledgeUri.kindOf(uri) == com.amresalehin.emregallery.pkm.vault.KnowledgeKind.MEDIA &&
                     uri !in visibleUriSet
             }
             if (staleKnowledgeUris.isNotEmpty()) {
                 knowledgeStore.deleteBatch(staleKnowledgeUris, profile.knowledgeModelId)
                 runCatching {
-                    com.amresalehin.emregallery.pkm.KnowledgeLinkStore
+                    com.amresalehin.emregallery.pkm.vault.KnowledgeLinkStore
                         .getInstance(applicationContext)
                         .deleteSources(staleKnowledgeUris)
                 }
@@ -1992,7 +1992,7 @@ class IndexingForegroundService : Service() {
             if (SemanticIndexingSettings.isIndexAllFolders(applicationContext)) {
                 clipStore.clearForModel(profile.visionModelId)
                 val mediaOnlyUris = knowledgeStore.getIndexedHashes(profile.knowledgeModelId).keys.filter { uri ->
-                    com.amresalehin.emregallery.pkm.KnowledgeUri.kindOf(uri) == com.amresalehin.emregallery.pkm.KnowledgeKind.MEDIA
+                    com.amresalehin.emregallery.pkm.vault.KnowledgeUri.kindOf(uri) == com.amresalehin.emregallery.pkm.vault.KnowledgeKind.MEDIA
                 }
                 if (mediaOnlyUris.isNotEmpty()) {
                     knowledgeStore.deleteBatch(mediaOnlyUris, profile.knowledgeModelId)
@@ -2017,7 +2017,7 @@ class IndexingForegroundService : Service() {
             }
         }
         val aiAnalyses = runCatching { AiMetadataStore.getInstance(applicationContext).getAllCompleted() }.getOrDefault(emptyMap())
-        val exifMap = runCatching { com.amresalehin.emregallery.data.ExifMetadataCache.getInstance(applicationContext).loadAll() }.getOrDefault(emptyMap())
+        val exifMap = runCatching { com.amresalehin.emregallery.core.media.ExifMetadataCache.getInstance(applicationContext).loadAll() }.getOrDefault(emptyMap())
         val faceStore = FaceClusterStore.getInstance(applicationContext)
         val activeFaceEngine = FaceRecognitionSettings.getActiveEngine(applicationContext)
         val faceCounts = runCatching { faceStore.getFaceCountsByMediaUri(activeFaceEngine) }.getOrDefault(emptyMap())
@@ -2068,14 +2068,14 @@ class IndexingForegroundService : Service() {
             return false
         }
 
-        com.amresalehin.emregallery.data.PlaceLocationResolver.hydrateFromDisk(applicationContext)
-        val cachedLocationsForKnowledge = runCatching { com.amresalehin.emregallery.data.PhotoMapLocationCache.getInstance(applicationContext).loadAll() }.getOrDefault(emptyMap())
+        com.amresalehin.emregallery.search.PlaceLocationResolver.hydrateFromDisk(applicationContext)
+        val cachedLocationsForKnowledge = runCatching { com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.getInstance(applicationContext).loadAll() }.getOrDefault(emptyMap())
 
         try {
             for (item in allMedia) {
                 currentCoroutineContext().ensureActive()
                 val errorEventsBefore = errorEvents
-                com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 val pauseSignal = pauseSignalFor(TASK_SEMANTIC)
                 if (pauseSignal.value) {
                     updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
@@ -2118,7 +2118,7 @@ class IndexingForegroundService : Service() {
                         addAll(namedPeopleByUri[item.uri].orEmpty())
                         addAll(customPeopleMap[item.uri].orEmpty())
                     }
-                    val effectivePlace = com.amresalehin.emregallery.data.PlaceLocationResolver.getCachedEffectivePlace(applicationContext, item.uri, cachedLocationsForKnowledge)
+                    val effectivePlace = com.amresalehin.emregallery.search.PlaceLocationResolver.getCachedEffectivePlace(applicationContext, item.uri, cachedLocationsForKnowledge)
                     val doc = MediaKnowledgeDocumentBuilder.build(
                         item = item,
                         placeName = effectivePlace,
@@ -2130,7 +2130,7 @@ class IndexingForegroundService : Service() {
                         ocrText = ocrText,
                         aiAnalysis = aiAnalyses[item.uri],
                         exif = exifMap[item.uri],
-                        userNote = com.amresalehin.emregallery.data.MediaNoteStore.getInstance(applicationContext).getNote(item.uri),
+                        userNote = com.amresalehin.emregallery.core.catalog.MediaNoteStore.getInstance(applicationContext).getNote(item.uri),
                         chunkWordLimit = profile.chunkWordLimit,
                         chunkWordOverlap = profile.chunkWordOverlap
                     )
@@ -2173,7 +2173,7 @@ class IndexingForegroundService : Service() {
                                 modelId = profile.knowledgeModelId
                             )
                             runCatching {
-                                val kg = com.amresalehin.emregallery.pkm.KnowledgeGraphStore.getInstance(applicationContext)
+                                val kg = com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphStore.getInstance(applicationContext)
                                 val effectiveTs = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
                                 val exifInfo = exifMap[item.uri]
                                 val aiInfo = aiAnalyses[item.uri]
@@ -2210,7 +2210,7 @@ class IndexingForegroundService : Service() {
                 // 2. Encode raw photo pixels with active visual encoder (CLIP / SigLIP 2).
                 var clipOk = item.isVideo || (!rescanAll && (item.uri in alreadyClip || item.uri in alreadyFailedClip))
                 if (!item.isVideo && (rescanAll || (item.uri !in alreadyClip && item.uri !in alreadyFailedClip))) {
-                    val result = com.amresalehin.emregallery.ui.UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                    val result = com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
                         runCatching {
                             ClipOnnxEngine.encodeImageUri(applicationContext, Uri.parse(item.uri), profile)
                         }
@@ -2443,7 +2443,7 @@ class IndexingForegroundService : Service() {
             rescanAll: Boolean = false,
             modelId: String = "fast",
             engineId: String = "tesseract",
-            mlKitLanguages: List<String> = listOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code),
+            mlKitLanguages: List<String> = listOf(com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage.LATIN.code),
             ppOcrPacks: List<String> = listOf("en")
         ) =
             command(context, ACTION_START_OCR) {
@@ -2672,15 +2672,15 @@ class IndexingForegroundService : Service() {
                 TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                     ?.isInstalled(appCtx) == true
                 TASK_SPEECH -> {
-                    val speechConfig = com.amresalehin.emregallery.speech.SpeechToTextSettings.current(appCtx)
-                    val localReady = com.amresalehin.emregallery.speech.WhisperOnnxEngine.anyTierInstalled(appCtx) != null
-                    val cloudReady = com.amresalehin.emregallery.speech.SpeechToTextEngine.isCloudSttConfigured(appCtx)
-                    val deviceReady = com.amresalehin.emregallery.speech.AndroidLiveSpeechEngine.supportsAudioSourcePipe(appCtx)
+                    val speechConfig = com.amresalehin.emregallery.intelligence.speech.SpeechToTextSettings.current(appCtx)
+                    val localReady = com.amresalehin.emregallery.intelligence.speech.WhisperOnnxEngine.anyTierInstalled(appCtx) != null
+                    val cloudReady = com.amresalehin.emregallery.intelligence.speech.SpeechToTextEngine.isCloudSttConfigured(appCtx)
+                    val deviceReady = com.amresalehin.emregallery.intelligence.speech.AndroidLiveSpeechEngine.supportsAudioSourcePipe(appCtx)
                     when (speechConfig.engineMode) {
-                        com.amresalehin.emregallery.speech.SpeechEngineMode.AUTO -> localReady || cloudReady || deviceReady
-                        com.amresalehin.emregallery.speech.SpeechEngineMode.DEVICE -> deviceReady
-                        com.amresalehin.emregallery.speech.SpeechEngineMode.LOCAL -> localReady
-                        com.amresalehin.emregallery.speech.SpeechEngineMode.CLOUD -> cloudReady
+                        com.amresalehin.emregallery.intelligence.speech.SpeechEngineMode.AUTO -> localReady || cloudReady || deviceReady
+                        com.amresalehin.emregallery.intelligence.speech.SpeechEngineMode.DEVICE -> deviceReady
+                        com.amresalehin.emregallery.intelligence.speech.SpeechEngineMode.LOCAL -> localReady
+                        com.amresalehin.emregallery.intelligence.speech.SpeechEngineMode.CLOUD -> cloudReady
                     }
                 }
                 else -> true
@@ -2715,7 +2715,7 @@ class IndexingForegroundService : Service() {
                         TASK_OCR -> {
                             val languages = runCatching { prefs.ocrLanguages.first().toList() }.getOrDefault(listOf("eng"))
                             val mlKit = runCatching { prefs.mlKitLanguages.first().toList() }
-                                .getOrDefault(listOf(com.amresalehin.emregallery.ocr.MlKitLanguage.LATIN.code))
+                                .getOrDefault(listOf(com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage.LATIN.code))
                             val ppOcr = runCatching { prefs.ppOcrScriptPacks.first().toList() }.getOrDefault(listOf("en"))
                             val model = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
                             val engine = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")

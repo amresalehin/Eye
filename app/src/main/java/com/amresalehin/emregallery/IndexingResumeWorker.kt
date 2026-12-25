@@ -8,11 +8,11 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.amresalehin.emregallery.data.PreferencesRepository
-import com.amresalehin.emregallery.face.FaceRecognitionSettings
+import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import android.app.ForegroundServiceStartNotAllowedException
 import android.os.Build
-import com.amresalehin.emregallery.ocr.MlKitLanguage
+import com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit

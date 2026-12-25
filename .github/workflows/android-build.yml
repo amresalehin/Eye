@@ -265,14 +265,14 @@ jobs:
           path: |
             third_party/perl-android
             app/src/main/assets/exiftool_bundle.zip
-          key: perl-exiftool-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-5.40.0-13.69-${{ hashFiles('scripts/build_perl_android.sh', 'scripts/bundle_exiftool_assets.sh') }}
+          key: perl-exiftool-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-5.40.0-13.69-${{ hashFiles('scripts/native/build_perl_android.sh', 'scripts/assets/bundle_exiftool_assets.sh') }}
 
       - name: Build Android libperl & bundle Image-ExifTool
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/build_perl_android.sh "$TARGET_ABIS"
-          bash scripts/bundle_exiftool_assets.sh "third_party/perl-android/arm64-v8a/perl-lib"
+          bash scripts/native/build_perl_android.sh "$TARGET_ABIS"
+          bash scripts/assets/bundle_exiftool_assets.sh "third_party/perl-android/arm64-v8a/perl-lib"
 
       - name: Set up Go for librclone
         uses: actions/setup-go@v5
@@ -285,13 +285,13 @@ jobs:
         with:
           path: |
             third_party/rclone-android
-          key: rclone-android-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.RCLONE_VERSION }}-${{ hashFiles('scripts/build_rclone_android.sh') }}
+          key: rclone-android-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.RCLONE_VERSION }}-${{ hashFiles('scripts/native/build_rclone_android.sh') }}
 
       - name: Build Android librclone
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/build_rclone_android.sh "$TARGET_ABIS"
+          bash scripts/native/build_rclone_android.sh "$TARGET_ABIS"
 
       - name: Set up Rust for Brave adblock-rust
         uses: dtolnay/rust-toolchain@stable
@@ -306,7 +306,7 @@ jobs:
             app/src/main/assets/adblock/brave_default_lists.txt.gz
             ~/.cargo/registry
             ~/.cargo/git
-          key: brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-${{ hashFiles('native/brave-adblock-jni/**', 'scripts/build_brave_adblock_android.sh', 'scripts/bundle_brave_adblock_lists.sh') }}
+          key: brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-${{ hashFiles('native/brave-adblock-jni/**', 'scripts/native/build_brave_adblock_android.sh', 'scripts/assets/bundle_brave_adblock_lists.sh') }}
           restore-keys: |
             brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-
 
@@ -314,8 +314,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/build_brave_adblock_android.sh "$TARGET_ABIS"
-          bash scripts/bundle_brave_adblock_lists.sh
+          bash scripts/native/build_brave_adblock_android.sh "$TARGET_ABIS"
+          bash scripts/assets/bundle_brave_adblock_lists.sh
 
       - name: Cache native CMake build
         uses: actions/cache@v4

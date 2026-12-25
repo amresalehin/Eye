@@ -47,4 +47,4 @@ Optional local flags: `-PbuildLlamaNative=false` · `-PenableChaquopy=false` · 
 
 ## License
 
-`[Add License — e.g. MIT / GPL-3.0 / All Rights Reserved]`
+`[All Rights Reserved]`

@@ -31,7 +31,7 @@ fn empty_jstring<'local>(env: &JNIEnv<'local>) -> JString<'local> {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeInitFromFilterLists<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeInitFromFilterLists<
     'local,
 >(
     mut env: JNIEnv<'local>,
@@ -63,7 +63,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeInitFromSerialized<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeInitFromSerialized<
     'local,
 >(
     env: JNIEnv<'local>,
@@ -85,7 +85,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeSerialize<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeSerialize<
     'local,
 >(
     env: JNIEnv<'local>,
@@ -100,7 +100,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeCheckNetworkRequest<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeCheckNetworkRequest<
     'local,
 >(
     mut env: JNIEnv<'local>,
@@ -143,7 +143,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeGetCosmeticHideCss<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeGetCosmeticHideCss<
     'local,
 >(
     mut env: JNIEnv<'local>,
@@ -185,7 +185,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeGetCosmeticScriptlet<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeGetCosmeticScriptlet<
     'local,
 >(
     mut env: JNIEnv<'local>,
@@ -213,7 +213,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeIsLoaded<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeIsLoaded<
     'local,
 >(
     _env: JNIEnv<'local>,
@@ -227,7 +227,7 @@ pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_amresalehin_emregallery_data_BraveAdBlockNative_nativeVersion<
+pub extern "system" fn Java_com_amresalehin_emregallery_browser_adblock_BraveAdBlockNative_nativeVersion<
     'local,
 >(
     env: JNIEnv<'local>,

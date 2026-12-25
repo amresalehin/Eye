@@ -14,11 +14,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.amresalehin.emregallery.data.PreferencesRepository
-import com.amresalehin.emregallery.ui.GalleryApp
-import com.amresalehin.emregallery.ui.theme.EmreGalleryTheme
-import com.amresalehin.emregallery.ui.theme.applyEmreGalleryWindowTheme
-import com.amresalehin.emregallery.ui.theme.resolveEmreGalleryDarkTheme
+import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emregallery.navigation.GalleryApp
+import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.core.ui.theme.applyEmreGalleryWindowTheme
+import com.amresalehin.emregallery.core.ui.theme.resolveEmreGalleryDarkTheme
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -100,13 +100,13 @@ class MainActivity : FragmentActivity() {
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
             ).launch {
                 runCatching {
-                    com.amresalehin.emregallery.data.BrowserBlobCaptureStore.pruneUnusedCaptures(
+                    com.amresalehin.emregallery.browser.web.BrowserBlobCaptureStore.pruneUnusedCaptures(
                         context = appCtx,
                         minAgeMillis = 60_000L
                     )
                 }
                 runCatching {
-                    com.amresalehin.emregallery.data.VaultCrypto.pruneTempFiles(
+                    com.amresalehin.emregallery.core.storage.VaultCrypto.pruneTempFiles(
                         context = appCtx,
                         minAgeMillis = 60_000L
                     )

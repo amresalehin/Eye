@@ -12,9 +12,25 @@ Together, these roots align closely with Emre’s purpose: **to preserve what yo
 
 ## Screenshots
 
-| Gallery | Discover | File Explorer | Image Editor |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/gallery.png" alt="Gallery" width="200" /> | <img src="docs/screenshots/discover.png" alt="Discover" width="200" /> | <img src="docs/screenshots/file_explorer.png" alt="File Explorer" width="200" /> | <img src="docs/screenshots/image_editor.png" alt="Image Editor" width="200" /> |
+<table align="center">
+  <tr><th align="center">Gallery</th><th align="center">Discover</th><th align="center">File Explorer</th><th align="center">Ask Emre</th></tr>
+  <tr><td align="center"><img src="docs/screenshots/gallery.png" alt="Gallery" width="200" /></td><td align="center"><img src="docs/screenshots/discover.png" alt="Discover" width="200" /></td><td align="center"><img src="docs/screenshots/file_explorer.png" alt="File Explorer" width="200" /></td><td align="center"><img src="docs/screenshots/ask_emre.png" alt="Ask Emre" width="200" /></td></tr>
+</table>
+
+<table align="center">
+  <tr><th align="center">Search Options</th><th align="center">Indexing Status</th><th align="center">Media Analysis</th><th align="center">Speech & Transcription</th></tr>
+  <tr><td align="center"><img src="docs/screenshots/search_options.png" alt="Search Options" width="200" /></td><td align="center"><img src="docs/screenshots/indexing_status.png" alt="Indexing Status" width="200" /></td><td align="center"><img src="docs/screenshots/ai_settings.png" alt="Media Analysis" width="200" /></td><td align="center"><img src="docs/screenshots/transcription_settings.png" alt="Speech & Transcription" width="200" /></td></tr>
+</table>
+
+<table align="center">
+  <tr><th align="center">Image Editor</th><th align="center">Metadata Editor</th><th align="center">Batch Organizer</th><th align="center">Backup & Restore</th></tr>
+  <tr><td align="center"><img src="docs/screenshots/image_editor.png" alt="Image Editor" width="200" /></td><td align="center"><img src="docs/screenshots/metadata_editor.png" alt="Metadata Editor" width="200" /></td><td align="center"><img src="docs/screenshots/batch_organizer.png" alt="Batch Organizer" width="200" /></td><td align="center"><img src="docs/screenshots/backup_restore.png" alt="Backup & Restore" width="200" /></td></tr>
+</table>
+
+<table align="center">
+  <tr><th align="center">Bookmarks</th><th align="center">Bookmark Detail</th></tr>
+  <tr><td align="center"><img src="docs/screenshots/bookmarks.png" alt="Bookmarks" width="200" /></td><td align="center"><img src="docs/screenshots/bookmark_detail.png" alt="Bookmark Detail" width="200" /></td></tr>
+</table>
 
 ## A Quiet Space for What Matters
 

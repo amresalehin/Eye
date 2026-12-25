@@ -91,7 +91,6 @@ import com.amresalehin.emregallery.intelligence.ocr.LanguageChip
 import com.amresalehin.emregallery.intelligence.ocr.LanguageChipAvailability
 import com.amresalehin.emregallery.intelligence.ocr.SegmentOption
 import com.amresalehin.emregallery.people.ui.PeopleMinimalPill
-import com.amresalehin.emregallery.studio.metadata.MetadataManagementDrawerCard
 
 enum class DetailDrawerTab {
     OVERVIEW, ACTIONS
@@ -1853,20 +1852,6 @@ fun ActionsTabContent(
         if (!hasSavedNote) {
             item(key = "actions_note") {
                 ViewerNoteCard(item = item)
-            }
-        }
-
-        // 0. Unified Metadata Management, Explorer, Editor, Sidecar Sync & Undo
-        if (onOpenMetadataExplorer != null && onOpenMetadataEditor != null) {
-            item(key = "actions_metadata_management") {
-                MetadataManagementDrawerCard(
-                    item = item,
-                    allMediaByUri = allMediaByUri,
-                    onOpenExplorer = onOpenMetadataExplorer,
-                    onOpenEditor = onOpenMetadataEditor,
-                    onOpenUndoHistory = { onOpenMetadataUndoHistory?.invoke() },
-                    onPrivacyShare = { onPrivacyShare?.invoke() }
-                )
             }
         }
 

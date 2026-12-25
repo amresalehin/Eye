@@ -32,6 +32,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.testTag
 import com.amresalehin.emregallery.core.catalog.RandomSortOrder
 import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import com.amresalehin.emregallery.gallery.home.HomeFastStaggeredGridScrollbar
+import com.amresalehin.emregallery.gallery.home.SectionSelectAllHeader
+import com.amresalehin.emregallery.gallery.home.normalizeHomeGridStyle
+import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emregallery.gallery.home.trueMediaAspectRatio
 import kotlin.math.roundToInt
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureModifier
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
@@ -124,6 +134,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1244,6 +1255,16 @@ private fun PeopleGridView(
                                             )
                                         }
                                     }
+                                } else if (inSelectionMode) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f),
+                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(22.dp)
+                                    ) {}
                                 } else if (person.isPinned) {
                                     Surface(
                                         shape = CircleShape,
@@ -1426,19 +1447,30 @@ private fun PersonDetailView(
     onBulkSplitFaces: (List<Pair<String, Int>>) -> Unit
 ) {
     val gridState = rememberLazyGridState()
+    val staggeredGridState = rememberLazyStaggeredGridState()
     val scope = rememberCoroutineScope()
-    val showBackToTop by remember { derivedStateOf { gridState.firstVisibleItemIndex > 6 } }
-    val showDetailFilterRow = rememberAutoHideGridFilterRow(
-        gridState = gridState,
-        enabled = true,
-        resetKey = person.id
-    )
     var menuExpanded by remember { mutableStateOf(false) }
     var showDetailViewOptions by remember { mutableStateOf(false) }
     var detailGridColumns by remember(person.id, gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
-    var detailGridStyle by remember(person.id, gridStyle) { mutableStateOf(gridStyle) }
+    var detailGridStyle by remember(person.id, gridStyle) { mutableStateOf(normalizeHomeGridStyle(gridStyle)) }
+    var detailListView by remember(person.id) { mutableStateOf(false) }
     var detailSortOrder by remember(person.id) { mutableStateOf("date_taken_desc") }
-    var detailGroupBy by remember(person.id) { mutableStateOf("none") }
+    var detailGroupBy by remember(person.id) { mutableStateOf("month") }
+    val useStaggered = !detailListView && normalizeHomeGridStyle(detailGridStyle) == "mosaic"
+    val showBackToTop by remember(useStaggered, gridState, staggeredGridState) {
+        derivedStateOf {
+            if (useStaggered) {
+                staggeredGridState.firstVisibleItemIndex > 4 || staggeredGridState.firstVisibleItemScrollOffset > 1200
+            } else {
+                gridState.firstVisibleItemIndex > 4 || gridState.firstVisibleItemScrollOffset > 1200
+            }
+        }
+    }
+    val showDetailFilterRow = rememberAutoHideGridFilterRow(
+        gridState = gridState,
+        enabled = !useStaggered,
+        resetKey = person.id
+    )
     val randomSeed by RandomSortOrder.seed.collectAsStateWithLifecycle()
     var actionFace by remember { mutableStateOf<StoredFace?>(null) }
     var detailTab by remember(person.id) { mutableStateOf(PersonDetailTab.PHOTOS) }
@@ -1850,9 +1882,11 @@ private fun PersonDetailView(
                     }
                     out
                 }
-                val groupedDetailSections = remember(orderedItems, detailGroupBy) {
-                    if (detailGroupBy == "none") null
-                    else {
+                val detailSections = remember(orderedItems, detailGroupBy, detailTab) {
+                    if (detailGroupBy == "none") {
+                        val title = if (detailTab == PersonDetailTab.FACES) "All faces" else "All photos"
+                        listOf(title to orderedItems)
+                    } else {
                         val dayFmt = SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault())
                         val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
                         val yearFmt = SimpleDateFormat("yyyy", Locale.getDefault())
@@ -1873,183 +1907,151 @@ private fun PersonDetailView(
                         map.entries.map { it.key to it.value.toList() }
                     }
                 }
+                val normalizedDetailStyle = normalizeHomeGridStyle(detailGridStyle)
                 Box(modifier = Modifier.fillMaxSize()) {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(detailGridColumns),
-                    contentPadding = PaddingValues(
-                        start = 2.dp,
-                        end = 2.dp,
-                        top = 2.dp,
-                        bottom = bottomClearance + 12.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(rememberSlideSelectionGestureModifier(slideSelectionController, gridState))
-                ) {
-                    if (groupedDetailSections != null) {
-                        groupedDetailSections.forEach { (header, sectionItems) ->
-                            item(key = "hdr_$header", span = { GridItemSpan(maxLineSpan) }) {
-                                Text(
-                                    text = header,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                )
-                            }
-                            items(sectionItems, key = { it.second.uri }) { (face, item) ->
-                                val isSelected = item.uri in selectedMediaUris
-                                val cellRatio = if (detailTab == PersonDetailTab.PHOTOS && detailGridStyle != "square" && item.width > 0 && item.height > 0) {
-                                    (item.width.toFloat() / item.height.toFloat()).coerceIn(0.7f, 1.5f)
-                                } else 1f
-                                Box(
-                                    modifier = Modifier
-                                        .aspectRatio(cellRatio)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                        .then(rememberSlideSelectionTargetModifier(item, slideSelectionController))
-                                ) {
-                                    if (detailTab == PersonDetailTab.FACES) {
-                                        PeopleFaceThumbnail(
-                                            mediaUri = face.mediaUri,
-                                            faceIndex = face.faceIndex,
-                                            engineId = face.engineId,
-                                            bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom),
-                                            fallbackText = person.displayName,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        AsyncImage(
-                                            model = item.uri,
-                                            contentDescription = item.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                    if (isSelected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
-                                        )
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.inverseSurface,
-                                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(6.dp)
-                                                .size(22.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Check,
-                                                    contentDescription = "Selected",
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-                                        }
-                                    } else if (!inSelectionMode) {
-                                        IconButton(
-                                            onClick = { actionFace = face },
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.MoreVert,
-                                                contentDescription = "Photo options",
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else items(orderedItems, key = { it.second.uri }) { (face, item) ->
-                        val isSelected = item.uri in selectedMediaUris
-                        val cellRatio = if (detailTab == PersonDetailTab.PHOTOS && detailGridStyle != "square" && item.width > 0 && item.height > 0) {
-                            (item.width.toFloat() / item.height.toFloat()).coerceIn(0.7f, 1.5f)
-                        } else 1f
-                        Box(
+                    if (useStaggered) {
+                        LazyVerticalStaggeredGrid(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            state = staggeredGridState,
+                            columns = StaggeredGridCells.Fixed(detailGridColumns.coerceIn(1, 6)),
+                            contentPadding = PaddingValues(
+                                start = 8.dp,
+                                end = 8.dp,
+                                top = 4.dp,
+                                bottom = bottomClearance + 12.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalItemSpacing = 6.dp,
                             modifier = Modifier
-                                .aspectRatio(cellRatio)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .then(rememberSlideSelectionTargetModifier(item, slideSelectionController))
+                                .fillMaxSize()
+                                .then(rememberSlideSelectionGestureModifier(slideSelectionController, staggeredGridState))
                         ) {
-                            if (detailTab == PersonDetailTab.FACES) {
-                                PeopleFaceThumbnail(
-                                    mediaUri = face.mediaUri,
-                                    faceIndex = face.faceIndex,
-                                    engineId = face.engineId,
-                                    bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom),
-                                    fallbackText = person.displayName,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                AsyncImage(
-                                    model = item.uri,
-                                    contentDescription = item.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            if (isSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.inverseSurface,
-                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .size(22.dp)
+                            detailSections.forEachIndexed { sectionIndex, (header, sectionItems) ->
+                                item(
+                                    key = "person_sec_${header}_$sectionIndex",
+                                    span = StaggeredGridItemSpan.FullLine
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Check,
-                                            contentDescription = "Selected",
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
+                                    val allSectionSelected = sectionItems.isNotEmpty() && sectionItems.all { it.second.uri in selectedMediaUris }
+                                    SectionSelectAllHeader(
+                                        title = header,
+                                        itemCount = sectionItems.size,
+                                        allSelected = allSectionSelected,
+                                        onToggleSelectGroup = {
+                                            val uris = sectionItems.mapTo(HashSet()) { it.second.uri }
+                                            selectedMediaUris = if (allSectionSelected) {
+                                                selectedMediaUris - uris
+                                            } else {
+                                                selectedMediaUris + uris
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                                            .testTag("person_detail_group_header_$sectionIndex")
+                                    )
                                 }
-                            } else if (!inSelectionMode) {
-                                IconButton(
-                                    onClick = { actionFace = face },
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.MoreVert,
-                                        contentDescription = "Photo options",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(16.dp)
+                                staggeredItems(sectionItems, key = { it.second.uri }) { (face, item) ->
+                                    val ratio = if (detailTab == PersonDetailTab.FACES) 1f else trueMediaAspectRatio(item)
+                                    PersonDetailMediaTile(
+                                        person = person,
+                                        face = face,
+                                        item = item,
+                                        detailTab = detailTab,
+                                        aspectRatio = ratio,
+                                        listView = false,
+                                        isSelected = item.uri in selectedMediaUris,
+                                        inSelectionMode = inSelectionMode,
+                                        slideSelectionController = slideSelectionController,
+                                        onOpenAction = { actionFace = face }
                                     )
                                 }
                             }
                         }
+                        HomeFastStaggeredGridScrollbar(
+                            staggeredGridState = staggeredGridState,
+                            columns = detailGridColumns.coerceIn(1, 6),
+                            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            sections = detailFastScrollSections
+                        )
+                    } else {
+                        LazyVerticalGrid(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            state = gridState,
+                            columns = GridCells.Fixed(if (detailListView) 1 else detailGridColumns.coerceIn(1, 6)),
+                            contentPadding = PaddingValues(
+                                start = if (detailListView) 12.dp else 6.dp,
+                                end = if (detailListView) 12.dp else 6.dp,
+                                top = 4.dp,
+                                bottom = bottomClearance + 12.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(if (detailListView) 0.dp else 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (detailListView) 8.dp else 4.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(rememberSlideSelectionGestureModifier(slideSelectionController, gridState))
+                        ) {
+                            detailSections.forEachIndexed { sectionIndex, (header, sectionItems) ->
+                                item(
+                                    key = "person_sec_${header}_$sectionIndex",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    val allSectionSelected = sectionItems.isNotEmpty() && sectionItems.all { it.second.uri in selectedMediaUris }
+                                    SectionSelectAllHeader(
+                                        title = header,
+                                        itemCount = sectionItems.size,
+                                        allSelected = allSectionSelected,
+                                        onToggleSelectGroup = {
+                                            val uris = sectionItems.mapTo(HashSet()) { it.second.uri }
+                                            selectedMediaUris = if (allSectionSelected) {
+                                                selectedMediaUris - uris
+                                            } else {
+                                                selectedMediaUris + uris
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                                            .testTag("person_detail_group_header_$sectionIndex")
+                                    )
+                                }
+                                items(sectionItems, key = { it.second.uri }) { (face, item) ->
+                                    val ratio = when {
+                                        detailTab == PersonDetailTab.FACES -> 1f
+                                        normalizedDetailStyle == "masonry" && item.width > 0 && item.height > 0 ->
+                                            (item.width.toFloat() / item.height.toFloat()).coerceIn(0.65f, 1.5f)
+                                        else -> 1f
+                                    }
+                                    PersonDetailMediaTile(
+                                        person = person,
+                                        face = face,
+                                        item = item,
+                                        detailTab = detailTab,
+                                        aspectRatio = ratio,
+                                        listView = detailListView,
+                                        isSelected = item.uri in selectedMediaUris,
+                                        inSelectionMode = inSelectionMode,
+                                        slideSelectionController = slideSelectionController,
+                                        onOpenAction = { actionFace = face }
+                                    )
+                                }
+                            }
+                        }
+                        HomeFastGridScrollbar(
+                            gridState = gridState,
+                            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            sections = detailFastScrollSections
+                        )
                     }
-                }
-                HomeFastGridScrollbar(
-                    gridState = gridState,
-                    thumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    sections = detailFastScrollSections
-                )
                 }
             }
         }
 
         CollectionBackToTopButton(
             visible = showBackToTop,
-            onClick = { scope.launch { gridState.scrollToItem(0) } },
+            onClick = {
+                scope.launch {
+                    if (useStaggered) staggeredGridState.scrollToItem(0)
+                    else gridState.scrollToItem(0)
+                }
+            },
             bottomPadding = bottomClearance + 8.dp
         )
 
@@ -2207,6 +2209,9 @@ private fun PersonDetailView(
             onGridColumnsChange = { detailGridColumns = it },
             onGridStyleChange = { detailGridStyle = it },
             onDismiss = { showDetailViewOptions = false },
+            showListOption = true,
+            listViewSelected = detailListView,
+            onListViewSelected = { detailListView = it },
             hideFolderSortSection = true,
             resetGridColumns = gridColumns.coerceIn(2, 5)
         )
@@ -2309,6 +2314,207 @@ private fun PersonDetailView(
                 TextButton(onClick = { actionFace = null }) { Text("Close") }
             }
         )
+    }
+}
+
+@Composable
+private fun PersonDetailMediaTile(
+    person: PersonSummary,
+    face: StoredFace,
+    item: MediaItem,
+    detailTab: PersonDetailTab,
+    aspectRatio: Float,
+    listView: Boolean,
+    isSelected: Boolean,
+    inSelectionMode: Boolean,
+    slideSelectionController: HomeSlideSelectionController,
+    onOpenAction: () -> Unit
+) {
+    if (listView) {
+        val dateFmt = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
+        val ts = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
+        val dateText = remember(ts) { if (ts > 0L) dateFmt.format(Date(ts)) else "" }
+        val folderText = remember(item.relativePath) {
+            item.relativePath.trim('/').substringAfterLast('/').trim()
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                if (isSelected) 1.5.dp else 1.dp,
+                if (isSelected) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(rememberSlideSelectionTargetModifier(item, slideSelectionController))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    if (detailTab == PersonDetailTab.FACES) {
+                        PeopleFaceThumbnail(
+                            mediaUri = face.mediaUri,
+                            faceIndex = face.faceIndex,
+                            engineId = face.engineId,
+                            bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom),
+                            fallbackText = person.displayName,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        AsyncImage(
+                            model = item.uri,
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val meta = listOf(dateText, folderText).filter { it.isNotBlank() }.joinToString(" · ")
+                    if (meta.isNotBlank()) {
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (isSelected) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(22.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Selected",
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                } else if (inSelectionMode) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(22.dp)
+                    ) {}
+                } else {
+                    IconButton(
+                        onClick = onOpenAction,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "Photo options",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatio)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .then(rememberSlideSelectionTargetModifier(item, slideSelectionController))
+        ) {
+            if (detailTab == PersonDetailTab.FACES) {
+                PeopleFaceThumbnail(
+                    mediaUri = face.mediaUri,
+                    faceIndex = face.faceIndex,
+                    engineId = face.engineId,
+                    bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom),
+                    fallbackText = person.displayName,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AsyncImage(
+                    model = item.uri,
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = "Selected",
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            } else if (inSelectionMode) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(22.dp)
+                ) {}
+            } else {
+                IconButton(
+                    onClick = onOpenAction,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "Photo options",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -267,7 +267,7 @@ internal fun BookmarkStackDetailOverlay(
             isEnrichingAi = false
             when (outcome) {
                 is WebClipperEngine.AiEnrichmentOutcome.Success -> {
-                    Toast.makeText(context, "AI summary & tags updated", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "AI description & tags updated", Toast.LENGTH_SHORT).show()
                     onUpdated()
                 }
                 is WebClipperEngine.AiEnrichmentOutcome.Failure -> {
@@ -1259,7 +1259,7 @@ private fun BookmarkTypographicDeckCard(
                         text = clip.summary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
+                        maxLines = 8,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

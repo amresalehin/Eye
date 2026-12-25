@@ -1281,7 +1281,7 @@ internal fun AiBookmarksScreen(
                 OutlinedTextField(
                     value = systemPromptInput,
                     onValueChange = { systemPromptInput = it; feedback = null },
-                    label = { Text("System prompt") },
+                    label = { Text("System prompt (optional)") },
                     minLines = 2,
                     maxLines = 6,
                     shape = RoundedCornerShape(14.dp),
@@ -1323,7 +1323,6 @@ internal fun AiBookmarksScreen(
                         onClick = {
                             keyboardController?.hide()
                             val savedSystem = systemPromptInput.trim()
-                                .ifBlank { DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT }
                             val saved = promptInput.trim().ifBlank { DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT }
                             WebClipperEngine.updateSettings(context) {
                                 it.copy(

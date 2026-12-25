@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.pkm.webclipper
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -12,17 +14,34 @@ import org.robolectric.annotation.Config
 class BookmarkEnhancementPromptTest {
 
     @Test
-    fun defaultPrompt_expandsAllBookmarkPlaceholders() {
+    fun defaultPrompt_expandsAllBookmarkPlaceholdersWithoutExtraAppends() {
+        assertEquals("", DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT)
+        assertFalse(WebClipperSettings().aiEnrichmentIncludeExistingTags)
+
         val prompt = WebClipperEngine.buildAiEnrichmentPrompt(
             title = "A Research Article",
-            excerpt = "Article body goes here."
+            excerpt = "Article body goes here.",
+            existingTags = listOf("android", "research")
         )
 
-        assertTrue(prompt.contains("A Research Article"))
+        assertTrue(prompt.contains("Analyze the bellow content and return ONLY valid JSON in this exact schema:"))
+        assertTrue(prompt.contains("\"description\": \"Return a detailed discussion on the content of the supplied material, do not summarize. Discuss it in detail\""))
+        assertTrue(prompt.contains("\"tags\":[Return relevant tags suitable with the material separated by comma]"))
+        assertTrue(prompt.contains("Title: A Research Article"))
         assertTrue(prompt.contains("Article body goes here."))
-        assertTrue(prompt.contains("\"summary\":\"1-2 concise sentences\""))
-        assertTrue(prompt.contains("\"tags\":["))
+        assertFalse(prompt.contains("Prefer reusing relevant existing tags"))
+        assertFalse(prompt.contains("Return no more than"))
         assertNoPlaceholdersRemain(prompt)
+    }
+
+    @Test
+    fun previewAiEnrichmentRequest_omitsSystemPromptAndAppendedConstraintsByDefault() {
+        val (system, user) = WebClipperEngine.previewAiEnrichmentRequest(WebClipperSettings())
+
+        assertEquals("", system)
+        assertTrue(user.contains("\"description\":"))
+        assertFalse(user.contains("Prefer reusing relevant existing tags"))
+        assertFalse(user.contains("Return no more than"))
     }
 
     @Test
@@ -67,6 +86,55 @@ class BookmarkEnhancementPromptTest {
         assertTrue(prompt.contains("Title: Title"))
         assertTrue(prompt.contains("Excerpt"))
         assertNoPlaceholdersRemain(prompt)
+    }
+
+    @Test
+    fun aiParser_readsDetailedDescriptionWithout260CharTruncation() {
+        val longDiscussion = buildString {
+            append("Paragraph one discusses the architectural foundations in full detail, covering indexing pipelines, storage layout, and retrieval trade-offs across mobile hardware constraints. ")
+            append("Paragraph two goes deeper into cache locality, cold-start latency, and how incremental sidecar updates avoid expensive full re-scans when the user edits metadata.")
+        }
+        assertTrue(longDiscussion.length > 300)
+
+        val enrichment = WebClipperEngine.parseAiEnrichmentJson(
+            """{"description":"$longDiscussion","tags":["architecture","mobile-storage","indexing"]}"""
+        )
+
+        assertNotNull(enrichment)
+        assertEquals(longDiscussion, enrichment?.summary)
+        assertEquals(listOf("architecture", "mobile-storage", "indexing"), enrichment?.tags)
+    }
+
+    @Test
+    fun aiParser_handlesUnquotedCommaSeparatedTagsAndRawNewlinesInDescription() {
+        val raw = """
+            ```json
+            {
+            "description": "First paragraph explains the core thesis thoroughly.
+
+            Second paragraph examines practical implications and edge cases.",
+            "tags":[machine learning, neural networks, AI research]
+            }
+            ```
+        """.trimIndent()
+
+        val enrichment = WebClipperEngine.parseAiEnrichmentJson(raw)
+
+        assertNotNull(enrichment)
+        assertTrue(enrichment!!.summary!!.contains("First paragraph explains the core thesis thoroughly."))
+        assertTrue(enrichment.summary!!.contains("Second paragraph examines practical implications and edge cases."))
+        assertEquals(listOf("machine-learning", "neural-networks", "ai-research"), enrichment.tags)
+    }
+
+    @Test
+    fun aiParser_splitsSingleCommaSeparatedTagStringInsideArray() {
+        val enrichment = WebClipperEngine.parseAiEnrichmentJson(
+            """{"description":"Detailed walkthrough","tags":["kotlin, jetpack compose, android"]}"""
+        )
+
+        assertNotNull(enrichment)
+        assertEquals("Detailed walkthrough", enrichment?.summary)
+        assertEquals(listOf("kotlin", "jetpack-compose", "android"), enrichment?.tags)
     }
 
     @Test

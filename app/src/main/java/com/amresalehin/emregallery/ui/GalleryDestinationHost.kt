@@ -429,7 +429,9 @@ fun GalleryDestinationHost(
                 gridColumns = lockedPresentation.gridColumns,
                 gridStyle = lockedPresentation.gridStyle,
                 listViewSelected = lockedPresentation.listView,
-                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) }
+                onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) },
+                isRefreshing = mediaState.isRefreshing,
+                onRefresh = { viewModel.refreshMedia(userInitiated = true) }
             )
         }
 
@@ -903,7 +905,9 @@ private fun PersistentPeopleHost(
             },
             onOpenMedia = { item -> onOpenInViewer(item, peopleMedia) },
             onOpenPersonMedia = { item, personOrderedMedia -> onOpenInViewer(item, personOrderedMedia) },
-            onOpenIndexStatus = { viewModel.navigation.navigateTo(Destination.INDEXING_STATUS) }
+            onOpenIndexStatus = { viewModel.navigation.navigateTo(Destination.INDEXING_STATUS) },
+            isRefreshing = mediaState.isRefreshing,
+            onRefresh = { viewModel.refreshMedia(userInitiated = true) }
         )
     }
 }

@@ -99,6 +99,11 @@ import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.abs
 import kotlin.math.sqrt
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 enum class DownloaderViewMode {
     SEARCH_PAGE,
@@ -119,6 +124,8 @@ fun MediaInboxScreen(
     onOpenMediaItem: ((String) -> Unit)? = null,
     onOpenMediaWithList: ((String, List<String>) -> Unit)? = null,
     onOpenBrowser: ((String) -> Unit)? = null,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -509,6 +516,24 @@ fun MediaInboxScreen(
                         }
                     } else {
                         // SAVED LIBRARY VIEW
+                        val inboxHaptic = LocalHapticFeedback.current
+                        val inboxPullRefreshState = rememberPullToRefreshState()
+                        PullToRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = {
+                                inboxHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onRefresh?.invoke()
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            state = inboxPullRefreshState,
+                            indicator = {
+                                PullToRefreshDefaults.Indicator(
+                                    state = inboxPullRefreshState,
+                                    isRefreshing = isRefreshing,
+                                    modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            }
+                        ) {
                         if (filteredStacks.isNotEmpty() || isDownloading) {
                             LazyVerticalGrid(
                                 flingBehavior = rememberGalleryFlingBehavior(),
@@ -592,6 +617,7 @@ fun MediaInboxScreen(
                                     .fillMaxSize()
                                     .testTag("inbox_empty_state")
                             )
+                        }
                         }
                     }
                 }

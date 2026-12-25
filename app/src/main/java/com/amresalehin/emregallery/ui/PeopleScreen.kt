@@ -98,6 +98,9 @@ import com.amresalehin.emregallery.face.PersonSummary
 import com.amresalehin.emregallery.face.RawFaceDetection
 import com.amresalehin.emregallery.face.StoredFace
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 
 private enum class PersonDetailTab {
     ALL,
@@ -117,7 +120,9 @@ fun PeopleScreen(
     gridColumns: Int = 3,
     gridStyle: String = "square",
     onOpenPersonMedia: ((MediaItem, List<MediaItem>) -> Unit)? = null,
-    isMediaCatalogReady: Boolean = true
+    isMediaCatalogReady: Boolean = true,
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
@@ -156,6 +161,7 @@ fun PeopleScreen(
     }
     val reloadScope = rememberCoroutineScope()
     val reloadGeneration = remember { AtomicInteger(0) }
+    var isLocalPullRefreshing by remember { mutableStateOf(false) }
     val activeReloadJob = remember { AtomicReference<Job?>(null) }
     val pendingReloadDirty = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     var lastAppliedStoreVersion by remember(selectedEngineId, restoreVersion) {
@@ -1271,6 +1277,30 @@ fun PeopleScreen(
             val isInitialPeopleLoad = allPeople.isEmpty() &&
                 lastAppliedStoreVersion == -1L &&
                 lastAppliedMediaSignature == Int.MIN_VALUE
+            val peopleMainPullRefreshState = rememberPullToRefreshState()
+            val effectiveMainRefreshing = isRefreshing || isLocalPullRefreshing
+            PullToRefreshBox(
+                isRefreshing = effectiveMainRefreshing,
+                onRefresh = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    isLocalPullRefreshing = true
+                    onRefresh?.invoke()
+                    reload(forceRefresh = true)
+                    reloadScope.launch {
+                        kotlinx.coroutines.delay(550L)
+                        isLocalPullRefreshing = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                state = peopleMainPullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = peopleMainPullRefreshState,
+                        isRefreshing = effectiveMainRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            ) {
             PeopleMainBrowseContent(
                 isMainPhotoSearchActive = isMainPhotoSearchActive,
                 isInitialLoading = isInitialPeopleLoad,
@@ -1323,6 +1353,7 @@ fun PeopleScreen(
                 },
                 bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
             )
+            }
         } else if (isBulkManagingPersonFaces && selectedPerson != null) {
             PersonBulkFaceManagerView(
                 personName = if (selectedPerson.isNamed) selectedPerson.displayName else "Person",
@@ -1758,6 +1789,30 @@ fun PeopleScreen(
                 )
             }
 
+            val detailPullRefreshState = rememberPullToRefreshState()
+            val effectiveDetailRefreshing = isRefreshing || isLocalPullRefreshing
+            PullToRefreshBox(
+                isRefreshing = effectiveDetailRefreshing,
+                onRefresh = {
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    isLocalPullRefreshing = true
+                    onRefresh?.invoke()
+                    reload(forceRefresh = true)
+                    reloadScope.launch {
+                        kotlinx.coroutines.delay(550L)
+                        isLocalPullRefreshing = false
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                state = detailPullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = detailPullRefreshState,
+                        isRefreshing = effectiveDetailRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2227,6 +2282,7 @@ fun PeopleScreen(
                             .padding(horizontal = 16.dp, vertical = 16.dp)
                     )
                 }
+            }
             }
         }
     }

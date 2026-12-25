@@ -45,7 +45,14 @@ import com.amresalehin.emregallery.ocr.OcrSyncEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StorageAndDataScreen(
     onBack: () -> Unit,
@@ -247,6 +254,26 @@ fun StorageAndDataScreen(
             .fillMaxSize()
             .background(pageBackground)
     ) {
+        val storageHaptic = LocalHapticFeedback.current
+        val storagePullRefreshState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isScanning,
+            onRefresh = {
+                storageHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (!isScanning && busyKey == null) refreshBreakdown()
+            },
+            modifier = Modifier.fillMaxSize(),
+            state = storagePullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = storagePullRefreshState,
+                    isRefreshing = isScanning,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = statusBarTop + 68.dp)
+                )
+            }
+        ) {
         LazyColumn(
             flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
@@ -586,6 +613,7 @@ fun StorageAndDataScreen(
             }
             }
 
+        }
         }
 
         // Floating Top Bar matching IndexingStatusScreen & BackupRestoreScreen

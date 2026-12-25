@@ -28,7 +28,15 @@ import com.amresalehin.emregallery.data.MediaItem
 import com.amresalehin.emregallery.files.FileEntry
 import com.amresalehin.emregallery.rclone.RcloneServeManager
 import com.amresalehin.emregallery.rclone.RcloneTransferManager
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.Alignment
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RcloneScreen(
     localStorageRoot: String,
@@ -292,6 +300,28 @@ internal fun RcloneScreen(
                         )
                     }
 
+                    val rcloneHaptic = LocalHapticFeedback.current
+                    val rclonePullRefreshState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        isRefreshing = state.isLoading,
+                        onRefresh = {
+                            rcloneHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            if (activeRemote != null) {
+                                state.loadRemoteDirectory(activeRemote, currentRemotePath)
+                            } else {
+                                state.loadRemotes()
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        state = rclonePullRefreshState,
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = rclonePullRefreshState,
+                                isRefreshing = state.isLoading,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    ) {
                     when {
                         activeRemote != null -> {
                             RcloneBrowserContent(
@@ -376,6 +406,7 @@ internal fun RcloneScreen(
                                 onCopyOutput = { state.copyText("Rclone RPC", state.rpcOutput, "Copied RPC output") }
                             )
                         }
+                    }
                     }
                 }
             }

@@ -140,6 +140,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 private enum class SpeechStudioTab(val label: String, val icon: ImageVector) {
     TRANSCRIBE("Transcribe", Icons.Outlined.Audiotrack),
@@ -184,6 +190,7 @@ private val REMOTE_PRESETS = listOf(
  * - Settings: Engine, Language, Options, and Remote presets with Test & privacy host badge
  */
 @OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpeechToTextScreen(
     onOpenAiSettings: (() -> Unit)? = null,
@@ -1144,6 +1151,26 @@ fun SpeechToTextScreen(
             .background(MaterialTheme.colorScheme.background)
             .testTag("speech_to_text_screen")
     ) {
+        val sttHaptic = LocalHapticFeedback.current
+        val sttPullRefreshState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                sttHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                refreshModelAndStoreState(showFeedback = false)
+            },
+            modifier = Modifier.fillMaxSize(),
+            state = sttPullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = sttPullRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = statusBarTop + 68.dp)
+                )
+            }
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -2598,6 +2625,7 @@ fun SpeechToTextScreen(
                     }
                 }
             }
+        }
         }
 
         // Floating Top Bar matching StorageAndDataScreen & IndexingStatusScreen

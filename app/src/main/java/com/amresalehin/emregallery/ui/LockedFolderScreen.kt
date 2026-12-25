@@ -76,6 +76,11 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 /**
  * Filters private Locked Folder media by filename, path, URI, MIME type, and media kind.
@@ -186,7 +191,9 @@ fun LockedFolderScreen(
     gridColumns: Int = 2,
     gridStyle: String = "square",
     listViewSelected: Boolean = false,
-    onOpenViewOptions: () -> Unit = {}
+    onOpenViewOptions: () -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -541,6 +548,24 @@ fun LockedFolderScreen(
                     }
                 }
             } else {
+                val hapticFeedback = LocalHapticFeedback.current
+                val pullRefreshState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onRefresh?.invoke()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    state = pullRefreshState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = pullRefreshState,
+                            isRefreshing = isRefreshing,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                ) {
                 Box(Modifier.fillMaxSize()) {
                     if (!listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic") {
                         LazyVerticalStaggeredGrid(
@@ -698,6 +723,7 @@ fun LockedFolderScreen(
                             }
                         }
                     )
+                }
                 }
             }
 

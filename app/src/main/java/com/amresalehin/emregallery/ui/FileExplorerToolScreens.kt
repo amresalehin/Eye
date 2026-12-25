@@ -70,6 +70,11 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 private fun distributeAdaptivePillWidths(
     naturalWidths: List<Int>,
@@ -560,6 +565,24 @@ fun FilesRecycleBinScreen(
                     }
                 }
                 else -> {
+                    val trashHaptic = LocalHapticFeedback.current
+                    val trashPullRefreshState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        isRefreshing = loading,
+                        onRefresh = {
+                            trashHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            reloadKey++
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        state = trashPullRefreshState,
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = trashPullRefreshState,
+                                isRefreshing = loading,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    ) {
                     LazyColumn(
                         flingBehavior = rememberGalleryFlingBehavior(),
                         state = listState,
@@ -647,6 +670,7 @@ fun FilesRecycleBinScreen(
                                 }
                             }
                         }
+                    }
                     }
 
                     HomeFastScrollbar(
@@ -789,9 +813,10 @@ fun AppManagerScreen(
     var search by remember { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var reloadKey by remember { mutableIntStateOf(0) }
     var backingUpPkg by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(includeSystem) {
+    LaunchedEffect(includeSystem, reloadKey) {
         loading = true
         apps = withContext(Dispatchers.IO) {
             FileExplorerToolsEngine.listInstalledApps(context, includeSystemApps = includeSystem)
@@ -858,6 +883,24 @@ fun AppManagerScreen(
                 }
             } else {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    val appMgrHaptic = LocalHapticFeedback.current
+                    val appMgrPullRefreshState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        isRefreshing = loading,
+                        onRefresh = {
+                            appMgrHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            reloadKey++
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        state = appMgrPullRefreshState,
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = appMgrPullRefreshState,
+                                isRefreshing = loading,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    ) {
                     LazyColumn(
                         flingBehavior = rememberGalleryFlingBehavior(),
                         state = listState,
@@ -924,6 +967,7 @@ fun AppManagerScreen(
                                 }
                             }
                         }
+                    }
                     }
 
                     HomeFastScrollbar(

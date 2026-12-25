@@ -32,7 +32,7 @@ data class PendingExportRequest(
 data class BackupRestoreUiState(
     val summary: LocalIntelligenceSummary? = IntelligenceBackupManager.peekCachedLocalSummary(),
     val isRefreshingSummary: Boolean = false,
-    val selectedExportCategories: Set<BackupCategory> = BackupCategory.entries.toSet(),
+    val selectedExportCategories: Set<BackupCategory> = BackupCategory.defaultExportSelection,
     val encryptBackup: Boolean = false,
     val activeOperation: BackupOperation? = null,
     val progress: BackupProgress? = null,
@@ -161,7 +161,11 @@ object BackupRestoreUiController {
             } else {
                 state.selectedExportCategories + category
             }
-            state.copy(selectedExportCategories = next)
+            val requireEnc = next.any { it.requiresEncryption }
+            state.copy(
+                selectedExportCategories = next,
+                encryptBackup = if (requireEnc) true else state.encryptBackup
+            )
         }
     }
 
@@ -169,8 +173,11 @@ object BackupRestoreUiController {
         _uiState.update { state ->
             if (state.isBusy) return@update state
             val allSelected = state.selectedExportCategories.size == BackupCategory.entries.size
+            val next = if (allSelected) emptySet() else BackupCategory.entries.toSet()
+            val requireEnc = next.any { it.requiresEncryption }
             state.copy(
-                selectedExportCategories = if (allSelected) emptySet() else BackupCategory.entries.toSet()
+                selectedExportCategories = next,
+                encryptBackup = if (requireEnc) true else state.encryptBackup
             )
         }
     }
@@ -178,6 +185,9 @@ object BackupRestoreUiController {
     fun setEncryptBackup(enabled: Boolean) {
         _uiState.update { state ->
             if (state.isBusy) return@update state
+            if (!enabled && state.selectedExportCategories.any { it.requiresEncryption }) {
+                return@update state.copy(encryptBackup = true)
+            }
             state.copy(encryptBackup = enabled)
         }
     }
@@ -191,7 +201,9 @@ object BackupRestoreUiController {
         val state = _uiState.value
         if (state.isBusy || state.isLaunchingPicker) return false
         if (state.selectedExportCategories.isEmpty()) return false
-        if (state.encryptBackup && (passphrase.length < 4 || passphrase != passphraseConfirm)) {
+        val requiresEncryption = state.selectedExportCategories.any { it.requiresEncryption }
+        val effectiveEncrypted = state.encryptBackup || requiresEncryption
+        if (effectiveEncrypted && (passphrase.length < 4 || passphrase != passphraseConfirm)) {
             return false
         }
         val request = PendingExportRequest(

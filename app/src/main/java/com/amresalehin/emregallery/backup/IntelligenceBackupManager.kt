@@ -78,6 +78,7 @@ object IntelligenceBackupManager {
             for (dbName in cat.dbFileNames) {
                 catBytes += databaseDiskSize(appCtx, dbName)
             }
+            catBytes += BackupExpandedDataHelper.computeCategoryExtraBytes(appCtx, cat)
             sizeByCategory[cat] = catBytes
             totalDbBytes += catBytes
         }
@@ -105,6 +106,11 @@ object IntelligenceBackupManager {
             "SELECT COUNT(*) FROM photo_locations WHERE latitude IS NOT NULL AND longitude IS NOT NULL"
         )
 
+        val workflowFiles = BackupExpandedDataHelper.countWorkflowFiles(appCtx)
+        val transcriptEntries = BackupExpandedDataHelper.countTranscriptEntries(appCtx)
+        val timelineFiles = BackupExpandedDataHelper.countTimelineFiles(appCtx)
+        val lockedVaultFiles = BackupExpandedDataHelper.countLockedVaultFiles(appCtx)
+
         LocalIntelligenceSummary(
             totalDatabaseBytes = totalDbBytes,
             databaseSizeByCategory = sizeByCategory,
@@ -116,7 +122,11 @@ object IntelligenceBackupManager {
             ocrDocumentCount = ocrDocs,
             aiAnalysisCount = aiCount,
             semanticEmbeddingCount = semanticCount,
-            mappedLocationCount = mapCount
+            mappedLocationCount = mapCount,
+            workflowFileCount = workflowFiles,
+            transcriptCount = transcriptEntries,
+            timelineFileCount = timelineFiles,
+            lockedVaultFileCount = lockedVaultFiles
         ).also { cachedLocalSummary = it }
     }
 
@@ -131,6 +141,9 @@ object IntelligenceBackupManager {
             val appCtx = context.applicationContext
             val categories = options.categories
             require(categories.isNotEmpty()) { "Select at least one category to back up." }
+            if (categories.any { it.requiresEncryption } && options.passphrase.isNullOrEmpty()) {
+                throw IllegalArgumentException("Locked Folder Vault backups must be encrypted with a passphrase.")
+            }
 
             activeOperations.incrementAndGet()
             val stagingDir = try {
@@ -196,6 +209,12 @@ object IntelligenceBackupManager {
                     customPlacesStore.exportPlacesJson()
                 } else null
 
+                val appSettingsJson = if (BackupCategory.SETTINGS_AND_WORKFLOWS in categories) {
+                    onProgress(BackupProgress("Reading settings & workflows…", 0.37f))
+                    BackupExpandedDataHelper.exportAppSettingsJson(appCtx, referencedUris)
+                } else null
+                val extraFileSpecs = BackupExpandedDataHelper.collectCategoryFileSpecs(appCtx, categories)
+
                 // Build portable media fingerprints for all referenced URIs found in currentMedia.
                 onProgress(BackupProgress("Building portable media fingerprints…", 0.39f))
                 val mediaByUri = currentMedia.associateBy { it.uri }
@@ -235,6 +254,16 @@ object IntelligenceBackupManager {
                     if (includeCustomPlaces && customPlacesCount > 0) {
                         put("custom_places", customPlacesCount)
                     }
+                    if (BackupCategory.SETTINGS_AND_WORKFLOWS in categories) {
+                        put("workflows", BackupExpandedDataHelper.countWorkflowFiles(appCtx))
+                    }
+                    if (BackupCategory.TRANSCRIPTS_AND_TIMELINE in categories) {
+                        put("transcripts", BackupExpandedDataHelper.countTranscriptEntries(appCtx))
+                        put("timeline_files", BackupExpandedDataHelper.countTimelineFiles(appCtx))
+                    }
+                    if (BackupCategory.LOCKED_VAULT in categories) {
+                        put("locked_vault_files", BackupExpandedDataHelper.countLockedVaultFiles(appCtx))
+                    }
                 }
 
                 val appVersion = runCatching {
@@ -259,12 +288,15 @@ object IntelligenceBackupManager {
                 val mediaManifestBytes = BackupJsonCodec.encodeMediaFingerprints(fingerprints).toByteArray(Charsets.UTF_8)
                 val collectionsBytes = collectionsSnapshot?.let { BackupJsonCodec.encodeCollections(it).toByteArray(Charsets.UTF_8) }
                 val customPlacesBytes = customPlacesJson?.toByteArray(Charsets.UTF_8)
+                val appSettingsBytes = appSettingsJson?.toByteArray(Charsets.UTF_8)
                 val totalZipInputBytes = (
                     manifestBytes.size.toLong() +
                         mediaManifestBytes.size.toLong() +
                         (collectionsBytes?.size?.toLong() ?: 0L) +
                         (customPlacesBytes?.size?.toLong() ?: 0L) +
-                        stagedDbFiles.values.sumOf { it.length() }
+                        (appSettingsBytes?.size?.toLong() ?: 0L) +
+                        stagedDbFiles.values.sumOf { it.length() } +
+                        extraFileSpecs.sumOf { it.second.length() }
                     ).coerceAtLeast(1L)
                 var zippedBytes = 0L
 
@@ -282,6 +314,10 @@ object IntelligenceBackupManager {
                         writeBytesZipEntry(zipOut, CUSTOM_PLACES_ENTRY, customPlacesBytes)
                         zippedBytes += customPlacesBytes.size
                     }
+                    if (appSettingsBytes != null) {
+                        writeBytesZipEntry(zipOut, BackupExpandedDataHelper.APP_SETTINGS_ENTRY, appSettingsBytes)
+                        zippedBytes += appSettingsBytes.size
+                    }
                     for ((dbName, dbFile) in stagedDbFiles) {
                         val baseZipped = zippedBytes
                         writeFileZipEntry(zipOut, "$DATABASES_PREFIX$dbName", dbFile) { fileBytes ->
@@ -289,6 +325,14 @@ object IntelligenceBackupManager {
                             onProgress(BackupProgress("Compressing $dbName…", frac))
                         }
                         zippedBytes += dbFile.length()
+                    }
+                    for ((entryName, srcFile) in extraFileSpecs) {
+                        val baseZipped = zippedBytes
+                        writeFileZipEntry(zipOut, entryName, srcFile) { fileBytes ->
+                            val frac = 0.42f + 0.30f * ((baseZipped + fileBytes).toFloat() / totalZipInputBytes).coerceIn(0f, 1f)
+                            onProgress(BackupProgress("Compressing ${srcFile.name}…", frac))
+                        }
+                        zippedBytes += srcFile.length()
                     }
                 }
 
@@ -566,6 +610,22 @@ object IntelligenceBackupManager {
                     }
                 } else null
 
+                val appSettingsFile = File(extractedDir, BackupExpandedDataHelper.APP_SETTINGS_ENTRY)
+                val validatedAppSettingsJson = if (
+                    BackupCategory.SETTINGS_AND_WORKFLOWS in effectiveCategories &&
+                    appSettingsFile.isFile
+                ) {
+                    val raw = appSettingsFile.readText(Charsets.UTF_8)
+                    if (raw.isBlank()) {
+                        null
+                    } else {
+                        if (!BackupExpandedDataHelper.isValidAppSettingsJson(raw)) {
+                            throw InvalidBackupArchiveException("Backup archive contains invalid app_settings.json.")
+                        }
+                        raw
+                    }
+                } else null
+
                 // Once we begin swapping live databases and applying collections, run under
                 // NonCancellable so navigating away or coroutine cancellation cannot leave
                 // the user's databases in a half-restored state.
@@ -604,6 +664,31 @@ object IntelligenceBackupManager {
                             )
                     }
 
+                    // Restore non-secret settings & stack curation preferences if present in backup.
+                    if (validatedAppSettingsJson != null) {
+                        onProgress(BackupProgress("Restoring settings & workflows…", 0.96f))
+                        BackupExpandedDataHelper.restoreAppSettingsJson(
+                            context = appCtx,
+                            rawJson = validatedAppSettingsJson,
+                            uriMap = remapResult.uriMap,
+                            replaceExisting = (restoreMode == RestoreMode.REPLACE)
+                        )
+                    }
+
+                    // Restore expanded file stores (Batch Organizer, Date Fixer, Transcripts, Timeline, Locked Vault).
+                    if (BackupCategory.SETTINGS_AND_WORKFLOWS in effectiveCategories ||
+                        BackupCategory.TRANSCRIPTS_AND_TIMELINE in effectiveCategories ||
+                        BackupCategory.LOCKED_VAULT in effectiveCategories
+                    ) {
+                        onProgress(BackupProgress("Restoring local files & workflows…", 0.98f))
+                        BackupExpandedDataHelper.restoreCategoryFiles(
+                            context = appCtx,
+                            extractedDir = extractedDir,
+                            categories = effectiveCategories,
+                            replaceExisting = (restoreMode == RestoreMode.REPLACE)
+                        )
+                    }
+
                     // Invalidate all in-memory/persistent caches and notify every store event bus
                     // so all mounted ViewModels, SearchEngine, and UI screens resync immediately.
                     cachedLocalSummary = null
@@ -621,6 +706,7 @@ object IntelligenceBackupManager {
                     runCatching { com.amresalehin.emregallery.semantic.SemanticStoreEvents.notifyUpdated() }
                     runCatching { com.amresalehin.emregallery.semantic.MediaKnowledgeEvents.notifyUpdated() }
                     runCatching { com.amresalehin.emregallery.data.MediaNoteEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emregallery.data.MediaColorEvents.notifyChanged() }
                     runCatching { com.amresalehin.emregallery.pkm.KnowledgeLinkEvents.notifyChanged() }
                     runCatching { com.amresalehin.emregallery.pkm.KnowledgeGraphEvents.notifyChanged() }
                     runCatching { BackupRestoreEvents.notifyRestoreCompleted(effectiveCategories) }
@@ -842,6 +928,8 @@ object IntelligenceBackupManager {
         runCatching { com.amresalehin.emregallery.data.CustomPlaceStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emregallery.metadata.MetadataUndoStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.files.FileExplorerDatabase.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emregallery.data.MediaColorPaletteStore.resetInstanceForRestore() }
     }
 
     private fun checkpointDatabase(dbFile: File): Boolean {

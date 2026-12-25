@@ -39,6 +39,9 @@ internal object BackupDatabaseRewriter {
         "emre_ai_metadata.db" to listOf(
             UriColumnSpec("ai_media_analysis", "media_uri", isPrimaryKeyColumn = true)
         ),
+        "emre_media_colors.db" to listOf(
+            UriColumnSpec("media_colors", "media_uri", isPrimaryKeyColumn = true)
+        ),
         "emre_semantic_embeddings.db" to listOf(
             UriColumnSpec("semantic_embeddings", "media_uri", isPrimaryKeyColumn = true),
             UriColumnSpec("semantic_failed", "media_uri", isPrimaryKeyColumn = true)

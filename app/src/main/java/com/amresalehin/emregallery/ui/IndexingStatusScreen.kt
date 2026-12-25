@@ -48,7 +48,13 @@ import java.text.NumberFormat
 import java.util.Locale
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IndexingStatusScreen(
     media: List<MediaItem>,
@@ -166,6 +172,33 @@ fun IndexingStatusScreen(
             .background(pageBackground)
     ) {
         // Main scrollable content with two simple cards
+        val indexingHaptic = LocalHapticFeedback.current
+        val indexingPullRefreshState = rememberPullToRefreshState()
+        val isRefreshingIndexing = uiState.isRefreshing || isMediaRefreshing
+        PullToRefreshBox(
+            isRefreshing = isRefreshingIndexing,
+            onRefresh = {
+                indexingHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (!isRefreshingIndexing) {
+                    indexingNotificationsEnabled = isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING)
+                    manualRefreshTick++
+                    onRefreshMedia?.invoke()
+                    viewModel.refreshCounts(userInitiated = true)
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            state = indexingPullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = indexingPullRefreshState,
+                    isRefreshing = isRefreshingIndexing,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 56.dp)
+                )
+            }
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -464,6 +497,7 @@ fun IndexingStatusScreen(
 
             Spacer(Modifier.navigationBarsPadding())
             Spacer(Modifier.height(16.dp))
+        }
         }
 
         // Floating Top Bar: Back & Refresh Buttons

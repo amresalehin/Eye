@@ -226,7 +226,9 @@ fun GalleryUtilityDestinationHost(
                 val viewerItems = safeUris.map { resolveInboxMediaItem(it, media) }
                 val target = viewerItems.firstOrNull { it.uri == uri } ?: viewerItems.first()
                 onOpenInViewer(target, viewerItems)
-            }
+            },
+            isRefreshing = mediaState.isRefreshing,
+            onRefresh = { viewModel.refreshMedia(userInitiated = true) }
         )
 
         Destination.SEARCH -> {
@@ -329,7 +331,9 @@ fun GalleryUtilityDestinationHost(
                 },
                 initialFilter = navState.pendingSearchFilter,
                 returnToOriginOnActiveFilterBack = navState.returnToViewerOnSearchFilterBack,
-                onConsumeInitialFilter = { viewModel.navigation.consumeInitialSearchFilter() }
+                onConsumeInitialFilter = { viewModel.navigation.consumeInitialSearchFilter() },
+                isRefreshing = mediaState.isRefreshing,
+                onRefresh = { viewModel.refreshMedia(userInitiated = true) }
             )
         }
 

@@ -1954,5 +1954,12 @@ class FileExplorerDatabase(context: Context) :
                 instance ?: FileExplorerDatabase(context.applicationContext).also { instance = it }
             }
         }
+
+        fun resetInstanceForRestore() {
+            synchronized(this) {
+                runCatching { instance?.close() }
+                instance = null
+            }
+        }
     }
 }

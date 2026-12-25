@@ -25,7 +25,10 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
@@ -56,7 +59,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.ExperimentalMaterial3Api
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupRestoreScreen(
     media: List<MediaItem>,
@@ -109,6 +119,7 @@ fun BackupRestoreScreen(
     val isRestoring = uiState.isRestoring
     val controlsEnabled = !isBusy && !uiState.isLaunchingPicker
     val allCategoriesSelected = selectedExportCategories.size == BackupCategory.entries.size
+    val encryptionRequiredBySelection = selectedExportCategories.any { it.requiresEncryption }
 
     // Block system back gestures while an export, inspection, or restore is in progress
     // so it matches the disabled floating Back button.
@@ -182,6 +193,26 @@ fun BackupRestoreScreen(
             .fillMaxSize()
             .background(pageBackground)
     ) {
+        val backupHaptic = LocalHapticFeedback.current
+        val backupPullRefreshState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshingSummary,
+            onRefresh = {
+                backupHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (!isBusy) BackupRestoreUiController.refreshSummary(context)
+            },
+            modifier = Modifier.fillMaxSize(),
+            state = backupPullRefreshState,
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = backupPullRefreshState,
+                    isRefreshing = uiState.isRefreshingSummary,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = statusBarTop + 68.dp)
+                )
+            }
+        ) {
         LazyColumn(
             flingBehavior = rememberGalleryFlingBehavior(),
             state = listState,
@@ -517,7 +548,7 @@ fun BackupRestoreScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable(enabled = controlsEnabled) {
+                                .clickable(enabled = controlsEnabled && !encryptionRequiredBySelection) {
                                     val next = !encryptBackup
                                     BackupRestoreUiController.setEncryptBackup(next)
                                     if (!next) {
@@ -552,7 +583,11 @@ fun BackupRestoreScreen(
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = if (encryptBackup) "Passphrase protected" else "Optional passphrase",
+                                    text = when {
+                                        encryptionRequiredBySelection -> "Required for Locked Folder Vault"
+                                        encryptBackup -> "Passphrase protected"
+                                        else -> "Optional passphrase"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -569,7 +604,7 @@ fun BackupRestoreScreen(
                                         showExportPassphrase = false
                                     }
                                 },
-                                enabled = controlsEnabled
+                                enabled = controlsEnabled && !encryptionRequiredBySelection
                             )
                         }
 
@@ -751,6 +786,7 @@ fun BackupRestoreScreen(
                     }
                 }
             }
+        }
         }
 
         // Floating Top Bar (matching StorageAndDataScreen & MetadataSettingsScreen)
@@ -1107,6 +1143,27 @@ private fun categorySummaryLine(
         BackupCategory.EXIF_AND_MAP -> {
             if (summary.mappedLocationCount > 0) pluralize(summary.mappedLocationCount, "map pin") else null
         }
+        BackupCategory.SETTINGS_AND_WORKFLOWS -> {
+            val parts = buildList {
+                add("Preferences")
+                if (summary.workflowFileCount > 0) add(pluralize(summary.workflowFileCount, "workflow file"))
+            }
+            parts.joinToString(" · ")
+        }
+        BackupCategory.TRANSCRIPTS_AND_TIMELINE -> {
+            val parts = buildList {
+                if (summary.transcriptCount > 0) add(pluralize(summary.transcriptCount, "transcript"))
+                if (summary.timelineFileCount > 0) add(pluralize(summary.timelineFileCount, "timeline file"))
+            }
+            parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        }
+        BackupCategory.LOCKED_VAULT -> {
+            if (summary.lockedVaultFileCount > 0) {
+                "${pluralize(summary.lockedVaultFileCount, "vault file")} · Encrypted only"
+            } else {
+                "Encrypted only"
+            }
+        }
     }
 }
 
@@ -1128,4 +1185,7 @@ private fun backupCategoryIcon(category: BackupCategory): ImageVector = when (ca
     BackupCategory.AI_METADATA -> Icons.Outlined.AutoAwesome
     BackupCategory.SEMANTIC -> Icons.Default.Storage
     BackupCategory.EXIF_AND_MAP -> Icons.Default.Map
+    BackupCategory.SETTINGS_AND_WORKFLOWS -> Icons.Outlined.Tune
+    BackupCategory.TRANSCRIPTS_AND_TIMELINE -> Icons.Outlined.History
+    BackupCategory.LOCKED_VAULT -> Icons.Outlined.Lock
 }

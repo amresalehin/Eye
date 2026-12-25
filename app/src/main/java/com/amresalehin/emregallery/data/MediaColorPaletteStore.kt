@@ -322,12 +322,14 @@ class MediaColorPaletteStore private constructor(context: Context) :
             }
         }
 
-        internal fun resetInstanceForTests() {
+        fun resetInstanceForRestore() {
             synchronized(this) {
                 runCatching { instance?.close() }
                 instance = null
             }
         }
+
+        internal fun resetInstanceForTests() = resetInstanceForRestore()
 
         private fun decodeSmallBitmap(context: Context, item: MediaItem): Bitmap? {
             val uri = Uri.parse(item.uri)

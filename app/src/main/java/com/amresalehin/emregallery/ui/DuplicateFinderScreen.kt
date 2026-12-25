@@ -138,6 +138,11 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -710,6 +715,24 @@ fun DuplicateFinderScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                val dupHaptic = LocalHapticFeedback.current
+                val dupPullRefreshState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = scanning,
+                    onRefresh = {
+                        dupHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (!scanning && !busyAction) startScan()
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    state = dupPullRefreshState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = dupPullRefreshState,
+                            isRefreshing = scanning,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                ) {
                 when {
                     !hasStartedScan && !scanning -> {
                         LazyColumn(
@@ -1284,6 +1307,7 @@ fun DuplicateFinderScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

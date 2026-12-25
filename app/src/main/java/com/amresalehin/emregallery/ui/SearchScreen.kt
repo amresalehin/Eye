@@ -85,6 +85,9 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 
 internal fun shouldExitSearchToOriginOnBack(
     returnToOriginOnActiveFilter: Boolean,
@@ -130,7 +133,9 @@ fun SearchScreen(
     onAddSelectedToAlbum: (List<MediaItem>) -> Unit = {},
     onOpenAskEmre: () -> Unit = {},
     onOpenIndexingStatus: () -> Unit = {},
-    onOpenFiles: () -> Unit = {}
+    onOpenFiles: () -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -702,7 +707,24 @@ fun SearchScreen(
             Spacer(Modifier.height(6.dp))
 
             // SCREEN BODY ACCORDING TO CURRENT STAGE
-            Box(modifier = Modifier.fillMaxSize().weight(1f).clipToBounds()) {
+            val searchHaptic = LocalHapticFeedback.current
+            val searchPullRefreshState = rememberPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = {
+                    searchHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onRefresh?.invoke()
+                },
+                modifier = Modifier.fillMaxSize().weight(1f).clipToBounds(),
+                state = searchPullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = searchPullRefreshState,
+                        isRefreshing = isRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            ) {
                 when {
                     stage == SearchStage.RESULTS || (!filterState.isDefault && stage == SearchStage.DISCOVERY) -> {
                         Column(modifier = Modifier.fillMaxSize()) {

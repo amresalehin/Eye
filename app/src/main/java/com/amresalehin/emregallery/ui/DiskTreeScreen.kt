@@ -132,7 +132,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiskTreeScreen(
     rootPath: String,
@@ -529,6 +535,27 @@ fun DiskTreeScreen(
                     }
                 }
             } else {
+                val diskTreeHaptic = LocalHapticFeedback.current
+                val diskTreePullRefreshState = rememberPullToRefreshState()
+                PullToRefreshBox(
+                    isRefreshing = isScanning,
+                    onRefresh = {
+                        diskTreeHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (!isScanning) {
+                            DiskTreeEngine.invalidateCache(activeRootPath)
+                            scanNonce++
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    state = diskTreePullRefreshState,
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = diskTreePullRefreshState,
+                            isRefreshing = isScanning,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+                    }
+                ) {
                 when (viewMode) {
                     DiskTreeViewMode.TREE -> {
                         TreeHierarchyContent(
@@ -590,6 +617,7 @@ fun DiskTreeScreen(
                             onSyntheticMessage = onMessage
                         )
                     }
+                }
                 }
             }
         }

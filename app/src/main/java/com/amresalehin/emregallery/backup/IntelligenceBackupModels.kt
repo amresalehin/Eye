@@ -13,7 +13,9 @@ enum class BackupCategory(
     val id: String,
     val title: String,
     val subtitle: String,
-    val dbFileNames: List<String>
+    val dbFileNames: List<String>,
+    val defaultSelected: Boolean = true,
+    val requiresEncryption: Boolean = false
 ) {
     COLLECTIONS(
         id = "collections",
@@ -36,8 +38,8 @@ enum class BackupCategory(
     AI_METADATA(
         id = "ai_metadata",
         title = "AI Descriptions & Tags",
-        subtitle = "Generated titles, descriptions, tags & suggested albums",
-        dbFileNames = listOf("emre_ai_metadata.db")
+        subtitle = "Generated titles, descriptions, tags, colors & suggested albums",
+        dbFileNames = listOf("emre_ai_metadata.db", "emre_media_colors.db")
     ),
     SEMANTIC(
         id = "semantic",
@@ -56,9 +58,32 @@ enum class BackupCategory(
         title = "EXIF & Map Cache",
         subtitle = "Cached camera metadata & photo map coordinates",
         dbFileNames = listOf("exif_metadata_cache.db", "photo_map_locations.db", "emre_metadata.db", "emre_metadata_undo.db")
+    ),
+    SETTINGS_AND_WORKFLOWS(
+        id = "settings_and_workflows",
+        title = "Settings & Workflows",
+        subtitle = "App preferences, stack curation, metadata presets, batch workflows & date fixer",
+        dbFileNames = emptyList()
+    ),
+    TRANSCRIPTS_AND_TIMELINE(
+        id = "transcripts_and_timeline",
+        title = "Transcripts, Timeline & Files",
+        subtitle = "Speech transcripts & audio, Google Timeline session & file explorer bookmarks",
+        dbFileNames = listOf("eye_file_explorer.db")
+    ),
+    LOCKED_VAULT(
+        id = "locked_vault",
+        title = "Locked Folder Vault",
+        subtitle = "Encrypted private vault files (requires backup passphrase)",
+        dbFileNames = emptyList(),
+        defaultSelected = false,
+        requiresEncryption = true
     );
 
     companion object {
+        val defaultExportSelection: Set<BackupCategory>
+            get() = entries.filter { it.defaultSelected }.toSet()
+
         fun fromId(id: String): BackupCategory? = entries.firstOrNull { it.id == id }
     }
 }
@@ -69,7 +94,7 @@ enum class RestoreMode {
 }
 
 data class BackupOptions(
-    val categories: Set<BackupCategory> = BackupCategory.entries.toSet(),
+    val categories: Set<BackupCategory> = BackupCategory.defaultExportSelection,
     val passphrase: String? = null
 )
 
@@ -112,7 +137,7 @@ data class BackupManifest(
     val summaryCounts: Map<String, Int> = emptyMap()
 ) {
     companion object {
-        const val CURRENT_FORMAT_VERSION = 1
+        const val CURRENT_FORMAT_VERSION = 2
     }
 }
 
@@ -133,7 +158,11 @@ data class LocalIntelligenceSummary(
     val ocrDocumentCount: Int,
     val aiAnalysisCount: Int,
     val semanticEmbeddingCount: Int,
-    val mappedLocationCount: Int
+    val mappedLocationCount: Int,
+    val workflowFileCount: Int = 0,
+    val transcriptCount: Int = 0,
+    val timelineFileCount: Int = 0,
+    val lockedVaultFileCount: Int = 0
 )
 
 data class BackupProgress(

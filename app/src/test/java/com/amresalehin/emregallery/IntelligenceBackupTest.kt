@@ -117,8 +117,19 @@ class IntelligenceBackupTest {
     @Test
     fun uiControllerGuardsDoublePickerLaunchAndPreservesExportOptions() {
         val ctx = RuntimeEnvironment.getApplication()
+        // LOCKED_VAULT is opt-in by default; first All toggle selects every category (and enforces encryption),
+        // second All toggle clears selection.
+        assertFalse(BackupCategory.LOCKED_VAULT in BackupRestoreUiController.uiState.value.selectedExportCategories)
+        BackupRestoreUiController.toggleSelectAllExportCategories()
+        assertEquals(BackupCategory.entries.toSet(), BackupRestoreUiController.uiState.value.selectedExportCategories)
+        assertTrue(BackupRestoreUiController.uiState.value.encryptBackup)
+        // Encryption cannot be disabled while LOCKED_VAULT is selected.
+        BackupRestoreUiController.setEncryptBackup(false)
+        assertTrue(BackupRestoreUiController.uiState.value.encryptBackup)
+
         BackupRestoreUiController.toggleSelectAllExportCategories()
         assertTrue(BackupRestoreUiController.uiState.value.selectedExportCategories.isEmpty())
+        BackupRestoreUiController.setEncryptBackup(false)
         assertFalse(BackupRestoreUiController.prepareExportPicker("", ""))
 
         BackupRestoreUiController.toggleExportCategory(BackupCategory.COLLECTIONS)
@@ -534,8 +545,12 @@ class IntelligenceBackupTest {
     @Test
     fun knowledgeGraphAndMediaNotesAreIncludedAndRemappedCleanly() {
         assertTrue("emre_media_notes.db" in BackupCategory.COLLECTIONS.dbFileNames)
+        assertTrue("emre_media_colors.db" in BackupCategory.AI_METADATA.dbFileNames)
+        assertTrue("eye_file_explorer.db" in BackupCategory.TRANSCRIPTS_AND_TIMELINE.dbFileNames)
         assertTrue("emre_knowledge_graph.db" in BackupCategory.SEMANTIC.dbFileNames)
         assertTrue("emre_vault_workspaces.db" in BackupCategory.SEMANTIC.dbFileNames)
+        assertTrue(BackupCategory.LOCKED_VAULT.requiresEncryption)
+        assertFalse(BackupCategory.LOCKED_VAULT.defaultSelected)
 
         val tempDir = Files.createTempDirectory("emrebak_kg_test_").toFile()
         try {

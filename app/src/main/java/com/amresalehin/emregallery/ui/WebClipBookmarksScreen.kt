@@ -151,6 +151,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 
 /**
  * Minimal, strictly monochrome Bookmarks & Read-It-Later hub matching Emre Gallery's design language:
@@ -416,8 +419,11 @@ fun WebClipBookmarksScreen(
     var bookmarkPromptSaveMessage by remember { mutableStateOf<String?>(null) }
     val clipsVersion by WebClipperEngine.clipsVersion.collectAsState()
 
-    fun refreshClips() {
+    var isPullRefreshing by remember { mutableStateOf(false) }
+
+    fun refreshClips(fromPull: Boolean = false) {
         scope.launch {
+            if (fromPull) isPullRefreshing = true
             val (loaded, trashed, highlights) = withContext(Dispatchers.IO) {
                 Triple(
                     WebClipperEngine.listClips(context),
@@ -438,6 +444,7 @@ fun WebClipBookmarksScreen(
                 activeReaderClip = resolved
                 if (resolved == null) activeReaderClipPath = null
             }
+            if (fromPull) isPullRefreshing = false
         }
     }
 
@@ -1294,6 +1301,24 @@ fun WebClipBookmarksScreen(
 
             // Trash banner
             // Highlights Feed View
+            val bookmarksHaptic = LocalHapticFeedback.current
+            val bookmarksPullRefreshState = rememberPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = isPullRefreshing,
+                onRefresh = {
+                    bookmarksHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    refreshClips(fromPull = true)
+                },
+                modifier = Modifier.fillMaxSize().weight(1f),
+                state = bookmarksPullRefreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = bookmarksPullRefreshState,
+                        isRefreshing = isPullRefreshing,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            ) {
             if (isInHighlightsView) {
                 val filteredHighlights = remember(allHighlights, searchQuery) {
                     val q = searchQuery.trim().lowercase()
@@ -1473,6 +1498,7 @@ fun WebClipBookmarksScreen(
                         )
                     }
                 }
+            }
             }
         }
 

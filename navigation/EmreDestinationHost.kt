@@ -33,7 +33,7 @@ import com.amresalehin.emregallery.files.explorer.FileExplorerToolsEngine
 import com.amresalehin.emregallery.studio.video.VideoEditorRequest
 import com.amresalehin.emregallery.studio.video.VideoEditorScreen
 import com.amresalehin.emregallery.studio.imagetoolbox.ImageToolboxRequest
-import com.amresalehin.emregallery.core.catalog.GalleryMediaFilter
+import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
 import com.amresalehin.emregallery.core.catalog.MediaLibraryState
 import com.amresalehin.emregallery.core.preferences.PresentationOptions
 import com.amresalehin.emregallery.core.ui.MediaActionsController
@@ -48,7 +48,7 @@ import com.amresalehin.emregallery.gallery.collections.ArchiveScreen
 import com.amresalehin.emregallery.gallery.collections.BinScreen
 import com.amresalehin.emregallery.gallery.collections.FavouritesScreen
 import com.amresalehin.emregallery.gallery.collections.LockedFolderScreen
-import com.amresalehin.emregallery.gallery.home.GalleryViewModel
+import com.amresalehin.emregallery.gallery.home.EmreViewModel
 import com.amresalehin.emregallery.gallery.home.HomeScreen
 import com.amresalehin.emregallery.gallery.home.VisibleMediaUiState
 import com.amresalehin.emregallery.gallery.map.PhotoMapScreen
@@ -66,11 +66,11 @@ import com.amresalehin.emregallery.studio.imagetoolbox.ImageToolboxScreen
  * only the preference slices it actually reads.
  */
 @Composable
-fun GalleryDestinationHost(
-    navState: GalleryNavigationState,
+fun EmreDestinationHost(
+    navState: EmreNavigationState,
     mediaState: MediaLibraryState,
     visibleMediaState: VisibleMediaUiState,
-    scrollStates: GalleryScrollStateHolder,
+    scrollStates: EmreScrollStateHolder,
     filesScrollToTopNonce: Int = 0,
     activeCustomAlbum: CustomAlbum?,
     activeCollectionMediaType: String?,
@@ -78,9 +78,9 @@ fun GalleryDestinationHost(
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     settingsTopPadding: Dp,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     actions: MediaActionsController,
-    modalState: GalleryModalState,
+    modalState: EmreModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit,
     isPredictiveBackActive: Boolean = false,
@@ -285,10 +285,10 @@ fun GalleryDestinationHost(
             val favouritesPresentation by viewModel.prefsSlices.favourites.collectAsStateWithLifecycle()
             val favouriteItems by produceState(initialValue = emptyList(), media, collections.favourites, collections.hidden, collections.inBin, collections.archive) {
                 value = if (media.size <= 150) {
-                    GalleryMediaFilter.filterFavourites(media, collections.favourites, collections.hidden, collections.inBin, collections.archive)
+                    EmreMediaFilter.filterFavourites(media, collections.favourites, collections.hidden, collections.inBin, collections.archive)
                 } else {
                     withContext(Dispatchers.Default) {
-                        GalleryMediaFilter.filterFavourites(media, collections.favourites, collections.hidden, collections.inBin, collections.archive)
+                        EmreMediaFilter.filterFavourites(media, collections.favourites, collections.hidden, collections.inBin, collections.archive)
                     }
                 }
             }
@@ -313,10 +313,10 @@ fun GalleryDestinationHost(
             val binPresentation by viewModel.prefsSlices.bin.collectAsStateWithLifecycle()
             val binItems by produceState(initialValue = emptyList(), media, collections.inBin) {
                 value = if (media.size <= 150) {
-                    GalleryMediaFilter.filterBin(media, collections.inBin)
+                    EmreMediaFilter.filterBin(media, collections.inBin)
                 } else {
                     withContext(Dispatchers.Default) {
-                        GalleryMediaFilter.filterBin(media, collections.inBin)
+                        EmreMediaFilter.filterBin(media, collections.inBin)
                     }
                 }
             }
@@ -376,10 +376,10 @@ fun GalleryDestinationHost(
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             val recentItems by produceState(initialValue = emptyList(), media, collections.hidden, collections.inBin, collections.archive) {
                 value = if (media.size <= 150) {
-                    GalleryMediaFilter.filterRecentlyAdded(media, collections.hidden, collections.inBin, collections.archive)
+                    EmreMediaFilter.filterRecentlyAdded(media, collections.hidden, collections.inBin, collections.archive)
                 } else {
                     withContext(Dispatchers.Default) {
-                        GalleryMediaFilter.filterRecentlyAdded(media, collections.hidden, collections.inBin, collections.archive)
+                        EmreMediaFilter.filterRecentlyAdded(media, collections.hidden, collections.inBin, collections.archive)
                     }
                 }
             }
@@ -410,10 +410,10 @@ fun GalleryDestinationHost(
             val lockoutUntilMillis by viewModel.lockedFolderLockoutUntilMillis.collectAsStateWithLifecycle(initialValue = 0L)
             val legacyLocked by produceState(initialValue = emptyList(), media, collections.hidden, collections.inBin) {
                 value = if (media.size <= 150) {
-                    GalleryMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
+                    EmreMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
                 } else {
                     withContext(Dispatchers.Default) {
-                        GalleryMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
+                        EmreMediaFilter.filterLegacyLocked(media, collections.hidden, collections.inBin)
                     }
                 }
             }
@@ -467,10 +467,10 @@ fun GalleryDestinationHost(
             val archivePresentation by viewModel.prefsSlices.archive.collectAsStateWithLifecycle()
             val archiveItems by produceState(initialValue = emptyList(), media, collections.archive, collections.inBin, collections.hidden) {
                 value = if (media.size <= 150) {
-                    GalleryMediaFilter.filterArchive(media, collections.archive, collections.inBin, collections.hidden)
+                    EmreMediaFilter.filterArchive(media, collections.archive, collections.inBin, collections.hidden)
                 } else {
                     withContext(Dispatchers.Default) {
-                        GalleryMediaFilter.filterArchive(media, collections.archive, collections.inBin, collections.hidden)
+                        EmreMediaFilter.filterArchive(media, collections.archive, collections.inBin, collections.hidden)
                     }
                 }
             }
@@ -624,7 +624,7 @@ fun GalleryDestinationHost(
             val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
             val foldersPresentation by viewModel.prefsSlices.deviceFoldersCatalogue.collectAsStateWithLifecycle()
             val deviceFolderMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
-                GalleryMediaFilter.filterStandardVisible(
+                EmreMediaFilter.filterStandardVisible(
                     media = media,
                     hidden = collections.hidden,
                     inBin = collections.inBin,
@@ -727,7 +727,7 @@ fun GalleryDestinationHost(
         Destination.MEDIA_INBOX,
         Destination.BOOKMARKS,
         Destination.ASK_EMRE,
-        Destination.SEARCH -> GalleryUtilityDestinationHost(
+        Destination.SEARCH -> EmreUtilityDestinationHost(
             baseDestination = baseDestination,
             navState = navState,
             mediaState = mediaState,
@@ -757,11 +757,11 @@ private fun PersistentAlbumsHost(
     media: List<MediaItem>,
     lockedVaultCount: Int,
     isRefreshing: Boolean,
-    scrollStates: GalleryScrollStateHolder,
+    scrollStates: EmreScrollStateHolder,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
-    viewModel: GalleryViewModel,
-    modalState: GalleryModalState,
+    viewModel: EmreViewModel,
+    modalState: EmreModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit
 ) {
     val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
@@ -835,7 +835,7 @@ private fun PersistentFilesHost(
     revealFileNonce: Int,
     onConsumeRevealFile: () -> Unit,
     bottomContentPadding: Dp,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     actions: MediaActionsController,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit
@@ -894,7 +894,7 @@ private fun PersistentPeopleHost(
     isMediaCatalogReady: Boolean,
     activePersonId: String?,
     isRefreshing: Boolean,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit
 ) {
@@ -947,15 +947,15 @@ private fun PersistentHomeHost(
     isPredictiveForeground: Boolean = false,
     predictiveBackProgress: () -> Float = { 0f },
     predictiveBackEdge: () -> Int = { BackEventCompat.EDGE_LEFT },
-    navState: GalleryNavigationState,
+    navState: EmreNavigationState,
     mediaState: MediaLibraryState,
     visibleMediaState: VisibleMediaUiState,
-    scrollStates: GalleryScrollStateHolder,
+    scrollStates: EmreScrollStateHolder,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     actions: MediaActionsController,
-    modalState: GalleryModalState,
+    modalState: EmreModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit
 ) {
     val homeAndCollections by viewModel.prefsSlices.homeAndCollections.collectAsStateWithLifecycle()
@@ -1038,18 +1038,18 @@ private fun PersistentHomeHost(
 
 @Composable
 private fun CollectionMediaHost(
-    navState: GalleryNavigationState,
+    navState: EmreNavigationState,
     mediaState: MediaLibraryState,
     visibleMediaState: VisibleMediaUiState,
-    scrollStates: GalleryScrollStateHolder,
+    scrollStates: EmreScrollStateHolder,
     activeCustomAlbum: CustomAlbum?,
     activeCollectionMediaType: String?,
     activeAlbumTitle: String?,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     actions: MediaActionsController,
-    modalState: GalleryModalState,
+    modalState: EmreModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit,
     isPredictiveForeground: Boolean = false,
@@ -1154,9 +1154,9 @@ private fun FilteredCollectionHomeScreen(
     bottomContentPadding: Dp,
     selectedUris: Set<String>,
     onSelectionChange: (Set<String>) -> Unit,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     actions: MediaActionsController,
-    modalState: GalleryModalState,
+    modalState: EmreModalState,
     onBack: () -> Unit,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit
 ) {

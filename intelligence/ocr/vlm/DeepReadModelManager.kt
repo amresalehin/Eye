@@ -20,7 +20,7 @@ import java.io.RandomAccessFile
  * Manages optional on-demand GGUF + multimodal projector downloads for Tier-2 "Deep Read" OCR.
  *
  * Weights live under `filesDir/models/ocr_vlm/<model_id>/`, separate from the retired
- * `models/local_vlm` path cleaned at startup in `GalleryApplication`.
+ * `models/local_vlm` path cleaned at startup in `EmreApplication`.
  */
 object DeepReadModelManager {
 

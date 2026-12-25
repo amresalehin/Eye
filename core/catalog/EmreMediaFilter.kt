@@ -50,7 +50,7 @@ internal fun isGalleryFolderHidden(folderPath: String, hiddenFolders: Set<String
     return hiddenFolders.any { normalizeDeviceFolderPath(it).equals(normalized, ignoreCase = true) }
 }
 
-object GalleryMediaFilter {
+object EmreMediaFilter {
     const val TAG_FILTER_PREFIX = "tag:"
     private const val RECENTLY_ADDED_WINDOW_MILLIS = 30L * 24 * 60 * 60 * 1000
 
@@ -393,7 +393,7 @@ class DeviceFolderCollectionLoader(
         customTagsMap: Map<String, Set<String>> = emptyMap(),
         tagMatchedUris: Set<String> = emptySet()
     ): List<MediaItem> = if (media.size <= 150) {
-        GalleryMediaFilter.filterVisibleMedia(
+        EmreMediaFilter.filterVisibleMedia(
             media = media,
             hidden = hidden,
             inBin = inBin,
@@ -409,7 +409,7 @@ class DeviceFolderCollectionLoader(
         )
     } else {
         withContext(Dispatchers.Default) {
-            GalleryMediaFilter.filterVisibleMedia(
+            EmreMediaFilter.filterVisibleMedia(
                 media = media,
                 hidden = hidden,
                 inBin = inBin,

@@ -13,7 +13,7 @@ import com.amresalehin.emregallery.gallery.home.HomeScreenGridState
  * opened folder or album always starts cleanly at scroll offset (0, 0).
  */
 @Stable
-class GalleryScrollStateHolder(
+class EmreScrollStateHolder(
     val homeListState: LazyListState,
     val homeGridState: HomeScreenGridState,
     val albumsListState: LazyListState,
@@ -24,7 +24,7 @@ class GalleryScrollStateHolder(
 )
 
 @Composable
-fun rememberGalleryScrollStateHolder(navState: GalleryNavigationState): GalleryScrollStateHolder {
+fun rememberEmreScrollStateHolder(navState: EmreNavigationState): EmreScrollStateHolder {
     val homeListState = remember { LazyListState() }
     val homeGridState = remember { HomeScreenGridState() }
     val albumsListState = remember { LazyListState() }
@@ -63,7 +63,7 @@ fun rememberGalleryScrollStateHolder(navState: GalleryNavigationState): GalleryS
         folderListState,
         folderGridState
     ) {
-        GalleryScrollStateHolder(
+        EmreScrollStateHolder(
             homeListState = homeListState,
             homeGridState = homeGridState,
             albumsListState = albumsListState,

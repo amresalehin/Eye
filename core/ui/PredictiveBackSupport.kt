@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
 import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.GalleryNavigationState
+import com.amresalehin.emregallery.navigation.EmreNavigationState
 import com.amresalehin.emregallery.navigation.SearchStage
 import com.amresalehin.emregallery.people.ui.PeopleTab
 import com.amresalehin.emregallery.search.shouldExitSearchToOriginOnBack
@@ -43,7 +43,7 @@ internal data class PredictiveBackTransform(
 )
 
 /**
- * Pure gating predicate for the root [GalleryApp] PredictiveBackHandler.
+ * Pure gating predicate for the root [EmreApp] PredictiveBackHandler.
  * Keeps Android 14+ predictive back-to-home intact during onboarding / permission gates
  * and avoids racing with side-drawer, album-browser, or viewer handlers.
  */
@@ -66,7 +66,7 @@ internal fun shouldEnableRootPredictiveBack(
  * while a root predictive back gesture is in progress.
  */
 internal fun resolvePredictivePeekDestination(
-    navState: GalleryNavigationState,
+    navState: EmreNavigationState,
     isPredictiveBackActive: Boolean
 ): Destination? {
     if (!isPredictiveBackActive) return null
@@ -210,9 +210,9 @@ internal fun shouldInterceptPeopleBack(
 
 /**
  * Wraps a full-screen sub-screen with native Android 14+ predictive back animation
- * matching [GalleryApp]'s root predictive back physics.
+ * matching [EmreApp]'s root predictive back physics.
  * When [enabled] is false (for example, a standalone tool at destination root),
- * back gestures pass through directly to the enclosing [GalleryApp] PredictiveBackHandler.
+ * back gestures pass through directly to the enclosing [EmreApp] PredictiveBackHandler.
  */
 @Composable
 internal fun PredictiveBackSubScreenContainer(

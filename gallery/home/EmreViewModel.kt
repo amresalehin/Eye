@@ -25,18 +25,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.amresalehin.emregallery.core.catalog.DeviceFolderCollectionLoader
-import com.amresalehin.emregallery.core.catalog.GalleryMediaFilter
-import com.amresalehin.emregallery.core.catalog.GalleryMediaLoader
+import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
+import com.amresalehin.emregallery.core.catalog.EmreMediaLoader
 import com.amresalehin.emregallery.core.catalog.MediaLibraryState
 import com.amresalehin.emregallery.core.catalog.PreparedFolderCollection
 import com.amresalehin.emregallery.core.media.hasMediaLocationPermission
-import com.amresalehin.emregallery.core.preferences.GalleryPreferencesCoordinator
-import com.amresalehin.emregallery.core.preferences.GalleryPreferencesStateHolder
+import com.amresalehin.emregallery.core.preferences.EmrePreferencesCoordinator
+import com.amresalehin.emregallery.core.preferences.EmrePreferencesStateHolder
 import com.amresalehin.emregallery.gallery.albums.normalizeDeviceFolderPath
 import com.amresalehin.emregallery.gallery.map.PhotoMapBackgroundIndexer
 import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.GalleryNavigationController
-import com.amresalehin.emregallery.navigation.GalleryNavigationState
+import com.amresalehin.emregallery.navigation.EmreNavigationController
+import com.amresalehin.emregallery.navigation.EmreNavigationState
 
 data class VisibleMediaUiState(
     val homeVisibleMedia: List<MediaItem> = emptyList(),
@@ -68,29 +68,29 @@ private data class VisibleFilterInputs(
  * Top-level ViewModel for EmreGallery, coordinating media loading/pagination,
  * navigation state, preferences, progressive folder loading, and derived media views.
  */
-class GalleryViewModel(application: Application) : AndroidViewModel(application) {
+class EmreViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext: Context get() = getApplication<Application>().applicationContext
 
     val prefs = PreferencesRepository.getInstance(appContext)
     val mediaRepository = MediaRepository(appContext.contentResolver, appContext)
     val lockedVaultManager = LockedVaultManager(appContext)
-    val navigation = GalleryNavigationController()
+    val navigation = EmreNavigationController()
 
-    private val mediaLoader = GalleryMediaLoader(
+    private val mediaLoader = EmreMediaLoader(
         appContext = appContext,
         lockedVaultManager = lockedVaultManager,
         scope = viewModelScope
     )
     private val folderLoader = DeviceFolderCollectionLoader(viewModelScope)
-    private val prefsCoordinator = GalleryPreferencesCoordinator(
+    private val prefsCoordinator = EmrePreferencesCoordinator(
         prefs = prefs,
         scope = viewModelScope,
         onSetAlbumCatalogListView = { navigation.setAlbumCatalogListView(it) }
     )
 
     val mediaState: StateFlow<MediaLibraryState> = mediaLoader.state
-    val prefsSlices = GalleryPreferencesStateHolder(prefs, viewModelScope)
-    val navigationState: StateFlow<GalleryNavigationState> = navigation.state
+    val prefsSlices = EmrePreferencesStateHolder(prefs, viewModelScope)
+    val navigationState: StateFlow<EmreNavigationState> = navigation.state
 
     private val _visibleMediaState = MutableStateFlow(VisibleMediaUiState())
     val visibleMediaState: StateFlow<VisibleMediaUiState> = _visibleMediaState.asStateFlow()
@@ -178,10 +178,10 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     val (media, mediaLoading) = mediaAndLoading
                     val (hidden, inBin, archive) = visibility
                     val filtered = if (media.size <= 150) {
-                        GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
+                        EmreMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
                     } else {
                         withContext(Dispatchers.Default) {
-                            GalleryMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
+                            EmreMediaFilter.filterStandardVisible(media, hidden, inBin, archive, hiddenFolders)
                         }
                     }
                     val isReady = !mediaLoading || filtered.isNotEmpty()
@@ -364,7 +364,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     _visibleMediaState.update { it.copy(peopleMediaReady = false) }
                     peopleFilterJob = launch {
                         val filtered = if (media.size <= 150) {
-                            GalleryMediaFilter.filterStandardVisible(
+                            EmreMediaFilter.filterStandardVisible(
                                 media = media,
                                 hidden = collections.hidden,
                                 inBin = collections.inBin,
@@ -373,7 +373,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                             )
                         } else {
                             withContext(Dispatchers.Default) {
-                                GalleryMediaFilter.filterStandardVisible(
+                                EmreMediaFilter.filterStandardVisible(
                                     media = media,
                                     hidden = collections.hidden,
                                     inBin = collections.inBin,
@@ -410,7 +410,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         if (media.size <= 1_000) {
             val c = prefsSlices.collections.value
             val hiddenFolders = prefsSlices.general.value.hiddenFolders
-            val immediate = GalleryMediaFilter.filterVisibleMedia(
+            val immediate = EmreMediaFilter.filterVisibleMedia(
                 media = media,
                 hidden = c.hidden,
                 inBin = c.inBin,
@@ -466,7 +466,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     ) {
         val normalizedPath = MetadataNameNormalizer.normalizeTagPath(tagPath).ifEmpty { tagPath.trim() }
         if (normalizedPath.isEmpty()) return
-        val tagFilter = GalleryMediaFilter.encodeTagFilter(normalizedPath)
+        val tagFilter = EmreMediaFilter.encodeTagFilter(normalizedPath)
         folderLoader.cancelAndClear()
         tagAiLoadJob?.cancel()
         tagAiLoadJob = null
@@ -478,7 +478,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         if (media.size <= 1_000) {
             val c = prefsSlices.collections.value
             val hiddenFolders = prefsSlices.general.value.hiddenFolders
-            val immediate = GalleryMediaFilter.filterVisibleMedia(
+            val immediate = EmreMediaFilter.filterVisibleMedia(
                 media = media,
                 hidden = c.hidden,
                 inBin = c.inBin,
@@ -581,7 +581,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         )
         val inputs = attachHiddenFolderMedia(baseInputs, hiddenFolderMediaByPath.value)
         if (inputs.hiddenFolderMediaReady && inputs.media.size <= 1_000) {
-            val immediate = GalleryMediaFilter.filterVisibleMedia(
+            val immediate = EmreMediaFilter.filterVisibleMedia(
                 media = inputs.media,
                 hidden = inputs.hidden,
                 inBin = inputs.inBin,
@@ -645,7 +645,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.w(
-                    "GalleryViewModel",
+                    "EmreViewModel",
                     "Could not load hidden folder contents for $folderPath",
                     error
                 )

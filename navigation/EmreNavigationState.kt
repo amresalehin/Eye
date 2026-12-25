@@ -23,14 +23,14 @@ import com.amresalehin.emregallery.intelligence.ask.AiSettingsDestination
  * Pure Kotlin state machine managing app navigation, back stack, viewer context,
  * collection/folder scoping, search stage, and browser visibility.
  */
-class GalleryNavigationController {
-    private val _state = MutableStateFlow(GalleryNavigationState())
-    val state: StateFlow<GalleryNavigationState> = _state.asStateFlow()
+class EmreNavigationController {
+    private val _state = MutableStateFlow(EmreNavigationState())
+    val state: StateFlow<EmreNavigationState> = _state.asStateFlow()
 
-    val current: GalleryNavigationState get() = _state.value
+    val current: EmreNavigationState get() = _state.value
 
     private fun applyNavigation(
-        s: GalleryNavigationState,
+        s: EmreNavigationState,
         dest: Destination,
         rememberPrevious: Boolean = true,
         newSelectedMedia: MediaItem? = s.selectedMedia,
@@ -46,7 +46,7 @@ class GalleryNavigationController {
         newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null,
         newBatchOrganizerRequest: BatchOrganizerRequest? = if (dest == Destination.BATCH_ORGANIZER) s.batchOrganizerRequest else null,
         newDateFixerRequest: DateFixerRequest? = if (dest == Destination.DATE_FIXER) s.dateFixerRequest else null
-    ): GalleryNavigationState {
+    ): EmreNavigationState {
         val updatedBackStack = if (rememberPrevious && s.destination != dest) {
             s.backStack + NavBackStackEntry(
                 destination = s.destination,

@@ -221,7 +221,7 @@ def patch_manifest(root: Path) -> None:
     )
     text = launcher_pattern.sub("", text)
 
-    # Apply ImageToolbox theme directly on AppActivity since host app uses Theme.EmreGallery
+    # Apply ImageToolbox theme directly on AppActivity since host app uses Theme.Emre
     if 'android:theme="@style/Theme.ImageToolbox.Launcher"' not in text:
         text = text.replace(
             'android:name=".app.presentation.AppActivity"',

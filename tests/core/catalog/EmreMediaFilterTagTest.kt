@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import com.amresalehin.emregallery.navigation.Destination
 
-class GalleryMediaFilterTagTest {
+class EmreMediaFilterTagTest {
     private fun item(id: Long, path: String = "DCIM/Camera") = MediaItem(
         id = id,
         uri = "content://media/external/images/media/$id",
@@ -22,12 +22,12 @@ class GalleryMediaFilterTagTest {
 
     @Test
     fun encodeAndExtractTagFilterPathNormalizesHierarchy() {
-        val encoded = GalleryMediaFilter.encodeTagFilter("  Travel / Japan / Kyoto  ")
+        val encoded = EmreMediaFilter.encodeTagFilter("  Travel / Japan / Kyoto  ")
         assertEquals("tag:Travel/Japan/Kyoto", encoded)
-        assertEquals("Travel/Japan/Kyoto", GalleryMediaFilter.extractTagFilterPath(encoded))
-        assertNull(GalleryMediaFilter.extractTagFilterPath("Travel/Japan/Kyoto"))
-        assertNull(GalleryMediaFilter.extractTagFilterPath("tag:   "))
-        assertNull(GalleryMediaFilter.extractTagFilterPath(null))
+        assertEquals("Travel/Japan/Kyoto", EmreMediaFilter.extractTagFilterPath(encoded))
+        assertNull(EmreMediaFilter.extractTagFilterPath("Travel/Japan/Kyoto"))
+        assertNull(EmreMediaFilter.extractTagFilterPath("tag:   "))
+        assertNull(EmreMediaFilter.extractTagFilterPath(null))
     }
 
     @Test
@@ -38,13 +38,13 @@ class GalleryMediaFilterTagTest {
         val unrelated = item(4L)
         val hiddenTagged = item(5L)
 
-        val visible = GalleryMediaFilter.filterVisibleMedia(
+        val visible = EmreMediaFilter.filterVisibleMedia(
             media = listOf(directTag, nestedTag, aiOnlyTag, unrelated, hiddenTagged),
             hidden = setOf(hiddenTagged.uri),
             inBin = emptySet(),
             archive = emptySet(),
             favourites = emptySet(),
-            albumFilter = GalleryMediaFilter.encodeTagFilter("Travel"),
+            albumFilter = EmreMediaFilter.encodeTagFilter("Travel"),
             albumFilterReturnDestination = Destination.TAG_TREE,
             customAlbums = emptyList(),
             isDeviceFolderCollection = false,
@@ -62,10 +62,10 @@ class GalleryMediaFilterTagTest {
 
     @Test
     fun resolveCollectionMediaTypeAndTitleRecognizeTagCollections() {
-        val filter = GalleryMediaFilter.encodeTagFilter("Travel/Japan")
+        val filter = EmreMediaFilter.encodeTagFilter("Travel/Japan")
         assertEquals(
             "tag",
-            GalleryMediaFilter.resolveCollectionMediaType(
+            EmreMediaFilter.resolveCollectionMediaType(
                 albumFilter = filter,
                 albumFilterReturnDestination = Destination.TAG_TREE,
                 activeCustomAlbum = null,
@@ -74,7 +74,7 @@ class GalleryMediaFilterTagTest {
         )
         assertEquals(
             "Travel/Japan",
-            GalleryMediaFilter.resolveCollectionTitle(
+            EmreMediaFilter.resolveCollectionTitle(
                 albumFilter = filter,
                 activeCustomAlbum = null,
                 albumFilterReturnDestination = Destination.TAG_TREE,

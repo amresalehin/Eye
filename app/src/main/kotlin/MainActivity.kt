@@ -15,8 +15,8 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.navigation.GalleryApp
-import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.navigation.EmreApp
+import com.amresalehin.emregallery.core.ui.theme.EmreTheme
 import com.amresalehin.emregallery.core.ui.theme.applyEmreGalleryWindowTheme
 import com.amresalehin.emregallery.core.ui.theme.resolveEmreGalleryDarkTheme
 import kotlinx.coroutines.flow.catch
@@ -59,8 +59,8 @@ class MainActivity : FragmentActivity() {
                     LaunchState.persistTheme(applicationContext, theme)
                 }
             }
-            EmreGalleryTheme(theme = theme, window = window) {
-                GalleryApp(
+            EmreTheme(theme = theme, window = window) {
+                EmreApp(
                     externalBrowserOpenRequest = incomingBrowserRequest.value,
                     onExternalBrowserOpenRequestConsumed = { requestId ->
                         if (incomingBrowserRequest.value?.requestId == requestId) {

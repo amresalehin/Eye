@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.EmreGallery" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <style name="Theme.Emre" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:colorAccent">#777777</item>
@@ -11,7 +11,7 @@
         <item name="android:windowSplashScreenBackground">@color/emre_window_background</item>
     </style>
 
-    <style name="Theme.EmreGallery.Transparent" parent="Theme.EmreGallery">
+    <style name="Theme.Emre.Transparent" parent="Theme.Emre">
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:colorBackgroundCacheHint">@null</item>
         <item name="android:windowIsTranslucent">true</item>

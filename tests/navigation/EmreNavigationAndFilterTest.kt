@@ -9,10 +9,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.core.catalog.GalleryMediaFilter
+import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
 import com.amresalehin.emregallery.files.explorer.FileViewerMode
 
-class GalleryNavigationAndFilterTest {
+class EmreNavigationAndFilterTest {
 
     private fun mediaItem(
         id: Long,
@@ -37,7 +37,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun navigationControllerPushesAndPopsBackStackCleanly() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         assertEquals(Destination.HOME, controller.current.destination)
         assertFalse(controller.current.canGoBack)
 
@@ -65,7 +65,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun deviceFolderBackNavigationInvalidatesFolderScan() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         controller.navigateTo(Destination.DEVICE_FOLDERS)
         controller.openDeviceFolder("DCIM/Camera", Destination.DEVICE_FOLDERS)
 
@@ -81,7 +81,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun hiddenFoldersIsSeparateNavigationDestinationAndFolderOpenReturnsToIt() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         controller.navigateTo(Destination.DEVICE_FOLDERS)
         controller.navigateTo(Destination.HIDDEN_FOLDERS, rememberPrevious = false)
 
@@ -103,7 +103,7 @@ class GalleryNavigationAndFilterTest {
         val inHiddenFolder = mediaItem(20L, relativePath = "Pictures/Private")
         val inOtherFolder = mediaItem(21L, relativePath = "DCIM/Camera")
 
-        val filtered = GalleryMediaFilter.filterVisibleMedia(
+        val filtered = EmreMediaFilter.filterVisibleMedia(
             media = listOf(inHiddenFolder, inOtherFolder),
             hidden = emptySet(),
             inBin = emptySet(),
@@ -120,7 +120,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun backNavigationClearsSelectionBeforePoppingDestination() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         controller.navigateTo(Destination.ALBUMS)
         controller.setHomeSelectedUris(setOf("uri://1", "uri://2"))
 
@@ -134,7 +134,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun viewerLocksLockedFolderWhenNavigatingElsewhere() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         val item = mediaItem(1L)
         controller.navigateTo(Destination.LOCKED_FOLDER)
         controller.setLockedFolderUnlocked(true)
@@ -173,7 +173,7 @@ class GalleryNavigationAndFilterTest {
             )
         )
 
-        val homeVisible = GalleryMediaFilter.filterVisibleMedia(
+        val homeVisible = EmreMediaFilter.filterVisibleMedia(
             media = all,
             hidden = hidden,
             inBin = bin,
@@ -186,7 +186,7 @@ class GalleryNavigationAndFilterTest {
         )
         assertEquals(listOf(normal, favItem, videoItem), homeVisible)
 
-        val albumVisible = GalleryMediaFilter.filterVisibleMedia(
+        val albumVisible = EmreMediaFilter.filterVisibleMedia(
             media = all,
             hidden = hidden,
             inBin = bin,
@@ -201,19 +201,19 @@ class GalleryNavigationAndFilterTest {
 
         assertEquals(
             listOf(binnedItem),
-            GalleryMediaFilter.filterBin(all, bin)
+            EmreMediaFilter.filterBin(all, bin)
         )
         assertEquals(
             listOf(archivedItem),
-            GalleryMediaFilter.filterArchive(all, archive, bin, hidden)
+            EmreMediaFilter.filterArchive(all, archive, bin, hidden)
         )
         assertEquals(
             listOf(favItem),
-            GalleryMediaFilter.filterFavourites(all, favourites, hidden, bin, archive)
+            EmreMediaFilter.filterFavourites(all, favourites, hidden, bin, archive)
         )
         assertEquals(
             listOf(videoItem),
-            GalleryMediaFilter.filterVideos(all, hidden, bin, archive)
+            EmreMediaFilter.filterVideos(all, hidden, bin, archive)
         )
     }
 
@@ -227,7 +227,7 @@ class GalleryNavigationAndFilterTest {
             mediaUris = setOf(inHiddenFolder.uri, regularPhoto.uri)
         )
 
-        val filtered = GalleryMediaFilter.filterVisibleMedia(
+        val filtered = EmreMediaFilter.filterVisibleMedia(
             media = listOf(inHiddenFolder, regularPhoto),
             hidden = emptySet(),
             inBin = emptySet(),
@@ -245,7 +245,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun albumsConstellationShortcutNavigatesToConstellationAndIgnoresRemovedTidyUp() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         controller.navigateTo(Destination.ALBUMS)
 
         controller.openAlbumsFilterShortcut("Tidy up")
@@ -260,7 +260,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun filesMainScreenNavigationAndGlobalBarToggle() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         assertFalse(controller.current.hasOpenedFilesScreen)
 
         controller.selectBottomNavDestination(Destination.FILES)
@@ -278,7 +278,7 @@ class GalleryNavigationAndFilterTest {
 
     @Test
     fun fileViewerScreenNavigationPreservesFilesBackStackAndRefreshNonce() {
-        val controller = GalleryNavigationController()
+        val controller = EmreNavigationController()
         controller.selectBottomNavDestination(Destination.FILES)
 
         val samplePdf = FileEntry(

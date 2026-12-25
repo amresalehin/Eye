@@ -51,7 +51,7 @@ import androidx.lifecycle.lifecycleScope
 import com.amresalehin.emregallery.core.media.MediaClassifier
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.browser.downloader.DownloaderResultsPage
-import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.core.ui.theme.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
@@ -128,7 +128,7 @@ class ShareReceiverActivity : ComponentActivity() {
                 val theme by safeThemeFlow.collectAsStateWithLifecycle(initialValue = initialTheme)
                 val currentUrl by sharedUrlState
 
-                EmreGalleryTheme(theme = theme, surfaceColor = Color.Transparent) {
+                EmreTheme(theme = theme, surfaceColor = Color.Transparent) {
                     if (currentUrl != null) {
                         ShareReceiverScreen(
                             url = currentUrl!!,

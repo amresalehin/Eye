@@ -61,7 +61,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
-import com.amresalehin.emregallery.core.catalog.GalleryMediaFilter
+import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
 import com.amresalehin.emregallery.core.catalog.MediaStoreObserverEffect
 import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.core.media.hasAllFilesAccess
@@ -71,20 +71,20 @@ import com.amresalehin.emregallery.core.ui.rememberMediaActionsController
 import com.amresalehin.emregallery.core.ui.resolvePredictivePeekDestination
 import com.amresalehin.emregallery.core.ui.shouldEnableRootPredictiveBack
 import com.amresalehin.emregallery.gallery.albums.formatItemCount
-import com.amresalehin.emregallery.gallery.home.GalleryViewModel
+import com.amresalehin.emregallery.gallery.home.EmreViewModel
 import com.amresalehin.emregallery.settings.WelcomeScreen
 
 val LocalViewerCoordinatedProgress = compositionLocalOf<() -> Float> { { 0f } }
 
 @Composable
-fun GalleryApp(
+fun EmreApp(
     externalBrowserOpenRequest: BrowserTabOpenRequest? = null,
     onExternalBrowserOpenRequestConsumed: ((Long) -> Unit)? = null,
     externalNotificationTargetRequest: NotificationTargetOpenRequest? = null,
     onExternalNotificationTargetConsumed: ((Long) -> Unit)? = null,
     externalAskEmreRequest: AskEmreOpenRequest? = null,
     onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null,
-    viewModel: GalleryViewModel = viewModel()
+    viewModel: EmreViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -117,9 +117,9 @@ fun GalleryApp(
     val navState by viewModel.navigationState.collectAsStateWithLifecycle()
     val visibleMediaState by viewModel.visibleMediaState.collectAsStateWithLifecycle()
 
-    val scrollStates = rememberGalleryScrollStateHolder(navState)
+    val scrollStates = rememberEmreScrollStateHolder(navState)
     var filesScrollToTopNonce by remember { mutableIntStateOf(0) }
-    val modalState = rememberGalleryModalState()
+    val modalState = rememberEmreModalState()
     val snackbarHostState = remember { SnackbarHostState() }
     val viewerTransitionProgress = remember { Animatable(0f) }
     val viewerSaveableStateHolder = rememberSaveableStateHolder()
@@ -136,7 +136,7 @@ fun GalleryApp(
     LaunchedEffect(isAppReady, isLifecycleStarted) {
         if (isAppReady && isLifecycleStarted) {
             com.amresalehin.emregallery.pkm.vault.KnowledgeFileWatcher.start(context)
-            (context.applicationContext as? com.amresalehin.emregallery.GalleryApplication)
+            (context.applicationContext as? com.amresalehin.emregallery.EmreApplication)
                 ?.startDeferredWarmups()
         } else {
             com.amresalehin.emregallery.pkm.vault.KnowledgeFileWatcher.stop()
@@ -288,7 +288,7 @@ fun GalleryApp(
         val filter = navState.albumFilter
         if (filter == null ||
             navState.isDeviceFolderCollection ||
-            GalleryMediaFilter.extractTagFilterPath(filter) != null ||
+            EmreMediaFilter.extractTagFilterPath(filter) != null ||
             navState.albumFilterReturnDestination == Destination.DEVICE_FOLDERS ||
             navState.albumFilterReturnDestination == Destination.HIDDEN_FOLDERS
         ) {
@@ -305,7 +305,7 @@ fun GalleryApp(
         activeCustomAlbum,
         navState.isDeviceFolderCollection
     ) {
-        GalleryMediaFilter.resolveCollectionMediaType(
+        EmreMediaFilter.resolveCollectionMediaType(
             albumFilter = navState.albumFilter,
             albumFilterReturnDestination = navState.albumFilterReturnDestination,
             activeCustomAlbum = activeCustomAlbum,
@@ -318,7 +318,7 @@ fun GalleryApp(
         navState.albumFilterReturnDestination,
         navState.isDeviceFolderCollection
     ) {
-        GalleryMediaFilter.resolveCollectionTitle(
+        EmreMediaFilter.resolveCollectionTitle(
             albumFilter = navState.albumFilter,
             activeCustomAlbum = activeCustomAlbum,
             albumFilterReturnDestination = navState.albumFilterReturnDestination,
@@ -356,7 +356,7 @@ fun GalleryApp(
                 }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    GalleryDestinationHost(
+                    EmreDestinationHost(
                         navState = navState,
                         mediaState = mediaState,
                         visibleMediaState = visibleMediaState,
@@ -385,7 +385,7 @@ fun GalleryApp(
                 }
             }
 
-            GalleryViewerHost(
+            EmreViewerHost(
                 navState = navState,
                 lockedVaultItems = mediaState.lockedVaultItems,
                 viewerTransitionProgress = viewerTransitionProgress,
@@ -479,7 +479,7 @@ fun GalleryApp(
         }
     }
 
-    GalleryModalsHost(
+    EmreModalsHost(
         modalState = modalState,
         navState = navState,
         prefsSlices = viewModel.prefsSlices,

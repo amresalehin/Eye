@@ -55,7 +55,7 @@ data class MediaLibraryState(
  * The SQLite catalogue survives process death; generation checkpoints make subsequent refreshes
  * incremental instead of rereading and rewriting every item.
  */
-class GalleryMediaLoader(
+class EmreMediaLoader(
     private val appContext: Context,
     private val lockedVaultManager: LockedVaultManager,
     private val scope: CoroutineScope,
@@ -315,7 +315,7 @@ class GalleryMediaLoader(
             throw cancelled
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            runCatching { android.util.Log.w("GalleryMediaLoader", "Suppressed exception: ${e.message}", e) }
+            runCatching { android.util.Log.w("EmreMediaLoader", "Suppressed exception: ${e.message}", e) }
             return@withLock false
         }
 

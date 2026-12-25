@@ -597,7 +597,7 @@ fun SearchScreen(
         }
     }
 
-    // Handle internal search back steps only; let GalleryApp's PredictiveBackHandler handle exiting Search.
+    // Handle internal search back steps only; let EmreApp's PredictiveBackHandler handle exiting Search.
     val shouldInterceptSearchBack = shouldInterceptSearchBack(
         returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
         hasActiveFilter = !filterState.isDefault,

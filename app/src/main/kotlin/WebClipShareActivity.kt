@@ -72,7 +72,7 @@ import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.webclipper.WebClipResult
 import com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine
-import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.core.ui.theme.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -121,7 +121,7 @@ class WebClipShareActivity : ComponentActivity() {
             setContent {
                 val theme by safeThemeFlow.collectAsStateWithLifecycle(initialValue = initialTheme)
                 val payload by payloadState
-                EmreGalleryTheme(theme = theme, surfaceColor = Color.Transparent) {
+                EmreTheme(theme = theme, surfaceColor = Color.Transparent) {
                     payload?.let { current ->
                         WebClipShareSheet(
                             url = current.url,

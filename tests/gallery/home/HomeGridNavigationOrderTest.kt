@@ -31,7 +31,7 @@ class HomeGridNavigationOrderTest {
         stateHolder.gridData.value = publishedGrid
         stateHolder.hasPreviouslyPublishedMedia.value = true
 
-        // GalleryApp passes this same state holder when the keyed HomeScreen subtree
+        // EmreApp passes this same state holder when the keyed HomeScreen subtree
         // is recreated after opening and closing a folder.
         val restoredHolder = stateHolder
         assertSame(publishedGrid, restoredHolder.gridData.value)

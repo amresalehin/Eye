@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.amresalehin.emregallery.navigation.Destination
 
-class GalleryMediaFilterHiddenFolderTest {
+class EmreMediaFilterHiddenFolderTest {
     private fun item(id: Long, path: String) = MediaItem(
         id = id,
         uri = "content://media/external/images/media/$id",
@@ -25,7 +25,7 @@ class GalleryMediaFilterHiddenFolderTest {
     fun hidesOnlyTheSelectedFolderFromStandardGalleryMedia() {
         val camera = item(1L, "DCIM/Camera")
         val screenshots = item(2L, "Pictures/Screenshots")
-        val visible = GalleryMediaFilter.filterStandardVisible(
+        val visible = EmreMediaFilter.filterStandardVisible(
             media = listOf(camera, screenshots),
             hidden = emptySet(),
             inBin = emptySet(),
@@ -44,7 +44,7 @@ class GalleryMediaFilterHiddenFolderTest {
     @Test
     fun anExplicitlyOpenedDeviceFolderRemainsAccessible() {
         val camera = item(1L, "DCIM/Camera")
-        val visible = GalleryMediaFilter.filterVisibleMedia(
+        val visible = EmreMediaFilter.filterVisibleMedia(
             media = listOf(camera),
             hidden = emptySet(),
             inBin = emptySet(),

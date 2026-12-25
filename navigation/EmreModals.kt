@@ -23,7 +23,7 @@ import com.amresalehin.emregallery.core.catalog.CustomAlbum
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.core.preferences.GalleryPreferencesStateHolder
+import com.amresalehin.emregallery.core.preferences.EmrePreferencesStateHolder
 import com.amresalehin.emregallery.gallery.albums.AddPhotosToAlbumDialog
 import com.amresalehin.emregallery.gallery.albums.AddToAlbumBottomSheet
 import com.amresalehin.emregallery.gallery.albums.CreateAlbumDialog
@@ -31,7 +31,7 @@ import com.amresalehin.emregallery.gallery.albums.formatItemCount
 import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
 
 @Stable
-class GalleryModalState {
+class EmreModalState {
     var showLockedFolderSetupPrompt by mutableStateOf(false)
     var showCreateAlbumDialog by mutableStateOf(false)
     var createAlbumPresetParent by mutableStateOf("")
@@ -62,7 +62,7 @@ class GalleryModalState {
 }
 
 @Composable
-fun rememberGalleryModalState(): GalleryModalState = remember { GalleryModalState() }
+fun rememberEmreModalState(): EmreModalState = remember { EmreModalState() }
 
 /**
  * Renders app-wide modal dialogs and bottom sheets (Locked Folder PIN setup prompt,
@@ -70,10 +70,10 @@ fun rememberGalleryModalState(): GalleryModalState = remember { GalleryModalStat
  * Collects preference slices only inside active modal branches.
  */
 @Composable
-fun GalleryModalsHost(
-    modalState: GalleryModalState,
-    navState: GalleryNavigationState,
-    prefsSlices: GalleryPreferencesStateHolder,
+fun EmreModalsHost(
+    modalState: EmreModalState,
+    navState: EmreNavigationState,
+    prefsSlices: EmrePreferencesStateHolder,
     allMedia: List<MediaItem>,
     prefs: PreferencesRepository,
     snackbarHostState: SnackbarHostState,

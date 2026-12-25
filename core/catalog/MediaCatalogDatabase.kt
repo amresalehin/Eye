@@ -83,7 +83,7 @@ class MediaCatalogDatabase(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Version 1 is the first SQLite-backed catalogue. An older binary cache, when present,
-        // is migrated by GalleryMediaLoader before the MediaStore generation scan.
+        // is migrated by EmreMediaLoader before the MediaStore generation scan.
         db.execSQL("DROP TABLE IF EXISTS media_catalog")
         db.execSQL("DROP TABLE IF EXISTS media_sync_state")
         db.execSQL("DROP TABLE IF EXISTS media_scan_seen")

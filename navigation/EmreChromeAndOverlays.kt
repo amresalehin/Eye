@@ -48,7 +48,7 @@ import com.amresalehin.emregallery.studio.metadata.MetadataEditorBottomSheet
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BoxScope.GalleryChromeAndOverlays(
-    navState: GalleryNavigationState,
+    navState: EmreNavigationState,
     activeCollectionMediaType: String?,
     visibleMediaForCurrentFilter: List<MediaItem>,
     bottomContentPadding: Dp,

@@ -96,7 +96,7 @@ val LocalEmreGalleryDarkTheme = staticCompositionLocalOf { false }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EmreGalleryTheme(
+fun EmreTheme(
     theme: String = "system",
     surfaceColor: Color? = null,
     window: Window? = null,

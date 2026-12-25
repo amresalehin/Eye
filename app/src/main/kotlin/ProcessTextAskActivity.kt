@@ -63,7 +63,7 @@ import com.amresalehin.emregallery.pkm.vault.VaultQaAnswer
 import com.amresalehin.emregallery.pkm.vault.VaultQaTurn
 import com.amresalehin.emregallery.pkm.vault.VaultWorkspace
 import com.amresalehin.emregallery.pkm.vault.VaultWorkspaceStore
-import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.core.ui.theme.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -105,7 +105,7 @@ class ProcessTextAskActivity : ComponentActivity() {
         }
 
         setContent {
-            EmreGalleryTheme(theme = LaunchState.theme, window = window) {
+            EmreTheme(theme = LaunchState.theme, window = window) {
                 ProcessTextAskSheet(
                     selectedText = selectedText,
                     isReadOnly = isReadOnly,

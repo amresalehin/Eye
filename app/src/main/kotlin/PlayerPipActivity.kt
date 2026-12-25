@@ -59,7 +59,7 @@ import com.amresalehin.emregallery.gallery.viewer.VideoPlayerControlsBar
 import com.amresalehin.emregallery.gallery.viewer.VideoPlayerSurface
 import com.amresalehin.emregallery.gallery.viewer.ViewerVideoState
 import com.amresalehin.emregallery.gallery.viewer.mediaPrefersPortraitOrientation
-import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.core.ui.theme.EmreTheme
 import com.amresalehin.emregallery.core.ui.theme.applyEmreGalleryWindowTheme
 import kotlin.math.roundToInt
 
@@ -116,7 +116,7 @@ class PlayerPipActivity : FragmentActivity() {
         }
 
         setContent {
-            EmreGalleryTheme(theme = "dark", window = window) {
+            EmreTheme(theme = "dark", window = window) {
                 val currentPayload = activePayload
                 if (currentPayload != null) {
                     PlayerPipHostScreen(

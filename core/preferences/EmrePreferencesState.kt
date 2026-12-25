@@ -70,9 +70,9 @@ data class AlbumCataloguePresentationState(
 /**
  * Domain-scoped preference state slices replacing the former monolithic 50-flow combine.
  * Each screen or overlay collects only its own slice, preventing unrelated preference
- * mutations from recomposing GalleryApp or off-screen persistent subtrees.
+ * mutations from recomposing EmreApp or off-screen persistent subtrees.
  */
-class GalleryPreferencesStateHolder(
+class EmrePreferencesStateHolder(
     prefs: PreferencesRepository,
     scope: CoroutineScope
 ) {

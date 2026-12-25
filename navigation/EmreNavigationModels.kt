@@ -34,7 +34,7 @@ data class NavBackStackEntry(
 )
 
 @Immutable
-data class GalleryNavigationState(
+data class EmreNavigationState(
     val destination: Destination = Destination.HOME,
     val previousDestination: Destination = Destination.HOME,
     val albumFilter: String? = null,

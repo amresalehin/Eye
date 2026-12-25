@@ -20,7 +20,7 @@ import com.amresalehin.emregallery.core.preferences.resolveInboxMediaItem
 import com.amresalehin.emregallery.core.ui.MediaActionsController
 import com.amresalehin.emregallery.files.explorer.FileViewerMode
 import com.amresalehin.emregallery.gallery.albums.LibraryOverviewScreen
-import com.amresalehin.emregallery.gallery.home.GalleryViewModel
+import com.amresalehin.emregallery.gallery.home.EmreViewModel
 import com.amresalehin.emregallery.gallery.home.VisibleMediaUiState
 import com.amresalehin.emregallery.intelligence.ask.AiSettingsDestination
 import com.amresalehin.emregallery.intelligence.ask.AiSettingsScreen
@@ -42,16 +42,16 @@ import com.amresalehin.emregallery.studio.metadata.MetadataSettingsScreen
  * Each branch collects only the preference slices it actually reads.
  */
 @Composable
-fun GalleryUtilityDestinationHost(
+fun EmreUtilityDestinationHost(
     baseDestination: Destination,
-    navState: GalleryNavigationState,
+    navState: EmreNavigationState,
     mediaState: MediaLibraryState,
     visibleMediaState: VisibleMediaUiState,
     bottomContentPadding: Dp,
     settingsTopPadding: Dp,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     actions: MediaActionsController,
-    modalState: GalleryModalState,
+    modalState: EmreModalState,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit,
     externalAskEmreRequest: AskEmreOpenRequest? = null,

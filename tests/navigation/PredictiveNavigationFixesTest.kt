@@ -88,7 +88,7 @@ class PredictiveNavigationFixesTest {
 
     @Test
     fun resolvePredictivePeekDestination_returnsPreviousOrHomeUnderlay() {
-        val settingsState = GalleryNavigationState(
+        val settingsState = EmreNavigationState(
             destination = Destination.SETTINGS,
             backStack = listOf(NavBackStackEntry(destination = Destination.ALBUMS))
         )
@@ -98,7 +98,7 @@ class PredictiveNavigationFixesTest {
             resolvePredictivePeekDestination(settingsState, isPredictiveBackActive = true)
         )
 
-        val collectionOverlayState = GalleryNavigationState(
+        val collectionOverlayState = EmreNavigationState(
             destination = Destination.HOME,
             albumFilter = "vacation",
             albumFilterReturnDestination = Destination.ALBUMS

@@ -62,7 +62,7 @@ import com.amresalehin.emregallery.pkm.vault.VaultWorkspace
 import com.amresalehin.emregallery.pkm.vault.VaultWorkspaceStore
 import com.amresalehin.emregallery.core.ui.EmreMicIcon
 import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.core.ui.theme.EmreGalleryTheme
+import com.amresalehin.emregallery.core.ui.theme.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -78,7 +78,7 @@ class EmreAssistOverlayActivity : ComponentActivity() {
         val webUri = AssistSessionSnapshotStore.latestWebUri.get()
 
         setContent {
-            EmreGalleryTheme(theme = LaunchState.theme, window = window) {
+            EmreTheme(theme = LaunchState.theme, window = window) {
                 EmreAssistOverlaySheet(
                     hasScreenshot = !screenshotBase64.isNullOrBlank(),
                     screenshotBase64 = screenshotBase64,

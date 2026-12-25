@@ -23,7 +23,7 @@ import java.util.Locale
 object AppNotifications {
     private const val TAG = "AppNotifications"
 
-    // Strictly monochrome neutral ink matching EmreGalleryTheme (Theme.kt)
+    // Strictly monochrome neutral ink matching EmreTheme (Theme.kt)
     const val BRAND_ACCENT_COLOR = 0xFF202020.toInt()
 
     // Notification channels

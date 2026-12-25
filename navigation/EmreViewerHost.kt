@@ -13,7 +13,7 @@ import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import com.amresalehin.emregallery.studio.imagetoolbox.ImageToolboxTool
 import com.amresalehin.emregallery.core.ui.MediaActionsController
-import com.amresalehin.emregallery.gallery.home.GalleryViewModel
+import com.amresalehin.emregallery.gallery.home.EmreViewModel
 import com.amresalehin.emregallery.gallery.viewer.ViewerScreen
 
 /**
@@ -22,14 +22,14 @@ import com.amresalehin.emregallery.gallery.viewer.ViewerScreen
  */
 @Suppress("UNUSED_PARAMETER")
 @Composable
-fun GalleryViewerHost(
-    navState: GalleryNavigationState,
+fun EmreViewerHost(
+    navState: EmreNavigationState,
     lockedVaultItems: List<MediaItem>,
     viewerTransitionProgress: Animatable<Float, AnimationVector1D>,
     viewerSaveableStateHolder: SaveableStateHolder,
-    viewModel: GalleryViewModel,
+    viewModel: EmreViewModel,
     actions: MediaActionsController,
-    modalState: GalleryModalState,
+    modalState: EmreModalState,
     onBack: () -> Unit
 ) {
     val activeViewerMedia = navState.selectedMedia

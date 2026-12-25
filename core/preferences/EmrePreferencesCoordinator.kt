@@ -15,7 +15,7 @@ import com.amresalehin.emregallery.navigation.Destination
 /**
  * Handles presentation option updates and OCR language toggles against [PreferencesRepository].
  */
-class GalleryPreferencesCoordinator(
+class EmrePreferencesCoordinator(
     private val prefs: PreferencesRepository,
     private val scope: CoroutineScope,
     private val onSetAlbumCatalogListView: (Boolean) -> Unit

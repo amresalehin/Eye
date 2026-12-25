@@ -23,7 +23,7 @@ object CapCraftLauncher {
 }
 
 /**
- * Entry composable wired into GalleryDestinationHost for Destination.VIDEO_EDITOR.
+ * Entry composable wired into EmreDestinationHost for Destination.VIDEO_EDITOR.
  */
 @Composable
 fun VideoEditorScreen(

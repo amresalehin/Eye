@@ -605,7 +605,7 @@ fun HomeScreen(
     // collection's rows cannot flash while the new collection is being prepared.
     // Returning from the viewer keeps the same state and therefore preserves both
     // the rendered rows and the user's scroll position.
-    // This state is hoisted by GalleryApp for Home and each collection. A collection
+    // This state is hoisted by EmreApp for Home and each collection. A collection
     // switch changes the keyed HomeScreen composition; keeping the published grid
     // outside that composition prevents the hidden Home list from being reconstructed
     // as an empty LazyColumn (which would clamp its retained scroll index to zero).

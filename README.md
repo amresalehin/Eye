@@ -1,0 +1,50 @@
+# Emre
+
+**Emre** is my dream project meant for creating a personal life companion that seamlessly tracks my daily journeys, wellness, reflections, media moments, and digital footprints. The name **Emre** has roots associated with two distinct linguistic traditions. It is commonly connected to the Turkish **Emre**, which is associated with the Old Turkic root *amraq / amran*, expressing **love, affection, longing, or being beloved**. Another etymological interpretation connects **Emreh** to the Persian **hamrāh (همراه)**, literally meaning **“companion” or “fellow traveler.”**
+
+Together, these roots align closely with Emre’s purpose: **to preserve what you love, understand what matters to you, and remain your companion throughout your digital life.** It is still in its childhood, growing and cherishing every day.
+
+`Kotlin` · `Jetpack Compose` · `Material 3` · `Android 8.0+`
+
+---
+
+## A Quiet Space for What Matters
+
+Emre is built to feel calm, monochrome, and entirely yours—gathering your photos, videos, places, readings, voice notes, and files into a single local-first sanctuary where intelligence works silently on your device.
+
+| Space | What Lives Inside |
+| :--- | :--- |
+| **Gallery & Viewer** | Home timeline, Library Overview, Albums & Album Catalogue, Device & Hidden Folders, Favourites, Archive, Bin, hierarchical Tag Tree, **Stack Similar** visual clustering, per-group Select All & slide-to-select, long-press context actions, live text selection & AI insights inside the viewer, pull-to-refresh across screens, and **Media3 / LibVLC** video & GIF playback |
+| **People & Faces** | Fully on-device face detection, alignment, and clustering (**InsightFace `buffalo_l` SCRFD + ArcFace** via ONNX Runtime), People Catalogue, merge & split tools, bulk assignment, Hidden People management, and full correction history |
+| **Vision, OCR & Semantic Search** | Multi-engine offline OCR (**Tesseract**, **ML Kit** across Latin, Chinese, Devanagari, Japanese & Korean, **Florence-2 ONNX**, **DeepRead VLM**, and local **`llama.cpp`** vision analysis), **CLIP ONNX** semantic search with on-device reranking, live indexing status monitor, and support for both local models and custom AI providers |
+| **Knowledge, Voice & Assist** | **Ask Emre** personal vault chat with attachment parsing and context compaction, **Android Assist** system voice overlay, interactive **3D Constellation** and **Visual Graph**, **GLiNER ONNX** entity extraction & smart cross-linking, and **Speech-to-Text** (**Whisper ONNX**, **NeMo ONNX ASR**, and live Android speech) with searchable transcripts |
+| **Maps, Metadata & Forensics** | Interactive **OSMDroid Photo Map** with custom places and GPX geotagging, full EXIF / IPTC / XMP explorer, embedded **Perl ExifTool (JNI)**, bulk metadata editor with reusable presets & undo history, XMP sidecar sync, **C2PA Content Credentials** inspector, one-tap **Metadata Privacy Scrubber**, and **Date Fixer** |
+| **Media Craft & Automation** | Built-in **Video Editor** (Media3 Transformer & Effects with ONNX cutout), **Image Toolbox** integration, multi-format **File Converter**, and **Batch Organizer** with reusable presets, multi-step workflows, live folder watchers, filename date parsing, EXIF thumbnail injection, and run history |
+| **Files & Cloud Remotes** | Full **File Explorer** with in-file content search and document viewer, **Storage Access (SAF)** mounted roots, **Disk Tree** storage visualizer, fast-hash **Duplicate Finder**, **Files Recycle Bin**, **App Manager**, and native **Rclone (JNI)** multi-provider browsing, background transfers, and local `rclone serve` |
+| **Web Clips & Media Inbox** | Distraction-free **Web Clip Reader**, Bookmark Stacks, Highlights, headless web clipping, built-in browser with **Brave Adblock** filter lists, and **Media Inbox** powered by embedded Python (**`yt-dlp`** & **`gallery-dl`**) with download activity and search history |
+| **Sanctuary & Continuity** | Biometric **Locked Folder Vault** (`androidx.biometric`) and portable **`.emrebak` (v2)** backups covering tags, albums, people, favourites, custom places, settings & workflows, transcripts, color index, URI remapping, and opt-in passphrase-encrypted vault archives |
+
+## Crafted With
+
+| Layer | Foundations |
+| :--- | :--- |
+| **Interface & Playback** | Kotlin, Jetpack Compose (`2024.12.01`), Material 3, Coil 2.7 (GIF, Video, SVG), AndroidX Media3 1.5.1, LibVLC 3.7.8 |
+| **On-Device AI & Vision** | ONNX Runtime 1.24.2 (InsightFace, CLIP, Florence-2, Whisper, NeMo, GLiNER), Tesseract4Android 4.9.0, ML Kit Multi-Script OCR, `llama.cpp` (JNI) |
+| **Maps, Metadata & Storage** | OSMDroid 6.1.20, AndroidX ExifInterface, `metadata-extractor`, Perl ExifTool (JNI), DataStore, WorkManager, Biometric |
+| **Cloud, Web & Python** | Rclone (JNI), Brave Adblock lists, Chaquopy 17.2 (`yt-dlp`, `gallery-dl`), OkHttp, Jsoup |
+
+## Building Emre
+
+Requires **JDK 21**, **Android SDK 37**, **NDK `27.2.12479018`**, **CMake `3.22.1`**, and **Python 3.10–3.15**.
+
+```bash
+git clone https://github.com/amresalehin/eye.git
+cd eye
+./gradlew :app:assembleDebug -PabiFilters=arm64-v8a
+```
+
+Optional local flags: `-PbuildLlamaNative=false` · `-PenableChaquopy=false` · `-PenableImageToolbox=false`
+
+## License
+
+`[Add License — e.g. MIT / GPL-3.0 / All Rights Reserved]`

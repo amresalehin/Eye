@@ -115,7 +115,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -1742,6 +1744,7 @@ fun WebClipBookmarksScreen(
                     ) {
                         gridItems(flatNodes, key = { "btag_grid_${it.fullPath.lowercase(Locale.ROOT)}" }) { node ->
                             val isActive = activeTagFilter.equals(node.fullPath, ignoreCase = true)
+                            val tagHaptic = LocalHapticFeedback.current
                             var nodeMenuExpanded by remember { mutableStateOf(false) }
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -1750,11 +1753,17 @@ fun WebClipBookmarksScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(18.dp))
-                                    .clickable {
-                                        activeTagFilter = if (isActive) null else node.fullPath
-                                        if (activeFilter == "Highlights") activeFilter = "All"
-                                        activeTab = BookmarkTab.HOME
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            activeTagFilter = if (isActive) null else node.fullPath
+                                            if (activeFilter == "Highlights") activeFilter = "All"
+                                            activeTab = BookmarkTab.HOME
+                                        },
+                                        onLongClick = {
+                                            tagHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            nodeMenuExpanded = true
+                                        }
+                                    )
                             ) {
                                 Column {
                                     Box(
@@ -1854,6 +1863,7 @@ fun WebClipBookmarksScreen(
                         items(flatNodes, key = { "btag_list_${it.fullPath.lowercase(Locale.ROOT)}" }) { node ->
                             val isActive = activeTagFilter.equals(node.fullPath, ignoreCase = true)
                             val isExpanded = forceExpand || node.fullPath in expandedBookmarkTagPaths
+                            val tagHaptic = LocalHapticFeedback.current
                             var nodeMenuExpanded by remember { mutableStateOf(false) }
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -1863,11 +1873,17 @@ fun WebClipBookmarksScreen(
                                     .fillMaxWidth()
                                     .padding(start = (node.depth * 18).dp)
                                     .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        activeTagFilter = if (isActive) null else node.fullPath
-                                        if (activeFilter == "Highlights") activeFilter = "All"
-                                        activeTab = BookmarkTab.HOME
-                                    }
+                                    .combinedClickable(
+                                        onClick = {
+                                            activeTagFilter = if (isActive) null else node.fullPath
+                                            if (activeFilter == "Highlights") activeFilter = "All"
+                                            activeTab = BookmarkTab.HOME
+                                        },
+                                        onLongClick = {
+                                            tagHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            nodeMenuExpanded = true
+                                        }
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier

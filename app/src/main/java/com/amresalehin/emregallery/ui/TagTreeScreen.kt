@@ -2,8 +2,10 @@ package com.amresalehin.emregallery.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -298,6 +300,9 @@ fun TagTreeScreen(
     var addPhotosExcludedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var tagToRename by remember { mutableStateOf<TagTreeNode?>(null) }
     var tagToDelete by remember { mutableStateOf<TagTreeNode?>(null) }
+    var selectedTagPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var tagsPendingBatchDelete by remember { mutableStateOf<List<TagTreeNode>>(emptyList()) }
+    val selectionMode = selectedTagPaths.isNotEmpty()
 
     val validUris = remember(media) { media.mapTo(HashSet(media.size)) { it.uri } }
     val mediaTimestampsByUri = remember(media) {
@@ -464,8 +469,27 @@ fun TagTreeScreen(
         }
     }
 
+    val allVisibleNodes = remember(sections) { sections.flatMap { it.nodes } }
+    val visibleTagPaths = remember(allVisibleNodes) { allVisibleNodes.mapTo(LinkedHashSet()) { it.fullPath } }
+    val allVisibleTagsSelected = visibleTagPaths.isNotEmpty() && visibleTagPaths.all { it in selectedTagPaths }
+    val selectedTagNodes = remember(allVisibleNodes, selectedTagPaths) {
+        allVisibleNodes.filter { it.fullPath in selectedTagPaths }
+    }
+
+    LaunchedEffect(allVisibleNodes) {
+        if (selectedTagPaths.isNotEmpty()) {
+            val validPaths = allVisibleNodes.mapTo(HashSet(allVisibleNodes.size)) { it.fullPath }
+            val pruned = selectedTagPaths.filterTo(LinkedHashSet()) { it in validPaths }
+            if (pruned.size != selectedTagPaths.size) {
+                selectedTagPaths = pruned
+            }
+        }
+    }
+
     fun handleBack() {
-        if (searchQuery.isNotEmpty()) {
+        if (selectionMode) {
+            selectedTagPaths = emptySet()
+        } else if (searchQuery.isNotEmpty()) {
             searchQuery = ""
             keyboardController?.hide()
             focusManager.clearFocus()
@@ -474,7 +498,7 @@ fun TagTreeScreen(
         }
     }
 
-    BackHandler(enabled = searchQuery.isNotEmpty()) {
+    BackHandler(enabled = selectionMode || searchQuery.isNotEmpty()) {
         handleBack()
     }
 
@@ -537,27 +561,89 @@ fun TagTreeScreen(
         )
     }
 
-    Column(
+    if (tagsPendingBatchDelete.isNotEmpty() && onDeleteTag != null) {
+        val targets = tagsPendingBatchDelete
+        val hasAnySubTags = targets.any { it.children.isNotEmpty() }
+        var includeSubTags by remember(targets) { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { tagsPendingBatchDelete = emptyList() },
+            title = { Text("Delete ${targets.size} tags?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Photos and videos on your device won't be deleted.")
+                    if (hasAnySubTags) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { includeSubTags = !includeSubTags }
+                        ) {
+                            Checkbox(checked = includeSubTags, onCheckedChange = { includeSubTags = it })
+                            Spacer(Modifier.width(6.dp))
+                            Text("Also delete nested sub-tags", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        targets.forEach { node ->
+                            onDeleteTag(node.fullPath, includeSubTags)
+                        }
+                        tagsPendingBatchDelete = emptyList()
+                        selectedTagPaths = emptySet()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { tagsPendingBatchDelete = emptyList() }) { Text("Cancel") }
+            }
+        )
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("tag_tree_screen")
     ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Spacer(Modifier.statusBarsPadding())
-        CollectionBrowserSearchBar(
-            query = searchQuery,
-            onQueryChange = { searchQuery = it },
-            placeholder = "Search tags…",
-            onBack = ::handleBack,
-            onOpenViewOptions = onOpenViewOptions,
-            focusRequester = searchFocusRequester,
-            optionsIcon = Icons.Outlined.MoreVert,
-            onAdd = onAddPhotosToTag?.let { { createTagParentPath = "" } },
-            addDescription = "New tag",
-            modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("tag_tree_search_bar")
-        )
+        if (selectionMode) {
+            CollectionSelectionTopBar(
+                selectedCount = selectedTagPaths.size,
+                allSelected = allVisibleTagsSelected,
+                onClose = { selectedTagPaths = emptySet() },
+                onToggleSelectAll = {
+                    selectedTagPaths = if (allVisibleTagsSelected) {
+                        selectedTagPaths - visibleTagPaths
+                    } else {
+                        selectedTagPaths + visibleTagPaths
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        } else {
+            CollectionBrowserSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search tags…",
+                onBack = ::handleBack,
+                onOpenViewOptions = onOpenViewOptions,
+                focusRequester = searchFocusRequester,
+                optionsIcon = Icons.Outlined.MoreVert,
+                onAdd = onAddPhotosToTag?.let { { createTagParentPath = "" } },
+                addDescription = "New tag",
+                modifier = Modifier
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("tag_tree_search_bar")
+            )
+        }
 
         val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
@@ -654,7 +740,7 @@ fun TagTreeScreen(
                             start = 16.dp,
                             end = 16.dp,
                             top = 4.dp,
-                            bottom = navBarBottom + 28.dp
+                            bottom = navBarBottom + if (selectionMode) 112.dp else 28.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -696,9 +782,12 @@ fun TagTreeScreen(
                                     contentType = { "tag_list_row" }
                                 ) { node ->
                                     val isExpanded = forceExpand || node.fullPath in expandedPaths
+                                    val isSelected = node.fullPath in selectedTagPaths
                                     TagTreeListCard(
                                         node = node,
                                         isExpanded = isExpanded,
+                                        selected = isSelected,
+                                        selectionMode = selectionMode,
                                         onToggleExpand = {
                                             expandedPaths = if (node.fullPath in expandedPaths) {
                                                 expandedPaths - node.fullPath
@@ -706,7 +795,17 @@ fun TagTreeScreen(
                                                 expandedPaths + node.fullPath
                                             }
                                         },
-                                        onClick = { onOpenTag(node.fullPath, node.allMediaUris) },
+                                        onClick = {
+                                            if (selectionMode) {
+                                                selectedTagPaths = if (isSelected) selectedTagPaths - node.fullPath else selectedTagPaths + node.fullPath
+                                            } else {
+                                                onOpenTag(node.fullPath, node.allMediaUris)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedTagPaths = if (isSelected) selectedTagPaths - node.fullPath else selectedTagPaths + node.fullPath
+                                        },
                                         onAddPhotos = onAddPhotosToTag?.let {
                                             {
                                                 addPhotosTargetTag = node.fullPath
@@ -732,11 +831,14 @@ fun TagTreeScreen(
                                     ) {
                                         row.forEach { node ->
                                             val isExpanded = forceExpand || node.fullPath in expandedPaths
+                                            val isSelected = node.fullPath in selectedTagPaths
                                             Box(Modifier.weight(1f)) {
                                                 TagTreeGridCard(
                                                     node = node,
                                                     masonry = gridStyle == "masonry",
                                                     isExpanded = isExpanded,
+                                                    selected = isSelected,
+                                                    selectionMode = selectionMode,
                                                     onToggleExpand = {
                                                         expandedPaths = if (node.fullPath in expandedPaths) {
                                                             expandedPaths - node.fullPath
@@ -744,7 +846,17 @@ fun TagTreeScreen(
                                                             expandedPaths + node.fullPath
                                                         }
                                                     },
-                                                    onClick = { onOpenTag(node.fullPath, node.allMediaUris) },
+                                                    onClick = {
+                                                        if (selectionMode) {
+                                                            selectedTagPaths = if (isSelected) selectedTagPaths - node.fullPath else selectedTagPaths + node.fullPath
+                                                        } else {
+                                                            onOpenTag(node.fullPath, node.allMediaUris)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        selectedTagPaths = if (isSelected) selectedTagPaths - node.fullPath else selectedTagPaths + node.fullPath
+                                                    },
                                                     onAddPhotos = onAddPhotosToTag?.let {
                                                         {
                                                             addPhotosTargetTag = node.fullPath
@@ -775,13 +887,82 @@ fun TagTreeScreen(
                         previewSections = scrollbarPreviewSections
                     )
                     CollectionBackToTopButton(
-                        visible = showBackToTop,
+                        visible = showBackToTop && !selectionMode,
                         onClick = { tagScope.launch { listState.scrollToItem(0) } },
                         bottomPadding = navBarBottom + 16.dp
                     )
                 }
             }
         }
+    }
+    if (selectionMode && selectedTagNodes.isNotEmpty()) {
+        val singleNode = selectedTagNodes.singleOrNull()
+        val tagSelectionActions = buildList {
+            if (singleNode != null && onAddPhotosToTag != null) {
+                add(
+                    CatalogueSelectionAction(
+                        label = "Add",
+                        icon = Icons.Outlined.Add,
+                        testTag = "tag_selection_add_photos",
+                        onClick = {
+                            selectedTagPaths = emptySet()
+                            addPhotosTargetTag = singleNode.fullPath
+                            addPhotosExcludedUris = singleNode.directMediaUris
+                        }
+                    )
+                )
+                add(
+                    CatalogueSelectionAction(
+                        label = "Sub-tag",
+                        icon = Icons.Default.CreateNewFolder,
+                        testTag = "tag_selection_add_subtag",
+                        onClick = {
+                            selectedTagPaths = emptySet()
+                            createTagParentPath = singleNode.fullPath
+                        }
+                    )
+                )
+            }
+            if (singleNode != null && onRenameTag != null) {
+                add(
+                    CatalogueSelectionAction(
+                        label = "Rename",
+                        icon = Icons.Outlined.Edit,
+                        testTag = "tag_selection_rename",
+                        onClick = {
+                            selectedTagPaths = emptySet()
+                            tagToRename = singleNode
+                        }
+                    )
+                )
+            }
+            if (onDeleteTag != null) {
+                add(
+                    CatalogueSelectionAction(
+                        label = "Delete",
+                        icon = Icons.Outlined.Delete,
+                        isDestructive = true,
+                        testTag = "tag_selection_delete",
+                        onClick = {
+                            if (singleNode != null) {
+                                selectedTagPaths = emptySet()
+                                tagToDelete = singleNode
+                            } else {
+                                tagsPendingBatchDelete = selectedTagNodes
+                            }
+                        }
+                    )
+                )
+            }
+        }
+        CollectionSelectionActionBar(
+            actions = tagSelectionActions,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+    }
     }
 }
 
@@ -955,12 +1136,16 @@ private fun TagTreeOverflowMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TagTreeListCard(
     node: TagTreeNode,
     isExpanded: Boolean,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onToggleExpand: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onAddPhotos: (() -> Unit)? = null,
     onAddSubTag: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
@@ -971,13 +1156,17 @@ private fun TagTreeListCard(
     val hasMenu = onAddPhotos != null || onAddSubTag != null || onRename != null || onDelete != null
 
     Surface(
-        onClick = onClick,
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = indent)
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("tag_tree_row_${node.fullPath}")
     ) {
         Row(
@@ -1046,7 +1235,14 @@ private fun TagTreeListCard(
                 }
                 val subtitle = buildString {
                     append(formatItemCount(node.totalMediaCount))
-                    if (hasChildren) {
+                    if (selectionMode) {
+                    CatalogueSelectionBadge(
+                        selected = selected,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    )
+                } else if (hasChildren) {
                         append(" · ${node.children.size} ${if (node.children.size == 1) "sub-tag" else "sub-tags"}")
                     }
                 }
@@ -1059,14 +1255,18 @@ private fun TagTreeListCard(
                 )
             }
 
-            if (hasMenu) {
-                TagTreeOverflowMenu(
-                    onOpen = onClick,
-                    onAddPhotos = onAddPhotos,
-                    onAddSubTag = onAddSubTag,
-                    onRename = onRename,
-                    onDelete = onDelete
-                )
+            if (selectionMode) {
+                CatalogueSelectionBadge(selected = selected)
+            } else if (hasMenu) {
+                if (!selectionMode) {
+                    TagTreeOverflowMenu(
+                        onOpen = onClick,
+                        onAddPhotos = onAddPhotos,
+                        onAddSubTag = onAddSubTag,
+                        onRename = onRename,
+                        onDelete = onDelete
+                    )
+                }
             } else {
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
@@ -1079,13 +1279,17 @@ private fun TagTreeListCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TagTreeGridCard(
     node: TagTreeNode,
     masonry: Boolean,
     isExpanded: Boolean,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onToggleExpand: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onAddPhotos: (() -> Unit)? = null,
     onAddSubTag: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
@@ -1096,11 +1300,15 @@ private fun TagTreeGridCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("tag_tree_grid_${node.fullPath}"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
     ) {
         Column(Modifier.padding(8.dp)) {
             Box(

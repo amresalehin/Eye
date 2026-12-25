@@ -43,7 +43,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -235,6 +237,8 @@ fun PeopleScreen(
     }
 
     // Dialog states (keyed on selectedEngineId so switching engines cannot mutate the wrong engine's records)
+    val hapticFeedback = LocalHapticFeedback.current
+    var selectedCatalogPersonIds by remember(selectedEngineId) { mutableStateOf<Set<String>>(emptySet()) }
     var renamePersonId by remember(selectedEngineId) { mutableStateOf<String?>(null) }
     var renameValue by remember(selectedEngineId) { mutableStateOf("") }
     var personToMerge by remember(selectedEngineId) { mutableStateOf<PersonSummary?>(null) }
@@ -252,6 +256,7 @@ fun PeopleScreen(
         mergeInitialIds = emptyList()
         showSplitPersonSheet = false
         showPersonProfileSheet = false
+        selectedCatalogPersonIds = emptySet()
     }
 
     fun reload(forceRefresh: Boolean = false) {
@@ -996,6 +1001,29 @@ fun PeopleScreen(
         }
     }
 
+    val catalogSelectionMode = selectedCatalogPersonIds.isNotEmpty() &&
+        selectedPersonId == null &&
+        activeTab == PeopleTab.HOME &&
+        !isMainPhotoSearchActive
+
+    LaunchedEffect(visiblePeople, selectedPersonId, activeTab, isMainPhotoSearchActive) {
+        if (selectedCatalogPersonIds.isNotEmpty()) {
+            if (selectedPersonId != null || activeTab != PeopleTab.HOME || isMainPhotoSearchActive) {
+                selectedCatalogPersonIds = emptySet()
+            } else {
+                val validIds = visiblePeople.mapTo(HashSet(visiblePeople.size)) { it.id }
+                val pruned = selectedCatalogPersonIds.filterTo(LinkedHashSet()) { it in validIds }
+                if (pruned.size != selectedCatalogPersonIds.size) {
+                    selectedCatalogPersonIds = pruned
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = isVisible && catalogSelectionMode) {
+        selectedCatalogPersonIds = emptySet()
+    }
+
     val showPeopleBottomBar = selectedPersonId == null && !isBulkManagingPersonFaces
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1056,6 +1084,29 @@ fun PeopleScreen(
                         }
                     }
                 },
+                onRestoreSelected = { targets ->
+                    val ids = targets.map { it.id }
+                    reloadScope.launch {
+                        withContext(Dispatchers.IO) {
+                            ids.forEach { id -> store.setPersonHidden(id, false) }
+                        }
+                        reload(forceRefresh = true)
+                        if (ids.isNotEmpty()) {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            val res = snackbarHostState.showSnackbar(
+                                message = if (ids.size == 1) "Restored" else "Restored ${ids.size} people",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short
+                            )
+                            if (res == SnackbarResult.ActionPerformed) {
+                                withContext(Dispatchers.IO) {
+                                    ids.forEach { id -> store.setPersonHidden(id, true) }
+                                }
+                                reload(forceRefresh = true)
+                            }
+                        }
+                    }
+                },
                 listState = hiddenListState,
                 bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
             )
@@ -1093,7 +1144,26 @@ fun PeopleScreen(
             )
         } else if (selectedPersonId == null) {
             // Floating capsule search bar matching FavouritesScreen / BinScreen
-            Row(
+            val visibleCatalogPersonIds = remember(sortedMatchingPeople) {
+                sortedMatchingPeople.mapTo(LinkedHashSet()) { it.id }
+            }
+            val allVisiblePeopleSelected = visibleCatalogPersonIds.isNotEmpty() &&
+                visibleCatalogPersonIds.all { it in selectedCatalogPersonIds }
+            if (catalogSelectionMode) {
+                CollectionSelectionTopBar(
+                    selectedCount = selectedCatalogPersonIds.size,
+                    allSelected = allVisiblePeopleSelected,
+                    onClose = { selectedCatalogPersonIds = emptySet() },
+                    onToggleSelectAll = {
+                        selectedCatalogPersonIds = if (allVisiblePeopleSelected) {
+                            selectedCatalogPersonIds - visibleCatalogPersonIds
+                        } else {
+                            selectedCatalogPersonIds + visibleCatalogPersonIds
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            } else Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1228,7 +1298,26 @@ fun PeopleScreen(
                     selectedDateRangeFilter = null
                 },
                 onClearSearchQuery = { searchQuery = "" },
-                onSelectPerson = { selectedPersonId = it },
+                selectedPersonIds = selectedCatalogPersonIds,
+                onLongClickPerson = { person ->
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                    selectedCatalogPersonIds = if (person.id in selectedCatalogPersonIds) {
+                        selectedCatalogPersonIds - person.id
+                    } else {
+                        selectedCatalogPersonIds + person.id
+                    }
+                },
+                onSelectPerson = { personId ->
+                    if (catalogSelectionMode) {
+                        selectedCatalogPersonIds = if (personId in selectedCatalogPersonIds) {
+                            selectedCatalogPersonIds - personId
+                        } else {
+                            selectedCatalogPersonIds + personId
+                        }
+                    } else {
+                        selectedPersonId = personId
+                    }
+                },
                 bottomContentPadding = PEOPLE_FLOATING_BAR_CLEARANCE
             )
         } else if (isBulkManagingPersonFaces && selectedPerson != null) {
@@ -1913,7 +2002,10 @@ fun PeopleScreen(
                                                 onOpenMedia(item)
                                             }
                                         },
-                                        onLongClick = {}
+                                        onLongClick = {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedMediaForAction = item
+                                        }
                                     )
                                 }
                             } else if (isExpanded) {
@@ -1931,6 +2023,10 @@ fun PeopleScreen(
                                             columns = detailPinchGridColumns,
                                             blockIndex = rowIndex,
                                             isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
+                                            onLongPress = { item ->
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                selectedMediaForAction = item
+                                            },
                                             onOpen = stableDetailOpenHandler
                                         )
                                     } else {
@@ -1939,6 +2035,10 @@ fun PeopleScreen(
                                             containerWidth = detailContainerWidth,
                                             rowIndex = rowIndex,
                                             isSquare = (normalizedDetailGridStyle == "square"),
+                                            onLongPress = { item ->
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                selectedMediaForAction = item
+                                            },
                                             onOpen = stableDetailOpenHandler
                                         )
                                     }
@@ -1994,7 +2094,100 @@ fun PeopleScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            PeopleFloatingNavigationBar(
+            if (catalogSelectionMode) {
+                val selectedPeople = remember(visiblePeople, selectedCatalogPersonIds) {
+                    visiblePeople.filter { it.id in selectedCatalogPersonIds }
+                }
+                val singlePerson = selectedPeople.singleOrNull()
+                val allPinned = selectedPeople.isNotEmpty() && selectedPeople.all { it.isPinned }
+                val peopleSelectionActions = buildList {
+                    if (singlePerson != null) {
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Rename",
+                                icon = Icons.Outlined.Edit,
+                                testTag = "people_selection_rename",
+                                onClick = {
+                                    selectedCatalogPersonIds = emptySet()
+                                    renamePersonId = singlePerson.id
+                                    renameValue = if (singlePerson.isNamed) singlePerson.displayName else ""
+                                }
+                            )
+                        )
+                    }
+                    if (selectedPeople.isNotEmpty()) {
+                        add(
+                            CatalogueSelectionAction(
+                                label = if (allPinned) "Unpin" else "Pin",
+                                icon = Icons.Default.PushPin,
+                                testTag = "people_selection_pin",
+                                onClick = {
+                                    val targets = selectedPeople.map { it.id }
+                                    val shouldPin = !allPinned
+                                    selectedCatalogPersonIds = emptySet()
+                                    reloadScope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            targets.forEach { id -> store.setPersonPinned(id, shouldPin) }
+                                        }
+                                        reload(forceRefresh = true)
+                                    }
+                                }
+                            )
+                        )
+                        if (visiblePeople.size > 1) {
+                            add(
+                                CatalogueSelectionAction(
+                                    label = "Merge",
+                                    icon = Icons.Default.MergeType,
+                                    testTag = "people_selection_merge",
+                                    onClick = {
+                                        val ids = selectedPeople.map { it.id }
+                                        selectedCatalogPersonIds = emptySet()
+                                        if (singlePerson != null) {
+                                            personToMerge = singlePerson
+                                            selectedTargetMergeId = null
+                                        } else {
+                                            mergeInitialIds = ids
+                                            showMergeMultipleSheet = true
+                                        }
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Hide",
+                                icon = Icons.Default.VisibilityOff,
+                                isDestructive = true,
+                                testTag = "people_selection_hide",
+                                onClick = {
+                                    val ids = selectedPeople.map { it.id }
+                                    selectedCatalogPersonIds = emptySet()
+                                    reloadScope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            ids.forEach { id -> store.setPersonHidden(id, true) }
+                                        }
+                                        reload(forceRefresh = true)
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = if (ids.size == 1) "Hidden" else "Hidden ${ids.size} people",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (res == SnackbarResult.ActionPerformed) {
+                                            withContext(Dispatchers.IO) {
+                                                ids.forEach { id -> store.setPersonHidden(id, false) }
+                                            }
+                                            reload(forceRefresh = true)
+                                        }
+                                    }
+                                }
+                            )
+                        )
+                    }
+                }
+                CollectionSelectionActionBar(actions = peopleSelectionActions)
+            } else PeopleFloatingNavigationBar(
                 current = activeTab,
                 hiddenBadgeCount = hiddenPeople.size,
                 onSelect = { tab ->

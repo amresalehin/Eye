@@ -4,7 +4,9 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1127,6 +1129,7 @@ class FolderTabShape(
 }
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun FolderCardItem(
     folderKey: String,
     items: List<MediaItem>,
@@ -1138,6 +1141,7 @@ private fun FolderCardItem(
     modifier: Modifier = Modifier
 ) {
     val folderTitle = folderKey.substringAfterLast('/').ifBlank { "Internal storage" }
+    val haptic = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
 
     Box(
@@ -1151,7 +1155,14 @@ private fun FolderCardItem(
             color = palette.bgColor,
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(onClick = onClick)
+                .clip(DefaultFolderTabShape)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuOpen = true
+                    }
+                )
         ) {
             Column(
                 modifier = Modifier
@@ -1263,6 +1274,7 @@ private fun FolderCardItem(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCardItem(
     album: CustomAlbum,
@@ -1276,6 +1288,7 @@ private fun AlbumCardItem(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
@@ -1285,7 +1298,14 @@ private fun AlbumCardItem(
         modifier = modifier
             .width(160.dp)
             .height(220.dp)
-            .clickable(onClick = onClick)
+            .clip(RoundedCornerShape(20.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    menuOpen = true
+                }
+            )
             .testTag("album_card_${album.id}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {

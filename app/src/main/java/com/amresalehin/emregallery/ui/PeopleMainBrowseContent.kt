@@ -82,6 +82,8 @@ internal fun PeopleMainBrowseContent(
     onClearMainFilters: () -> Unit,
     onClearSearchQuery: () -> Unit,
     onSelectPerson: (String) -> Unit,
+    selectedPersonIds: Set<String> = emptySet(),
+    onLongClickPerson: (PersonSummary) -> Unit = {},
     bottomContentPadding: Dp = PEOPLE_FLOATING_BAR_CLEARANCE
 ) {
     val galleryFlingBehavior = rememberGalleryFlingBehavior()
@@ -356,25 +358,35 @@ internal fun PeopleMainBrowseContent(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                        val isSelectionMode = selectedPersonIds.isNotEmpty()
                         gridItems(
                             items = people,
                             key = { it.id },
                             contentType = { "people_grid_item" }
                         ) { person ->
-                            PeopleGridItem(person = person) {
-                                onSelectPerson(person.id)
-                            }
+                            PeopleGridItem(
+                                person = person,
+                                selected = person.id in selectedPersonIds,
+                                selectionMode = isSelectionMode,
+                                onLongClick = { onLongClickPerson(person) },
+                                onClick = { onSelectPerson(person.id) }
+                            )
                         }
                     }
                 } else {
+                    val isSelectionMode = selectedPersonIds.isNotEmpty()
                     gridItems(
                         items = sortedMatchingPeople,
                         key = { it.id },
                         contentType = { "people_grid_item" }
                     ) { person ->
-                        PeopleGridItem(person = person) {
-                            onSelectPerson(person.id)
-                        }
+                        PeopleGridItem(
+                            person = person,
+                            selected = person.id in selectedPersonIds,
+                            selectionMode = isSelectionMode,
+                            onLongClick = { onLongClickPerson(person) },
+                            onClick = { onSelectPerson(person.id) }
+                        )
                     }
                 }
             }

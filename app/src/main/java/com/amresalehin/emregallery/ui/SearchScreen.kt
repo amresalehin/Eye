@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -50,7 +52,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -2177,9 +2181,29 @@ private fun SubmittedResultsContent(
                             contentType = { "search_list_row" }
                         ) { itemIndex ->
                             val rowItem = group.items[itemIndex]
+                            val rowSelected = rowItem.uri in selectedResultUris
                             CompactMediaListRow(
                                 item = rowItem,
-                                onOpen = { onOpenMedia(rowItem) },
+                                selected = rowSelected,
+                                selectionMode = selectedResultUris.isNotEmpty(),
+                                onOpen = {
+                                    if (selectedResultUris.isNotEmpty()) {
+                                        selectedResultUris = if (rowSelected) {
+                                            selectedResultUris - rowItem.uri
+                                        } else {
+                                            selectedResultUris + rowItem.uri
+                                        }
+                                    } else {
+                                        onOpenMedia(rowItem)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedResultUris = if (rowSelected) {
+                                        selectedResultUris - rowItem.uri
+                                    } else {
+                                        selectedResultUris + rowItem.uri
+                                    }
+                                },
                                 matchCategories = if (searchSettings.showMatchBadges) {
                                     resultsData.matchCategoriesByUri[rowItem.uri].orEmpty()
                                 } else {
@@ -2289,27 +2313,39 @@ private fun SubmittedResultsContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CompactMediaListRow(
     item: MediaItem,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onOpen: () -> Unit,
+    onLongClick: () -> Unit = {},
     matchCategories: Set<SearchMatchCategory> = emptySet(),
     ocrSnippet: String? = null,
     isDark: Boolean = false
 ) {
     val textColor = searchPrimaryTextColor(isDark)
     val secondaryText = searchSecondaryTextColor(isDark)
-    val cardSurface = searchCardSurfaceColor(isDark)
+    val cardSurface = if (selected) MaterialTheme.colorScheme.secondaryContainer else searchCardSurfaceColor(isDark)
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onOpen)
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
             .testTag("media_row_${item.id}"),
         shape = RoundedCornerShape(10.dp),
-        color = cardSurface
+        color = cardSurface,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
     ) {
         Row(
             modifier = Modifier
@@ -2368,7 +2404,10 @@ private fun CompactMediaListRow(
                 }
             }
 
-            if (item.isVideo) {
+            if (selectionMode) {
+                Spacer(Modifier.width(8.dp))
+                CatalogueSelectionBadge(selected = selected)
+            } else if (item.isVideo) {
                 Icon(
                     imageVector = Icons.Outlined.PlayArrow,
                     contentDescription = "Video",

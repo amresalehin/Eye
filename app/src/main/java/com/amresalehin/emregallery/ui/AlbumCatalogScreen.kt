@@ -1,9 +1,11 @@
 package com.amresalehin.emregallery.ui
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -48,7 +50,9 @@ import coil.request.ImageRequest
 import com.amresalehin.emregallery.data.CustomAlbum
 import com.amresalehin.emregallery.data.preferences.hasDuplicateCustomAlbumPath
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.data.MediaItem
+import com.amresalehin.emregallery.data.PreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -81,9 +85,30 @@ fun AlbumCatalogScreen(
     var searchQuery by remember { mutableStateOf("") }
     val searchFocusRequester = remember { FocusRequester() }
     var albumMediaData by remember { mutableStateOf(AlbumsScreenMediaData()) }
+    val context = LocalContext.current
+    val prefsRepo = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
+    val pinnedAlbums by prefsRepo.pinnedAlbums.collectAsStateWithLifecycle(initialValue = emptySet())
+    val albumActionScope = rememberCoroutineScope()
     var albumToRename by remember { mutableStateOf<CustomAlbum?>(null) }
     var renameText by remember { mutableStateOf("") }
     var albumToDelete by remember { mutableStateOf<CustomAlbum?>(null) }
+    var selectedAlbumIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var albumsPendingBatchDelete by remember { mutableStateOf<List<CustomAlbum>>(emptyList()) }
+    val selectionMode = selectedAlbumIds.isNotEmpty()
+
+    LaunchedEffect(albums) {
+        if (selectedAlbumIds.isNotEmpty()) {
+            val validIds = albums.mapTo(HashSet(albums.size)) { it.id }
+            val pruned = selectedAlbumIds.filterTo(LinkedHashSet()) { it in validIds }
+            if (pruned.size != selectedAlbumIds.size) {
+                selectedAlbumIds = pruned
+            }
+        }
+    }
+
+    BackHandler(enabled = selectionMode) {
+        selectedAlbumIds = emptySet()
+    }
 
     LaunchedEffect(albums, media, hidden, inBin, archive) {
         albumMediaData = if (albums.isEmpty()) AlbumsScreenMediaData() else {
@@ -259,21 +284,71 @@ fun AlbumCatalogScreen(
         )
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Spacer(Modifier.statusBarsPadding())
-        CollectionBrowserSearchBar(
-            query = searchQuery,
-            onQueryChange = { searchQuery = it },
-            placeholder = "Search albums…",
-            onBack = onBack,
-            onOpenViewOptions = onOpenViewOptions,
-            focusRequester = searchFocusRequester,
-            optionsIcon = Icons.Outlined.MoreVert,
-            onAdd = { onCreateAlbum("") },
-            addDescription = "New album",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("album_catalogue_search_bar")
+    if (albumsPendingBatchDelete.isNotEmpty() && onDeleteAlbum != null) {
+        val targets = albumsPendingBatchDelete
+        AlertDialog(
+            onDismissRequest = { albumsPendingBatchDelete = emptyList() },
+            title = { Text("Delete ${targets.size} albums?") },
+            text = {
+                Text("Photos and videos on your device won't be deleted.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        targets.forEach { onDeleteAlbum(it.id) }
+                        albumsPendingBatchDelete = emptyList()
+                        selectedAlbumIds = emptySet()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { albumsPendingBatchDelete = emptyList() }) { Text("Cancel") }
+            }
         )
+    }
+
+    val visibleAlbumIds = remember(sortedAlbums) { sortedAlbums.mapTo(LinkedHashSet()) { it.id } }
+    val allVisibleAlbumsSelected = visibleAlbumIds.isNotEmpty() && visibleAlbumIds.all { it in selectedAlbumIds }
+    val selectedAlbums = remember(sortedAlbums, selectedAlbumIds) {
+        sortedAlbums.filter { it.id in selectedAlbumIds }
+    }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(Modifier.fillMaxSize()) {
+        Spacer(Modifier.statusBarsPadding())
+        if (selectionMode) {
+            CollectionSelectionTopBar(
+                selectedCount = selectedAlbumIds.size,
+                allSelected = allVisibleAlbumsSelected,
+                onClose = { selectedAlbumIds = emptySet() },
+                onToggleSelectAll = {
+                    selectedAlbumIds = if (allVisibleAlbumsSelected) {
+                        selectedAlbumIds - visibleAlbumIds
+                    } else {
+                        selectedAlbumIds + visibleAlbumIds
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        } else {
+            CollectionBrowserSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = "Search albums…",
+                onBack = onBack,
+                onOpenViewOptions = onOpenViewOptions,
+                focusRequester = searchFocusRequester,
+                optionsIcon = Icons.Outlined.MoreVert,
+                onAdd = { onCreateAlbum("") },
+                addDescription = "New album",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("album_catalogue_search_bar")
+            )
+        }
 
         val hapticFeedback = LocalHapticFeedback.current
         val catalogueListState = rememberLazyListState()
@@ -329,7 +404,12 @@ fun AlbumCatalogScreen(
                     flingBehavior = rememberGalleryFlingBehavior(),
                     state = catalogueListState,
                     modifier = Modifier.fillMaxSize().testTag("album_catalogue_list"),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = if (selectionMode) 112.dp else 28.dp
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     albumSections.forEachIndexed { sectionIndex, section ->
@@ -346,11 +426,25 @@ fun AlbumCatalogScreen(
                         }
                         if (listViewSelected) {
                             items(section.albums, key = { it.id }) { album ->
+                                val isSelected = album.id in selectedAlbumIds
                                 AlbumCatalogListCard(
                                     album = album,
                                     cover = albumMediaData.albumPreviews[album.id]?.firstOrNull(),
                                     count = albumMediaData.albumCounts[album.id] ?: 0,
-                                    onClick = { onOpenAlbum(album) },
+                                    isPinned = album.id in pinnedAlbums,
+                                    selected = isSelected,
+                                    selectionMode = selectionMode,
+                                    onClick = {
+                                        if (selectionMode) {
+                                            selectedAlbumIds = if (isSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                        } else {
+                                            onOpenAlbum(album)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        selectedAlbumIds = if (isSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                    },
                                     onAddPhotos = onAddPhotosToAlbum?.let { cb -> { cb(album) } },
                                     onRename = onRenameAlbum?.let {
                                         {
@@ -371,13 +465,27 @@ fun AlbumCatalogScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     row.forEach { album ->
+                                        val isSelected = album.id in selectedAlbumIds
                                         Box(Modifier.weight(1f)) {
                                             AlbumCatalogGridCard(
                                                 album = album,
                                                 cover = albumMediaData.albumPreviews[album.id]?.firstOrNull(),
                                                 count = albumMediaData.albumCounts[album.id] ?: 0,
                                                 masonry = gridStyle == "masonry",
-                                                onClick = { onOpenAlbum(album) },
+                                                isPinned = album.id in pinnedAlbums,
+                                                selected = isSelected,
+                                                selectionMode = selectionMode,
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        selectedAlbumIds = if (isSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                                    } else {
+                                                        onOpenAlbum(album)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    selectedAlbumIds = if (isSelected) selectedAlbumIds - album.id else selectedAlbumIds + album.id
+                                                },
                                                 onAddPhotos = onAddPhotosToAlbum?.let { cb -> { cb(album) } },
                                                 onRename = onRenameAlbum?.let {
                                                     {
@@ -411,12 +519,91 @@ fun AlbumCatalogScreen(
                         previewSections = scrollbarPreviewSections
                     )
                     CollectionBackToTopButton(
-                        visible = showBackToTop,
+                        visible = showBackToTop && !selectionMode,
                         onClick = { albumScope.launch { catalogueListState.scrollToItem(0) } }
                     )
                 }
             }
         }
+    }
+    if (selectionMode && selectedAlbums.isNotEmpty()) {
+        val singleAlbum = selectedAlbums.singleOrNull()
+        val allPinned = selectedAlbums.all { it.id in pinnedAlbums }
+        val selectionActions = buildList {
+            add(
+                CatalogueSelectionAction(
+                    label = if (allPinned) "Unpin" else "Pin",
+                    icon = Icons.Default.PushPin,
+                    testTag = "album_selection_pin",
+                    onClick = {
+                        val targets = selectedAlbums.map { it.id }
+                        val shouldPin = !allPinned
+                        albumActionScope.launch {
+                            targets.forEach { id ->
+                                val currentlyPinned = id in pinnedAlbums
+                                if (currentlyPinned != shouldPin) {
+                                    prefsRepo.togglePinnedAlbum(id)
+                                }
+                            }
+                        }
+                        selectedAlbumIds = emptySet()
+                    }
+                )
+            )
+            if (singleAlbum != null && onAddPhotosToAlbum != null) {
+                add(
+                    CatalogueSelectionAction(
+                        label = "Add",
+                        icon = Icons.Outlined.Add,
+                        testTag = "album_selection_add_photos",
+                        onClick = {
+                            selectedAlbumIds = emptySet()
+                            onAddPhotosToAlbum(singleAlbum)
+                        }
+                    )
+                )
+            }
+            if (singleAlbum != null && onRenameAlbum != null) {
+                add(
+                    CatalogueSelectionAction(
+                        label = "Rename",
+                        icon = Icons.Outlined.Edit,
+                        testTag = "album_selection_rename",
+                        onClick = {
+                            selectedAlbumIds = emptySet()
+                            albumToRename = singleAlbum
+                            renameText = singleAlbum.name
+                        }
+                    )
+                )
+            }
+            if (onDeleteAlbum != null) {
+                add(
+                    CatalogueSelectionAction(
+                        label = "Delete",
+                        icon = Icons.Outlined.Delete,
+                        isDestructive = true,
+                        testTag = "album_selection_delete",
+                        onClick = {
+                            if (singleAlbum != null) {
+                                selectedAlbumIds = emptySet()
+                                albumToDelete = singleAlbum
+                            } else {
+                                albumsPendingBatchDelete = selectedAlbums
+                            }
+                        }
+                    )
+                )
+            }
+        }
+        CollectionSelectionActionBar(
+            actions = selectionActions,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        )
+    }
     }
 }
 
@@ -557,35 +744,59 @@ private fun AlbumCatalogOverflowMenu(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCatalogListCard(
     album: CustomAlbum,
     cover: MediaItem?,
     count: Int,
+    isPinned: Boolean = false,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onAddPhotos: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("album_catalogue_row_${album.id}"),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             AlbumCatalogCover(cover, Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(album.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (isPinned) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = "Pinned",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(album.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 if (album.parentPath.isNotBlank()) {
                     Text(album.parentPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(formatItemCount(count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (onAddPhotos != null || onRename != null || onDelete != null) {
+            if (selectionMode) {
+                Spacer(Modifier.width(8.dp))
+                CatalogueSelectionBadge(selected = selected)
+            } else if (onAddPhotos != null || onRename != null || onDelete != null) {
                 AlbumCatalogOverflowMenu(
                     onOpen = onClick,
                     onAddPhotos = onAddPhotos,
@@ -599,44 +810,79 @@ private fun AlbumCatalogListCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCatalogGridCard(
     album: CustomAlbum,
     cover: MediaItem?,
     count: Int,
     masonry: Boolean,
+    isPinned: Boolean = false,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onAddPhotos: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("album_catalogue_grid_${album.id}"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
     ) {
         Column(Modifier.padding(8.dp)) {
-            AlbumCatalogCover(
-                cover,
-                Modifier.fillMaxWidth().aspectRatio(if (masonry) 0.88f else 1f).clip(RoundedCornerShape(10.dp))
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(if (masonry) 0.88f else 1f)
+                    .clip(RoundedCornerShape(10.dp))
+            ) {
+                AlbumCatalogCover(cover, Modifier.fillMaxSize())
+                if (selectionMode) {
+                    CatalogueSelectionBadge(
+                        selected = selected,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(album.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isPinned) {
+                            Icon(
+                                imageVector = Icons.Default.PushPin,
+                                contentDescription = "Pinned",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Text(album.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     Text(formatItemCount(count), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                AlbumCatalogOverflowMenu(
-                    onOpen = onClick,
-                    onAddPhotos = onAddPhotos,
-                    onRename = onRename,
-                    onDelete = onDelete
-                )
+                if (!selectionMode) {
+                    AlbumCatalogOverflowMenu(
+                        onOpen = onClick,
+                        onAddPhotos = onAddPhotos,
+                        onRename = onRename,
+                        onDelete = onDelete
+                    )
+                }
             }
         }
     }

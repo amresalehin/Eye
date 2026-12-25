@@ -1,12 +1,17 @@
 package com.amresalehin.emregallery.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -15,9 +20,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -50,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.amresalehin.emregallery.data.PreferencesRepository
 import coil.compose.AsyncImage
 import com.amresalehin.emregallery.data.FuzzySearchMatcher
 import com.amresalehin.emregallery.data.HiddenMediaScanner
@@ -232,9 +242,17 @@ fun DeviceFoldersScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val prefsRepo = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
+    val pinnedFolders by prefsRepo.pinnedFolders.collectAsStateWithLifecycle(initialValue = emptySet())
+    var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val selectionMode = selectedFolderPaths.isNotEmpty()
     var allFilesGranted by remember { mutableStateOf(hasAllFilesAccess()) }
     var isScanningHiddenFolders by remember { mutableStateOf(false) }
     var isUserRefreshingHidden by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showHiddenFoldersOnly) {
+        selectedFolderPaths = emptySet()
+    }
 
     // Re-check All Files Access when returning from system settings.
     DisposableEffect(lifecycleOwner) {
@@ -557,32 +575,67 @@ fun DeviceFoldersScreen(
         onDispose { UiResponsivenessCoordinator.setUiBusy("device_folders_scroll", false) }
     }
 
-    BackHandler(enabled = searchQuery.isNotEmpty()) {
-        searchQuery = ""
+    LaunchedEffect(pageFolders) {
+        if (selectedFolderPaths.isNotEmpty()) {
+            val validPaths = pageFolders.mapTo(HashSet(pageFolders.size)) { it.path }
+            val pruned = selectedFolderPaths.filterTo(LinkedHashSet()) { it in validPaths }
+            if (pruned.size != selectedFolderPaths.size) {
+                selectedFolderPaths = pruned
+            }
+        }
     }
 
+    BackHandler(enabled = selectionMode || searchQuery.isNotEmpty()) {
+        if (selectionMode) {
+            selectedFolderPaths = emptySet()
+        } else {
+            searchQuery = ""
+        }
+    }
+
+    val visibleFolderPaths = remember(filteredFolders) { filteredFolders.mapTo(LinkedHashSet()) { it.path } }
+    val allVisibleFoldersSelected = visibleFolderPaths.isNotEmpty() && visibleFolderPaths.all { it in selectedFolderPaths }
+    val selectedFolders = remember(filteredFolders, selectedFolderPaths) {
+        filteredFolders.filter { it.path in selectedFolderPaths }
+    }
     val combinedRefreshing = isRefreshing || isUserRefreshingHidden
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
         Spacer(Modifier.statusBarsPadding())
-        CollectionBrowserSearchBar(
-            query = searchQuery,
-            onQueryChange = { searchQuery = it },
-            placeholder = if (showHiddenFoldersOnly) "Search hidden folders…" else "Search folders…",
-            onBack = {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                } else {
-                    onBack()
-                }
-            },
-            onOpenViewOptions = onOpenViewOptions,
-            focusRequester = searchFocusRequester,
-            optionsIcon = Icons.Outlined.MoreVert,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("device_folder_catalogue_search_bar")
-        )
+        if (selectionMode) {
+            CollectionSelectionTopBar(
+                selectedCount = selectedFolderPaths.size,
+                allSelected = allVisibleFoldersSelected,
+                onClose = { selectedFolderPaths = emptySet() },
+                onToggleSelectAll = {
+                    selectedFolderPaths = if (allVisibleFoldersSelected) {
+                        selectedFolderPaths - visibleFolderPaths
+                    } else {
+                        selectedFolderPaths + visibleFolderPaths
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        } else {
+            CollectionBrowserSearchBar(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = if (showHiddenFoldersOnly) "Search hidden folders…" else "Search folders…",
+                onBack = {
+                    if (searchQuery.isNotEmpty()) {
+                        searchQuery = ""
+                    } else {
+                        onBack()
+                    }
+                },
+                onOpenViewOptions = onOpenViewOptions,
+                focusRequester = searchFocusRequester,
+                optionsIcon = Icons.Outlined.MoreVert,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("device_folder_catalogue_search_bar")
+            )
+        }
         val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = combinedRefreshing,
@@ -684,10 +737,25 @@ fun DeviceFoldersScreen(
                                     contentType = { "folder_list_row" }
                                 ) { folder ->
                                     val visible = isFolderVisible(folder.path)
+                                    val isSelected = folder.path in selectedFolderPaths
+                                    val isPinned = normalizeDeviceFolderPath(folder.path) in pinnedFolders || folder.path in pinnedFolders
                                     DeviceFolderListCard(
                                         folder = folder,
                                         isVisible = visible,
-                                        onClick = { onOpenFolder(folder.path) },
+                                        isPinned = isPinned,
+                                        selected = isSelected,
+                                        selectionMode = selectionMode,
+                                        onClick = {
+                                            if (selectionMode) {
+                                                selectedFolderPaths = if (isSelected) selectedFolderPaths - folder.path else selectedFolderPaths + folder.path
+                                            } else {
+                                                onOpenFolder(folder.path)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            selectedFolderPaths = if (isSelected) selectedFolderPaths - folder.path else selectedFolderPaths + folder.path
+                                        },
                                         onToggle = { next -> onToggleFolderVisibility(folder.path, next) }
                                     )
                                 }
@@ -704,11 +772,26 @@ fun DeviceFoldersScreen(
                                         row.forEach { folder ->
                                             Box(Modifier.weight(1f)) {
                                                 val visible = isFolderVisible(folder.path)
+                                                val isSelected = folder.path in selectedFolderPaths
+                                                val isPinned = normalizeDeviceFolderPath(folder.path) in pinnedFolders || folder.path in pinnedFolders
                                                 DeviceFolderGridCard(
                                                     folder = folder,
                                                     isVisible = visible,
                                                     masonry = gridStyle == "masonry",
-                                                    onClick = { onOpenFolder(folder.path) },
+                                                    isPinned = isPinned,
+                                                    selected = isSelected,
+                                                    selectionMode = selectionMode,
+                                                    onClick = {
+                                                        if (selectionMode) {
+                                                            selectedFolderPaths = if (isSelected) selectedFolderPaths - folder.path else selectedFolderPaths + folder.path
+                                                        } else {
+                                                            onOpenFolder(folder.path)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        selectedFolderPaths = if (isSelected) selectedFolderPaths - folder.path else selectedFolderPaths + folder.path
+                                                    },
                                                     onToggle = { onToggleFolderVisibility(folder.path, !visible) }
                                                 )
                                             }
@@ -736,14 +819,95 @@ fun DeviceFoldersScreen(
             }
         }
         }
-        DeviceFoldersFloatingNavigationBar(
-            hiddenSelected = showHiddenFoldersOnly,
-            onSelect = onSelectFolderDestination,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        )
+        if (selectionMode && selectedFolders.isNotEmpty()) {
+            val singleFolder = selectedFolders.singleOrNull()
+            val anyVisible = selectedFolders.any { isFolderVisible(it.path) }
+            val allPinned = selectedFolders.all {
+                normalizeDeviceFolderPath(it.path) in pinnedFolders || it.path in pinnedFolders
+            }
+            val folderSelectionActions = buildList {
+                if (singleFolder != null) {
+                    add(
+                        CatalogueSelectionAction(
+                            label = "Open",
+                            icon = Icons.Outlined.FolderOpen,
+                            testTag = "folder_selection_open",
+                            onClick = {
+                                selectedFolderPaths = emptySet()
+                                onOpenFolder(singleFolder.path)
+                            }
+                        )
+                    )
+                }
+                if (!showHiddenFoldersOnly) {
+                    add(
+                        CatalogueSelectionAction(
+                            label = if (allPinned) "Unpin" else "Pin",
+                            icon = Icons.Default.PushPin,
+                            testTag = "folder_selection_pin",
+                            onClick = {
+                                val targets = selectedFolders.map { normalizeDeviceFolderPath(it.path) }
+                                val shouldPin = !allPinned
+                                scope.launch {
+                                    targets.forEach { normalizedPath ->
+                                        val currentlyPinned = normalizedPath in pinnedFolders
+                                        if (currentlyPinned != shouldPin) {
+                                            prefsRepo.togglePinnedFolder(normalizedPath)
+                                        }
+                                    }
+                                }
+                                selectedFolderPaths = emptySet()
+                            }
+                        )
+                    )
+                }
+                add(
+                    CatalogueSelectionAction(
+                        label = if (anyVisible) "Hide" else "Show",
+                        icon = if (anyVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        testTag = "folder_selection_visibility",
+                        onClick = {
+                            val nextVisible = !anyVisible
+                            selectedFolders.forEach { folder ->
+                                onToggleFolderVisibility(folder.path, nextVisible)
+                            }
+                            selectedFolderPaths = emptySet()
+                        }
+                    )
+                )
+                if (singleFolder != null) {
+                    add(
+                        CatalogueSelectionAction(
+                            label = "Copy path",
+                            icon = Icons.Outlined.ContentCopy,
+                            testTag = "folder_selection_copy_path",
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("Folder path", singleFolder.path))
+                                Toast.makeText(context, "Copied folder path", Toast.LENGTH_SHORT).show()
+                                selectedFolderPaths = emptySet()
+                            }
+                        )
+                    )
+                }
+            }
+            CollectionSelectionActionBar(
+                actions = folderSelectionActions,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        } else {
+            DeviceFoldersFloatingNavigationBar(
+                hiddenSelected = showHiddenFoldersOnly,
+                onSelect = onSelectFolderDestination,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
     }
 }
 
@@ -831,19 +995,30 @@ private fun DeviceFoldersNavigationItem(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DeviceFolderListCard(
     folder: DeviceFolderEntry,
     isVisible: Boolean,
+    isPinned: Boolean = false,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onToggle: (Boolean) -> Unit
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("device_folder_row_${folder.path.hashCode()}"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
     ) {
         Row(
             modifier = Modifier.padding(10.dp),
@@ -858,13 +1033,26 @@ private fun DeviceFolderListCard(
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                MiddleEllipsizedText(
-                    text = folder.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth(),
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isPinned) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = "Pinned",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    MiddleEllipsizedText(
+                        text = folder.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 Text(
                     if (folder.path.contains('/')) folder.path else "In ${folder.parentName}",
                     style = MaterialTheme.typography.bodySmall,
@@ -882,29 +1070,44 @@ private fun DeviceFolderListCard(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = isVisible,
-                onCheckedChange = onToggle,
-                modifier = Modifier.testTag("folder_visibility_switch_${folder.path.hashCode()}")
-            )
+            if (selectionMode) {
+                CatalogueSelectionBadge(selected = selected)
+            } else {
+                Switch(
+                    checked = isVisible,
+                    onCheckedChange = onToggle,
+                    modifier = Modifier.testTag("folder_visibility_switch_${folder.path.hashCode()}")
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DeviceFolderGridCard(
     folder: DeviceFolderEntry,
     isVisible: Boolean,
     masonry: Boolean,
+    isPinned: Boolean = false,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onToggle: () -> Unit
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .testTag("device_folder_grid_${folder.path.hashCode()}"),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        )
     ) {
         Column(Modifier.padding(8.dp)) {
             Box(
@@ -919,43 +1122,65 @@ private fun DeviceFolderGridCard(
                         .fillMaxSize()
                         .alpha(if (isVisible) 1f else 0.45f)
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = if (isVisible) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggle)
-                        .testTag("folder_visibility_switch_${folder.path.hashCode()}")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isVisible) Icons.Outlined.Visibility else Icons.Default.VisibilityOff,
-                            contentDescription = if (isVisible) "Folder visible" else "Folder hidden",
-                            tint = if (isVisible) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(15.dp)
-                        )
+                if (selectionMode) {
+                    CatalogueSelectionBadge(
+                        selected = selected,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    )
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isVisible) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggle)
+                            .testTag("folder_visibility_switch_${folder.path.hashCode()}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isVisible) Icons.Outlined.Visibility else Icons.Default.VisibilityOff,
+                                contentDescription = if (isVisible) "Folder visible" else "Folder hidden",
+                                tint = if (isVisible) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            MiddleEllipsizedText(
-                text = folder.name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth(),
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (isPinned) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = "Pinned",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+                MiddleEllipsizedText(
+                    text = folder.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             Text(
                 if (folder.items.isNotEmpty()) "${folder.items.size} items" else folder.path,
                 style = MaterialTheme.typography.labelSmall,

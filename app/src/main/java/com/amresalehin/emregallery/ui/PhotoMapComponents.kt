@@ -1468,6 +1468,7 @@ fun PhotoMapPlacesTabContent(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MapPlaceCoverCard(
     place: MapPlaceItem,
@@ -1477,13 +1478,14 @@ private fun MapPlaceCoverCard(
     onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?
 ) {
+    val haptic = LocalHapticFeedback.current
     var menuExpanded by remember { mutableStateOf(false) }
+    val hasMenu = onEdit != null || onDelete != null
     val cover = place.coverMedia
     val countLabel = if (place.count == 1) "1 item" else "%,d items".format(Locale.getDefault(), place.count)
     val metaLine = if (place.subtitle.isNotBlank()) "$countLabel · ${place.subtitle}" else countLabel
 
     Surface(
-        onClick = onClick,
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(
@@ -1493,6 +1495,16 @@ private fun MapPlaceCoverCard(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1.05f)
+            .clip(RoundedCornerShape(20.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = if (hasMenu) {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menuExpanded = true
+                    }
+                } else null
+            )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (cover != null) {

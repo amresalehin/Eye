@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.rclone
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -176,7 +177,7 @@ internal fun RcloneDialogs(state: RcloneScreenState) {
             onDismissRequest = { state.showNewFolderDialog = false },
             title = { Text("New Folder") },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = folderName,
                     onValueChange = { folderName = it },
                     label = { Text("Folder name") },
@@ -203,7 +204,7 @@ internal fun RcloneDialogs(state: RcloneScreenState) {
                 onDismissRequest = { state.renameTargetEntry = null },
                 title = { Text("Rename") },
                 text = {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = newName,
                         onValueChange = { newName = it },
                         label = { Text("New name") },

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.settings
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -1211,7 +1212,7 @@ private fun PersonalizeAiConfigCard(
                         )
                     )
 
-                    OutlinedTextField(
+                    EmreTextField(
                         value = providerName,
                         onValueChange = {
                             providerName = it
@@ -1219,13 +1220,12 @@ private fun PersonalizeAiConfigCard(
                         },
                         label = { Text("Name") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("welcome_ai_provider_name_input")
                     )
 
-                    OutlinedTextField(
+                    EmreTextField(
                         value = baseUrl,
                         onValueChange = {
                             baseUrl = it
@@ -1237,13 +1237,12 @@ private fun PersonalizeAiConfigCard(
                         label = { Text("Base URL") },
                         placeholder = { Text("https://your-provider.example/v1") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("welcome_ai_base_url_input")
                     )
 
-                    OutlinedTextField(
+                    EmreTextField(
                         value = apiKey,
                         onValueChange = {
                             apiKey = it
@@ -1256,14 +1255,13 @@ private fun PersonalizeAiConfigCard(
                         placeholder = { Text(if (isOllama) "Optional for Ollama" else "Enter API key") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("welcome_ai_api_key_input")
                     )
 
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = modelId,
                             onValueChange = {
                                 modelId = it
@@ -1333,7 +1331,6 @@ private fun PersonalizeAiConfigCard(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("welcome_ai_model_input")
@@ -1408,7 +1405,7 @@ private fun PersonalizeAiConfigCard(
                                 }
                             }
                         }
-                        OutlinedTextField(
+                        EmreTextField(
                             value = customHeadersJson,
                             onValueChange = {
                                 customHeadersJson = it
@@ -1419,7 +1416,6 @@ private fun PersonalizeAiConfigCard(
                             singleLine = false,
                             minLines = 2,
                             maxLines = 4,
-                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("welcome_ai_custom_headers_input")

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.studio.backup
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.ActivityNotFoundException
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -613,7 +614,7 @@ fun BackupRestoreScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.padding(top = 2.dp)
                             ) {
-                                OutlinedTextField(
+                                EmreTextField(
                                     value = exportPassphrase,
                                     onValueChange = { exportPassphrase = it },
                                     label = { Text("Passphrase (min 4 characters)") },
@@ -623,7 +624,6 @@ fun BackupRestoreScreen(
                                     supportingText = if (passphraseTooShort) {
                                         { Text("At least 4 characters required") }
                                     } else null,
-                                    shape = RoundedCornerShape(14.dp),
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Password,
                                         autoCorrectEnabled = false,
@@ -640,14 +640,13 @@ fun BackupRestoreScreen(
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                OutlinedTextField(
+                                EmreTextField(
                                     value = exportPassphraseConfirm,
                                     onValueChange = { exportPassphraseConfirm = it },
                                     label = { Text("Confirm passphrase") },
                                     singleLine = true,
                                     enabled = controlsEnabled,
                                     isError = passphraseMismatch,
-                                    shape = RoundedCornerShape(14.dp),
                                     keyboardOptions = KeyboardOptions(
                                         keyboardType = KeyboardType.Password,
                                         autoCorrectEnabled = false,
@@ -896,7 +895,7 @@ fun BackupRestoreScreen(
             title = { Text("Encrypted Backup") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = restorePassphraseInput,
                         onValueChange = {
                             restorePassphraseInput = it
@@ -907,7 +906,6 @@ fun BackupRestoreScreen(
                         label = { Text("Passphrase") },
                         singleLine = true,
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(14.dp),
                         isError = uiState.passphrasePromptError != null,
                         supportingText = uiState.passphrasePromptError?.let { msg -> { Text(msg) } },
                         keyboardOptions = KeyboardOptions(

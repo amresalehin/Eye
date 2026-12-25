@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.browser.adblock
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -1178,7 +1179,7 @@ private fun BraveContentFilteringContent(
         )
     }
 
-    OutlinedTextField(
+    EmreTextField(
         value = customRulesDraft,
         onValueChange = { customRulesDraft = it },
         modifier = Modifier
@@ -1253,7 +1254,7 @@ private fun BraveHomepageContent(
     var homepageDraft by remember(settings.homepageUrl) { mutableStateOf(settings.homepageUrl) }
     var homepageError by remember { mutableStateOf<String?>(null) }
 
-    OutlinedTextField(
+    EmreTextField(
         value = homepageDraft,
         onValueChange = {
             homepageDraft = it

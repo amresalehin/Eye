@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.ocr
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
@@ -356,7 +357,7 @@ fun OcrSettingsScreen(
                             Text(if (normalizedPpOcrPacks.containsAll(PpOcrV5ScriptPack.ALL_CODES)) "All selected" else "Select all")
                         }
                     }
-                    OutlinedTextField(
+                    EmreTextField(
                         value = ppOcrLanguageQuery,
                         onValueChange = { ppOcrLanguageQuery = it },
                         modifier = Modifier.fillMaxWidth(),

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.pkm.webclipper
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -69,24 +70,22 @@ internal fun BookmarkAiTuningControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
+            EmreTextField(
                 value = timeoutSeconds,
                 onValueChange = { timeoutSeconds = it; feedback = null },
                 label = { Text("Timeout (sec)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingText = { Text("15–600", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f)
             )
-            OutlinedTextField(
+            EmreTextField(
                 value = temperature,
                 onValueChange = { temperature = it; feedback = null },
                 label = { Text("Temperature", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingText = { Text("0.00–2.00", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f)
             )
         }
@@ -94,35 +93,32 @@ internal fun BookmarkAiTuningControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
+            EmreTextField(
                 value = maxTokens,
                 onValueChange = { maxTokens = it; feedback = null },
                 label = { Text("Max tokens", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingText = { Text("128–32,768", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f)
             )
-            OutlinedTextField(
+            EmreTextField(
                 value = excerptChars,
                 onValueChange = { excerptChars = it; feedback = null },
                 label = { Text("Excerpt chars", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 supportingText = { Text("1,000–100,000", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f)
             )
         }
-        OutlinedTextField(
+        EmreTextField(
             value = maxTags,
             onValueChange = { maxTags = it; feedback = null },
             label = { Text("Max tags", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingText = { Text("1–30", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
         Row(

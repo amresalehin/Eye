@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.gallery.viewer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -814,7 +815,7 @@ internal fun ViewerRenameDialog(
         icon = { Icon(Icons.Outlined.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
         title = { Text("Rename File") },
         text = {
-            OutlinedTextField(
+            EmreTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it },
                 singleLine = true,

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.explorer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -58,7 +59,7 @@ fun CreateFileItemDialog(
         },
         title = { Text(if (isFolder) "New folder" else "New text file") },
         text = {
-            OutlinedTextField(
+            EmreTextField(
                 value = name,
                 onValueChange = { name = it },
                 singleLine = true,
@@ -93,7 +94,7 @@ fun RenameFileItemDialog(
         icon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
         title = { Text("Rename") },
         text = {
-            OutlinedTextField(
+            EmreTextField(
                 value = newName,
                 onValueChange = { newName = it },
                 singleLine = true,
@@ -134,7 +135,7 @@ fun CompressZipDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = archiveName,
                     onValueChange = { archiveName = it },
                     singleLine = true,

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.gallery.albums
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,7 +69,7 @@ fun CreateAlbumDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
+                EmreTextField(
                     value = albumName,
                     onValueChange = { albumName = it },
                     label = { Text("Album Name") },
@@ -410,7 +411,7 @@ fun AddPhotosToAlbumDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         placeholder = { Text("Filter by name or folder…") },
@@ -425,7 +426,6 @@ fun AddPhotosToAlbumDialog(
                                 }
                             }
                         } else null,
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (filteredCandidates.isNotEmpty()) {

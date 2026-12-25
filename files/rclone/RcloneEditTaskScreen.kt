@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.rclone
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -200,7 +201,7 @@ internal fun RcloneEditTaskScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                OutlinedTextField(
+                EmreTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Task title") },
@@ -243,14 +244,14 @@ internal fun RcloneEditTaskScreen(
                         )
                     }
                 }
-                OutlinedTextField(
+                EmreTextField(
                     value = localPath,
                     onValueChange = { localPath = it },
                     label = { Text("Local folder path") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = remotePath,
                     onValueChange = { remotePath = it },
                     label = { Text("Remote folder path (optional)") },

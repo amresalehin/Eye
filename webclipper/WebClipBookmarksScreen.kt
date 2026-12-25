@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.pkm.webclipper
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -2467,7 +2468,7 @@ fun WebClipBookmarksScreen(
                 // 3. Bookmark Enhancement Prompt
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("AI Enhancement Prompt")
-                    OutlinedTextField(
+                    EmreTextField(
                         value = bookmarkSystemPromptInput,
                         onValueChange = {
                             bookmarkSystemPromptInput = it
@@ -2476,12 +2477,11 @@ fun WebClipBookmarksScreen(
                         label = { Text("System prompt") },
                         minLines = 2,
                         maxLines = 6,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("bookmark_ai_enrichment_system_prompt_input")
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = bookmarkPromptInput,
                         onValueChange = {
                             bookmarkPromptInput = it
@@ -2490,7 +2490,6 @@ fun WebClipBookmarksScreen(
                         label = { Text("User prompt template") },
                         minLines = 4,
                         maxLines = 10,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("bookmark_ai_enrichment_prompt_input")
@@ -3022,38 +3021,34 @@ fun WebClipBookmarksScreen(
                     }
                     when (captureTab) {
                         "URL" -> {
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = urlInput,
                                 onValueChange = { urlInput = it },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
                                 placeholder = { Text("https://") },
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
                         "Note" -> {
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = noteTitleInput,
                                 onValueChange = { noteTitleInput = it },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
                                 label = { Text("Title") },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = noteBodyInput,
                                 onValueChange = { noteBodyInput = it },
                                 minLines = 3,
                                 maxLines = 6,
-                                shape = RoundedCornerShape(14.dp),
                                 label = { Text("Note") },
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = noteTagsInput,
                                 onValueChange = { noteTagsInput = it },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
                                 label = { Text("Tags") },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -3151,11 +3146,10 @@ fun WebClipBookmarksScreen(
                 )
             },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = bulkTagsInput,
                     onValueChange = { bulkTagsInput = it },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     label = { Text("Tags") },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -3313,7 +3307,7 @@ fun WebClipBookmarksScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("Rename Tag", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = newTagInput,
                     onValueChange = { newTagInput = it },
                     singleLine = true,
@@ -3387,11 +3381,10 @@ fun WebClipBookmarksScreen(
             title = { Text(if (currentEditList != null) "Edit List" else "New List", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = listName,
                         onValueChange = { listName = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Name") },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3460,35 +3453,31 @@ fun WebClipBookmarksScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = smartName,
                         onValueChange = { smartName = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Name") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = smartQuery,
                         onValueChange = { smartQuery = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Query") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = smartTag,
                         onValueChange = { smartTag = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Tag") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = smartMaxMin,
                         onValueChange = { smartMaxMin = it.filter(Char::isDigit) },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Max reading minutes") },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3591,27 +3580,24 @@ fun WebClipBookmarksScreen(
                             }
                         }
                     }
-                    OutlinedTextField(
+                    EmreTextField(
                         value = urlPattern,
                         onValueChange = { urlPattern = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("URL contains") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = titlePattern,
                         onValueChange = { titlePattern = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Title contains") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = hasTagPattern,
                         onValueChange = { hasTagPattern = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Has tag") },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3635,11 +3621,10 @@ fun WebClipBookmarksScreen(
                             }
                         }
                     }
-                    OutlinedTextField(
+                    EmreTextField(
                         value = tagsText,
                         onValueChange = { tagsText = it },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Add tags") },
                         modifier = Modifier.fillMaxWidth()
                     )

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.explorer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -743,7 +744,7 @@ fun FilePassphraseDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = passphrase,
                     onValueChange = { passphrase = it },
                     singleLine = true,

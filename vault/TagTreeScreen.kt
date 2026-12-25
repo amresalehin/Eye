@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.pkm.vault
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1468,7 +1469,7 @@ private fun CreateTagDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                EmreTextField(
                     value = tagInput,
                     onValueChange = { tagInput = it },
                     label = { Text("Tag name or path") },
@@ -1476,7 +1477,6 @@ private fun CreateTagDialog(
                     singleLine = true,
                     supportingText = { Text("Use / to create nested tags.") },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
                 )
             }
         },
@@ -1513,7 +1513,7 @@ private fun RenameTagDialog(
         title = { Text("Rename / move tag") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                EmreTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
                     label = { Text("Tag path") },
@@ -1528,7 +1528,6 @@ private fun RenameTagDialog(
                         )
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
                 )
             }
         },
@@ -1641,7 +1640,7 @@ private fun AddPhotosToTagDialog(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         placeholder = { Text("Filter by name or folder…") },
@@ -1656,7 +1655,6 @@ private fun AddPhotosToTagDialog(
                                 }
                             }
                         } else null,
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Box(

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.explorer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -581,7 +582,7 @@ internal fun DocumentViewerContent(
             icon = { Icon(Icons.Outlined.Menu, contentDescription = null) },
             title = { Text("Go to page") },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = pageInput,
                     onValueChange = { pageInput = it.filter(Char::isDigit) },
                     label = { Text("Page (1–$totalPages)") },

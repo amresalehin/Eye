@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.gallery.viewer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -95,13 +96,12 @@ fun ViewerNoteCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = draftNote,
                         onValueChange = { draftNote = it },
                         placeholder = { Text("Write a note about this media…") },
                         minLines = 2,
                         maxLines = 6,
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(

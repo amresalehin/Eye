@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.tools
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -1812,12 +1813,11 @@ private fun ConverterSettingsPage(
                     onSelect = { onOutputModeChange(it) }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                OutlinedTextField(
+                EmreTextField(
                     value = filenameSuffix,
                     onValueChange = onFilenameSuffixChange,
                     label = { Text("Filename suffix (optional)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
@@ -1944,12 +1944,11 @@ private fun ConverterSettingsPage(
                     onSelect = onPdfDpiChange
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                OutlinedTextField(
+                EmreTextField(
                     value = pdfPageRange,
                     onValueChange = onPdfPageRangeChange,
                     label = { Text("Page range (e.g. 1-3, 5)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)

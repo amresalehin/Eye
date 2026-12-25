@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.pkm.vault
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -293,12 +294,11 @@ fun FileSidecarEditorDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = newTagInput,
                             onValueChange = { newTagInput = it },
                             placeholder = { Text("Add tag") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(
@@ -362,13 +362,12 @@ fun FileSidecarEditorDialog(
                         }
                     }
 
-                    OutlinedTextField(
+                    EmreTextField(
                         value = descriptionText,
                         onValueChange = { descriptionText = it },
                         placeholder = { Text("Markdown description, [[wikilinks]], or notes…") },
                         minLines = 3,
                         maxLines = 6,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -624,23 +623,21 @@ internal fun VaultWorkspaceEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (existing?.isDefault != true) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text("Workspace name") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
-                OutlinedTextField(
+                EmreTextField(
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
                     label = { Text("Workspace instructions (optional)") },
                     supportingText = { Text("Appended after your global Ask Emre instructions for this workspace.") },
                     minLines = 2,
                     maxLines = 4,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -813,13 +810,12 @@ internal fun VaultWorkspaceEditorDialog(
                 }
 
                 if (chatMode == VaultWorkspace.MODE_QUERY) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = queryRefusalResponse,
                         onValueChange = { queryRefusalResponse = it },
                         label = { Text("Query refusal response") },
                         singleLine = false,
                         maxLines = 2,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -1241,12 +1237,11 @@ internal fun VaultChatHistoryDialog(
                 )
             },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = renameInput,
                     onValueChange = { renameInput = it },
                     label = { Text("Chat title") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -1298,13 +1293,12 @@ internal fun VaultTagCitedFilesDialog(
             )
         },
         text = {
-            OutlinedTextField(
+            EmreTextField(
                 value = tagsInput,
                 onValueChange = { tagsInput = it },
                 label = { Text("Tags (comma-separated)") },
                 placeholder = { Text("e.g., high-yield, review") },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
         },

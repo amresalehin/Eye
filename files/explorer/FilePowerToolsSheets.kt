@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.explorer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -145,14 +146,14 @@ fun BatchRenameDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = prefix,
                         onValueChange = { prefix = it },
                         singleLine = true,
                         label = { Text("Prefix ({date})") },
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = suffix,
                         onValueChange = { suffix = it },
                         singleLine = true,
@@ -165,14 +166,14 @@ fun BatchRenameDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = findText,
                         onValueChange = { findText = it },
                         singleLine = true,
                         label = { Text("Find") },
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = replaceText,
                         onValueChange = { replaceText = it },
                         singleLine = true,
@@ -194,7 +195,7 @@ fun BatchRenameDialog(
                         )
                     }
                 }
-                OutlinedTextField(
+                EmreTextField(
                     value = customExtension,
                     onValueChange = { customExtension = it },
                     singleLine = true,
@@ -230,7 +231,7 @@ fun BatchRenameDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = startNumberText,
                             onValueChange = { startNumberText = it.filter { ch -> ch.isDigit() } },
                             singleLine = true,
@@ -238,7 +239,7 @@ fun BatchRenameDialog(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        EmreTextField(
                             value = padDigitsText,
                             onValueChange = { padDigitsText = it.filter { ch -> ch.isDigit() } },
                             singleLine = true,
@@ -417,7 +418,7 @@ fun MultiHashPropertiesDialog(
                             val matchedAlgo = remember(verifyHashInput, multiHash) {
                                 multiHash.matchesChecksum(verifyHashInput)
                             }
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = verifyHashInput,
                                 onValueChange = { verifyHashInput = it },
                                 singleLine = true,

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -452,30 +453,27 @@ private fun WebClipShareSheet(
 
                 AnimatedVisibility(visible = showDetails) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = titleInput,
                             onValueChange = { titleInput = it },
                             label = { Text("Title") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
+                        EmreTextField(
                             value = tagsInput,
                             onValueChange = { tagsInput = it },
                             label = { Text("Tags") },
                             singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
                         if (url != null) {
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = highlightInput,
                                 onValueChange = { highlightInput = it },
                                 label = { Text("Note") },
                                 minLines = 1,
                                 maxLines = 4,
-                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }

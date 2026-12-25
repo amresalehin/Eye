@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.ask
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import android.annotation.SuppressLint
@@ -1248,7 +1249,7 @@ fun AskEmreScreen(
                             }
                         }
                     }
-                    OutlinedTextField(
+                    EmreTextField(
                         value = promptProfileInput,
                         onValueChange = {
                             promptProfileInput = it
@@ -1257,7 +1258,6 @@ fun AskEmreScreen(
                         label = { Text(selectedPromptProfile.title) },
                         minLines = 4,
                         maxLines = 9,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ask_emre_prompt_profile_editor")
@@ -1651,31 +1651,28 @@ fun AskEmreScreen(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = editedSystemPrompt,
                         onValueChange = { editedSystemPrompt = it },
                         minLines = 5,
                         maxLines = 12,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ask_emre_request_system_prompt")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = editedTemperature,
                             onValueChange = { editedTemperature = it },
                             label = { Text("Temperature") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         )
-                        OutlinedTextField(
+                        EmreTextField(
                             value = editedMaxTokens,
                             onValueChange = { editedMaxTokens = it },
                             label = { Text("Max tokens") },
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -1785,12 +1782,11 @@ fun AskEmreScreen(
                 )
             },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = editedText,
                     onValueChange = { editedText = it },
                     minLines = 2,
                     maxLines = 6,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             },

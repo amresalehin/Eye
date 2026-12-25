@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.studio.video
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -1537,7 +1538,7 @@ private fun VideoEditorStudio(
 
                     VideoStudioTab.TEXT -> {
                         item {
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = spec.overlayText,
                                 onValueChange = { if (it.length <= 80) spec = spec.copy(overlayText = it) },
                                 label = { Text("Caption or Watermark") },

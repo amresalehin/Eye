@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.studio.imagetoolbox
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -1560,7 +1561,7 @@ fun ImageToolboxScreen(
                                             )
                                         }
                                     }
-                                    OutlinedTextField(
+                                    EmreTextField(
                                         value = base64Text,
                                         onValueChange = { base64Text = it },
                                         label = { Text("Base64 / Data URI") },
@@ -2578,7 +2579,7 @@ private fun WatermarkControls(
     onInsertDateStamp: () -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(
+        EmreTextField(
             value = watermark.text,
             onValueChange = { onChange(watermark.copy(text = it)) },
             label = { Text("Watermark text") },
@@ -2722,7 +2723,7 @@ private fun ResizeConvertControls(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = widthInput,
                         onValueChange = onWidthInputChange,
                         label = { Text("Width px") },
@@ -2730,7 +2731,7 @@ private fun ResizeConvertControls(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = heightInput,
                         onValueChange = onHeightInputChange,
                         label = { Text("Height px") },
@@ -2763,7 +2764,7 @@ private fun ResizeConvertControls(
             }
 
             ResizeMode.TARGET_SIZE_KB -> {
-                OutlinedTextField(
+                EmreTextField(
                     value = targetKbInput,
                     onValueChange = onTargetKbInputChange,
                     label = { Text("Target max size (KB)") },

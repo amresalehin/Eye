@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.explorer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -2264,7 +2265,7 @@ fun FilesScreen(
             onDismissRequest = { showNewVaultNoteDialog = false },
             title = { Text("New Note") },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = noteTitle,
                     onValueChange = { noteTitle = it },
                     placeholder = { Text("Note title") },

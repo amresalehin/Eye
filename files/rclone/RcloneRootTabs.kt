@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.rclone
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -643,7 +644,7 @@ internal fun RcloneConfigTab(
                 Text("Copy")
             }
         }
-        OutlinedTextField(
+        EmreTextField(
             value = configText,
             onValueChange = onConfigTextChange,
             label = { Text(if (hasConfigChanges) "rclone.conf (unsaved changes)" else "rclone.conf") },
@@ -717,7 +718,7 @@ internal fun RcloneRpcTab(
                 onRpcPayloadChange("{}")
             }
         )
-        OutlinedTextField(
+        EmreTextField(
             value = rpcMethod,
             onValueChange = onRpcMethodChange,
             label = { Text("RC Method") },
@@ -725,7 +726,7 @@ internal fun RcloneRpcTab(
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             modifier = Modifier.fillMaxWidth()
         )
-        OutlinedTextField(
+        EmreTextField(
             value = rpcPayload,
             onValueChange = onRpcPayloadChange,
             label = { Text("JSON Input") },

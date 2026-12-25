@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.explorer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import com.amresalehin.emregallery.core.ui.theme.LocalEmreGalleryDarkTheme
 
 import android.graphics.Bitmap
@@ -1152,7 +1153,7 @@ private fun ZipBrowserContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (entries.size > 8) {
-                            OutlinedTextField(
+                            EmreTextField(
                                 value = filterQuery,
                                 onValueChange = { filterQuery = it },
                                 singleLine = true,
@@ -1886,7 +1887,7 @@ private fun TextEditorContent(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedTextField(
+                                EmreTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
                                     singleLine = true,
@@ -2062,7 +2063,7 @@ private fun TextEditorContent(
                             }
                         }
                     } else {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = content,
                             onValueChange = {
                                 if (canEditInline) {
@@ -2071,7 +2072,6 @@ private fun TextEditorContent(
                                 }
                             },
                             readOnly = !canEditInline,
-                            shape = RoundedCornerShape(20.dp),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 13.sp,

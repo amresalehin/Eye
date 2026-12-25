@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.rclone
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -528,7 +529,7 @@ private fun RcloneProviderFieldInput(
     showSecret: Boolean,
     onToggleSecretVisibility: () -> Unit
 ) {
-    OutlinedTextField(
+    EmreTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(labelText) },
@@ -741,7 +742,7 @@ private fun RcloneConfigureFormContent(
         }
     }
 
-    OutlinedTextField(
+    EmreTextField(
         value = remoteName,
         onValueChange = onRemoteNameChange,
         enabled = !isEditMode,
@@ -1029,7 +1030,7 @@ private fun RcloneWizardStepContent(
             }
         }
         if (!step.exclusive || step.examples.isEmpty()) {
-            OutlinedTextField(
+            EmreTextField(
                 value = wizardAnswer,
                 onValueChange = onWizardAnswerChange,
                 label = { Text(step.optionName.ifBlank { "Value" }) },

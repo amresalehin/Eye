@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.gallery.viewer
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -962,7 +963,7 @@ fun ViewerDetailsDrawer(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = locationInput,
                         onValueChange = {
                             locationInput = it
@@ -1064,7 +1065,7 @@ fun ViewerDetailsDrawer(
             onDismissRequest = { showAddTagDialog = false },
             title = { Text("Add tag") },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = tagInput,
                     onValueChange = { tagInput = it },
                     label = { Text("Tag name") },
@@ -1110,7 +1111,7 @@ fun ViewerDetailsDrawer(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it },
                         label = { Text("Person name") },

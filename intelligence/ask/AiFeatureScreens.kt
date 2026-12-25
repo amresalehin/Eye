@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.ask
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -301,27 +302,25 @@ internal fun AiExactPromptPreviewCard(
                     ) {
                 if (editable) {
                     if (systemPromptText != null) {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = draftSystem,
                             onValueChange = { draftSystem = it; feedback = null },
                             label = { Text(systemPromptLabel) },
                             textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             minLines = 2,
                             maxLines = 8,
-                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("${testTag}_system_input")
                         )
                     }
-                    OutlinedTextField(
+                    EmreTextField(
                         value = draftPrompt,
                         onValueChange = { draftPrompt = it; feedback = null },
                         label = { Text(promptLabel) },
                         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         minLines = 6,
                         maxLines = 16,
-                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("${testTag}_input")
@@ -470,7 +469,7 @@ internal fun AiMediaAnalysisScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = delayInput,
                         onValueChange = { raw ->
                             delayInput = raw
@@ -482,7 +481,6 @@ internal fun AiMediaAnalysisScreen(
                         },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth(0.35f)
                             .testTag("ai_request_delay_input")
@@ -514,13 +512,12 @@ internal fun AiMediaAnalysisScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                EmreTextField(
                     value = promptInput,
                     onValueChange = { promptInput = it; saveMessage = null },
                     label = { Text("Analysis prompt") },
                     minLines = 5,
                     maxLines = 12,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_custom_prompt_input")
@@ -697,57 +694,52 @@ internal fun AiMediaAnalysisScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = tempInput,
                         onValueChange = { tempInput = it; paramsMessage = null },
                         label = { Text("Temperature") },
                         supportingText = { Text("0.00–2.00") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = maxTokensInput,
                         onValueChange = { maxTokensInput = it; paramsMessage = null },
                         label = { Text("Max tokens") },
                         supportingText = { Text("128–65536") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = timeoutSecInput,
                         onValueChange = { timeoutSecInput = it; paramsMessage = null },
                         label = { Text("Timeout (sec)") },
                         supportingText = { Text("15–600") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = imageMaxDimInput,
                         onValueChange = { imageMaxDimInput = it; paramsMessage = null },
                         label = { Text("Image max px") },
                         supportingText = { Text("384–4096") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
-                OutlinedTextField(
+                EmreTextField(
                     value = jpegQualityInput,
                     onValueChange = { jpegQualityInput = it; paramsMessage = null },
                     label = { Text("JPEG quality (%)") },
                     supportingText = { Text("40–100") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 AiSwitchRow(
@@ -933,7 +925,7 @@ internal fun AiAskEmreScreen(
                     }
                 }
 
-                OutlinedTextField(
+                EmreTextField(
                     value = promptInput,
                     onValueChange = { promptInput = it; promptFeedback = null },
                     label = { Text(selectedProfile.title) },
@@ -942,7 +934,6 @@ internal fun AiAskEmreScreen(
                     } else null,
                     minLines = 5,
                     maxLines = 12,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_prompt_profile_editor")
@@ -1265,24 +1256,22 @@ internal fun AiBookmarksScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                EmreTextField(
                     value = systemPromptInput,
                     onValueChange = { systemPromptInput = it; feedback = null },
                     label = { Text("System prompt (optional)") },
                     minLines = 2,
                     maxLines = 6,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_bookmark_enrichment_system_prompt_input")
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = promptInput,
                     onValueChange = { promptInput = it; feedback = null },
                     label = { Text("User prompt template") },
                     minLines = 5,
                     maxLines = 12,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_bookmark_enrichment_prompt_input")
@@ -1427,13 +1416,12 @@ internal fun AiOcrScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedTextField(
+                EmreTextField(
                     value = ocrPrompt,
                     onValueChange = { ocrPrompt = it; feedback = null },
                     label = { Text("OCR prompt") },
                     minLines = 5,
                     maxLines = 12,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_ocr_prompt_input")
@@ -1683,23 +1671,21 @@ internal fun AiKnowledgeIndexingScreen(
                     valueRange = KnowledgeIndexingSettings.MIN_FILES_PER_PASS.toFloat()..KnowledgeIndexingSettings.MAX_FILES_PER_PASS.toFloat()
                 )
 
-                OutlinedTextField(
+                EmreTextField(
                     value = excludedInput,
                     onValueChange = { excludedInput = it; feedback = null },
                     label = { Text("Excluded folders") },
                     singleLine = false,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_knowledge_excluded_folders_input")
                 )
 
-                OutlinedTextField(
+                EmreTextField(
                     value = extensionsInput,
                     onValueChange = { extensionsInput = it; feedback = null },
                     label = { Text("File extensions") },
                     singleLine = false,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_knowledge_extensions_input")

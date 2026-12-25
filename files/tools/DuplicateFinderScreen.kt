@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.files.tools
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -2245,7 +2246,7 @@ private fun DuplicateConfigBottomSheet(
                         labelFor = { it.second },
                         onSelect = { (bytes, _) -> syncDraft(draftConfig.copy(minSizeBytes = bytes)) }
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = maxSizeMbText,
                         onValueChange = {
                             val cleaned = it.filter { ch -> ch.isDigit() }
@@ -2254,7 +2255,6 @@ private fun DuplicateConfigBottomSheet(
                         },
                         label = { Text("Max size (MB)") },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2294,7 +2294,7 @@ private fun DuplicateConfigBottomSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = extensionsText,
                     onValueChange = {
                         extensionsText = it
@@ -2302,10 +2302,9 @@ private fun DuplicateConfigBottomSheet(
                     },
                     label = { Text("Allowed extensions (e.g. jpg, png, mp4)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = excludedPatternsText,
                     onValueChange = {
                         excludedPatternsText = it
@@ -2313,7 +2312,6 @@ private fun DuplicateConfigBottomSheet(
                     },
                     label = { Text("Exclude patterns (e.g. *cache*, *.tmp)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -2467,13 +2465,12 @@ internal fun FolderPickerDialog(
         },
         text = {
             if (showCustomInput) {
-                OutlinedTextField(
+                EmreTextField(
                     value = customPathInput,
                     onValueChange = { customPathInput = it },
                     label = { Text("Folder path") },
                     placeholder = { Text("/storage/emulated/0/…") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             } else {
@@ -2564,12 +2561,11 @@ private fun SelectByPathDialog(onApply: (String, Boolean) -> Unit, onDismiss: ()
         title = { Text("Select by path", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                EmreTextField(
                     value = query,
                     onValueChange = { query = it },
                     label = { Text("Substring, *wildcard*, or regex") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 DuplicateSwitchCard("Regular expression", useRegex) { useRegex = it }
@@ -2601,12 +2597,11 @@ private fun MoveDuplicatesDialog(defaultDest: String, count: Int, onConfirm: (St
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Move $count items", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
         text = {
-            OutlinedTextField(
+            EmreTextField(
                 value = dest,
                 onValueChange = { dest = it },
                 label = { Text("Destination folder") },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
         },

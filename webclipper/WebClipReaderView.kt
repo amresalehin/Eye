@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.pkm.webclipper
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.content.Intent
 import android.net.Uri
 import android.speech.tts.TextToSpeech
@@ -1510,11 +1511,10 @@ internal fun WebClipReaderOverlay(
                             }
                         }
                     }
-                    OutlinedTextField(
+                    EmreTextField(
                         value = highlightText,
                         onValueChange = { highlightText = it },
                         minLines = 3,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Passage") },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1530,12 +1530,11 @@ internal fun WebClipReaderOverlay(
                     ) {
                         Text("Paste from clipboard")
                     }
-                    OutlinedTextField(
+                    EmreTextField(
                         value = noteText,
                         onValueChange = { noteText = it },
                         minLines = 1,
                         maxLines = 3,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Note") },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1583,12 +1582,11 @@ internal fun WebClipReaderOverlay(
                 )
             },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = noteInput,
                     onValueChange = { noteInput = it },
                     minLines = 4,
                     maxLines = 10,
-                    shape = RoundedCornerShape(14.dp),
                     label = { Text("Note") },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1696,11 +1694,10 @@ internal fun WebClipReaderOverlay(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = tagsInput,
                         onValueChange = { tagsInput = it },
                         singleLine = false,
-                        shape = RoundedCornerShape(14.dp),
                         label = { Text("Tags") },
                         modifier = Modifier.fillMaxWidth()
                     )

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.gallery.albums
 
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -231,7 +232,7 @@ fun AlbumCatalogScreen(
             onDismissRequest = { albumToRename = null },
             title = { Text("Rename album") },
             text = {
-                OutlinedTextField(
+                EmreTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
                     label = { Text("New album name") },
@@ -241,7 +242,6 @@ fun AlbumCatalogScreen(
                         { Text("An album with this name already exists here.") }
                     } else null,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
                 )
             },
             confirmButton = {

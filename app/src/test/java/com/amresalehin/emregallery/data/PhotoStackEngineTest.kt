@@ -135,9 +135,17 @@ class PhotoStackEngineTest {
         val a = photo(1, t0)
         val b = photo(2, t0 + 40_000L)
 
-        val fpA = fingerprint(0x0F0F_F0F0_0F0F_F0F0L, 0xAAAA_5555_AAAA_5555L, 120, 140, 160, 6)
+        val fpA = fingerprint(
+            0x0F0F_F0F0_0F0F_F0F0uL.toLong(),
+            0xAAAA_5555_AAAA_5555uL.toLong(),
+            120, 140, 160, 6
+        )
         // Differ by only 4 bits out of 128 and tiny RGB shift
-        val fpB = fingerprint(0x0F0F_F0F0_0F0F_F0F3L, 0xAAAA_5555_AAAA_5556L, 124, 138, 158, 6)
+        val fpB = fingerprint(
+            0x0F0F_F0F0_0F0F_F0F3uL.toLong(),
+            0xAAAA_5555_AAAA_5556uL.toLong(),
+            124, 138, 158, 6
+        )
 
         val signals = PhotoStackVisualSignals(
             fingerprints = mapOf(a.uri to fpA, b.uri to fpB)

@@ -19,6 +19,9 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphExtractor
+import com.amresalehin.emregallery.intelligence.research.EmreKhojContentChunker
+import com.amresalehin.emregallery.intelligence.research.EmreKhojQueryFilters
+import com.amresalehin.emregallery.intelligence.research.EmreKhojReranker
 
 data class UnifiedKnowledgeHit(
     val uri: String,
@@ -302,7 +305,7 @@ object UnifiedKnowledgeIndexer {
         forceAudioTranscription: Boolean = false
     ): Boolean {
         val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
-        val canonicalUri = if (isVaultRoot && (ext == "md" || ext == "markdown")) {
+        val canonicalUri = if (isVaultRoot && (ext == "md" || ext == "markdown" || ext == "org")) {
             KnowledgeUri.forNote(file.absolutePath)
         } else {
             KnowledgeUri.forFile(file.absolutePath)
@@ -410,12 +413,51 @@ object UnifiedKnowledgeIndexer {
             }
         }
 
-        val batchResult = runCatching {
-            MediaKnowledgeEmbedder.embedBatch(appCtx, doc.chunks, profile, batchSize = 8)
+        // Khoj-style chunk-level SHA-256 incremental diffing:
+        // Reuse existing embeddings for unchanged chunks and only embed new/modified chunks.
+        val existingByHash = if (!rescanAll) {
+            runCatching {
+                knowledgeStore.getChunkEmbeddingsByHash(doc.mediaUri, profile.knowledgeModelId)
+            }.getOrDefault(emptyMap())
+        } else {
+            emptyMap()
         }
-        val embedded = batchResult.getOrNull()
-        val vectors = if (embedded != null && embedded.size == doc.chunks.size && embedded.all { it != null }) {
-            embedded.filterNotNull()
+        val chunkHashes = if (doc.chunkHashes.size == doc.chunks.size) {
+            doc.chunkHashes
+        } else {
+            doc.chunks.map { EmreKhojContentChunker.sha256(it) }
+        }
+        val assembled = arrayOfNulls<FloatArray>(doc.chunks.size)
+        val missingIndices = ArrayList<Int>()
+        val missingTexts = ArrayList<String>()
+        for (i in doc.chunks.indices) {
+            val cachedVec = existingByHash[chunkHashes[i]]
+            if (cachedVec != null) {
+                assembled[i] = cachedVec
+            } else {
+                missingIndices.add(i)
+                missingTexts.add(doc.chunks[i])
+            }
+        }
+
+        val batchResult = if (missingTexts.isEmpty()) {
+            Result.success(emptyList<FloatArray?>())
+        } else {
+            runCatching {
+                MediaKnowledgeEmbedder.embedBatch(appCtx, missingTexts, profile, batchSize = 8)
+            }
+        }
+        val embeddedMissing = batchResult.getOrNull()
+        val missingOk = embeddedMissing != null &&
+            embeddedMissing.size == missingTexts.size &&
+            embeddedMissing.all { it != null }
+        if (missingOk && embeddedMissing != null) {
+            for (k in missingIndices.indices) {
+                assembled[missingIndices[k]] = embeddedMissing[k]
+            }
+        }
+        val vectors = if (missingOk && assembled.all { it != null }) {
+            assembled.map { it!! }
         } else {
             runCatching {
                 knowledgeStore.deleteBatch(listOf(doc.mediaUri), modelId = profile.knowledgeModelId)
@@ -713,7 +755,9 @@ object UnifiedKnowledgeIndexer {
         val effectiveExtensions = tuning.effectiveExtensions
         val maxFileSizeBytes = tuning.maxFileSizeBytes
 
-        val tokens = query.trim().lowercase(Locale.ROOT)
+        val parsedKhojQuery = EmreKhojQueryFilters.parse(query)
+        val effectiveSearchQuery = parsedKhojQuery.cleanQuery
+        val tokens = effectiveSearchQuery.lowercase(Locale.ROOT)
             .split(WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
 
@@ -721,14 +765,14 @@ object UnifiedKnowledgeIndexer {
         val candidates = ArrayList<Pair<Long, UnifiedKnowledgeHit>>()
 
         // 1. Primary: instant SQLite FTS4 + BM25 search across ALL indexed documents
-        // (covers full PDFs, DOCX, XLSX, PPTX, bookmarks, and notes — not just 16 KB heads).
+        // with Khoj query filter enforcement (`dt>=`, `file:`, `+"exact"`, `-"exclude"`).
         if (tokens.isNotEmpty()) {
             val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
             val ftsHits = runCatching {
                 MediaKnowledgeStore.getInstance(appCtx).searchLexicalChunks(
-                    query = query,
+                    query = effectiveSearchQuery,
                     modelId = profile.knowledgeModelId,
-                    limit = (limit * 2).coerceAtLeast(24),
+                    limit = (limit * 3).coerceAtLeast(36),
                     maxChunksPerUri = 1
                 )
             }.getOrDefault(emptyList())
@@ -739,9 +783,16 @@ object UnifiedKnowledgeIndexer {
                 val localPath = KnowledgeUri.extractLocalPath(hit.mediaUri) ?: continue
                 val file = File(localPath)
                 if (!file.exists() || !file.isFile) continue
+                if (parsedKhojQuery.hasFilters && !EmreKhojQueryFilters.matches(
+                        parsed = parsedKhojQuery,
+                        filePath = file.absolutePath,
+                        content = "${file.name}\n${hit.chunkText}",
+                        modifiedAtMillis = file.lastModified()
+                    )
+                ) continue
                 if (!seenPaths.add(file.absolutePath)) continue
                 val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
-                val isNote = (ext == "md" || ext == "markdown") &&
+                val isNote = (ext == "md" || ext == "markdown" || ext == "org") &&
                     vaultRootPath.isNotBlank() && isPathInsideRoot(file.absolutePath, vaultRootPath)
                 val kind = if (isNote) KnowledgeKind.NOTE else KnowledgeKind.FILE
                 val snippet = hit.chunkText
@@ -760,10 +811,12 @@ object UnifiedKnowledgeIndexer {
                 )
             }
             if (candidates.size >= limit) {
-                return candidates
-                    .sortedWith(compareByDescending<Pair<Long, UnifiedKnowledgeHit>> { it.second.fusedScore }.thenByDescending { it.first })
-                    .take(limit)
-                    .map { it.second }
+                return EmreKhojReranker.rerankUnifiedHits(
+                    query = query,
+                    hits = candidates,
+                    limit = limit,
+                    hasExplicitDateFilter = parsedKhojQuery.dateBounds != null
+                )
             }
         }
 
@@ -853,7 +906,14 @@ object UnifiedKnowledgeIndexer {
                         }
                     }
 
-                    val kind = if (isVaultRoot && (ext == "md" || ext == "markdown")) KnowledgeKind.NOTE else KnowledgeKind.FILE
+                    if (parsedKhojQuery.hasFilters && !EmreKhojQueryFilters.matches(
+                            parsed = parsedKhojQuery,
+                            filePath = child.absolutePath,
+                            content = "$title\n$body",
+                            modifiedAtMillis = child.lastModified()
+                        )
+                    ) continue
+                    val kind = if (isVaultRoot && (ext == "md" || ext == "markdown" || ext == "org")) KnowledgeKind.NOTE else KnowledgeKind.FILE
                     val uri = if (kind == KnowledgeKind.NOTE) {
                         KnowledgeUri.forNote(child.absolutePath)
                     } else {
@@ -873,9 +933,11 @@ object UnifiedKnowledgeIndexer {
             }
         }
 
-        return candidates
-            .sortedWith(compareByDescending<Pair<Long, UnifiedKnowledgeHit>> { it.second.fusedScore }.thenByDescending { it.first })
-            .take(limit)
-            .map { it.second }
+        return EmreKhojReranker.rerankUnifiedHits(
+            query = query,
+            hits = candidates,
+            limit = limit,
+            hasExplicitDateFilter = parsedKhojQuery.dateBounds != null
+        )
     }
 }

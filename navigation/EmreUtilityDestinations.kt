@@ -25,6 +25,7 @@ import com.amresalehin.emregallery.gallery.home.VisibleMediaUiState
 import com.amresalehin.emregallery.intelligence.ask.AiSettingsDestination
 import com.amresalehin.emregallery.intelligence.ask.AiSettingsScreen
 import com.amresalehin.emregallery.intelligence.ask.AskEmreScreen
+import com.amresalehin.emregallery.intelligence.research.EmreResearchHubScreen
 import com.amresalehin.emregallery.intelligence.indexing.IndexingStatusScreen
 import com.amresalehin.emregallery.intelligence.ocr.OcrSettingsScreen
 import com.amresalehin.emregallery.intelligence.speech.SpeechToTextScreen
@@ -208,10 +209,17 @@ fun EmreUtilityDestinationHost(
             bottomContentPadding = bottomContentPadding,
             onOpenMenu = { viewModel.navigation.setSidePanelVisible(true) },
             onOpenAiSettings = { viewModel.navigation.openAiSettings(AiSettingsDestination.ASK_EMRE) },
+            onOpenResearch = { viewModel.navigation.navigateTo(Destination.EMRE_RESEARCH) },
             onOpenLocalFile = ::openAskEmreLocalFile,
             onGlobalNavigationVisibilityChanged = { viewModel.navigation.setAskEmreGlobalNavigation(it) },
             externalAskEmreRequest = externalAskEmreRequest,
             onExternalAskEmreRequestConsumed = onExternalAskEmreRequestConsumed
+        )
+
+        Destination.EMRE_RESEARCH -> EmreResearchHubScreen(
+            onBack = onBack,
+            onOpenAiSettings = { viewModel.navigation.openAiSettings(AiSettingsDestination.ASK_EMRE) },
+            onOpenLocalFile = ::openAskEmreLocalFile
         )
 
         Destination.BOOKMARKS -> WebClipBookmarksScreen(

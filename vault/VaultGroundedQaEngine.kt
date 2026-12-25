@@ -33,6 +33,7 @@ import java.io.File
 import java.util.Locale
 import com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphStore
 import com.amresalehin.emregallery.intelligence.graph.TemporalQueryParser
+import com.amresalehin.emregallery.intelligence.research.EmreKhojStore
 
 enum class AskLlmEngineMode(val label: String) {
     AUTO("Auto"),
@@ -648,15 +649,26 @@ object VaultGroundedQaEngine {
         } else {
             emptyList()
         }
-        val baseSystemPrompt = buildAskEmreSystemPrompt(
-            tuning = tuning,
-            taskProfile = selectedTaskProfile,
-            workspacePrompt = workspacePrompt,
-            includeWorkspaceInstructions = workspace != null && (!workspace.isDefault || workspacePrompt != null),
-            includeSourceContextInstructions = includeSourceContextInstructions,
-            strictQueryMode = isStrictQueryMode,
-            agentTools = activeTools
-        )
+        val memoriesSnippet = runCatching {
+            EmreKhojStore.getInstance(appCtx).formatMemoriesForPrompt(cleanQuery, limit = 6)
+        }.getOrDefault("")
+        val baseSystemPrompt = buildString {
+            append(
+                buildAskEmreSystemPrompt(
+                    tuning = tuning,
+                    taskProfile = selectedTaskProfile,
+                    workspacePrompt = workspacePrompt,
+                    includeWorkspaceInstructions = workspace != null && (!workspace.isDefault || workspacePrompt != null),
+                    includeSourceContextInstructions = includeSourceContextInstructions,
+                    strictQueryMode = isStrictQueryMode,
+                    agentTools = activeTools
+                )
+            )
+            if (memoriesSnippet.isNotBlank()) {
+                append("\n\n")
+                append(memoriesSnippet)
+            }
+        }.trim()
 
         val budgetedCloudHistory = trimHistoryToBudget(
             history = conversationHistory,

@@ -4,6 +4,7 @@ import com.amresalehin.emregallery.intelligence.ask.AiMediaAnalysis
 import com.amresalehin.emregallery.core.media.ExifMetadataCache
 import com.amresalehin.emregallery.core.media.MediaClassifier
 import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emregallery.intelligence.research.EmreKhojContentChunker
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -16,7 +17,8 @@ data class MediaKnowledgeDocument(
     val chunks: List<String>,
     val contentHash: String,
     val title: String = "",
-    val totalChunksBeforeCap: Int = chunks.size
+    val totalChunksBeforeCap: Int = chunks.size,
+    val chunkHashes: List<String> = emptyList()
 ) {
     val isTruncated: Boolean get() = totalChunksBeforeCap > chunks.size
 }
@@ -210,9 +212,9 @@ object MediaKnowledgeDocumentBuilder {
             }
         }.trim()
 
-        // Preserve structural newlines, Markdown headings, and PDF page breaks so the
-        // recursive splitter respects semantic document boundaries (AnythingLLM style).
-        val normalizedBody = extractedText
+        // Khoj-ported content sanitization (strips >500-char runaway tokens/blobs) +
+        // Org-mode / Markdown heading-ancestry chunking with metadata envelope.
+        val normalizedBody = EmreKhojContentChunker.removeLongWords(extractedText)
             .replace("\r\n", "\n")
             .replace("\r", "\n")
             .replace("\u000C", "\n--- Page Break ---\n")
@@ -222,22 +224,53 @@ object MediaKnowledgeDocumentBuilder {
             .trim()
 
         val fullText = if (normalizedBody.isNotBlank()) "$header\n\n$normalizedBody" else header
-        val allChunks = chunkStructuredDocument(
-            header = header,
-            rawText = normalizedBody,
-            chunkWordLimit = chunkWordLimit,
-            chunkWordOverlap = chunkWordOverlap
-        )
+        val tokenBudget = chunkWordLimit.coerceAtLeast(60)
+        val allChunks = if (normalizedBody.isBlank()) {
+            listOf(header)
+        } else {
+            val lowerName = fileName.lowercase(Locale.ROOT)
+            val khojChunks = when {
+                lowerName.endsWith(".org") -> EmreKhojContentChunker.chunkOrgMode(
+                    content = normalizedBody,
+                    filePath = fileName,
+                    maxTokens = tokenBudget
+                )
+                lowerName.endsWith(".md") || lowerName.endsWith(".markdown") -> EmreKhojContentChunker.chunkMarkdown(
+                    content = normalizedBody,
+                    filePath = fileName,
+                    maxTokens = tokenBudget
+                )
+                else -> EmreKhojContentChunker.chunkPlainText(
+                    content = normalizedBody,
+                    filePath = fileName,
+                    maxTokens = tokenBudget
+                )
+            }
+            if (khojChunks.isEmpty()) listOf(header) else khojChunks.map { kc ->
+                buildString {
+                    appendLine("<document_metadata>")
+                    append("sourceDocument: ").appendLine(fileName)
+                    if (kc.heading.isNotBlank()) append("section: ").appendLine(kc.heading)
+                    if (!kc.todoState.isNullOrBlank()) append("todo: ").appendLine(kc.todoState)
+                    val mergedTags = (cleanTags + kc.tags).distinct()
+                    if (mergedTags.isNotEmpty()) append("tags: ").appendLine(mergedTags.joinToString(", "))
+                    appendLine("</document_metadata>")
+                    append(kc.compiled)
+                }
+            }
+        }
         val cappedChunks = allChunks.take(maxChunks.coerceAtLeast(1))
+        val chunkHashes = cappedChunks.map { EmreKhojContentChunker.sha256(it) }
 
-        val hash = sha256Hex("file-v3|$chunkWordLimit|$chunkWordOverlap|$maxChunks|$fullText")
+        val hash = sha256Hex("khoj-file-v4|$tokenBudget|$maxChunks|$fullText")
         return MediaKnowledgeDocument(
             mediaUri = canonicalUri,
             fullText = fullText,
             chunks = cappedChunks,
             contentHash = hash,
             title = fileName,
-            totalChunksBeforeCap = allChunks.size
+            totalChunksBeforeCap = allChunks.size,
+            chunkHashes = chunkHashes
         )
     }
 

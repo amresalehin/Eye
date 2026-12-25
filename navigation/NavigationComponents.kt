@@ -394,6 +394,7 @@ fun SideNavigationDrawer(
                             Triple(Destination.ALBUMS, "Discover", Icons.Default.Explore),
                             Triple(Destination.FILES, "Files", Icons.Outlined.Folder),
                             Triple(Destination.ASK_EMRE, "Ask Emre", Icons.Outlined.AutoAwesome),
+                            Triple(Destination.EMRE_RESEARCH, "Research", Icons.Outlined.Search),
                             Triple(Destination.FAVOURITES, "Favourites", Icons.Default.Favorite)
                         ),
                         listOf(

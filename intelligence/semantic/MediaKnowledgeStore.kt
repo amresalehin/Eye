@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.amresalehin.emregallery.intelligence.research.EmreKhojContentChunker
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -448,6 +449,31 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
             currentCache.ivfDirty = true
         }
         MediaKnowledgeEvents.notifyUpdated(doc.mediaUri)
+    }
+
+    /**
+     * Khoj-style chunk-level incremental indexing helper:
+     * Returns existing chunk embeddings keyed by SHA-256(chunk_text) for a document so
+     * unchanged chunks skip ONNX re-embedding when a note is edited.
+     */
+    fun getChunkEmbeddingsByHash(
+        mediaUri: String,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ): Map<String, FloatArray> {
+        val map = HashMap<String, FloatArray>()
+        readableDatabase.rawQuery(
+            "SELECT chunk_text, dim, embedding FROM $TABLE_CHUNKS WHERE media_uri = ? AND model_id = ? AND field_type = ?",
+            arrayOf(mediaUri, modelId, FIELD_TYPE_SEARCH_DOC)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val text = cursor.getString(0) ?: continue
+                val dim = cursor.getInt(1)
+                val blob = cursor.getBlob(2) ?: continue
+                val vec = SemanticVectorMath.fromByteArray(blob, dim) ?: continue
+                map[EmreKhojContentChunker.sha256(text)] = vec
+            }
+        }
+        return map
     }
 
     private fun loadAllChunkVectors(modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID): Map<String, List<CachedChunkVector>> {

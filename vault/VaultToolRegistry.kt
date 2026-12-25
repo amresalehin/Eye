@@ -22,6 +22,12 @@ import java.util.concurrent.TimeUnit
 import com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphStore
 import com.amresalehin.emregallery.intelligence.graph.TemporalDateRange
 import com.amresalehin.emregallery.intelligence.graph.TemporalQueryParser
+import com.amresalehin.emregallery.intelligence.research.EmreDeepResearchEngine
+import com.amresalehin.emregallery.intelligence.research.EmreKhojDiagramAndImageEngine
+import com.amresalehin.emregallery.intelligence.research.EmreKhojStore
+import com.amresalehin.emregallery.intelligence.research.EmreKhojWebSearchProviders
+import com.amresalehin.emregallery.intelligence.research.EmreMemoryItem
+import com.amresalehin.emregallery.intelligence.research.EmreWebSearchSettings
 
 data class ToolExecutionScope(
     val workspaceName: String? = null,
@@ -105,7 +111,13 @@ object VaultToolRegistry {
             WebFetchTool(),
             AndroidCalendarEventTool(),
             AndroidDraftEmailTool(),
-            AndroidShareTextTool()
+            AndroidShareTextTool(),
+            SaveMemoryTool(),
+            RecallMemoriesTool(),
+            DeepResearchTool(),
+            GenerateMermaidDiagramTool(),
+            GenerateExcalidrawDiagramTool(),
+            GenerateImageTool()
         )
     }
 
@@ -236,7 +248,7 @@ object VaultToolRegistry {
     // 1. vault_search
     class VaultSearchTool : VaultAgentTool {
         override val name = "vault_search"
-        override val description = "Search files and documents across device storage."
+        override val description = "Search files and documents across device storage. Supports Khoj filters: dt>=\"last week\", file:\"*.md\", +\"exact\", -\"exclude\"."
         override val statusLabel = "Searching storage…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
@@ -444,10 +456,10 @@ object VaultToolRegistry {
         }
     }
 
-    // 6. web_search
+    // 6. web_search (pluggable Khoj providers: SearXNG, Exa, Firecrawl, Serper, Google CSE, DuckDuckGo)
     class WebSearchTool : VaultAgentTool {
         override val name = "web_search"
-        override val description = "Search the live web using DuckDuckGo and return titles, URLs, and snippets."
+        override val description = "Search the live web via the configured provider (SearXNG, Exa, Firecrawl, Serper, Google CSE, or DuckDuckGo) and return titles, URLs, and snippets."
         override val statusLabel = "Searching the web…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
@@ -465,34 +477,39 @@ object VaultToolRegistry {
             val query = args.optString("query").trim()
             if (query.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: query")
             val maxResults = args.optInt("max_results", 5).coerceIn(1, 8)
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val request = Request.Builder()
-                .url("$DUCKDUCKGO_HTML_ENDPOINT?q=$encoded")
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
-                .header("Accept", "text/html,application/xhtml+xml")
-                .get()
-                .build()
 
             return runCatching {
-                scope.httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        return ToolExecutionResult(false, "Web search failed (HTTP ${response.code}).")
-                    }
-                    val body = response.body ?: return ToolExecutionResult(false, "Empty web search response.")
-                    val html = String(readBodyBounded(body, MAX_WEB_BODY_BYTES), Charsets.UTF_8)
-                    val hits = parseDuckDuckGoHtml(html, maxResults)
-                    if (hits.isEmpty()) {
-                        return ToolExecutionResult(true, "No web results found for '$query'.")
-                    }
-                    val formatted = buildString {
-                        hits.forEachIndexed { idx, hit ->
-                            appendLine("${idx + 1}. ${hit.title}")
-                            appendLine("   URL: ${hit.url}")
-                            if (hit.snippet.isNotBlank()) appendLine("   Snippet: ${hit.snippet}")
-                        }
-                    }.trim()
-                    ToolExecutionResult(true, formatted)
+                val hits = EmreKhojWebSearchProviders.search(
+                    context = context,
+                    query = query,
+                    maxResults = maxResults,
+                    client = scope.httpClient
+                )
+                if (hits.isEmpty()) {
+                    return ToolExecutionResult(true, "No web results found for '$query'.")
                 }
+                val providerLabel = EmreWebSearchSettings.load(context).provider.label
+                val formatted = buildString {
+                    hits.forEachIndexed { idx, hit ->
+                        appendLine("${idx + 1}. ${hit.title}")
+                        appendLine("   URL: ${hit.url}")
+                        if (hit.snippet.isNotBlank()) appendLine("   Snippet: ${hit.snippet}")
+                    }
+                }.trim()
+                val citations = hits.mapIndexed { idx, hit ->
+                    VaultQaCitation(
+                        index = idx + 1,
+                        title = hit.title,
+                        uri = hit.url,
+                        localPath = null,
+                        sectionLabel = "Web ($providerLabel)"
+                    )
+                }
+                ToolExecutionResult(
+                    success = true,
+                    content = formatted,
+                    discoveredCitations = citations
+                )
             }.getOrElse { err ->
                 ToolExecutionResult(false, "Web search error: ${err.message ?: "network failure"}")
             }
@@ -522,6 +539,14 @@ object VaultToolRegistry {
                 return ToolExecutionResult(false, "Blocked URL: only public http/https URLs are permitted.")
             }
             val maxChars = args.optInt("max_chars", 6_000).coerceIn(500, 12_000)
+            val firecrawlMarkdown = runCatching {
+                EmreKhojWebSearchProviders.scrapeWebpageIfConfigured(context, url, scope.httpClient)
+            }.getOrNull()
+            if (!firecrawlMarkdown.isNullOrBlank()) {
+                return ToolExecutionResult(true, "Source: $url
+
+${firecrawlMarkdown.take(maxChars).trim()}")
+            }
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36")
@@ -738,6 +763,213 @@ object VaultToolRegistry {
                 "Navigated Constellation to ${range.startDate}..${range.endDate} ('$target')."
             } else {
                 "Requested Constellation navigation to entity '$target'."
+            }
+            return ToolExecutionResult(true, detail)
+        }
+    }
+
+    // 13. save_memory (Khoj persistent user memory)
+    class SaveMemoryTool : VaultAgentTool {
+        override val name = "save_memory"
+        override val description = "Save a durable personal fact, preference, or project detail into Emre's persistent memory."
+        override val statusLabel = "Saving memory…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("content", JSONObject().put("type", "string").put("description", "Concise fact or preference to remember"))
+                .put("category", JSONObject().put("type", "string").put("description", "General, Preference, Project, or Study"))
+                .put("pinned", JSONObject().put("type", "boolean").put("description", "Pin for priority recall")))
+            .put("required", JSONArray().put("content"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val content = args.optString("content").trim()
+            if (content.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: content")
+            val category = args.optString("category", EmreMemoryItem.CATEGORY_GENERAL).trim()
+                .ifBlank { EmreMemoryItem.CATEGORY_GENERAL }
+            val pinned = args.optBoolean("pinned", false)
+            val saved = EmreKhojStore.getInstance(context).saveMemory(
+                content = content,
+                category = category,
+                source = "agent",
+                pinned = pinned
+            )
+            return ToolExecutionResult(true, "Saved memory [${saved.category}]: ${saved.content}")
+        }
+    }
+
+    // 14. recall_memories (Khoj persistent user memory recall)
+    class RecallMemoriesTool : VaultAgentTool {
+        override val name = "recall_memories"
+        override val description = "Search and recall saved personal memories relevant to a topic."
+        override val statusLabel = "Recalling memories…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("query", JSONObject().put("type", "string").put("description", "Topic or keywords to match"))
+                .put("limit", JSONObject().put("type", "integer").put("description", "Max memories (1-15)")))
+            .put("required", JSONArray().put("query"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val query = args.optString("query").trim()
+            val limit = args.optInt("limit", 8).coerceIn(1, 15)
+            val hits = EmreKhojStore.getInstance(context).recallRelevantMemories(query, limit)
+            if (hits.isEmpty()) {
+                return ToolExecutionResult(true, "No saved memories found.")
+            }
+            val formatted = hits.joinToString("\n") { "- [${it.category}] ${it.content}" }
+            return ToolExecutionResult(true, formatted)
+        }
+    }
+
+    // 15. deep_research (Khoj iterative multi-step vault + web research)
+    class DeepResearchTool : VaultAgentTool {
+        override val name = "deep_research"
+        override val description = "Run multi-step iterative research across local vault notes and the web with citations."
+        override val statusLabel = "Running deep research…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("query", JSONObject().put("type", "string").put("description", "Research question (supports dt>=, file:, +\"...\" filters)")))
+            .put("required", JSONArray().put("query"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val query = args.optString("query").trim()
+            if (query.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: query")
+            val report = EmreDeepResearchEngine.runResearch(context = context, rawQuery = query)
+            return ToolExecutionResult(
+                success = true,
+                content = report.answerMarkdown,
+                discoveredCitations = report.citations
+            )
+        }
+    }
+
+    // 16. generate_mermaid_diagram (Khoj Mermaid.js diagram generator)
+    class GenerateMermaidDiagramTool : VaultAgentTool {
+        override val name = "generate_mermaid_diagram"
+        override val description = "Generate a validated Mermaid.js diagram (flowchart, sequenceDiagram, mindmap, classDiagram, timeline, etc.) and save it to the Vault diagrams folder."
+        override val statusLabel = "Generating Mermaid diagram…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("description", JSONObject().put("type", "string").put("description", "What the diagram should depict"))
+                .put("diagram_type", JSONObject().put("type", "string").put("description", "Optional Mermaid diagram type (flowchart, mindmap, sequenceDiagram, timeline)"))
+                .put("save_to_vault", JSONObject().put("type", "boolean").put("description", "Save markdown file to Vault/diagrams (default true)")))
+            .put("required", JSONArray().put("description"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val desc = args.optString("description").trim()
+            if (desc.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: description")
+            val diagramType = args.optString("diagram_type", "flowchart").trim().ifBlank { "flowchart" }
+            val saveToVault = args.optBoolean("save_to_vault", true)
+            val result = EmreKhojDiagramAndImageEngine.generateMermaidDiagram(
+                context = context,
+                description = desc,
+                diagramType = diagramType,
+                saveToVault = saveToVault
+            )
+            val savedNote = result.savedFile?.let { "
+
+Saved to Vault: `${it.name}`" }.orEmpty()
+            return ToolExecutionResult(
+                success = true,
+                content = "```mermaid
+${result.code}
+```$savedNote"
+            )
+        }
+    }
+
+    // 17. generate_excalidraw_diagram (Khoj Excalidraw scene generator)
+    class GenerateExcalidrawDiagramTool : VaultAgentTool {
+        override val name = "generate_excalidraw_diagram"
+        override val description = "Generate a valid Excalidraw v2 .excalidraw JSON scene file with auto-laid-out monochrome boxes and arrows and save it to Vault/diagrams."
+        override val statusLabel = "Generating Excalidraw scene…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("description", JSONObject().put("type", "string").put("description", "Concepts, steps, or architecture to draw"))
+                .put("save_to_vault", JSONObject().put("type", "boolean").put("description", "Save .excalidraw file to Vault/diagrams (default true)")))
+            .put("required", JSONArray().put("description"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val desc = args.optString("description").trim()
+            if (desc.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: description")
+            val saveToVault = args.optBoolean("save_to_vault", true)
+            val result = EmreKhojDiagramAndImageEngine.generateExcalidrawDiagram(
+                context = context,
+                description = desc,
+                saveToVault = saveToVault
+            )
+            val savedInfo = result.savedFile?.let { "Saved Excalidraw scene to `${it.name}`." }
+                ?: "Generated Excalidraw v2 scene JSON."
+            return ToolExecutionResult(
+                success = true,
+                content = "$savedInfo
+
+```json
+${result.code.take(3500)}
+```"
+            )
+        }
+    }
+
+    // 18. generate_image (Khoj text-to-image via OpenAI-compatible or Replicate)
+    class GenerateImageTool : VaultAgentTool {
+        override val name = "generate_image"
+        override val description = "Generate an image from a text prompt using the configured OpenAI-compatible or Replicate image provider and save it to Vault/generated."
+        override val statusLabel = "Generating image…"
+        override val requiresUserConfirmation = false
+        override val parametersSchema: JSONObject = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject()
+                .put("prompt", JSONObject().put("type", "string").put("description", "Detailed visual description of the image to generate")))
+            .put("required", JSONArray().put("prompt"))
+
+        override suspend fun execute(
+            context: Context,
+            args: JSONObject,
+            scope: ToolExecutionScope
+        ): ToolExecutionResult {
+            val prompt = args.optString("prompt").trim()
+            if (prompt.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: prompt")
+            val result = EmreKhojDiagramAndImageEngine.generateImage(
+                context = context,
+                prompt = prompt,
+                client = scope.httpClient
+            )
+            if (result.errorMessage != null && result.savedFile == null && result.remoteUrl == null) {
+                return ToolExecutionResult(false, result.errorMessage)
+            }
+            val detail = buildString {
+                append("Generated image via ${result.provider}.")
+                result.savedFile?.let { append(" Saved to Vault: `${it.name}`.") }
+                result.remoteUrl?.let { append(" URL: $it") }
             }
             return ToolExecutionResult(true, detail)
         }

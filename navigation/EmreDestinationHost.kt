@@ -727,6 +727,7 @@ fun EmreDestinationHost(
         Destination.MEDIA_INBOX,
         Destination.BOOKMARKS,
         Destination.ASK_EMRE,
+        Destination.EMRE_RESEARCH,
         Destination.SEARCH -> EmreUtilityDestinationHost(
             baseDestination = baseDestination,
             navState = navState,

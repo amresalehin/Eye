@@ -276,6 +276,7 @@ fun AskEmreScreen(
     bottomContentPadding: Dp = 0.dp,
     onOpenMenu: () -> Unit,
     onOpenAiSettings: () -> Unit = {},
+    onOpenResearch: () -> Unit = {},
     onOpenLocalFile: (File) -> Unit = {},
     onGlobalNavigationVisibilityChanged: (Boolean) -> Unit = {},
     externalAskEmreRequest: AskEmreOpenRequest? = null,
@@ -851,6 +852,7 @@ fun AskEmreScreen(
             engineSummary = engineSummary,
             onOpenMenu = onOpenMenu,
             onOpenAiSettings = onOpenAiSettings,
+            onOpenResearch = onOpenResearch,
             onOpenChatOptions = { showChatOptionsSheet = true },
             onOpenHistory = { showHistoryDialog = true },
             onNewChat = {
@@ -1833,6 +1835,7 @@ private fun AskEmreChatTopBar(
     engineSummary: AskLlmEngineSummary,
     onOpenMenu: () -> Unit,
     onOpenAiSettings: () -> Unit,
+    onOpenResearch: () -> Unit = {},
     onOpenChatOptions: () -> Unit,
     onOpenHistory: () -> Unit,
     onNewChat: () -> Unit
@@ -1908,6 +1911,18 @@ private fun AskEmreChatTopBar(
                 Icon(
                     imageVector = Icons.Outlined.Settings,
                     contentDescription = "Chat options",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onOpenResearch,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = "Emre Research",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(19.dp)
                 )

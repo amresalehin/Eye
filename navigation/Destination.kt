@@ -5,6 +5,7 @@ enum class Destination {
     ALBUMS,
     FILES,
     ASK_EMRE,
+    EMRE_RESEARCH,
     FILE_VIEWER,
     FAVOURITES,
     BIN,

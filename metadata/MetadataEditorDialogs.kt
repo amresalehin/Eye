@@ -270,14 +270,14 @@ fun MetadataEditorBottomSheet(
                             }
                         }
 
-                        OutlinedTextField(
+                        MetadataTextField(
                             value = title,
                             onValueChange = { title = it },
                             label = { Text(if (isBulk) "Title (leave blank to keep)" else "Title") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
+                        MetadataTextField(
                             value = description,
                             onValueChange = { description = it },
                             label = { Text("Description / Caption") },
@@ -285,21 +285,21 @@ fun MetadataEditorBottomSheet(
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
+                        MetadataTextField(
                             value = author,
                             onValueChange = { author = it },
                             label = { Text("Author / Creator") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
+                        MetadataTextField(
                             value = copyright,
                             onValueChange = { copyright = it },
                             label = { Text("Copyright") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        OutlinedTextField(
+                        MetadataTextField(
                             value = keywordsText,
                             onValueChange = { keywordsText = it },
                             label = { Text(if (isBulk) "Add Keywords (comma-separated)" else "Keywords (comma-separated)") },
@@ -345,7 +345,7 @@ fun MetadataEditorBottomSheet(
                             text = "Set Exact Date & Time (yyyy-MM-dd HH:mm:ss)",
                             style = MaterialTheme.typography.labelLarge
                         )
-                        OutlinedTextField(
+                        MetadataTextField(
                             value = exactDateText,
                             onValueChange = { exactDateText = it },
                             placeholder = { Text("2026-12-13 18:30:00") },
@@ -362,21 +362,21 @@ fun MetadataEditorBottomSheet(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedTextField(
+                            MetadataTextField(
                                 value = shiftDays,
                                 onValueChange = { shiftDays = it },
                                 label = { Text("Days") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            MetadataTextField(
                                 value = shiftHours,
                                 onValueChange = { shiftHours = it },
                                 label = { Text("Hours") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
-                            OutlinedTextField(
+                            MetadataTextField(
                                 value = shiftMinutes,
                                 onValueChange = { shiftMinutes = it },
                                 label = { Text("Minutes") },
@@ -385,7 +385,7 @@ fun MetadataEditorBottomSheet(
                             )
                         }
 
-                        OutlinedTextField(
+                        MetadataTextField(
                             value = timezoneOffset,
                             onValueChange = { timezoneOffset = it },
                             label = { Text("Timezone Offset (e.g. +05:30, -08:00)") },
@@ -411,7 +411,7 @@ fun MetadataEditorBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedTextField(
+                                MetadataTextField(
                                     value = placeSearch,
                                     onValueChange = { placeSearch = it },
                                     label = { Text("Search city or address") },
@@ -547,21 +547,21 @@ fun MetadataEditorBottomSheet(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedTextField(
+                                MetadataTextField(
                                     value = latText,
                                     onValueChange = { latText = it },
                                     label = { Text("Latitude") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
-                                OutlinedTextField(
+                                MetadataTextField(
                                     value = lonText,
                                     onValueChange = { lonText = it },
                                     label = { Text("Longitude") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
-                                OutlinedTextField(
+                                MetadataTextField(
                                     value = altText,
                                     onValueChange = { altText = it },
                                     label = { Text("Alt (m)") },

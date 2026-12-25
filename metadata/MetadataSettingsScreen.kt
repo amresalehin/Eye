@@ -40,6 +40,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -1306,13 +1310,13 @@ private fun QuickDetailsEditorCard(
                 }
             }
 
-            OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title / DocumentName") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description / Caption") }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
+            MetadataTextField(value = title, onValueChange = { title = it }, label = { Text("Title / DocumentName") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            MetadataTextField(value = description, onValueChange = { description = it }, label = { Text("Description / Caption") }, minLines = 2, maxLines = 4, modifier = Modifier.fillMaxWidth())
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("Artist / Author") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = copyright, onValueChange = { copyright = it }, label = { Text("Copyright") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = author, onValueChange = { author = it }, label = { Text("Artist / Author") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = copyright, onValueChange = { copyright = it }, label = { Text("Copyright") }, singleLine = true, modifier = Modifier.weight(1f))
             }
-            OutlinedTextField(
+            MetadataTextField(
                 value = keywordsText,
                 onValueChange = { keywordsText = it },
                 label = { Text(if (isBulk) "Add Keywords (comma-separated)" else "Keywords (comma-separated)") },
@@ -1342,7 +1346,7 @@ private fun QuickDetailsEditorCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                MetadataTextField(
                     value = dateText,
                     onValueChange = { dateText = it },
                     label = { Text("DateTimeOriginal") },
@@ -1350,7 +1354,7 @@ private fun QuickDetailsEditorCard(
                     singleLine = true,
                     modifier = Modifier.weight(1.4f)
                 )
-                OutlinedTextField(
+                MetadataTextField(
                     value = offsetText,
                     onValueChange = { offsetText = it },
                     label = { Text("Offset") },
@@ -1361,15 +1365,15 @@ private fun QuickDetailsEditorCard(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = latText, onValueChange = { latText = it }, label = { Text("Latitude") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = lonText, onValueChange = { lonText = it }, label = { Text("Longitude") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = altText, onValueChange = { altText = it }, label = { Text("Alt (m)") }, singleLine = true, modifier = Modifier.weight(0.75f))
+                MetadataTextField(value = latText, onValueChange = { latText = it }, label = { Text("Latitude") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = lonText, onValueChange = { lonText = it }, label = { Text("Longitude") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = altText, onValueChange = { altText = it }, label = { Text("Alt (m)") }, singleLine = true, modifier = Modifier.weight(0.75f))
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = state, onValueChange = { state = it }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = state, onValueChange = { state = it }, label = { Text("State") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
             }
 
             Button(
@@ -1447,25 +1451,25 @@ private fun CameraAndExposureEditorCard(
             )
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = make, onValueChange = { make = it }, label = { Text("Make") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = make, onValueChange = { make = it }, label = { Text("Make") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = model, onValueChange = { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.weight(1f))
             }
-            OutlinedTextField(value = lensModel, onValueChange = { lensModel = it }, label = { Text("LensModel") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            MetadataTextField(value = lensModel, onValueChange = { lensModel = it }, label = { Text("LensModel") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = software, onValueChange = { software = it }, label = { Text("Software") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = cameraOwner, onValueChange = { cameraOwner = it }, label = { Text("Owner") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = software, onValueChange = { software = it }, label = { Text("Software") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = cameraOwner, onValueChange = { cameraOwner = it }, label = { Text("Owner") }, singleLine = true, modifier = Modifier.weight(1f))
             }
-            OutlinedTextField(value = userComment, onValueChange = { userComment = it }, label = { Text("UserComment") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            MetadataTextField(value = userComment, onValueChange = { userComment = it }, label = { Text("UserComment") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = isoText, onValueChange = { isoText = it }, label = { Text("ISO") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = apertureText, onValueChange = { apertureText = it }, label = { Text("f/Stop") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = shutterText, onValueChange = { shutterText = it }, label = { Text("Shutter (s)") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = isoText, onValueChange = { isoText = it }, label = { Text("ISO") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = apertureText, onValueChange = { apertureText = it }, label = { Text("f/Stop") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = shutterText, onValueChange = { shutterText = it }, label = { Text("Shutter (s)") }, singleLine = true, modifier = Modifier.weight(1f))
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = focalText, onValueChange = { focalText = it }, label = { Text("Focal (mm)") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = focal35Text, onValueChange = { focal35Text = it }, label = { Text("35mm Eq") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = evText, onValueChange = { evText = it }, label = { Text("Bias (EV)") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = focalText, onValueChange = { focalText = it }, label = { Text("Focal (mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = focal35Text, onValueChange = { focal35Text = it }, label = { Text("35mm Eq") }, singleLine = true, modifier = Modifier.weight(1f))
+                MetadataTextField(value = evText, onValueChange = { evText = it }, label = { Text("Bias (EV)") }, singleLine = true, modifier = Modifier.weight(1f))
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1575,7 +1579,7 @@ private fun RawTagInspectorCard(
                 }
             }
 
-            OutlinedTextField(
+            MetadataTextField(
                 value = search,
                 onValueChange = { search = it },
                 placeholder = { Text("Filter EXIF, XMP, IPTC, GPS, MakerNotes…") },
@@ -1588,7 +1592,6 @@ private fun RawTagInspectorCard(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1832,4 +1835,55 @@ private fun MetadataBottomNavigationBar(
             }
         }
     }
+}
+
+@Composable
+internal fun MetadataTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    textStyle: TextStyle = LocalTextStyle.current,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    singleLine: Boolean = false,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        readOnly = readOnly,
+        textStyle = textStyle,
+        label = label,
+        placeholder = placeholder,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        supportingText = supportingText,
+        isError = isError,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        shape = RoundedCornerShape(22.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+        )
+    )
 }

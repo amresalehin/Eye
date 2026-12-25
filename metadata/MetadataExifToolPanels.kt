@@ -453,14 +453,13 @@ private fun ExifToolCommandRunnerCard(
                 }
             }
 
-            OutlinedTextField(
+            MetadataTextField(
                 value = commandText,
                 onValueChange = { commandText = it },
                 placeholder = { Text("-Artist=\"Name\" -AllDates+=0:0:0 5:30:0 -gps:all=", fontFamily = FontFamily.Monospace) },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                 minLines = 2,
                 maxLines = 4,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -599,7 +598,7 @@ private fun ExifToolDateBatchCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                OutlinedTextField(
+                MetadataTextField(
                     value = startDateText,
                     onValueChange = { startDateText = it },
                     label = { Text("Start Date (YYYY:MM:DD HH:MM:SS)") },
@@ -610,14 +609,14 @@ private fun ExifToolDateBatchCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
+                    MetadataTextField(
                         value = stepSecondsText,
                         onValueChange = { stepSecondsText = it },
                         label = { Text("Step (sec)") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    MetadataTextField(
                         value = tzOffsetText,
                         onValueChange = { tzOffsetText = it },
                         label = { Text("Offset (+05:30)") },
@@ -1016,14 +1015,14 @@ private fun ExifToolGpxGeotagCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
+                MetadataTextField(
                     value = maxGapMinutes,
                     onValueChange = { maxGapMinutes = it },
                     label = { Text("Max Gap (min)") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedTextField(
+                MetadataTextField(
                     value = clockOffsetSec,
                     onValueChange = { clockOffsetSec = it },
                     label = { Text("Clock Offset (s)") },
@@ -1293,12 +1292,12 @@ private fun ExifToolPresetsManagerCard(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Preset Name") }, singleLine = true)
-                    OutlinedTextField(value = author, onValueChange = { author = it }, label = { Text("Author / Artist") }, singleLine = true)
-                    OutlinedTextField(value = copyright, onValueChange = { copyright = it }, label = { Text("Copyright") }, singleLine = true)
-                    OutlinedTextField(value = keywords, onValueChange = { keywords = it }, label = { Text("Keywords (comma-separated)") }, singleLine = true)
-                    OutlinedTextField(value = make, onValueChange = { make = it }, label = { Text("Camera Make (optional)") }, singleLine = true)
-                    OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Camera Model (optional)") }, singleLine = true)
+                    MetadataTextField(value = name, onValueChange = { name = it }, label = { Text("Preset Name") }, singleLine = true)
+                    MetadataTextField(value = author, onValueChange = { author = it }, label = { Text("Author / Artist") }, singleLine = true)
+                    MetadataTextField(value = copyright, onValueChange = { copyright = it }, label = { Text("Copyright") }, singleLine = true)
+                    MetadataTextField(value = keywords, onValueChange = { keywords = it }, label = { Text("Keywords (comma-separated)") }, singleLine = true)
+                    MetadataTextField(value = make, onValueChange = { make = it }, label = { Text("Camera Make (optional)") }, singleLine = true)
+                    MetadataTextField(value = model, onValueChange = { model = it }, label = { Text("Camera Model (optional)") }, singleLine = true)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Rating:", style = MaterialTheme.typography.labelLarge)
                         (1..5).forEach { s ->
@@ -1442,7 +1441,7 @@ internal fun MetadataMediaPickerSheet(
 
             Spacer(Modifier.height(8.dp))
 
-            OutlinedTextField(
+            MetadataTextField(
                 value = search,
                 onValueChange = { search = it },
                 placeholder = { Text("Search filename or folder…") },
@@ -1455,7 +1454,6 @@ internal fun MetadataMediaPickerSheet(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -1593,7 +1591,7 @@ internal fun RawTagEditDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (initialKey.isBlank()) {
-                    OutlinedTextField(
+                    MetadataTextField(
                         value = catalogSearch,
                         onValueChange = { catalogSearch = it },
                         label = { Text("Search ExifTool tag catalog") },
@@ -1640,7 +1638,7 @@ internal fun RawTagEditDialog(
                     }
                 }
 
-                OutlinedTextField(
+                MetadataTextField(
                     value = tagKey,
                     onValueChange = {
                         tagKey = it
@@ -1652,7 +1650,7 @@ internal fun RawTagEditDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
+                MetadataTextField(
                     value = tagValue,
                     onValueChange = { tagValue = it },
                     label = { Text("Value (leave blank to delete tag)") },

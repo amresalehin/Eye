@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Emre app icon" width="96" height="96" />
+  <img src="docs/icon.svg" alt="Emre app icon" width="96" height="96" />
   <h1>Emre</h1>
   <p><code>Kotlin</code> · <code>Jetpack Compose</code> · <code>Material 3</code> · <code>Android 8.0+</code></p>
 </div>
@@ -108,7 +108,7 @@ Emre/
 ├── app/                     # AndroidManifest, Compose resources, assets, Python & build.gradle.kts
 ├── gander/                  # Local network inspection library module
 ├── native/                  # C/C++ & JNI native sources
-├── docs/                    # README screenshots
+├── docs/                    # README vector icon & screenshots
 └── scripts/                 # Build and maintenance scripts
 ```
 

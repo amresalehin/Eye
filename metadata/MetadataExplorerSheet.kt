@@ -420,7 +420,7 @@ fun MetadataExplorerBottomSheet(
             Spacer(Modifier.height(10.dp))
 
             // Search bar
-            OutlinedTextField(
+            MetadataTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search tags, EXIF, XMP, IPTC, codec...") },
@@ -433,7 +433,6 @@ fun MetadataExplorerBottomSheet(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 

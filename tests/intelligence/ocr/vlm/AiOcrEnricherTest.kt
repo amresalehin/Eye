@@ -30,7 +30,7 @@ class AiOcrEnricherTest {
     }
 
     @Test
-    fun enrichesExistingOcrTextUsingTextOnlyGbnfGrammar() {
+    fun enrichesExistingOcrTextUsingCleanTextOnlyGbnfGrammarAndNoCharCap() {
         val model = DeepReadModel.LFM2_5_VL_450M
         val dir = DeepReadModelManager.getModelDir(context, model)
         dir.mkdirs()
@@ -38,6 +38,9 @@ class AiOcrEnricherTest {
 
         var capturedGrammar: String? = null
         var capturedPrompt = ""
+        val longInput = "BIue Tokai C0ffee\nTotai: ₹240\n" + "Line of OCR text ".repeat(500) + "END_MARKER"
+        assertTrue(longInput.length > 8000)
+
         val fakeBackend = object : DeepReadBackend {
             override fun isAvailable(): Boolean = true
             override fun extractDocument(
@@ -58,36 +61,40 @@ class AiOcrEnricherTest {
             ): String {
                 capturedGrammar = grammar
                 capturedPrompt = prompt
-                return """{"has_meaningful_text":true,"document_type":"receipt","summary":"Coffee shop bill for 240 INR.","clean_text":"Blue Tokai Coffee\nTotal: ₹240","tags":["Receipt","Coffee"]}"""
+                return """{"clean_text":"Blue Tokai Coffee\nTotal: ₹240"}"""
             }
         }
 
         val enrichment = AiOcrEnricher.enrichText(
             context = context,
-            rawOcrText = "BIue Tokai C0ffee\nTotai: ₹240",
+            rawOcrText = longInput,
             model = model,
             backend = fakeBackend
         )
 
         assertNotNull(capturedGrammar)
-        assertTrue(capturedGrammar!!.contains("has_meaningful_text"))
-        assertTrue(capturedPrompt.contains("BIue Tokai"))
+        assertTrue(capturedGrammar!!.contains("clean_text"))
+        assertFalse(capturedGrammar!!.contains("tags"))
+        assertFalse(capturedGrammar!!.contains("document_type"))
+        assertTrue(capturedPrompt.contains("Fix the raw OCR text."))
+        assertTrue(capturedPrompt.contains("END_MARKER"))
+        assertFalse(capturedPrompt.contains("has_meaningful_text"))
         assertTrue(enrichment.hasMeaningfulText)
-        assertEquals("receipt", enrichment.documentType)
+        assertEquals("", enrichment.documentType)
+        assertEquals("", enrichment.summary)
+        assertTrue(enrichment.tags.isEmpty())
         assertEquals("Blue Tokai Coffee\nTotal: ₹240", enrichment.cleanText)
-        assertEquals(listOf("Receipt", "Coffee"), enrichment.tags)
 
         val ocrResult = AiOcrEnricher.toOcrLanguageResult(enrichment)
         assertEquals(OcrResultStatus.SUCCESS, ocrResult.status)
         assertEquals(AiOcrEnricher.ENGINE_ID, ocrResult.engine)
-        assertTrue(ocrResult.text.contains("Blue Tokai Coffee"))
-        assertTrue(ocrResult.text.contains("Type: receipt"))
+        assertEquals("Blue Tokai Coffee\nTotal: ₹240", ocrResult.text)
     }
 
     @Test
-    fun mapsNoMeaningfulTextToEmptyStatus() {
+    fun mapsEmptyCleanTextToEmptyStatus() {
         val parsed = AiOcrEnricher.parseEnrichmentJson(
-            rawOutput = """{"has_meaningful_text":false,"document_type":"none","summary":"","clean_text":"","tags":[]}""",
+            rawOutput = """{"clean_text":""}""",
             fallbackText = ";;; ###",
             modelId = DeepReadModel.LFM2_5_VL_450M.id
         )
@@ -97,15 +104,34 @@ class AiOcrEnricherTest {
     }
 
     @Test
+    fun parsesMultiParagraphRawNewlinesAndMarkdownFences() {
+        val raw = """
+            ```json
+            {
+            "clean_text":"First paragraph fixed.
+
+            Second paragraph fixed."
+            }
+            ```
+        """.trimIndent()
+        val parsed = AiOcrEnricher.parseEnrichmentJson(
+            rawOutput = raw,
+            fallbackText = "raw fallback",
+            modelId = DeepReadModel.QWEN3_VL_2B.id
+        )
+        assertTrue(parsed.hasMeaningfulText)
+        assertEquals("First paragraph fixed.\n\nSecond paragraph fixed.", parsed.cleanText)
+    }
+
+    @Test
     fun recoversTruncatedJsonOutputGracefully() {
-        val truncated = """{"has_meaningful_text":true,"document_type":"note","summary":"Meeting notes","clean_text":"Action item: ship release","tags":["Notes","Relea"""
+        val truncated = """{"clean_text":"Action item: ship release"""
         val parsed = AiOcrEnricher.parseEnrichmentJson(
             rawOutput = truncated,
             fallbackText = "raw fallback",
             modelId = DeepReadModel.QWEN3_VL_2B.id
         )
         assertTrue(parsed.hasMeaningfulText)
-        assertEquals("note", parsed.documentType)
         assertEquals("Action item: ship release", parsed.cleanText)
     }
 
@@ -119,7 +145,7 @@ class AiOcrEnricherTest {
     }
 
     @Test
-    fun usesCustomEnrichmentPromptWhilePreservingSchemaAndRawText() {
+    fun usesCustomEnrichmentPromptAndAppendsRawText() {
         val model = DeepReadModel.LFM2_5_VL_450M
         val dir = DeepReadModelManager.getModelDir(context, model)
         dir.mkdirs()
@@ -142,7 +168,7 @@ class AiOcrEnricherTest {
                 maxTokens: Int, threads: Int
             ): String {
                 capturedPrompt = prompt
-                return """{"has_meaningful_text":true,"document_type":"note","summary":"Rx note.","clean_text":"Tab Paracetamol 500mg","tags":["Prescription"]}"""
+                return """{"clean_text":"Tab Paracetamol 500mg"}"""
             }
         }
 
@@ -154,8 +180,8 @@ class AiOcrEnricherTest {
         )
 
         assertTrue(capturedPrompt.contains(customPrompt))
-        assertTrue(capturedPrompt.contains("has_meaningful_text"))
         assertTrue(capturedPrompt.contains("Tab Paracetam0l 500mg"))
+        assertFalse(capturedPrompt.contains("has_meaningful_text"))
 
         AiOcrEnricher.setCustomEnrichmentPrompt(context, "")
         assertEquals(

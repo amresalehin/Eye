@@ -412,7 +412,6 @@ internal fun AiMediaAnalysisScreen(
         mutableStateOf(String.format("%.1f", config.batchDelayMs / 1000f))
     }
     var promptInput by remember(config.analysisPromptTemplate) { mutableStateOf(config.analysisPromptTemplate) }
-    var requirementsInput by remember(config.analysisOutputRequirements) { mutableStateOf(config.analysisOutputRequirements) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
 
     var tempInput by remember(config.analysisTemperature) {
@@ -526,26 +525,14 @@ internal fun AiMediaAnalysisScreen(
                         .fillMaxWidth()
                         .testTag("ai_custom_prompt_input")
                 )
-                OutlinedTextField(
-                    value = requirementsInput,
-                    onValueChange = { requirementsInput = it; saveMessage = null },
-                    label = { Text("Output requirements") },
-                    minLines = 4,
-                    maxLines = 10,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ai_prompt_mandatory_output_requirements_input")
-                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
                             keyboardController?.hide()
                             promptInput = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE
-                            requirementsInput = AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS
                             scope.launch {
                                 prefs.setAiAnalysisPromptTemplate(AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE)
-                                prefs.setAiAnalysisOutputRequirements(AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS)
+                                prefs.setAiAnalysisOutputRequirements("")
                             }
                             saveMessage = "Reset"
                         },
@@ -559,7 +546,7 @@ internal fun AiMediaAnalysisScreen(
                             keyboardController?.hide()
                             scope.launch {
                                 prefs.setAiAnalysisPromptTemplate(promptInput)
-                                prefs.setAiAnalysisOutputRequirements(requirementsInput)
+                                prefs.setAiAnalysisOutputRequirements("")
                             }
                             saveMessage = "Saved"
                         },
@@ -827,19 +814,19 @@ internal fun AiMediaAnalysisScreen(
             }
         }
 
-        val defaultMediaPreview = remember(config, promptInput, requirementsInput) {
+        val defaultMediaPreview = remember(config, promptInput) {
             CustomAiClient.shared.previewAnalysisPrompt(
                 config = config,
                 templateOverride = promptInput,
-                outputRequirementsOverride = requirementsInput,
+                outputRequirementsOverride = "",
                 finalPromptOverride = ""
             )
         }
-        val activeMediaPreview = remember(config, promptInput, requirementsInput) {
+        val activeMediaPreview = remember(config, promptInput) {
             CustomAiClient.shared.previewAnalysisPrompt(
                 config = config,
                 templateOverride = promptInput,
-                outputRequirementsOverride = requirementsInput
+                outputRequirementsOverride = ""
             )
         }
         AiExactPromptPreviewCard(

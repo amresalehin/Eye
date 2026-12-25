@@ -106,15 +106,20 @@ class AiTransparencyAndControlsTest {
         val (sys, user) = WebClipperEngine.previewAiEnrichmentRequest(settings)
         assertEquals("Custom bookmark system instruction.", sys)
         assertFalse(user.contains("Prefer reusing relevant existing tags"))
-        assertTrue(user.contains("Return no more than 4 tags."))
+        assertFalse(user.contains("Return no more than"))
     }
 
     @Test
     fun ocrPreview_includesSchemaAndCustomInstructions() {
-        val preview = AiOcrEnricher.previewEnrichmentPrompt("Keep medical abbreviations intact.")
-        assertTrue(preview.contains("Keep medical abbreviations intact."))
-        assertTrue(preview.contains("has_meaningful_text"))
-        assertTrue(preview.contains("RAW OCR TEXT:"))
+        val defaultPreview = AiOcrEnricher.previewEnrichmentPrompt(AiOcrEnricher.DEFAULT_ENRICHMENT_INSTRUCTIONS)
+        assertTrue(defaultPreview.contains("Fix the raw OCR text."))
+        assertTrue(defaultPreview.contains("\"clean_text\":\"fixed text\""))
+        assertFalse(defaultPreview.contains("has_meaningful_text"))
+        assertTrue(defaultPreview.contains("RAW OCR TEXT:"))
+
+        val customPreview = AiOcrEnricher.previewEnrichmentPrompt("Keep medical abbreviations intact.")
+        assertTrue(customPreview.contains("Keep medical abbreviations intact."))
+        assertTrue(customPreview.contains("RAW OCR TEXT:"))
     }
 
     @Test

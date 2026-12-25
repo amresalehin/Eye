@@ -15,19 +15,19 @@ import org.json.JSONObject
  */
 data class AiOcrEnrichment(
     val hasMeaningfulText: Boolean,
-    val documentType: String,
-    val summary: String,
+    val documentType: String = "",
+    val summary: String = "",
     val cleanText: String,
-    val tags: List<String>,
+    val tags: List<String> = emptyList(),
     val modelId: String
 )
 
 /**
  * AI OCR text-enrichment engine.
  *
- * Runs general-purpose on-device VLMs (LFM2.5-VL 450M, SmolVLM2 256M/500M/2.2B, Qwen3.5 0.8B, InternVL3.5 1B, Qwen3-VL 2B) in fast
- * text-only mode over already-parsed OCR text (from Tier-1 ML Kit / PP-OCRv5 / Tesseract or
- * Tier-2 Deep Read) using a GBNF grammar to guarantee a fixed JSON response schema.
+ * Runs configured cloud/local providers or on-device GGUF models over already-parsed OCR text
+ * (from Tier-1 ML Kit / PP-OCRv5 / Tesseract or Tier-2 Deep Read) to fix raw OCR text into clean
+ * readable text using a minimal `{"clean_text":"..."}` JSON schema.
  *
  * Results are stored under `engine_id = "ai_ocr_enrichment"` so original raw OCR text and
  * bounding boxes remain untouched.
@@ -37,20 +37,23 @@ object AiOcrEnricher {
     const val ENGINE_ID = "ai_ocr_enrichment"
     const val LANGUAGE_CODE = "enriched"
     private const val DEFAULT_THREADS = 4
-    private const val MAX_INPUT_CHARS = 6000
     private const val PREFS_NAME = "deep_read_vlm_prefs"
     private const val KEY_CUSTOM_ENRICHMENT_PROMPT = "custom_ai_ocr_enrichment_prompt"
     private const val KEY_CUSTOM_SYSTEM_PROMPT = "custom_ai_ocr_system_prompt"
     private const val KEY_CUSTOM_FINAL_PROMPT_OVERRIDE = "custom_ai_ocr_final_prompt_override"
 
     val DEFAULT_ENRICHMENT_INSTRUCTIONS: String = """
-        You are an OCR post-processor. Clean and structure the following raw OCR text without inventing facts, numbers, or names.
-        Rules:
-        - Fix broken line wraps, obvious OCR character typos, and reading order in clean_text.
-        - Preserve all numbers, dates, amounts, and proper nouns verbatim.
-        - Set has_meaningful_text to false if the input is only random symbols or unreadable noise.
-        - Set document_type to a short lowercase label (e.g. receipt, note, screenshot, book_page, form, sign, other).
-        - Write a 1-sentence summary and 2 to 5 concise tags.
+        Fix the raw OCR text.
+
+        Return ONLY valid JSON matching the required schema:
+        {
+        "clean_text":"fixed text"
+        }
+
+        If No meaningful text is found return -
+        {
+        "clean_text":""
+        }
     """.trimIndent()
 
     fun getCustomEnrichmentPrompt(context: Context): String {
@@ -103,14 +106,12 @@ object AiOcrEnricher {
 
     /**
      * GBNF grammar enforced at sampling time by llama.cpp:
-     * {"has_meaningful_text":bool,"document_type":string,"summary":string,"clean_text":string,"tags":[string,...]}
+     * {"clean_text":string}
      */
     internal val ENRICHMENT_GBNF_GRAMMAR: String = """
-        root    ::= "{" ws "\"has_meaningful_text\":" ws boolean "," ws "\"document_type\":" ws string "," ws "\"summary\":" ws string "," ws "\"clean_text\":" ws string "," ws "\"tags\":" ws strarr ws "}" ws
-        boolean ::= "true" | "false"
-        strarr  ::= "[" ws (string ("," ws string)*)? ws "]"
-        string  ::= "\"" ([^"\\\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""
-        ws      ::= [ \t\n\r]*
+        root   ::= "{" ws "\"clean_text\":" ws string ws "}" ws
+        string ::= "\"" ([^"\\\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""
+        ws     ::= [ \t\n\r]*
     """.trimIndent()
 
     fun installedModels(context: Context): List<DeepReadModel> =
@@ -126,7 +127,7 @@ object AiOcrEnricher {
         val customFinal = finalPromptOverride.trim()
         if (customFinal.isNotEmpty()) return customFinal
         return buildEnrichmentPrompt(
-            rawOcrText = "<Raw OCR text extracted from the image (up to $MAX_INPUT_CHARS chars)>",
+            rawOcrText = "<Raw OCR text extracted from the image>",
             instructions = instructions
         )
     }
@@ -136,14 +137,11 @@ object AiOcrEnricher {
         rawOcrText: String,
         backend: DeepReadBackend = LlamaCppBridge
     ): AiOcrEnrichment {
-        val trimmedInput = rawOcrText.trim().take(MAX_INPUT_CHARS)
+        val trimmedInput = rawOcrText.trim()
         if (trimmedInput.isEmpty()) {
             return AiOcrEnrichment(
                 hasMeaningfulText = false,
-                documentType = "none",
-                summary = "",
                 cleanText = "",
-                tags = emptyList(),
                 modelId = ""
             )
         }
@@ -207,14 +205,11 @@ object AiOcrEnricher {
             "On-device llama.cpp runtime is not bundled in this APK."
         }
 
-        val trimmedInput = rawOcrText.trim().take(MAX_INPUT_CHARS)
+        val trimmedInput = rawOcrText.trim()
         if (trimmedInput.isEmpty()) {
             return AiOcrEnrichment(
                 hasMeaningfulText = false,
-                documentType = "none",
-                summary = "",
                 cleanText = "",
-                tags = emptyList(),
                 modelId = model.id
             )
         }
@@ -265,23 +260,7 @@ object AiOcrEnricher {
 
     internal fun buildFormattedDisplayText(enrichment: AiOcrEnrichment): String {
         if (!enrichment.hasMeaningfulText || enrichment.cleanText.isBlank()) return ""
-        return buildString {
-            append(enrichment.cleanText.trim())
-            val metaParts = mutableListOf<String>()
-            if (enrichment.documentType.isNotBlank() && !enrichment.documentType.equals("other", ignoreCase = true)) {
-                metaParts += "Type: ${enrichment.documentType}"
-            }
-            if (enrichment.summary.isNotBlank()) {
-                metaParts += "Summary: ${enrichment.summary}"
-            }
-            if (enrichment.tags.isNotEmpty()) {
-                metaParts += "Tags: ${enrichment.tags.joinToString(", ")}"
-            }
-            if (metaParts.isNotEmpty()) {
-                append("\n\n")
-                append(metaParts.joinToString("\n"))
-            }
-        }
+        return enrichment.cleanText.trim()
     }
 
     internal fun buildEnrichmentPrompt(
@@ -289,9 +268,9 @@ object AiOcrEnricher {
         instructions: String = DEFAULT_ENRICHMENT_INSTRUCTIONS,
         finalPromptOverride: String = ""
     ): String {
+        val previewPlaceholderRegex = Regex("<Raw OCR text[^>]*>")
         val customFinal = finalPromptOverride.trim()
         if (customFinal.isNotEmpty()) {
-            val previewPlaceholderRegex = Regex("<Raw OCR text[^>]*>")
             val hasPreviewPlaceholder = previewPlaceholderRegex.containsMatchIn(customFinal)
             val hasTokenPlaceholder = customFinal.contains("{{raw_ocr_text}}")
             val resolved = customFinal
@@ -304,10 +283,15 @@ object AiOcrEnricher {
             }
         }
         val effectiveInstructions = instructions.trim().ifBlank { DEFAULT_ENRICHMENT_INSTRUCTIONS }
+        if (previewPlaceholderRegex.containsMatchIn(effectiveInstructions) ||
+            effectiveInstructions.contains("{{raw_ocr_text}}")
+        ) {
+            return effectiveInstructions
+                .replace(previewPlaceholderRegex, Regex.escapeReplacement(rawOcrText))
+                .replace("{{raw_ocr_text}}", rawOcrText)
+        }
         return buildString {
             append(effectiveInstructions)
-            append("\n\nReturn ONLY valid JSON matching the required schema:\n")
-            append("{\"has_meaningful_text\":true,\"document_type\":\"receipt\",\"summary\":\"1-sentence summary\",\"clean_text\":\"Cleaned verbatim text\",\"tags\":[\"Tag 1\",\"Tag 2\"]}")
             append("\n\nRAW OCR TEXT:\n")
             append(rawOcrText)
         }
@@ -318,40 +302,100 @@ object AiOcrEnricher {
         fallbackText: String,
         modelId: String
     ): AiOcrEnrichment {
-        val trimmed = rawOutput.trim()
-        val candidates = listOf(trimmed) + TruncatedJson.repairCandidates(trimmed)
+        val cleanedOutput = stripThinkingAndFences(rawOutput)
+        val start = cleanedOutput.indexOf('{')
+        val end = cleanedOutput.lastIndexOf('}')
+        val slice = if (start >= 0 && end > start) cleanedOutput.substring(start, end + 1) else cleanedOutput
+        val escapedSlice = escapeRawControlCharsInJsonStrings(slice)
+        val escapedAll = escapeRawControlCharsInJsonStrings(cleanedOutput)
+
+        val candidates = buildList {
+            if (slice.isNotBlank()) add(slice)
+            if (escapedSlice != slice && escapedSlice.isNotBlank()) add(escapedSlice)
+            addAll(TruncatedJson.repairCandidates(escapedAll))
+        }
         for (candidate in candidates) {
             if (candidate.isBlank()) continue
             val obj = runCatching { JSONObject(candidate) }.getOrNull() ?: continue
-            val hasText = obj.optBoolean("has_meaningful_text", true)
-            val docType = obj.optString("document_type", "other").trim().ifBlank { "other" }
-            val summary = obj.optString("summary", "").trim()
-            val cleanText = obj.optString("clean_text", "").trim()
-            val tagsArr = obj.optJSONArray("tags")
-            val tags = buildList {
-                if (tagsArr != null) {
-                    for (i in 0 until tagsArr.length()) {
-                        val tag = tagsArr.optString(i).trim()
-                        if (tag.isNotEmpty()) add(tag)
-                    }
-                }
+            val hasExplicitFlag = obj.has("has_meaningful_text")
+            val flagMeaningful = obj.optBoolean("has_meaningful_text", true)
+            if (hasExplicitFlag && !flagMeaningful) {
+                return AiOcrEnrichment(
+                    hasMeaningfulText = false,
+                    cleanText = "",
+                    modelId = modelId
+                )
             }
-            return AiOcrEnrichment(
-                hasMeaningfulText = hasText,
-                documentType = docType,
-                summary = summary,
-                cleanText = if (hasText) cleanText.ifBlank { fallbackText } else "",
-                tags = tags,
-                modelId = modelId
-            )
+            if (obj.has("clean_text")) {
+                val cleanText = obj.optString("clean_text", "")
+                    .replace("\r\n", "\n")
+                    .replace("\r", "\n")
+                    .trim()
+                val meaningful = cleanText.isNotEmpty()
+                return AiOcrEnrichment(
+                    hasMeaningfulText = meaningful,
+                    cleanText = cleanText,
+                    modelId = modelId
+                )
+            }
         }
         return AiOcrEnrichment(
             hasMeaningfulText = fallbackText.isNotBlank(),
-            documentType = "other",
-            summary = "",
             cleanText = fallbackText,
-            tags = emptyList(),
             modelId = modelId
         )
+    }
+
+    private fun stripThinkingAndFences(raw: String): String {
+        val withoutClosedThink = raw.replace(
+            Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        val closingTag = "</think>"
+        val lastCloseIdx = withoutClosedThink.lastIndexOf(closingTag, ignoreCase = true)
+        val withoutStrayClose = if (lastCloseIdx >= 0) {
+            withoutClosedThink.substring(lastCloseIdx + closingTag.length)
+        } else {
+            withoutClosedThink
+        }
+        val withoutThink = withoutStrayClose.replace(
+            Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE),
+            ""
+        )
+        return withoutThink
+            .replace(Regex("""```(?:json)?""", RegexOption.IGNORE_CASE), "")
+            .replace("```", "")
+            .trim()
+    }
+
+    private fun escapeRawControlCharsInJsonStrings(raw: String): String {
+        val sb = StringBuilder(raw.length + 16)
+        var inStr = false
+        var escaped = false
+        for (c in raw) {
+            if (inStr) {
+                if (escaped) {
+                    sb.append(c)
+                    escaped = false
+                } else when (c) {
+                    '\\' -> {
+                        sb.append(c)
+                        escaped = true
+                    }
+                    '"' -> {
+                        sb.append(c)
+                        inStr = false
+                    }
+                    '\n' -> sb.append("\\n")
+                    '\r' -> {}
+                    '\t' -> sb.append("\\t")
+                    else -> sb.append(c)
+                }
+            } else {
+                if (c == '"') inStr = true
+                sb.append(c)
+            }
+        }
+        return sb.toString()
     }
 }

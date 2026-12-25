@@ -1553,9 +1553,8 @@ class CustomAiClient(
                         append("People - ").append(namedPeople.joinToString(", ")).append('\n')
                     }
                 }
-                append("Use this metadata only as factual context. Do not invent absent values, infer a location without GPS metadata, or identify people from the image unless their names are supplied in the People section.")
             }
-        }
+        }.trimEnd()
     }
 
     private fun readMediaPromptMetadata(
@@ -1924,7 +1923,12 @@ class CustomAiClient(
             val candidates = when (rawTags) {
                 is JSONArray -> buildList {
                     for (index in 0 until rawTags.length()) {
-                        add(rawTags.optString(index, ""))
+                        val item = rawTags.optString(index, "")
+                        if (item.contains(',') || item.contains(';') || item.contains('\n')) {
+                            addAll(item.split(',', ';', '\n'))
+                        } else {
+                            add(item)
+                        }
                     }
                 }
                 is String -> rawTags.split(',', ';', '\n')
@@ -1966,9 +1970,13 @@ class CustomAiClient(
             try {
                 return JSONObject(slice)
             } catch (original: JSONException) {
+                val escapedNewlines = escapeRawControlCharsInJsonStrings(slice)
+                if (escapedNewlines != slice) {
+                    runCatching { JSONObject(escapedNewlines) }.getOrNull()?.let { return it }
+                }
                 // Some models return token-limited JSON. Salvage complete leading fields
                 // instead of discarding an otherwise useful analysis.
-                for (candidate in TruncatedJson.repairCandidates(cleaned)) {
+                for (candidate in TruncatedJson.repairCandidates(escapeRawControlCharsInJsonStrings(cleaned))) {
                     try {
                         return JSONObject(candidate)
                     } catch (_: JSONException) {
@@ -1977,6 +1985,37 @@ class CustomAiClient(
                 }
                 throw original
             }
+        }
+
+        private fun escapeRawControlCharsInJsonStrings(raw: String): String {
+            val sb = StringBuilder(raw.length + 16)
+            var inStr = false
+            var escaped = false
+            for (c in raw) {
+                if (inStr) {
+                    if (escaped) {
+                        sb.append(c)
+                        escaped = false
+                    } else when (c) {
+                        '\\' -> {
+                            sb.append(c)
+                            escaped = true
+                        }
+                        '"' -> {
+                            sb.append(c)
+                            inStr = false
+                        }
+                        '\n' -> sb.append("\\n")
+                        '\r' -> {}
+                        '\t' -> sb.append("\\t")
+                        else -> sb.append(c)
+                    }
+                } else {
+                    if (c == '"') inStr = true
+                    sb.append(c)
+                }
+            }
+            return sb.toString()
         }
 
         private fun stripThinkingBlocksStatic(raw: String): String {

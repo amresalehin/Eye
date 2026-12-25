@@ -338,9 +338,9 @@ class CustomAiFeatureTest {
             assertFalse(retryReqBody.contains("Receipts, Travel"))
             assertTrue(retryReqBody.contains("collections"))
             assertFalse(retryReqBody.contains("key_details"))
-            assertTrue(retryReqBody.contains("1–3 distinct collections"))
-            assertTrue(retryReqBody.contains("broad, general categories"))
-            assertTrue(retryReqBody.contains("detailed description of the image"))
+            assertTrue(retryReqBody.contains("1-3 broad collections"))
+            assertTrue(retryReqBody.contains("broad, generic, catch-all categories"))
+            assertTrue(retryReqBody.contains("detailed discussion of the image"))
             assertTrue(retryReqBody.contains("File Name - receipt_sample.jpg"))
             val retryPrompt = JSONObject(retryReqBody)
                 .getJSONArray("messages")
@@ -358,7 +358,7 @@ class CustomAiFeatureTest {
             assertFalse(retryReqBody.contains("People - "))
             assertFalse(retryReqBody.contains("no fixed maximum"))
             assertTrue(retryReqBody.contains("Title Case"))
-            assertTrue(retryReqBody.contains("Format every tag in Title Case"))
+            assertTrue(retryReqBody.contains("Format every collection name in Title Case"))
             assertFalse(retryReqBody.contains("Choose a clean collection name"))
             assertFalse(retryReqBody.contains("Receipts, Documents, Code"))
             assertFalse(retryReqBody.contains("Existing collections:"))
@@ -385,15 +385,18 @@ class CustomAiFeatureTest {
     }
 
     @Test
-    fun analysisPrompt_usesUserEditableOutputRequirements() {
-        val customRequirements = "Return exactly two tags. Do not generate collections."
+    fun analysisPrompt_combinesMainPromptWithoutSeparateOutputRequirementsOrTrailingDisclaimer() {
+        assertEquals("", AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS)
+        assertEquals(4096, AiConfig().analysisMaxTokens)
+
         val prompt = client.buildAnalysisPrompt(
-            template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
-            outputRequirements = customRequirements
+            template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE
         )
 
-        assertTrue(prompt.contains(customRequirements))
-        assertFalse(prompt.contains(AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS))
+        assertTrue(prompt.contains("Discuss about this image for me in detail. Write a detailed essay on each lines and findings."))
+        assertTrue(prompt.contains("If it is any educational or academics related image, discuss each line one by one, so nothing is missed."))
+        assertFalse(prompt.contains("Mandatory output requirements:"))
+        assertFalse(prompt.contains("Use this metadata only as factual context."))
     }
 
     @Test
@@ -409,12 +412,12 @@ class CustomAiFeatureTest {
             )
         )
 
-        assertTrue(prompt.contains(AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS))
         assertTrue(prompt.contains("File Name - family.jpg"))
         assertTrue(prompt.contains("Local Path - /storage/emulated/0/DCIM/Camera/family.jpg"))
         assertTrue(prompt.contains("Date and Time - 2026-12-04 09:30:00 IST"))
         assertTrue(prompt.contains("Location - 22.572600, 88.363900"))
         assertTrue(prompt.contains("People - Person Alpha, Person Beta"))
+        assertFalse(prompt.contains("Use this metadata only as factual context."))
 
         val promptWithoutOptionalMetadata = client.buildAnalysisPrompt(
             AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
@@ -426,6 +429,34 @@ class CustomAiFeatureTest {
         )
         assertFalse(promptWithoutOptionalMetadata.contains("Location - "))
         assertFalse(promptWithoutOptionalMetadata.contains("People - "))
+    }
+
+    @Test
+    fun parseAnalysisJson_preservesMultiParagraphEssayWithRawNewlines() {
+        val raw = """
+            ```json
+            {
+              "title": "Constitutional Law Lecture Notes",
+              "description": "Line 1 discusses Article 14 and the principle of equality before law.
+
+            Line 2 examines reasonable classification and the intelligible differentia test in detail.",
+              "tags": ["Constitutional Law", "Article 14", "Study Notes"],
+              "collections": ["Education", "Legal Studies"]
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = CustomAiClient.parseAnalysisJson(
+            mediaUri = "content://media/external/images/media/essay",
+            rawText = raw,
+            modelUsed = "test-model"
+        )
+
+        assertEquals("Constitutional Law Lecture Notes", parsed.title)
+        assertTrue(parsed.description.contains("Line 1 discusses Article 14"))
+        assertTrue(parsed.description.contains("Line 2 examines reasonable classification"))
+        assertEquals(listOf("Constitutional Law", "Article 14", "Study Notes"), parsed.tags)
+        assertEquals(listOf("Education", "Legal Studies"), parsed.suggestedCollections)
     }
 
     @Test

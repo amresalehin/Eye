@@ -91,14 +91,16 @@ data class AiConfig(
     val includeLocationInPrompt: Boolean = true,
     val includePeopleInPrompt: Boolean = true,
     val analysisTemperature: Float = 0.2f,
-    val analysisMaxTokens: Int = 1024,
+    val analysisMaxTokens: Int = 4096,
     val analysisRequestTimeoutSec: Int = 120,
     val analysisForceJsonMode: Boolean = true,
     val analysisImageMaxDimension: Int = 1024,
     val analysisImageJpegQuality: Int = 82
 ) {
     companion object {
-        const val MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS = """Mandatory output requirements:
+        const val MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS = ""
+
+        const val LEGACY_MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS = """Mandatory output requirements:
 Return the collections key as an array of strings, never as a single collection string.
 Generate 1–3 distinct collections that genuinely and meaningfully apply to this image; avoid redundant variations.
 Make collections context-aware, using a combination of broad, general categories and specific groupings where appropriate.
@@ -109,7 +111,24 @@ Keep tags relevant to the visual content of the image.
 Write a detailed description of the image.
 Do not return a separate details field; keep useful facts in the description."""
 
-        const val DEFAULT_ANALYSIS_PROMPT_TEMPLATE = """Analyze this image for an media organizer app.
+        const val DEFAULT_ANALYSIS_PROMPT_TEMPLATE = """Discuss about this image for me in detail. Write a detailed essay on each lines and findings.
+Return ONLY a valid JSON object with this exact schema:
+{
+  "title": "",
+  "description": "",
+  "tags": [],
+  "collections": []
+}
+- Try to understand its context, background, true meaning and significances. 
+- Generate a single line Title that details the image precisely.
+- Generate 5 to 10 tags in that covers broad to granular details.
+- Write a detailed discussion of the image. Do not just merely describe the image. Do not just describe visual components also try to figure out essence of the image. Use the media metadata context appended to this prompt. Do not summarize any line or information. Return long discussions and essay. 
+- Generate 1-3 broad collections that genuinely and meaningfully applies to this image.
+- Format every collection name in Title Case; keep short connecting words lowercase and preserve standard acronyms and established brand casing.
+- Make the collection context aware. Prefer collection names that covers broad, generic, catch-all categories.
+- Search online for relevant information from image and attached metadata to be more specific. If it is any educational or academics related image, discuss each line one by one, so nothing is missed."""
+
+        const val LEGACY_METADATA_DEFAULT_ANALYSIS_PROMPT_TEMPLATE = """Analyze this image for an media organizer app.
 Return ONLY a valid JSON object with this exact schema:
 {
   "title": "",
@@ -368,6 +387,8 @@ class AiPreferencesManager(private val context: Context) {
         }
 
         val legacyDefaults = listOf(
+            AiConfig.LEGACY_METADATA_DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
+            AiConfig.LEGACY_METADATA_DEFAULT_ANALYSIS_PROMPT_TEMPLATE.trimEnd(),
             AiConfig.LEGACY_PREVIOUS_DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
             AiConfig.LEGACY_UNBOUNDED_COLLECTION_ANALYSIS_PROMPT_TEMPLATE,
             AiConfig.LEGACY_SINGLE_COLLECTION_ANALYSIS_PROMPT_TEMPLATE
@@ -397,6 +418,7 @@ class AiPreferencesManager(private val context: Context) {
                 legacyInstructions = prefs[aiCustomPromptKey]
             ),
             analysisOutputRequirements = prefs[aiAnalysisOutputRequirementsKey]
+                ?.takeUnless { it.trim() == AiConfig.LEGACY_MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS.trim() }
                 ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
             analysisSystemPrompt = prefs[aiAnalysisSystemPromptKey]?.trim().orEmpty(),
             analysisFinalPromptOverride = prefs[aiAnalysisFinalPromptOverrideKey]?.trim().orEmpty(),
@@ -413,7 +435,7 @@ class AiPreferencesManager(private val context: Context) {
             includeLocationInPrompt = prefs[aiIncludeLocationKey] ?: true,
             includePeopleInPrompt = prefs[aiIncludePeopleKey] ?: true,
             analysisTemperature = (prefs[aiAnalysisTemperatureKey] ?: 0.2f).coerceIn(0f, 2f),
-            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 65536),
+            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 4096).coerceIn(128, 65536),
             analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 600),
             analysisForceJsonMode = prefs[aiAnalysisForceJsonModeKey] ?: true,
             analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 4096),
@@ -473,6 +495,7 @@ class AiPreferencesManager(private val context: Context) {
                 legacyInstructions = prefs[aiCustomPromptKey]
             ),
             analysisOutputRequirements = prefs[aiAnalysisOutputRequirementsKey]
+                ?.takeUnless { it.trim() == AiConfig.LEGACY_MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS.trim() }
                 ?: AiConfig.MANDATORY_ANALYSIS_OUTPUT_REQUIREMENTS,
             analysisSystemPrompt = prefs[aiAnalysisSystemPromptKey]?.trim().orEmpty(),
             analysisFinalPromptOverride = prefs[aiAnalysisFinalPromptOverrideKey]?.trim().orEmpty(),
@@ -489,7 +512,7 @@ class AiPreferencesManager(private val context: Context) {
             includeLocationInPrompt = prefs[aiIncludeLocationKey] ?: true,
             includePeopleInPrompt = prefs[aiIncludePeopleKey] ?: true,
             analysisTemperature = (prefs[aiAnalysisTemperatureKey] ?: 0.2f).coerceIn(0f, 2f),
-            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 1024).coerceIn(128, 65536),
+            analysisMaxTokens = (prefs[aiAnalysisMaxTokensKey] ?: 4096).coerceIn(128, 65536),
             analysisRequestTimeoutSec = (prefs[aiAnalysisTimeoutSecKey] ?: 120).coerceIn(15, 600),
             analysisForceJsonMode = prefs[aiAnalysisForceJsonModeKey] ?: true,
             analysisImageMaxDimension = (prefs[aiAnalysisImageMaxDimKey] ?: 1024).coerceIn(384, 4096),

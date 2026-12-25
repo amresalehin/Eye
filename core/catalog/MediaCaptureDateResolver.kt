@@ -324,7 +324,7 @@ object MediaCaptureDateResolver {
                     exif.getAttribute("SubSecTime")
                 )
 
-                // AndroidX exposes EXIF and raw XMP. Ente also checks IPTC IIM, which this
+                // AndroidX exposes EXIF and raw XMP. Other galleries also check IPTC IIM, which this
                 // lightweight Android API does not expose.
                 sequenceOf(
                     xmpDates["datetimeoriginal"],

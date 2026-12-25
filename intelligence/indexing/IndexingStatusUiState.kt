@@ -4,7 +4,7 @@ import android.content.Context
 import com.amresalehin.emregallery.intelligence.semantic.SemanticModelProfile
 
 import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.EnteFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.data.FaceClusterSummary
 import com.amresalehin.emregallery.core.preferences.AiProviderProfile
 
@@ -39,7 +39,7 @@ data class FaceFindingState(
     val currentItemName: String = "",
     val currentItemStatus: String = "",
     val groupingStatus: String = "",
-    val activeEngineId: String = BuffaloLFaceEngine.ENGINE_ID,
+    val activeEngineId: String = YoloFaceConstants.ENGINE_ID,
     val detectionStage: StageProgress = StageProgress(),
     val embeddingStage: StageProgress = StageProgress(),
     val clusteringStage: StageProgress = StageProgress(),
@@ -66,7 +66,7 @@ data class ModelDownloadState(
     val totalBytes: Long = 0L,
     val speedBytesPerSec: Long = 0L,
     val etaSeconds: Long = 0L,
-    val engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+    val engineId: String = YoloFaceConstants.ENGINE_ID,
     val error: String? = null
 )
 
@@ -80,11 +80,11 @@ data class FaceClusteringState(
 
 data class EngineState(
     val isBuffaloLInstalled: Boolean = false,
-    val isEnteInstalled: Boolean = false,
+    val isYoloInstalled: Boolean = false,
     val activeEngineName: String = "Detecting...",
-    val activeEngineId: String = BuffaloLFaceEngine.ENGINE_ID,
+    val activeEngineId: String = YoloFaceConstants.ENGINE_ID,
     val primaryModelFailure: String? = null,
-    val enteModelFailure: String? = null
+    val yoloModelFailure: String? = null
 )
 
 data class AiIndexingState(
@@ -165,9 +165,9 @@ data class IndexingStatusUiState(
     val location: LocationIndexingState = LocationIndexingState(),
     val modelDownload: ModelDownloadState = ModelDownloadState(),
     val clustering: FaceClusteringState = FaceClusteringState(),
-    val enteFaceFinding: FaceFindingState = FaceFindingState(detectionConfidence = EnteFaceConstants.DEFAULT_DETECTION_CONFIDENCE),
-    val enteModelDownload: ModelDownloadState = ModelDownloadState(),
-    val enteClustering: FaceClusteringState = FaceClusteringState(clusterDistance = EnteFaceConstants.DEFAULT_RECOGNITION_DISTANCE),
+    val yoloFaceFinding: FaceFindingState = FaceFindingState(detectionConfidence = YoloFaceConstants.DEFAULT_DETECTION_CONFIDENCE),
+    val yoloModelDownload: ModelDownloadState = ModelDownloadState(),
+    val yoloClustering: FaceClusteringState = FaceClusteringState(clusterDistance = YoloFaceConstants.DEFAULT_RECOGNITION_DISTANCE),
     val engine: EngineState = EngineState()
 )
 
@@ -187,10 +187,10 @@ internal data class CachedIndexingCounts(
     val buffaloDetected: Int,
     val buffaloFailedCount: Int,
     val faceScopedTotal: Int,
-    val enteProcessed: Int,
-    val enteWithFaces: Int,
-    val enteDetected: Int,
-    val enteFailedCount: Int,
+    val yoloProcessed: Int,
+    val yoloWithFaces: Int,
+    val yoloDetected: Int,
+    val yoloFailedCount: Int,
     val locProcessed: Int,
     val locLocated: Int,
     val knowledgeProcessed: Int = 0,
@@ -228,10 +228,10 @@ object IndexingStatusCountsCache {
             buffaloDetected = prefs.getInt("buffalo_detected", 0),
             buffaloFailedCount = prefs.getInt("buffalo_failed_count", 0),
             faceScopedTotal = prefs.getInt("face_scoped_total", 0),
-            enteProcessed = prefs.getInt("ente_processed", 0),
-            enteWithFaces = prefs.getInt("ente_with_faces", 0),
-            enteDetected = prefs.getInt("ente_detected", 0),
-            enteFailedCount = prefs.getInt("ente_failed_count", 0),
+            yoloProcessed = prefs.getInt("yolo_processed", 0),
+            yoloWithFaces = prefs.getInt("yolo_with_faces", 0),
+            yoloDetected = prefs.getInt("yolo_detected", 0),
+            yoloFailedCount = prefs.getInt("yolo_failed_count", 0),
             locProcessed = prefs.getInt("loc_processed", 0),
             locLocated = prefs.getInt("loc_located", 0),
             knowledgeProcessed = prefs.getInt("knowledge_processed", 0),
@@ -262,10 +262,10 @@ object IndexingStatusCountsCache {
             .putInt("buffalo_detected", snapshot.buffaloDetected)
             .putInt("buffalo_failed_count", snapshot.buffaloFailedCount)
             .putInt("face_scoped_total", snapshot.faceScopedTotal)
-            .putInt("ente_processed", snapshot.enteProcessed)
-            .putInt("ente_with_faces", snapshot.enteWithFaces)
-            .putInt("ente_detected", snapshot.enteDetected)
-            .putInt("ente_failed_count", snapshot.enteFailedCount)
+            .putInt("yolo_processed", snapshot.yoloProcessed)
+            .putInt("yolo_with_faces", snapshot.yoloWithFaces)
+            .putInt("yolo_detected", snapshot.yoloDetected)
+            .putInt("yolo_failed_count", snapshot.yoloFailedCount)
             .putInt("loc_processed", snapshot.locProcessed)
             .putInt("loc_located", snapshot.locLocated)
             .putInt("knowledge_processed", snapshot.knowledgeProcessed)

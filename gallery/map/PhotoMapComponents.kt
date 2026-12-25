@@ -1235,7 +1235,7 @@ fun PhotoMapPlacesTabContent(
                 )
             }
 
-            // Ente-style inline search bar across both custom places and reverse-geocoded places (expanded screen only)
+            // Minimalist inline search bar across both custom places and reverse-geocoded places (expanded screen only)
             androidx.compose.animation.AnimatedVisibility(visible = isExpanded && hasAnyPlaces) {
                 OutlinedTextField(
                     value = searchQuery,

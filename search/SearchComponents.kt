@@ -62,7 +62,6 @@ import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
 import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emregallery.gallery.home.GroupSelectAllCheckbox
 import com.amresalehin.emregallery.gallery.viewer.FaceCropThumbnail
-import com.amresalehin.emregallery.people.ui.FaceCropThumbnail
 
 /**
  * Search components use the same Material 3 semantic color roles as every other

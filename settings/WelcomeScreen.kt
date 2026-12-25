@@ -62,7 +62,7 @@ import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.isOllamaEndpoint
 import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.EnteFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage
 import com.amresalehin.emregallery.intelligence.ocr.PpOcrV5Engine
@@ -325,7 +325,7 @@ fun WelcomeScreen(
                                     }
                                     "yolo" -> {
                                         FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
-                                        FaceRecognitionSettings.setActiveEngine(context, EnteFaceConstants.ENGINE_ID)
+                                        FaceRecognitionSettings.setActiveEngine(context, YoloFaceConstants.ENGINE_ID)
                                     }
                                     "buffalo" -> {
                                         FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)

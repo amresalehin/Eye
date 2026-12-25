@@ -82,7 +82,6 @@ import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emregallery.gallery.viewer.FaceCropThumbnail
-import com.amresalehin.emregallery.people.ui.FaceCropThumbnail
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
@@ -116,11 +115,7 @@ fun AlbumsScreen(
     val rawActiveEngineId by remember(context) {
         FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val selectedEngineId = if (rawActiveEngineId == com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID) {
-        com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID
-    } else {
-        com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID
-    }
+    val selectedEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawActiveEngineId)
     val restoreVersion by com.amresalehin.emregallery.studio.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var detectedPeople by remember(selectedEngineId, restoreVersion) {

@@ -9,10 +9,10 @@ import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
 import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory
-import com.amresalehin.emregallery.people.engine.EnteFaceClusteringStrategy
-import com.amresalehin.emregallery.people.engine.EnteFaceConstants
-import com.amresalehin.emregallery.people.engine.EnteFaceEngineFactory
-import com.amresalehin.emregallery.people.engine.EnteFaceModelManager
+import com.amresalehin.emregallery.people.engine.FaceClustering
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
+import com.amresalehin.emregallery.people.engine.YoloFaceModelManager
 import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.data.FaceIndexingRepository
@@ -102,19 +102,19 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, BuffaloLFaceEngine.ENGINE_ID),
                 clusterDistance = FaceRecognitionSettings.recognitionDistance(appContext, BuffaloLFaceEngine.ENGINE_ID)
             ),
-            enteFaceFinding = FaceFindingState(
-                processed = cached?.enteProcessed ?: 0,
-                successfulCount = cached?.enteWithFaces ?: 0,
-                totalDetected = cached?.enteDetected ?: 0,
-                failedCount = cached?.enteFailedCount ?: 0,
-                detectionConfidence = FaceRecognitionSettings.detectionConfidence(appContext, EnteFaceConstants.ENGINE_ID),
+            yoloFaceFinding = FaceFindingState(
+                processed = cached?.yoloProcessed ?: 0,
+                successfulCount = cached?.yoloWithFaces ?: 0,
+                totalDetected = cached?.yoloDetected ?: 0,
+                failedCount = cached?.yoloFailedCount ?: 0,
+                detectionConfidence = FaceRecognitionSettings.detectionConfidence(appContext, YoloFaceConstants.ENGINE_ID),
                 isAllFolders = FaceRecognitionSettings.isIndexAllFolders(appContext),
                 selectedFolders = FaceRecognitionSettings.getSelectedFolders(appContext),
                 scopedTotalPhotos = cached?.faceScopedTotal ?: 0
             ),
-            enteClustering = FaceClusteringState(
-                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, EnteFaceConstants.ENGINE_ID),
-                clusterDistance = FaceRecognitionSettings.recognitionDistance(appContext, EnteFaceConstants.ENGINE_ID)
+            yoloClustering = FaceClusteringState(
+                minGroupFaces = FaceRecognitionSettings.minGroupFaces(appContext, YoloFaceConstants.ENGINE_ID),
+                clusterDistance = FaceRecognitionSettings.recognitionDistance(appContext, YoloFaceConstants.ENGINE_ID)
             ),
             location = LocationIndexingState(
                 processed = cached?.locProcessed ?: 0,
@@ -140,8 +140,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     private var ocrStartProcessed: Int = 0
     private var faceStartTimeMillis: Long = 0L
     private var faceStartProcessed: Int = 0
-    private var enteFaceStartTimeMillis: Long = 0L
-    private var enteFaceStartProcessed: Int = 0
+    private var yoloFaceStartTimeMillis: Long = 0L
+    private var yoloFaceStartProcessed: Int = 0
     private var locationStartTimeMillis: Long = 0L
     private var locationStartProcessed: Int = 0
     private var aiStartTimeMillis: Long = 0L
@@ -301,7 +301,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     isDownloadingModel = semanticModelSnap?.running ?: state.semantic.isDownloadingModel,
                     processed = if (semanticSnap != null && semanticSnap.total > 0) semanticSnap.processed else state.semantic.processed
                 ),
-                faceFinding = if (faceSnap != null && faceSnap.engineId != EnteFaceConstants.ENGINE_ID) {
+                faceFinding = if (faceSnap != null && faceSnap.engineId != YoloFaceConstants.ENGINE_ID) {
                     state.faceFinding.copy(
                         isRunning = faceSnap.running,
                         isPaused = if (faceSnap.running) faceSnap.paused else false,
@@ -309,14 +309,14 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         scopedTotalPhotos = if (faceSnap.total > 0) faceSnap.total else state.faceFinding.scopedTotalPhotos
                     )
                 } else state.faceFinding,
-                enteFaceFinding = if (faceSnap != null && faceSnap.engineId == EnteFaceConstants.ENGINE_ID) {
-                    state.enteFaceFinding.copy(
+                yoloFaceFinding = if (faceSnap != null && faceSnap.engineId == YoloFaceConstants.ENGINE_ID) {
+                    state.yoloFaceFinding.copy(
                         isRunning = faceSnap.running,
                         isPaused = if (faceSnap.running) faceSnap.paused else false,
-                        processed = if (faceSnap.total > 0) faceSnap.processed else state.enteFaceFinding.processed,
-                        scopedTotalPhotos = if (faceSnap.total > 0) faceSnap.total else state.enteFaceFinding.scopedTotalPhotos
+                        processed = if (faceSnap.total > 0) faceSnap.processed else state.yoloFaceFinding.processed,
+                        scopedTotalPhotos = if (faceSnap.total > 0) faceSnap.total else state.yoloFaceFinding.scopedTotalPhotos
                     )
-                } else state.enteFaceFinding,
+                } else state.yoloFaceFinding,
                 location = if (locSnap != null) {
                     state.location.copy(
                         isRunning = locSnap.running,
@@ -325,7 +325,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         locatedCount = if (locSnap.located >= 0) locSnap.located else state.location.locatedCount
                     )
                 } else state.location,
-                modelDownload = if (modelSnap != null && modelSnap.engineId != EnteFaceConstants.ENGINE_ID) {
+                modelDownload = if (modelSnap != null && modelSnap.engineId != YoloFaceConstants.ENGINE_ID) {
                     state.modelDownload.copy(
                         isDownloading = modelSnap.running,
                         isPaused = if (modelSnap.running) modelSnap.paused else false,
@@ -334,15 +334,15 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         totalBytes = modelSnap.bytesTotal
                     )
                 } else state.modelDownload,
-                enteModelDownload = if (modelSnap != null && modelSnap.engineId == EnteFaceConstants.ENGINE_ID) {
-                    state.enteModelDownload.copy(
+                yoloModelDownload = if (modelSnap != null && modelSnap.engineId == YoloFaceConstants.ENGINE_ID) {
+                    state.yoloModelDownload.copy(
                         isDownloading = modelSnap.running,
                         isPaused = if (modelSnap.running) modelSnap.paused else false,
                         stage = modelSnap.stage,
                         bytesReceived = modelSnap.bytes,
                         totalBytes = modelSnap.bytesTotal
                     )
-                } else state.enteModelDownload
+                } else state.yoloModelDownload
             )
         }
     }
@@ -493,19 +493,19 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun updateEngineState() {
         val (buffaloName, buffaloFailure) = FaceIndexingRepository.queryEngineInfo(context, BuffaloLFaceEngineFactory)
-        val (_, enteFailure) = FaceIndexingRepository.queryEngineInfo(context, EnteFaceEngineFactory)
-        val buffaloInstalled = BuffaloLFaceEngine.isModelInstalled(context)
-        val enteInstalled = EnteFaceModelManager.isInstalled(context)
+        val (_, yoloFailure) = FaceIndexingRepository.queryEngineInfo(context, YoloFaceEngineFactory)
+        val buffaloInstalled = BuffaloLFaceEngineFactory.isInstalled(context)
+        val yoloInstalled = YoloFaceModelManager.isInstalled(context)
 
         _uiState.update { state ->
             state.copy(
                 engine = EngineState(
                     isBuffaloLInstalled = buffaloInstalled,
-                    isEnteInstalled = enteInstalled,
+                    isYoloInstalled = yoloInstalled,
                     activeEngineName = buffaloName,
                     activeEngineId = FaceEngineRegistry.activeId,
                     primaryModelFailure = buffaloFailure,
-                    enteModelFailure = enteFailure
+                    yoloModelFailure = yoloFailure
                 )
             )
         }
@@ -588,9 +588,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         faceStore.getEngineIndexingSnapshot(facePhotoUris, BuffaloLFaceEngine.ENGINE_ID) to
                             faceStore.summaries(BuffaloLFaceEngine.ENGINE_ID)
                     }
-                    val enteDeferred = async {
-                        faceStore.getEngineIndexingSnapshot(facePhotoUris, EnteFaceConstants.ENGINE_ID) to
-                            faceStore.summaries(EnteFaceConstants.ENGINE_ID)
+                    val yoloDeferred = async {
+                        faceStore.getEngineIndexingSnapshot(facePhotoUris, YoloFaceConstants.ENGINE_ID) to
+                            faceStore.summaries(YoloFaceConstants.ENGINE_ID)
                     }
                     val locDeferred = async {
                         val locCache = com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.getInstance(context.applicationContext)
@@ -626,7 +626,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
                     val (oCount, oFiles) = ocrDeferred.await()
                     val (buffaloSnap, bSummaries) = buffaloDeferred.await()
-                    val (enteSnap, eSummaries) = enteDeferred.await()
+                    val (yoloSnap, eSummaries) = yoloDeferred.await()
                     val (lProcessed, lLocated) = locDeferred.await()
                     val (aiProcessed, aiFailedItems, aiConfig) = aiDeferred.await()
                     val (semanticProcessed, semanticInstalled, semanticFailed) = semanticDeferred.await()
@@ -635,8 +635,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         oCount, oFiles,
                         buffaloSnap.indexedCount, buffaloSnap.mediaWithFacesCount, buffaloSnap.totalFacesCount,
                         buffaloSnap.failedCount, bSummaries, buffaloSnap.failedMedia,
-                        enteSnap.indexedCount, enteSnap.mediaWithFacesCount, enteSnap.totalFacesCount,
-                        enteSnap.failedCount, eSummaries, enteSnap.failedMedia,
+                        yoloSnap.indexedCount, yoloSnap.mediaWithFacesCount, yoloSnap.totalFacesCount,
+                        yoloSnap.failedCount, eSummaries, yoloSnap.failedMedia,
                         lProcessed, lLocated,
                         aiProcessed, aiFailedItems.size, aiFailedItems,
                         aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost,
@@ -693,18 +693,18 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     clustering = state.clustering.copy(
                         summaries = result.buffaloSummaries
                     ),
-                    enteFaceFinding = state.enteFaceFinding.copy(
-                        processed = if (state.enteFaceFinding.isRunning) state.enteFaceFinding.processed else result.enteProcessed.coerceIn(0, scopedFaceTotal),
-                        successfulCount = result.enteWithFaces.coerceIn(0, scopedFaceTotal),
-                        totalDetected = result.enteDetected,
-                        failedCount = result.enteFailures,
-                        failedItems = result.enteFailedItems,
+                    yoloFaceFinding = state.yoloFaceFinding.copy(
+                        processed = if (state.yoloFaceFinding.isRunning) state.yoloFaceFinding.processed else result.yoloProcessed.coerceIn(0, scopedFaceTotal),
+                        successfulCount = result.yoloWithFaces.coerceIn(0, scopedFaceTotal),
+                        totalDetected = result.yoloDetected,
+                        failedCount = result.yoloFailures,
+                        failedItems = result.yoloFailedItems,
                         isAllFolders = isAll,
                         selectedFolders = selectedFolders,
                         scopedTotalPhotos = scopedFaceTotal
                     ),
-                    enteClustering = state.enteClustering.copy(
-                        summaries = result.enteSummaries
+                    yoloClustering = state.yoloClustering.copy(
+                        summaries = result.yoloSummaries
                     ),
                     location = state.location.copy(
                         processed = if (state.location.isRunning) state.location.processed else result.locProcessed.coerceIn(0, totalPhotos),
@@ -733,10 +733,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     buffaloDetected = result.buffaloDetected,
                     buffaloFailedCount = result.buffaloFailures,
                     faceScopedTotal = scopedFaceTotal,
-                    enteProcessed = result.enteProcessed.coerceIn(0, scopedFaceTotal),
-                    enteWithFaces = result.enteWithFaces.coerceIn(0, scopedFaceTotal),
-                    enteDetected = result.enteDetected,
-                    enteFailedCount = result.enteFailures,
+                    yoloProcessed = result.yoloProcessed.coerceIn(0, scopedFaceTotal),
+                    yoloWithFaces = result.yoloWithFaces.coerceIn(0, scopedFaceTotal),
+                    yoloDetected = result.yoloDetected,
+                    yoloFailedCount = result.yoloFailures,
                     locProcessed = result.locProcessed.coerceIn(0, totalPhotos),
                     locLocated = result.locLocated,
                     knowledgeProcessed = result.knowledgeMultimodal.coerceIn(0, result.knowledgeMultimodalEligible),
@@ -770,12 +770,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val buffaloFailures: Int,
         val buffaloSummaries: List<com.amresalehin.emregallery.people.data.FaceClusterSummary>,
         val buffaloFailedItems: List<Pair<String, String>>,
-        val enteProcessed: Int,
-        val enteWithFaces: Int,
-        val enteDetected: Int,
-        val enteFailures: Int,
-        val enteSummaries: List<com.amresalehin.emregallery.people.data.FaceClusterSummary>,
-        val enteFailedItems: List<Pair<String, String>>,
+        val yoloProcessed: Int,
+        val yoloWithFaces: Int,
+        val yoloDetected: Int,
+        val yoloFailures: Int,
+        val yoloSummaries: List<com.amresalehin.emregallery.people.data.FaceClusterSummary>,
+        val yoloFailedItems: List<Pair<String, String>>,
         val locProcessed: Int,
         val locLocated: Int,
         val aiProcessed: Int,
@@ -798,9 +798,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val knowledgeProviderId: String
     )
 
-    fun retryFailedFaces(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
-        if (engineId == EnteFaceConstants.ENGINE_ID) {
-            _uiState.update { it.copy(enteFaceFinding = it.enteFaceFinding.copy(isRunning = true, isPaused = false, error = null)) }
+    fun retryFailedFaces(engineId: String = YoloFaceConstants.ENGINE_ID) {
+        if (engineId == YoloFaceConstants.ENGINE_ID) {
+            _uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(isRunning = true, isPaused = false, error = null)) }
         } else {
             _uiState.update { it.copy(faceFinding = it.faceFinding.copy(isRunning = true, isPaused = false, error = null)) }
         }
@@ -837,10 +837,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     var newAi = state.ai
                     var newSemantic = state.semantic
                     var newFace = state.faceFinding
-                    var newEnteFace = state.enteFaceFinding
+                    var newYoloFace = state.yoloFaceFinding
                     var newLocation = state.location
                     var newDownload = state.modelDownload
-                    var newEnteDownload = state.enteModelDownload
+                    var newYoloDownload = state.yoloModelDownload
 
                     snapshots[IndexingForegroundService.TASK_OCR]?.let { snap ->
                         if (shouldApplySnapshot(IndexingForegroundService.TASK_OCR, snap)) {
@@ -879,16 +879,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                             val detStage = parseStage(snap.detectionState, snap.detectionProcessed, snap.detectionTotal)
                             val embStage = parseStage(snap.embeddingState, snap.embeddingProcessed, snap.embeddingTotal)
                             val cluStage = parseStage(snap.clusteringState, snap.clusteringProcessed, snap.clusteringTotal)
-                            if (snap.engineId == EnteFaceConstants.ENGINE_ID) {
-                                val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - enteFaceStartProcessed, enteFaceStartTimeMillis) else 0
-                                newEnteFace = newEnteFace.copy(
+                            if (snap.engineId == YoloFaceConstants.ENGINE_ID) {
+                                val ipm = if (snap.running && !snap.paused) calculateRate(snap.processed - yoloFaceStartProcessed, yoloFaceStartTimeMillis) else 0
+                                newYoloFace = newYoloFace.copy(
                                     isRunning = snap.running,
                                     isPaused = if (snap.running) snap.paused else false,
-                                    processed = if (snap.total > 0) snap.processed else newEnteFace.processed,
-                                    scopedTotalPhotos = if (snap.total > 0) snap.total else newEnteFace.scopedTotalPhotos,
-                                    successfulCount = if (snap.photosWithFaces >= 0) snap.photosWithFaces else newEnteFace.successfulCount,
-                                    totalDetected = if (snap.faces >= 0) snap.faces else newEnteFace.totalDetected,
-                                    failedCount = if (snap.failed >= 0) snap.failed else newEnteFace.failedCount,
+                                    processed = if (snap.total > 0) snap.processed else newYoloFace.processed,
+                                    scopedTotalPhotos = if (snap.total > 0) snap.total else newYoloFace.scopedTotalPhotos,
+                                    successfulCount = if (snap.photosWithFaces >= 0) snap.photosWithFaces else newYoloFace.successfulCount,
+                                    totalDetected = if (snap.faces >= 0) snap.faces else newYoloFace.totalDetected,
+                                    failedCount = if (snap.failed >= 0) snap.failed else newYoloFace.failedCount,
                                     error = snap.error,
                                     itemsPerMinute = ipm,
                                     currentItemName = if (snap.running) snap.currentItemName else "",
@@ -926,8 +926,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     snapshots[IndexingForegroundService.TASK_MODEL]?.let { snap ->
-                        if (snap.engineId == EnteFaceConstants.ENGINE_ID) {
-                            newEnteDownload = newEnteDownload.copy(
+                        if (snap.engineId == YoloFaceConstants.ENGINE_ID) {
+                            newYoloDownload = newYoloDownload.copy(
                                 isDownloading = snap.running,
                                 isPaused = if (snap.running) snap.paused else false,
                                 stage = snap.stage,
@@ -1003,10 +1003,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         ai = newAi,
                         semantic = newSemantic,
                         faceFinding = newFace,
-                        enteFaceFinding = newEnteFace,
+                        yoloFaceFinding = newYoloFace,
                         location = newLocation,
                         modelDownload = newDownload,
-                        enteModelDownload = newEnteDownload
+                        yoloModelDownload = newYoloDownload
                     )
                 }
 
@@ -1028,7 +1028,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleFaceFinding(
         onNeedsModelDownload: (rescanAll: Boolean) -> Unit,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+        engineId: String = YoloFaceConstants.ENGINE_ID
     ) {
         val state = _uiState.value
         val faceCandidateMedia = if (FaceRecognitionSettings.isVideoRecognitionEnabled(context)) {
@@ -1038,13 +1038,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
         if (faceCandidateMedia.isEmpty()) return
 
-        val targetState = if (engineId == EnteFaceConstants.ENGINE_ID) state.enteFaceFinding else state.faceFinding
-        val isInstalled = if (engineId == EnteFaceConstants.ENGINE_ID) state.engine.isEnteInstalled else state.engine.isBuffaloLInstalled
+        val targetState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloFaceFinding else state.faceFinding
+        val isInstalled = if (engineId == YoloFaceConstants.ENGINE_ID) state.engine.isYoloInstalled else state.engine.isBuffaloLInstalled
 
         if (targetState.isRunning) {
             val paused = !targetState.isPaused
-            if (engineId == EnteFaceConstants.ENGINE_ID) {
-                _uiState.update { it.copy(enteFaceFinding = it.enteFaceFinding.copy(isPaused = paused)) }
+            if (engineId == YoloFaceConstants.ENGINE_ID) {
+                _uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(isPaused = paused)) }
             } else {
                 _uiState.update { it.copy(faceFinding = it.faceFinding.copy(isPaused = paused)) }
             }
@@ -1053,22 +1053,22 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
 
         // Only prevent concurrent face/model tasks on the shared face store; OCR and AI Vision can run concurrently.
-        if (state.modelDownload.isDownloading || state.enteModelDownload.isDownloading ||
-            state.faceFinding.isRunning || state.enteFaceFinding.isRunning
+        if (state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading ||
+            state.faceFinding.isRunning || state.yoloFaceFinding.isRunning
         ) return
 
         val scopedFacePhotos = FaceRecognitionSettings.filterMediaForFaceIndexing(context, faceCandidateMedia) { it.relativePath }
         val effectiveFaceTotal = scopedFacePhotos.size
 
         if (targetState.processed >= effectiveFaceTotal && effectiveFaceTotal > 0) {
-            val modelVersion = if (engineId == EnteFaceConstants.ENGINE_ID) EnteFaceConstants.MODEL_VERSION else BuffaloLFaceEngine.MODEL_VERSION
-            val strategyVersion = if (engineId == EnteFaceConstants.ENGINE_ID) EnteFaceClusteringStrategy.strategyVersion else MANUAL_CLUSTERING_STRATEGY_VERSION
+            val modelVersion = if (engineId == YoloFaceConstants.ENGINE_ID) YoloFaceConstants.MODEL_VERSION else BuffaloLFaceEngine.MODEL_VERSION
+            val strategyVersion = if (engineId == YoloFaceConstants.ENGINE_ID) FaceClustering.STRATEGY_VERSION else MANUAL_CLUSTERING_STRATEGY_VERSION.toString()
             viewModelScope.launch {
                 val groupingRequired = withContext(Dispatchers.IO) {
                     faceStore.isGroupingRequired(engineId, modelVersion, strategyVersion)
                 }
                 if (groupingRequired) {
-                    val dist = if (engineId == EnteFaceConstants.ENGINE_ID) _uiState.value.enteClustering.clusterDistance else _uiState.value.clustering.clusterDistance
+                    val dist = if (engineId == YoloFaceConstants.ENGINE_ID) _uiState.value.yoloClustering.clusterDistance else _uiState.value.clustering.clusterDistance
                     runFaceClustering(dist, engineId, force = true)
                 } else {
                     clearAndRescanFaces(onNeedsModelDownload = { onNeedsModelDownload(true) }, engineId = engineId)
@@ -1083,10 +1083,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             return
         }
 
-        if (engineId == EnteFaceConstants.ENGINE_ID) {
-            enteFaceStartTimeMillis = System.currentTimeMillis()
-            enteFaceStartProcessed = state.enteFaceFinding.processed
-            _uiState.update { it.copy(enteFaceFinding = it.enteFaceFinding.copy(isRunning = true, isPaused = false)) }
+        if (engineId == YoloFaceConstants.ENGINE_ID) {
+            yoloFaceStartTimeMillis = System.currentTimeMillis()
+            yoloFaceStartProcessed = state.yoloFaceFinding.processed
+            _uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(isRunning = true, isPaused = false)) }
         } else {
             faceStartTimeMillis = System.currentTimeMillis()
             faceStartProcessed = state.faceFinding.processed
@@ -1104,16 +1104,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setFaceIndexingFolders(allFolders: Boolean, folders: Set<String>) {
-        if (_uiState.value.faceFinding.isRunning || _uiState.value.enteFaceFinding.isRunning) return
+        if (_uiState.value.faceFinding.isRunning || _uiState.value.yoloFaceFinding.isRunning) return
         FaceRecognitionSettings.setIndexAllFolders(context, allFolders)
         FaceRecognitionSettings.setSelectedFolders(context, folders)
         refreshCounts()
     }
 
-    fun stopFaceFinding(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
+    fun stopFaceFinding(engineId: String = YoloFaceConstants.ENGINE_ID) {
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_FACE)
-        if (engineId == EnteFaceConstants.ENGINE_ID) {
-            _uiState.update { it.copy(enteFaceFinding = it.enteFaceFinding.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)) }
+        if (engineId == YoloFaceConstants.ENGINE_ID) {
+            _uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)) }
         } else {
             _uiState.update { it.copy(faceFinding = it.faceFinding.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)) }
         }
@@ -1122,22 +1122,22 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearAndRescanFaces(
         onNeedsModelDownload: () -> Unit,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+        engineId: String = YoloFaceConstants.ENGINE_ID
     ) {
         val state = _uiState.value
         // Location indexing can run concurrently with OCR, AI Vision, and Face Scan.
 
-        val isInstalled = if (engineId == EnteFaceConstants.ENGINE_ID) state.engine.isEnteInstalled else state.engine.isBuffaloLInstalled
+        val isInstalled = if (engineId == YoloFaceConstants.ENGINE_ID) state.engine.isYoloInstalled else state.engine.isBuffaloLInstalled
         if (!isInstalled) {
             rescanAllRequested = true
             onNeedsModelDownload()
             return
         }
 
-        if (engineId == EnteFaceConstants.ENGINE_ID) {
-            enteFaceStartTimeMillis = System.currentTimeMillis()
-            enteFaceStartProcessed = 0
-            _uiState.update { it.copy(enteFaceFinding = it.enteFaceFinding.copy(isRunning = true, isPaused = false)) }
+        if (engineId == YoloFaceConstants.ENGINE_ID) {
+            yoloFaceStartTimeMillis = System.currentTimeMillis()
+            yoloFaceStartProcessed = 0
+            _uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(isRunning = true, isPaused = false)) }
         } else {
             faceStartTimeMillis = System.currentTimeMillis()
             faceStartProcessed = 0
@@ -1149,17 +1149,17 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun startModelDownload(
         force: Boolean = false,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID
+        engineId: String = YoloFaceConstants.ENGINE_ID
     ) {
         val state = _uiState.value
-        if (state.modelDownload.isDownloading || state.enteModelDownload.isDownloading ||
-            state.faceFinding.isRunning || state.enteFaceFinding.isRunning
+        if (state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading ||
+            state.faceFinding.isRunning || state.yoloFaceFinding.isRunning
         ) return
 
-        if (engineId == EnteFaceConstants.ENGINE_ID) {
+        if (engineId == YoloFaceConstants.ENGINE_ID) {
             _uiState.update {
                 it.copy(
-                    enteModelDownload = ModelDownloadState(
+                    yoloModelDownload = ModelDownloadState(
                         isDownloading = true,
                         isPaused = false,
                         stage = "downloading",
@@ -1186,11 +1186,11 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         IndexingForegroundService.downloadModel(context, force, engineId = engineId)
     }
 
-    fun cancelModelDownload(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
+    fun cancelModelDownload(engineId: String = YoloFaceConstants.ENGINE_ID) {
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_MODEL)
-        if (engineId == EnteFaceConstants.ENGINE_ID) {
+        if (engineId == YoloFaceConstants.ENGINE_ID) {
             _uiState.update {
-                it.copy(enteModelDownload = it.enteModelDownload.copy(isDownloading = false, isPaused = false))
+                it.copy(yoloModelDownload = it.yoloModelDownload.copy(isDownloading = false, isPaused = false))
             }
         } else {
             _uiState.update {
@@ -1201,38 +1201,38 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun runFaceClustering(
         threshold: Float,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        engineId: String = YoloFaceConstants.ENGINE_ID,
         force: Boolean = true
     ) {
         val state = _uiState.value
-        val clusteringState = if (engineId == EnteFaceConstants.ENGINE_ID) state.enteClustering else state.clustering
-        val findingState = if (engineId == EnteFaceConstants.ENGINE_ID) state.enteFaceFinding else state.faceFinding
+        val clusteringState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloClustering else state.clustering
+        val findingState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloFaceFinding else state.faceFinding
         if (clusteringState.isClusteringRunning || findingState.isRunning || findingState.isPaused) return
 
         // The foreground service owns the shared face DB. Reject a stale UI action even if
         // its StateFlow hasn't yet reflected a newly started indexing job.
         if (IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_FACE)) return
 
-        val modelVersion = if (engineId == EnteFaceConstants.ENGINE_ID) {
-            EnteFaceConstants.MODEL_VERSION
+        val modelVersion = if (engineId == YoloFaceConstants.ENGINE_ID) {
+            YoloFaceConstants.MODEL_VERSION
         } else {
             BuffaloLFaceEngine.MODEL_VERSION
         }
-        val strategyVersion = if (engineId == EnteFaceConstants.ENGINE_ID) {
-            EnteFaceClusteringStrategy.strategyVersion
+        val strategyVersion = if (engineId == YoloFaceConstants.ENGINE_ID) {
+            FaceClustering.STRATEGY_VERSION
         } else {
-            MANUAL_CLUSTERING_STRATEGY_VERSION
+            MANUAL_CLUSTERING_STRATEGY_VERSION.toString()
         }
 
         _uiState.update {
-            if (engineId == EnteFaceConstants.ENGINE_ID) {
+            if (engineId == YoloFaceConstants.ENGINE_ID) {
                 it.copy(
-                    enteClustering = it.enteClustering.copy(
+                    yoloClustering = it.yoloClustering.copy(
                         isClusteringRunning = true,
                         statusMessage = "Grouping facial embeddings…"
                     ),
-                    enteFaceFinding = it.enteFaceFinding.copy(
-                        clusteringStage = StageProgress(StageState.RUNNING, 0, it.enteFaceFinding.totalDetected, 0),
+                    yoloFaceFinding = it.yoloFaceFinding.copy(
+                        clusteringStage = StageProgress(StageState.RUNNING, 0, it.yoloFaceFinding.totalDetected, 0),
                         groupingStatus = "Grouping people…"
                     )
                 )
@@ -1278,10 +1278,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
 
                     faceStore.markGroupingPending(engineId, modelVersion, strategyVersion)
-                    val peopleCount = if (engineId == EnteFaceConstants.ENGINE_ID) {
-                        EnteFaceClusteringStrategy.reclusterChronologically(faceStore, threshold)
+                    val peopleCount = if (engineId == YoloFaceConstants.ENGINE_ID) {
+                        faceStore.reclusterAll(threshold.toDouble(), engineId)
                     } else {
-                        faceStore.reclusterAllSafely(threshold, engineId, modelVersion)
+                        faceStore.reclusterAll(threshold.toDouble(), engineId)
                     }
                     faceStore.ensurePersonCovers(engineId)
                     val finalCount = faceStore.faceEmbeddingCount(engineId, modelVersion)
@@ -1303,14 +1303,14 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 }
                 val groupingStatus = "Grouping complete · ${result.peopleCount} people · ${result.unassignedCount} unassigned"
                 _uiState.update {
-                    if (engineId == EnteFaceConstants.ENGINE_ID) {
+                    if (engineId == YoloFaceConstants.ENGINE_ID) {
                         it.copy(
-                            enteClustering = it.enteClustering.copy(
+                            yoloClustering = it.yoloClustering.copy(
                                 summaries = result.summaries,
                                 isClusteringRunning = false,
                                 statusMessage = statusMessage
                             ),
-                            enteFaceFinding = it.enteFaceFinding.copy(
+                            yoloFaceFinding = it.yoloFaceFinding.copy(
                                 totalDetected = result.faceCount,
                                 clusteringStage = StageProgress(StageState.COMPLETED, result.faceCount, result.faceCount, 100),
                                 groupingStatus = groupingStatus
@@ -1342,18 +1342,18 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 }
                 FaceStoreEvents.notifyAllUpdated()
                 _uiState.update {
-                    if (engineId == EnteFaceConstants.ENGINE_ID) {
+                    if (engineId == YoloFaceConstants.ENGINE_ID) {
                         it.copy(
-                            enteClustering = it.enteClustering.copy(
+                            yoloClustering = it.yoloClustering.copy(
                                 isClusteringRunning = false,
                                 statusMessage = "Clustering error: $errorMsg"
                             ),
-                            enteFaceFinding = it.enteFaceFinding.copy(
+                            yoloFaceFinding = it.yoloFaceFinding.copy(
                                 clusteringStage = StageProgress(
                                     StageState.FAILED,
-                                    it.enteFaceFinding.clusteringStage.processed,
-                                    it.enteFaceFinding.clusteringStage.total,
-                                    it.enteFaceFinding.clusteringStage.percentage
+                                    it.yoloFaceFinding.clusteringStage.processed,
+                                    it.yoloFaceFinding.clusteringStage.total,
+                                    it.yoloFaceFinding.clusteringStage.percentage
                                 ),
                                 groupingStatus = "Grouping failed: $errorMsg"
                             )
@@ -1379,8 +1379,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             } finally {
                 clusterHandle.close()
                 _uiState.update {
-                    if (engineId == EnteFaceConstants.ENGINE_ID) {
-                        it.copy(enteClustering = it.enteClustering.copy(isClusteringRunning = false))
+                    if (engineId == YoloFaceConstants.ENGINE_ID) {
+                        it.copy(yoloClustering = it.yoloClustering.copy(isClusteringRunning = false))
                     } else {
                         it.copy(clustering = it.clustering.copy(isClusteringRunning = false))
                     }
@@ -1389,9 +1389,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun resetFaceClusters(engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
+    fun resetFaceClusters(engineId: String = YoloFaceConstants.ENGINE_ID) {
         val state = _uiState.value
-        val clusteringState = if (engineId == EnteFaceConstants.ENGINE_ID) state.enteClustering else state.clustering
+        val clusteringState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloClustering else state.clustering
         if (clusteringState.isClusteringRunning) return
 
         viewModelScope.launch {
@@ -1406,12 +1406,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     faceStore.resetClustersOnly(engineId)
                 }
                 _uiState.update {
-                    if (engineId == EnteFaceConstants.ENGINE_ID) {
+                    if (engineId == YoloFaceConstants.ENGINE_ID) {
                         it.copy(
-                            enteClustering = it.enteClustering.copy(
+                            yoloClustering = it.yoloClustering.copy(
                                 summaries = emptyList(),
                                 isClusteringRunning = false,
-                                statusMessage = "Ente clusters reset. Stored facial embeddings preserved."
+                                statusMessage = "YOLO v5 clusters reset. Stored facial embeddings preserved."
                             )
                         )
                     } else {
@@ -1429,9 +1429,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             } catch (e: Exception) {
                 val errorMsg = e.localizedMessage ?: "Failed to reset clusters"
                 _uiState.update {
-                    if (engineId == EnteFaceConstants.ENGINE_ID) {
+                    if (engineId == YoloFaceConstants.ENGINE_ID) {
                         it.copy(
-                            enteClustering = it.enteClustering.copy(
+                            yoloClustering = it.yoloClustering.copy(
                                 isClusteringRunning = false,
                                 statusMessage = "Reset error: $errorMsg"
                             )
@@ -1448,8 +1448,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             } finally {
                 resetHandle.close()
                 _uiState.update {
-                    if (engineId == EnteFaceConstants.ENGINE_ID) {
-                        it.copy(enteClustering = it.enteClustering.copy(isClusteringRunning = false))
+                    if (engineId == YoloFaceConstants.ENGINE_ID) {
+                        it.copy(yoloClustering = it.yoloClustering.copy(isClusteringRunning = false))
                     } else {
                         it.copy(clustering = it.clustering.copy(isClusteringRunning = false))
                     }
@@ -1460,36 +1460,36 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     // --- Tuning Settings ---
 
-    fun updateDetectionConfidence(confidence: Float, engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
+    fun updateDetectionConfidence(confidence: Float, engineId: String = YoloFaceConstants.ENGINE_ID) {
         val rounded = (confidence * 100).roundToInt() / 100f
         FaceRecognitionSettings.setDetectionConfidence(context, engineId, rounded)
         _uiState.update {
-            if (engineId == EnteFaceConstants.ENGINE_ID) {
-                it.copy(enteFaceFinding = it.enteFaceFinding.copy(detectionConfidence = rounded))
+            if (engineId == YoloFaceConstants.ENGINE_ID) {
+                it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(detectionConfidence = rounded))
             } else {
                 it.copy(faceFinding = it.faceFinding.copy(detectionConfidence = rounded))
             }
         }
     }
 
-    fun updateMinGroupFaces(minFaces: Int, engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
+    fun updateMinGroupFaces(minFaces: Int, engineId: String = YoloFaceConstants.ENGINE_ID) {
         val coerced = minFaces.coerceIn(1, 30)
         FaceRecognitionSettings.setMinGroupFaces(context, engineId, coerced)
         _uiState.update {
-            if (engineId == EnteFaceConstants.ENGINE_ID) {
-                it.copy(enteClustering = it.enteClustering.copy(minGroupFaces = coerced))
+            if (engineId == YoloFaceConstants.ENGINE_ID) {
+                it.copy(yoloClustering = it.yoloClustering.copy(minGroupFaces = coerced))
             } else {
                 it.copy(clustering = it.clustering.copy(minGroupFaces = coerced))
             }
         }
     }
 
-    fun updateClusterDistance(distance: Float, engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
+    fun updateClusterDistance(distance: Float, engineId: String = YoloFaceConstants.ENGINE_ID) {
         val rounded = (distance * 100).roundToInt() / 100f
         FaceRecognitionSettings.setRecognitionDistance(context, engineId, rounded)
         _uiState.update {
-            if (engineId == EnteFaceConstants.ENGINE_ID) {
-                it.copy(enteClustering = it.enteClustering.copy(clusterDistance = rounded))
+            if (engineId == YoloFaceConstants.ENGINE_ID) {
+                it.copy(yoloClustering = it.yoloClustering.copy(clusterDistance = rounded))
             } else {
                 it.copy(clustering = it.clustering.copy(clusterDistance = rounded))
             }
@@ -1508,7 +1508,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             return
         }
         if (state.ocr.isRunning || state.ai.isRunning || state.faceFinding.isRunning ||
-            state.enteFaceFinding.isRunning || state.modelDownload.isDownloading || state.enteModelDownload.isDownloading
+            state.yoloFaceFinding.isRunning || state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading
         ) return
         if (state.location.processed >= currentPhotos.size) return
 

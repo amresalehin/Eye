@@ -53,16 +53,14 @@ import com.amresalehin.emregallery.people.data.FaceStoreEvents
 import com.amresalehin.emregallery.people.data.PersonSummary
 import com.amresalehin.emregallery.people.data.StageState
 import com.amresalehin.emregallery.people.data.StoredFace
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory
-import com.amresalehin.emregallery.people.engine.EnteFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
 import com.amresalehin.emregallery.people.engine.FaceProcessingOperation
 import com.amresalehin.emregallery.people.engine.RawFaceDetection
 import com.amresalehin.emregallery.people.ui.AssignFacesSheet
 import com.amresalehin.emregallery.people.ui.FaceBoundingBoxEditorDialog
-import com.amresalehin.emregallery.people.ui.FaceCropThumbnail
 import com.amresalehin.emregallery.studio.metadata.MetadataEditorBottomSheet
 import com.amresalehin.emregallery.studio.metadata.MetadataExplorerBottomSheet
 import com.amresalehin.emregallery.studio.metadata.MetadataUndoHistoryDialog
@@ -436,17 +434,13 @@ fun ViewerDetailsDrawer(
     val rawActiveEngineId by remember(context) {
         FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val activeEngineId = if (rawActiveEngineId == EnteFaceConstants.ENGINE_ID) {
-        EnteFaceConstants.ENGINE_ID
-    } else {
-        BuffaloLFaceEngine.ENGINE_ID
-    }
+    val activeEngineId = FaceRecognitionSettings.normalizeEngineId(rawActiveEngineId)
     var selectedDrawerEngineId by rememberSaveable(activeEngineId) { mutableStateOf(activeEngineId) }
     LaunchedEffect(activeEngineId) {
         selectedDrawerEngineId = activeEngineId
     }
     val factory = remember(selectedDrawerEngineId) {
-        FaceEngineRegistry.getFactory(selectedDrawerEngineId) ?: BuffaloLFaceEngineFactory
+        FaceEngineRegistry.getFactory(selectedDrawerEngineId) ?: YoloFaceEngineFactory
     }
 
     var detectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }

@@ -15,7 +15,7 @@ import coil.size.Precision
 import coil.size.Size
 import com.amresalehin.emregallery.people.data.FaceThumbnailFetcher
 import com.amresalehin.emregallery.people.data.FaceThumbnailRequest
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import kotlin.math.max
 
 /**
@@ -44,7 +44,7 @@ object ThumbnailUtils {
     fun faceThumbnailKey(
         mediaUri: String,
         faceIndex: Int,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        engineId: String = YoloFaceConstants.ENGINE_ID,
         cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = true
     ): String = FaceThumbnailFetcher.buildCacheKey(
@@ -65,7 +65,7 @@ object ThumbnailUtils {
         context: Context,
         mediaUri: String,
         faceIndex: Int,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        engineId: String = YoloFaceConstants.ENGINE_ID,
         cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = true
     ): Boolean {
@@ -89,7 +89,7 @@ object ThumbnailUtils {
         context: Context,
         mediaUri: String,
         faceIndex: Int,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        engineId: String = YoloFaceConstants.ENGINE_ID,
         bounds: RectF? = null,
         cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = true,

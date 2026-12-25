@@ -118,7 +118,6 @@ import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
 import com.amresalehin.emregallery.gallery.viewer.FaceCropThumbnail
 import com.amresalehin.emregallery.navigation.HomeSelectionToolbar
 import com.amresalehin.emregallery.navigation.SearchStage
-import com.amresalehin.emregallery.people.ui.FaceCropThumbnail
 import com.amresalehin.emregallery.pkm.vault.InAppMarkdownNoteDialog
 
 internal fun shouldExitSearchToOriginOnBack(
@@ -190,11 +189,7 @@ fun SearchScreen(
     val rawFaceEngineId by remember(context) {
         FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val faceEngineId = if (rawFaceEngineId == com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID) {
-        com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID
-    } else {
-        com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID
-    }
+    val faceEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawFaceEngineId)
     var faceStoreUpdateTick by remember { mutableIntStateOf(0) }
     var searchSuggestionConfig by remember(context) {
         mutableStateOf(SearchSuggestionLayoutPrefs.load(context))

@@ -36,8 +36,7 @@ import com.amresalehin.emregallery.AppNotifications
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.*
 import androidx.compose.ui.text.font.FontWeight
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.data.EngineComparisonResult
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
@@ -92,11 +91,9 @@ fun IndexingStatusScreen(
     val restoreVersion by com.amresalehin.emregallery.studio.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
 
-    var activeTargetEngineId by remember { mutableStateOf(BuffaloLFaceEngine.ENGINE_ID) }
+    var activeTargetEngineId by remember { mutableStateOf(YoloFaceConstants.ENGINE_ID) }
     var showFaceScanOptions by remember { mutableStateOf(false) }
     var showModelRequiredDialog by remember { mutableStateOf(false) }
-    var showComparisonDialog by remember { mutableStateOf(false) }
-    var comparisonResult by remember { mutableStateOf<EngineComparisonResult?>(null) }
     var manualRefreshTick by remember { mutableIntStateOf(0) }
 
     val availableFolders = remember(media) {
@@ -405,9 +402,9 @@ fun IndexingStatusScreen(
                 engineState = uiState.engine,
                 modelDownloadState = uiState.modelDownload,
                 clusteringState = uiState.clustering,
-                enteFaceFindingState = uiState.enteFaceFinding,
-                enteModelDownloadState = uiState.enteModelDownload,
-                enteClusteringState = uiState.enteClustering,
+                yoloFaceFindingState = uiState.yoloFaceFinding,
+                yoloModelDownloadState = uiState.yoloModelDownload,
+                yoloClusteringState = uiState.yoloClustering,
                 countsReady = uiState.countsReady,
                 cardBackground = cardBackground,
                 cardBorder = cardBorder,
@@ -457,19 +454,7 @@ fun IndexingStatusScreen(
                 onSelectAllFolders = {
                     viewModel.setFaceIndexingFolders(allFolders = true, folders = emptySet())
                 },
-                onComparePipelines = {
-                    scope.launch(Dispatchers.IO) {
-                        val commonUri = faceStore.findCommonIndexedMediaUri(BuffaloLFaceEngine.ENGINE_ID, com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID)
-                            ?: media.firstOrNull { !it.isVideo }?.uri
-                        if (commonUri != null) {
-                            val result = faceStore.compareEnginesOnMedia(mediaUri = commonUri, context = context)
-                            withContext(Dispatchers.Main) {
-                                comparisonResult = result
-                                showComparisonDialog = true
-                            }
-                        }
-                    }
-                }
+                onComparePipelines = null
             )
 
             // 3. Knowledge Vault Indexing Card
@@ -598,73 +583,6 @@ fun IndexingStatusScreen(
             onDownloadModel = {
                 showModelRequiredDialog = false
                 viewModel.startModelDownload(engineId = activeTargetEngineId)
-            }
-        )
-    }
-
-    val currentComparisonResult = comparisonResult
-    if (showComparisonDialog && currentComparisonResult != null) {
-        val comp = currentComparisonResult
-        AlertDialog(
-            onDismissRequest = { showComparisonDialog = false },
-            title = {
-                Text(
-                    "Pipeline Comparison",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Sample: ${comp.mediaUri.substringAfterLast('/')}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "Buffalo_L (InsightFace SCRFD-10GF)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                "Detected faces: ${comp.facesA.size}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "Ente (YOLO5Face-small)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                "Detected faces: ${comp.facesB.size}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    Text(
-                        "Spatial Overlap (IoU >= ${FaceRecognitionSettings.COMPARISON_IOU_THRESHOLD}): ${comp.matchingFaceCount} face(s)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = { showComparisonDialog = false }) {
-                    Text("Done")
-                }
             }
         )
     }

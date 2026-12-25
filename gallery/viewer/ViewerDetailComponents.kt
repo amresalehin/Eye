@@ -57,9 +57,9 @@ import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
 import com.amresalehin.emregallery.intelligence.ask.AiStoreEvents
 import com.amresalehin.emregallery.core.catalog.CustomAlbum
 import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
 import com.amresalehin.emregallery.people.data.DetectedMediaFace
-import com.amresalehin.emregallery.people.engine.EnteFaceConstants
+import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
 import coil.compose.AsyncImage
@@ -855,7 +855,7 @@ fun OverviewTabContent(
     onViewErrorDetails: () -> Unit = {},
     onEditTagOrPerson: () -> Unit = {},
     onFaceClick: ((DetectedMediaFace) -> Unit)? = null,
-    selectedEngineId: String = BuffaloLFaceEngine.ENGINE_ID,
+    selectedEngineId: String = YoloFaceConstants.ENGINE_ID,
     onSelectEngine: (String) -> Unit = {},
     onAddTags: (Collection<String>) -> Unit = {},
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
@@ -1195,7 +1195,7 @@ fun OverviewTabContent(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        val currentEngineName = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) "Buffalo-L" else "YOLO5Face + MobileFaceNet"
+                                        val currentEngineName = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) BuffaloLFaceEngine.DISPLAY_NAME else YoloFaceConstants.DISPLAY_NAME
                                         Text(
                                             text = currentEngineName,
                                             style = MaterialTheme.typography.labelMedium,
@@ -1218,7 +1218,20 @@ fun OverviewTabContent(
                                     onDismissRequest = { modelMenuExpanded = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("Buffalo-L") },
+                                        text = { Text(YoloFaceConstants.DISPLAY_NAME) },
+                                        enabled = !isBusy,
+                                        trailingIcon = if (selectedEngineId == YoloFaceConstants.ENGINE_ID) {
+                                            { Icon(Icons.Outlined.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+                                        } else null,
+                                        onClick = {
+                                            modelMenuExpanded = false
+                                            if (!FaceProcessingCoordinator.isBusy(context)) {
+                                                onSelectEngine(YoloFaceConstants.ENGINE_ID)
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(BuffaloLFaceEngine.DISPLAY_NAME) },
                                         enabled = !isBusy,
                                         trailingIcon = if (selectedEngineId == BuffaloLFaceEngine.ENGINE_ID) {
                                             { Icon(Icons.Outlined.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
@@ -1227,19 +1240,6 @@ fun OverviewTabContent(
                                             modelMenuExpanded = false
                                             if (!FaceProcessingCoordinator.isBusy(context)) {
                                                 onSelectEngine(BuffaloLFaceEngine.ENGINE_ID)
-                                            }
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("YOLO5Face + MobileFaceNet") },
-                                        enabled = !isBusy,
-                                        trailingIcon = if (selectedEngineId == EnteFaceConstants.ENGINE_ID) {
-                                            { Icon(Icons.Outlined.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-                                        } else null,
-                                        onClick = {
-                                            modelMenuExpanded = false
-                                            if (!FaceProcessingCoordinator.isBusy(context)) {
-                                                onSelectEngine(EnteFaceConstants.ENGINE_ID)
                                             }
                                         }
                                     )

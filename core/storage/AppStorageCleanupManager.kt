@@ -8,7 +8,8 @@ import coil.Coil
 import coil.annotation.ExperimentalCoilApi
 import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.studio.backup.IntelligenceBackupManager
-import com.amresalehin.emregallery.people.engine.EnteFaceModelManager
+import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emregallery.people.engine.YoloFaceModelManager
 import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
 import com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents
 import com.amresalehin.emregallery.intelligence.ocr.PpOcrV5ModelManager
@@ -85,7 +86,7 @@ enum class ModelStorageGroup(
     ),
     FACE_RECOGNITION(
         displayName = "Face Recognition",
-        subtitle = "Buffalo-L & Ente face detection and embedding weights"
+        subtitle = "YOLO v5 & Buffalo L face detection and embedding weights"
     )
 }
 
@@ -617,7 +618,8 @@ object AppStorageCleanupManager {
             }
             ModelStorageGroup.FACE_RECOGNITION -> {
                 runCatching { File(context.filesDir, BUFFALO_FACE_MODEL_DIR).deleteRecursively() }
-                runCatching { EnteFaceModelManager.getModelDir(context).deleteRecursively() }
+                runCatching { YoloFaceModelManager.getModelDir(context).deleteRecursively() }
+                runCatching { BuffaloLFaceEngine.getModelDir(context).deleteRecursively() }
             }
         }
 
@@ -734,7 +736,8 @@ object AppStorageCleanupManager {
         }
         ModelStorageGroup.FACE_RECOGNITION -> listOf(
             File(context.filesDir, BUFFALO_FACE_MODEL_DIR),
-            EnteFaceModelManager.getModelDir(context)
+            YoloFaceModelManager.getModelDir(context),
+            BuffaloLFaceEngine.getModelDir(context)
         )
     }
 

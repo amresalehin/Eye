@@ -8,9 +8,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.intelligence.ask.AiMediaAnalysis
 import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
 import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.EnteFaceConstants
-import com.amresalehin.emregallery.people.data.EmbeddingProvenance
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.engine.RawFaceDetection
 import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import kotlinx.coroutines.runBlocking
@@ -124,6 +123,7 @@ class SearchEngineTest {
             .clear()
             .commit()
         TesseractOcr.clearCachedResults(context)
+        FaceClusterStore.resetInstanceForRestore()
         context.deleteDatabase(FaceClusterStore.DATABASE_NAME)
         searchEngine = SearchEngine(context)
     }
@@ -369,34 +369,23 @@ class SearchEngineTest {
 
     @Test
     fun testDiscoveryContent_usesSelectedFaceEngineAndCountsDistinctPhotos() = runBlocking {
-        val store = FaceClusterStore(context)
+        val store = FaceClusterStore.getInstance(context)
+        store.resetClustersOnly()
         val photoOne = sampleMedia[0]
         val photoTwo = sampleMedia[2]
         val video = sampleMedia[1]
 
-        val enteEmbedding = FloatArray(512) { index -> if (index == 0) 1f else 0f }
-        val buffaloEmbedding = FloatArray(512) { index -> if (index == 1) 1f else 0f }
+        val faceEmbedding = FloatArray(512) { index -> if (index == 0) 1f else 0f }
+        val det = RawFaceDetection(0.2f, 0.2f, 0.6f, 0.6f, score = 0.95f, embedding = faceEmbedding)
 
-        // Three Ente face detections across two photos, plus one on a video.
+        // Three YOLO face detections across two photos, plus one on a video.
         // The preview must say "2 photos", not "4 photos".
-        store.addFace(photoOne.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
-        store.addFace(photoOne.uri, 1, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
-        store.addFace(photoTwo.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
-        store.addFace(video.uri, 0, enteEmbedding, provenance = EnteFaceConstants.PROVENANCE)
-        store.reclusterAllSafely(
-            maxDistance = 0.45f,
-            engineId = EnteFaceConstants.ENGINE_ID,
-            modelVersion = EnteFaceConstants.PROVENANCE.modelVersion
-        )
-        val entePerson = store.personSummaries(engineId = EnteFaceConstants.ENGINE_ID).single()
-        store.renamePerson(entePerson.id, "Ente Person")
-
-        // Also populate Buffalo to prove Search does not silently read the default engine.
-        store.addFace(photoOne.uri, 0, buffaloEmbedding, provenance = EmbeddingProvenance.BUFFALO_L)
-        store.addFace(photoTwo.uri, 0, buffaloEmbedding, provenance = EmbeddingProvenance.BUFFALO_L)
-        store.reclusterAllSafely(maxDistance = 0.45f, engineId = BuffaloLFaceEngine.ENGINE_ID)
-        val buffaloPerson = store.personSummaries(engineId = BuffaloLFaceEngine.ENGINE_ID).single()
-        store.renamePerson(buffaloPerson.id, "Buffalo Person")
+        store.replaceFacesForMedia(photoOne.uri, listOf(det, det))
+        store.replaceFacesForMedia(photoTwo.uri, listOf(det))
+        store.replaceFacesForMedia(video.uri, listOf(det))
+        store.reclusterAll(distanceThreshold = 0.45)
+        val detectedPerson = store.loadVisiblePeopleCached().single()
+        store.renamePerson(detectedPerson.id, "Alex Rivera")
 
         val discovery = searchEngine.getDiscoveryContent(
             media = sampleMedia,
@@ -404,37 +393,37 @@ class SearchEngineTest {
             customTagsMap = emptyMap(),
             customPeopleMap = emptyMap(),
             favourites = emptySet(),
-            faceEngineId = EnteFaceConstants.ENGINE_ID
+            faceEngineId = YoloFaceConstants.ENGINE_ID
         )
 
         val preview = discovery.people.single()
-        assertEquals("Ente Person", preview.title)
+        assertEquals("Alex Rivera", preview.title)
         assertEquals("2 photos", preview.subtitle)
         assertEquals(photoOne.uri, preview.thumbnailUri)
-        assertEquals(entePerson.id, preview.filterAction?.selectedPersonId)
+        assertEquals(detectedPerson.id, preview.filterAction?.selectedPersonId)
 
         val livePersonSuggestion = searchEngine.getLiveSuggestions(
-            query = "Ente",
+            query = "Alex",
             media = sampleMedia,
             recentSearches = emptyList(),
             customAlbums = emptyList(),
             customTagsMap = emptyMap(),
             customPeopleMap = emptyMap(),
-            faceEngineId = EnteFaceConstants.ENGINE_ID
+            faceEngineId = YoloFaceConstants.ENGINE_ID
         ).single { it.type == SuggestionType.PERSON }
         assertEquals("2 photos", livePersonSuggestion.subtitle)
-        assertEquals(entePerson.id, livePersonSuggestion.targetFilter?.selectedPersonId)
+        assertEquals(detectedPerson.id, livePersonSuggestion.targetFilter?.selectedPersonId)
 
         val filtered = searchEngine.searchMedia(
             query = "",
             media = sampleMedia,
-            filter = SearchFilterState(selectedPersonId = entePerson.id),
+            filter = SearchFilterState(selectedPersonId = detectedPerson.id),
             sortMode = SearchSortMode.RELEVANCE,
             customAlbums = emptyList(),
             customTagsMap = emptyMap(),
             customPeopleMap = emptyMap(),
             favourites = emptySet(),
-            faceEngineId = EnteFaceConstants.ENGINE_ID
+            faceEngineId = YoloFaceConstants.ENGINE_ID
         )
         // Video Face Matches is enabled by default, so the indexed video face is
         // included while discovery's subtitle remains a photo-only count.
@@ -445,13 +434,13 @@ class SearchEngineTest {
         val photoOnlyFiltered = searchEngine.searchMedia(
             query = "",
             media = sampleMedia,
-            filter = SearchFilterState(selectedPersonId = entePerson.id),
+            filter = SearchFilterState(selectedPersonId = detectedPerson.id),
             sortMode = SearchSortMode.RELEVANCE,
             customAlbums = emptyList(),
             customTagsMap = emptyMap(),
             customPeopleMap = emptyMap(),
             favourites = emptySet(),
-            faceEngineId = EnteFaceConstants.ENGINE_ID,
+            faceEngineId = YoloFaceConstants.ENGINE_ID,
             searchSettings = SearchSettings(includeVideoFaces = false)
         )
         assertEquals(setOf(photoOne.uri, photoTwo.uri), photoOnlyFiltered.items.map { it.uri }.toSet())
@@ -460,22 +449,14 @@ class SearchEngineTest {
 
     @Test
     fun testDiscoveryContent_matchesAlbumsFaceCardForSingleFaceClusters() = runBlocking {
-        val store = FaceClusterStore(context)
+        val store = FaceClusterStore.getInstance(context)
+        store.resetClustersOnly()
         val item = sampleMedia[0]
         val embedding = FloatArray(512) { index -> if (index == 0) 1f else 0f }
-        store.addFace(item.uri, 0, embedding, provenance = EmbeddingProvenance.BUFFALO_L)
-        store.reclusterAllSafely(
-            maxDistance = 0.45f,
-            engineId = BuffaloLFaceEngine.ENGINE_ID
-        )
-        FaceRecognitionSettings.setMinGroupFaces(context, BuffaloLFaceEngine.ENGINE_ID, 2)
-
-        // AlbumsScreen uses personSummaries() directly, so a one-face cluster is
-        // visible there. Search discovery must use the same source and eligibility.
-        val albumCardPerson = store.personSummaries(
-            includeHidden = false,
-            engineId = BuffaloLFaceEngine.ENGINE_ID
-        ).single()
+        FaceRecognitionSettings.setMinGroupFaces(context, YoloFaceConstants.ENGINE_ID, 1)
+        store.replaceFacesForMedia(item.uri, listOf(RawFaceDetection(0.2f, 0.2f, 0.6f, 0.6f, score = 0.95f, embedding = embedding)))
+        store.reclusterAll(distanceThreshold = 0.45)
+        val albumCardPerson = store.loadVisiblePeopleCached().single()
 
         val discovery = searchEngine.getDiscoveryContent(
             media = sampleMedia,
@@ -483,7 +464,7 @@ class SearchEngineTest {
             customTagsMap = emptyMap(),
             customPeopleMap = emptyMap(),
             favourites = emptySet(),
-            faceEngineId = BuffaloLFaceEngine.ENGINE_ID
+            faceEngineId = YoloFaceConstants.ENGINE_ID
         )
 
         val searchPerson = discovery.people.single { it.id == albumCardPerson.id }
@@ -498,15 +479,14 @@ class SearchEngineTest {
 
     @Test
     fun testDiscoveryContent_keepsAlbumFaceCardPeopleWithoutSearchMediaIndexEntries() = runBlocking {
-        val store = FaceClusterStore(context)
+        val store = FaceClusterStore.getInstance(context)
+        store.resetClustersOnly()
         val item = sampleMedia[0]
         val embedding = FloatArray(512) { index -> if (index == 0) 1f else 0f }
-        store.addFace(item.uri, 0, embedding, provenance = EmbeddingProvenance.BUFFALO_L)
-        store.reclusterAllSafely(
-            maxDistance = 0.45f,
-            engineId = BuffaloLFaceEngine.ENGINE_ID
-        )
-        val albumCardPerson = store.personSummaries(engineId = BuffaloLFaceEngine.ENGINE_ID).single()
+        FaceRecognitionSettings.setMinGroupFaces(context, YoloFaceConstants.ENGINE_ID, 1)
+        store.replaceFacesForMedia(item.uri, listOf(RawFaceDetection(0.2f, 0.2f, 0.6f, 0.6f, score = 0.95f, embedding = embedding)))
+        store.reclusterAll(distanceThreshold = 0.45)
+        val albumCardPerson = store.loadVisiblePeopleCached().single()
 
         // Search media can be filtered independently of the face card's database.
         // The Albums card does not require a second media-index match to show a person.
@@ -516,7 +496,7 @@ class SearchEngineTest {
             customTagsMap = emptyMap(),
             customPeopleMap = emptyMap(),
             favourites = emptySet(),
-            faceEngineId = BuffaloLFaceEngine.ENGINE_ID
+            faceEngineId = YoloFaceConstants.ENGINE_ID
         )
 
         assertTrue(discovery.people.any { it.id == albumCardPerson.id })

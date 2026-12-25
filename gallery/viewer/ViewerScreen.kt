@@ -429,11 +429,7 @@ fun ViewerScreen(
     val rawViewerFaceEngineId by remember(context) {
         FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val viewerFaceEngineId = if (rawViewerFaceEngineId == com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID) {
-        com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID
-    } else {
-        com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID
-    }
+    val viewerFaceEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawViewerFaceEngineId)
     var isFaceOverlayActive by remember(item.uri) { mutableStateOf(false) }
     var viewerOverlayFaces by remember(item.uri, viewerFaceEngineId, restoreVersion) { mutableStateOf<List<ViewerOverlayFace>>(emptyList()) }
     var viewerOverlayImageDims by remember(item.uri) { mutableStateOf(Pair(0, 0)) }

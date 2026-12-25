@@ -20,8 +20,8 @@ import androidx.core.content.ContextCompat
 import com.amresalehin.emregallery.core.catalog.MediaRepository
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
 import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.people.data.FaceIndexingRepository
@@ -83,7 +83,7 @@ data class IndexingTaskSnapshot(
     val bytesTotal: Long = 0L,
     val speed: Long = 0L,
     val eta: Long = 0L,
-    val engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+    val engineId: String = YoloFaceConstants.ENGINE_ID,
     val currentItemName: String = "",
     val currentItemStatus: String = "",
     val groupingStatus: String = "",
@@ -314,7 +314,7 @@ class IndexingForegroundService : Service() {
                     }
                     ACTION_START_FACE -> runFace(
                         rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true,
-                        engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: BuffaloLFaceEngine.ENGINE_ID,
+                        engineId = intent?.getStringExtra(EXTRA_ENGINE_ID) ?: YoloFaceConstants.ENGINE_ID,
                         retryFailedOnly = intent?.getBooleanExtra(EXTRA_RETRY_FAILED_ONLY, false) == true,
                         folderFilter = intent?.getStringArrayListExtra(EXTRA_FOLDERS)?.toSet()
                     )
@@ -323,7 +323,7 @@ class IndexingForegroundService : Service() {
                     )
                     ACTION_DOWNLOAD_MODEL -> downloadModel(
                         intent?.getBooleanExtra(EXTRA_FORCE, false) == true,
-                        intent?.getStringExtra(EXTRA_ENGINE_ID) ?: BuffaloLFaceEngine.ENGINE_ID
+                        intent?.getStringExtra(EXTRA_ENGINE_ID) ?: YoloFaceConstants.ENGINE_ID
                     )
                     ACTION_START_AI -> {
                         finalError = runAi(
@@ -626,7 +626,7 @@ class IndexingForegroundService : Service() {
 
     private suspend fun runFace(
         rescanAll: Boolean,
-        engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+        engineId: String = YoloFaceConstants.ENGINE_ID,
         retryFailedOnly: Boolean = false,
         folderFilter: Set<String>? = null
     ) {
@@ -639,7 +639,7 @@ class IndexingForegroundService : Service() {
             FaceRecognitionSettings.filterMediaForFaceIndexing(applicationContext, allPhotos) { it.relativePath }
         }
         val store = FaceClusterStore.getInstance(applicationContext)
-        val factory = FaceEngineRegistry.getFactory(engineId) ?: BuffaloLFaceEngineFactory
+        val factory = FaceEngineRegistry.getFactory(engineId) ?: YoloFaceEngineFactory
         val serviceHandle = FaceProcessingCoordinator.beginOperation(
             operationId = "foreground_service_face_$engineId",
             type = if (rescanAll) FaceProcessingOperation.RESCANNING else FaceProcessingOperation.SCANNING,
@@ -758,8 +758,8 @@ class IndexingForegroundService : Service() {
         }
     }
 
-    private suspend fun downloadModel(force: Boolean, engineId: String = BuffaloLFaceEngine.ENGINE_ID) {
-        val factory = FaceEngineRegistry.getFactory(engineId) ?: BuffaloLFaceEngineFactory
+    private suspend fun downloadModel(force: Boolean, engineId: String = YoloFaceConstants.ENGINE_ID) {
+        val factory = FaceEngineRegistry.getFactory(engineId) ?: YoloFaceEngineFactory
         val serviceHandle = FaceProcessingCoordinator.beginOperation(
             operationId = "foreground_service_model_$engineId",
             type = FaceProcessingOperation.MODEL_DOWNLOAD,
@@ -2458,7 +2458,7 @@ class IndexingForegroundService : Service() {
         fun startFace(
             context: Context,
             rescanAll: Boolean = false,
-            engineId: String = BuffaloLFaceEngine.ENGINE_ID,
+            engineId: String = YoloFaceConstants.ENGINE_ID,
             folders: List<String>? = null
         ) =
             command(context, ACTION_START_FACE) {
@@ -2471,7 +2471,7 @@ class IndexingForegroundService : Service() {
 
         fun retryFailedFaces(
             context: Context,
-            engineId: String = BuffaloLFaceEngine.ENGINE_ID
+            engineId: String = YoloFaceConstants.ENGINE_ID
         ) =
             command(context, ACTION_START_FACE) {
                 putExtra(EXTRA_RETRY_FAILED_ONLY, true)
@@ -2486,7 +2486,7 @@ class IndexingForegroundService : Service() {
         fun downloadModel(
             context: Context,
             force: Boolean = false,
-            engineId: String = BuffaloLFaceEngine.ENGINE_ID
+            engineId: String = YoloFaceConstants.ENGINE_ID
         ) =
             command(context, ACTION_DOWNLOAD_MODEL) {
                 putExtra(EXTRA_FORCE, force)

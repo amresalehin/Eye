@@ -136,8 +136,9 @@ class EmreApplication : Application() {
         Coil.setImageLoader(imageLoader)
 
         // Deterministic registration of both face recognition engines
+        com.amresalehin.emregallery.people.engine.FaceEngineRegistry.register(com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory)
         com.amresalehin.emregallery.people.engine.FaceEngineRegistry.register(com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory)
-        com.amresalehin.emregallery.people.engine.FaceEngineRegistry.register(com.amresalehin.emregallery.people.engine.EnteFaceEngineFactory)
+        com.amresalehin.emregallery.people.engine.FaceEngineRegistry.activeId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.getActiveEngine(this)
 
 
     }

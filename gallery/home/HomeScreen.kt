@@ -457,11 +457,7 @@ fun HomeScreen(
     val rawFaceEngineId by remember(context) {
         com.amresalehin.emregallery.people.data.FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val collectionFaceEngineId = if (rawFaceEngineId == com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID) {
-        com.amresalehin.emregallery.people.engine.EnteFaceConstants.ENGINE_ID
-    } else {
-        com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID
-    }
+    val collectionFaceEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawFaceEngineId)
     var collectionIndexTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(isCollectionMediaView) {
         if (!isCollectionMediaView) return@LaunchedEffect

@@ -3996,7 +3996,7 @@ class SearchEngine(private val context: Context) {
         filter: SearchFilterState,
         favourites: Set<String> = emptySet(),
         customPeopleMap: Map<String, Set<String>> = emptyMap(),
-        faceEngineId: String = com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID
+        faceEngineId: String = com.amresalehin.emregallery.people.engine.YoloFaceConstants.ENGINE_ID
     ): List<MediaItem> = withContext(Dispatchers.Default) {
         if (media.isEmpty() || filter.isDefault) return@withContext media
 

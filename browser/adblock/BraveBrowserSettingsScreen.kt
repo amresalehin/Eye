@@ -379,7 +379,7 @@ fun BraveShieldsPanelDialog(
 }
 
 /**
- * Emre Browser Settings matching Emre Gallery's 2-column tile grid and zero-explanatory-text style.
+ * Emre Browser Settings matching Emre's 2-column tile grid and zero-explanatory-text style.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -263,7 +263,7 @@ internal fun RcloneSheetActionRow(
 }
 
 /**
- * Floating capsule bottom navigation bar matching Emre Gallery's monochrome [TreeBottomNavigationBar] design.
+ * Floating capsule bottom navigation bar matching Emre's monochrome [TreeBottomNavigationBar] design.
  */
 @Composable
 internal fun RcloneBottomNavigationBar(

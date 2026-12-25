@@ -86,7 +86,7 @@ object ExifToolEngine {
         ExifTagSpec(ExifInterface.TAG_MODEL, "Model", TagCategory.CAMERA, "X-T5"),
         ExifTagSpec(ExifInterface.TAG_LENS_MAKE, "LensMake", TagCategory.CAMERA, "FUJIFILM"),
         ExifTagSpec(ExifInterface.TAG_LENS_MODEL, "LensModel", TagCategory.CAMERA, "XF 35mm f/1.4 R"),
-        ExifTagSpec(ExifInterface.TAG_SOFTWARE, "Software", TagCategory.CAMERA, "Emre Gallery"),
+        ExifTagSpec(ExifInterface.TAG_SOFTWARE, "Software", TagCategory.CAMERA, "Emre"),
         ExifTagSpec(ExifInterface.TAG_BODY_SERIAL_NUMBER, "BodySerialNumber", TagCategory.CAMERA, "SN123456"),
         ExifTagSpec(ExifInterface.TAG_LENS_SERIAL_NUMBER, "LensSerialNumber", TagCategory.CAMERA, "LSN987654"),
         // Exposure

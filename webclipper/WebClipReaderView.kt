@@ -133,7 +133,7 @@ private data class ReaderPalette(
 )
 
 /**
- * Minimal, strictly monochrome distraction-free Reader View matching Emre Gallery's design language:
+ * Minimal, strictly monochrome distraction-free Reader View matching Emre's design language:
  * - Rich Markdown rendering (underlined links, bold/italic/code/strikethrough, inline images,
  *   scrollable code blocks with copy, GFM tables, and monochrome tonal highlights + margin notes)
  * - Persistent scroll/reading progress + auto-mark-read at 90%

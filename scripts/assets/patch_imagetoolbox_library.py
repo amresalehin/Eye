@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Converts an upstream T8RIN/ImageToolbox checkout into an embeddable FOSS Android
-library build (`com.t8rin.imagetoolbox:app`) consumable by Emre Gallery via
+library build (`com.t8rin.imagetoolbox:app`) consumable by Emre via
 Gradle composite build (`includeBuild("third_party/ImageToolbox")`).
 
 Idempotent: safe to re-run on an already-patched checkout.
@@ -50,7 +50,7 @@ interface ImageToolboxEmbeddedEntryPoint {
 }
 
 /**
- * Embedded runtime initializer invoked from Emre Gallery's single @HiltAndroidApp
+ * Embedded runtime initializer invoked from Emre's single @HiltAndroidApp
  * Application class. Runs the full upstream ImageToolbox setup once in the main process.
  */
 object ImageToolboxEmbeddedHost {
@@ -209,11 +209,11 @@ def patch_manifest(root: Path) -> None:
     manifest_path = root / "app/src/main/AndroidManifest.xml"
     text = manifest_path.read_text(encoding="utf-8")
 
-    # Strip host-only attributes from <application ...> so Emre Gallery owns <application>
+    # Strip host-only attributes from <application ...> so Emre owns <application>
     app_tag_pattern = re.compile(r"<application\b[^>]*>", re.DOTALL)
     text = app_tag_pattern.sub("<application>", text, count=1)
 
-    # Remove LAUNCHER intent-filter from AppActivity so only Emre Gallery appears in launcher
+    # Remove LAUNCHER intent-filter from AppActivity so only Emre appears in launcher
     launcher_pattern = re.compile(
         r"\s*<intent-filter>\s*<action android:name=\"android\.intent\.action\.MAIN\"\s*/>\s*"
         r"<category android:name=\"android\.intent\.category\.LAUNCHER\"\s*/>\s*</intent-filter>",
@@ -235,7 +235,7 @@ def patch_application_class(root: Path) -> None:
     app_cls = root / "app/src/main/java/com/t8rin/imagetoolbox/app/presentation/components/ImageToolboxApplication.kt"
     if app_cls.is_file():
         text = app_cls.read_text(encoding="utf-8")
-        # Remove @HiltAndroidApp so Hilt only generates one Application component (Emre Gallery's)
+        # Remove @HiltAndroidApp so Hilt only generates one Application component (Emre's)
         text = text.replace("@HiltAndroidApp", "// @HiltAndroidApp removed for embedded library mode")
         app_cls.write_text(text, encoding="utf-8")
 

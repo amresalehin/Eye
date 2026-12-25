@@ -12,7 +12,7 @@ import java.time.Instant
 
 /**
  * Manages local loopback `rclone serve http` servers (`127.0.0.1:<ephemeral>`) so remote
- * cloud images and videos can stream directly into Emre Gallery's built-in ViewerScreen
+ * cloud images and videos can stream directly into Emre's built-in ViewerScreen
  * (ExoPlayer / LibVLC / Coil) with full HTTP Range seeking and zero download wait.
  */
 object RcloneServeManager {

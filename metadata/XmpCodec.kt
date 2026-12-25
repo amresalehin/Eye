@@ -320,12 +320,12 @@ object XmpCodec {
         state: String = "",
         country: String = "",
         faceRegions: List<XmpFaceRegion> = emptyList(),
-        creatorTool: String = "Emre Gallery",
+        creatorTool: String = "Emre",
         customProperties: Map<String, String> = emptyMap()
     ): String {
         val sb = StringBuilder(1024)
         sb.append("<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n")
-        sb.append("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Emre Gallery Metadata Engine\">\n")
+        sb.append("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"Emre Metadata Engine\">\n")
         sb.append("  <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n")
         sb.append("    <rdf:Description rdf:about=\"\"\n")
         sb.append("      xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n")

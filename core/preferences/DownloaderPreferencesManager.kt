@@ -29,7 +29,7 @@ enum class DownloaderVideoQuality(val id: String, val label: String, val maxHeig
 }
 
 enum class DownloaderSubfolderMode(val id: String, val label: String, val description: String) {
-    FLAT("FLAT", "Single Folder", "Save all files directly in Downloads/Emre Gallery"),
+    FLAT("FLAT", "Single Folder", "Save all files directly in Downloads/Emre"),
     BY_DOMAIN("BY_DOMAIN", "By Website Domain", "Group files into subfolders like reddit.com, youtube.com"),
     BY_STACK("BY_STACK", "By Page / Post Title", "Group files into subfolders named after each collection");
 

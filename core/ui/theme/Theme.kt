@@ -19,7 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 
-// Emre Gallery is strictly monochrome. Palette built from pure neutrals:
+// Emre is strictly monochrome. Palette built from pure neutrals:
 // whites, grays, and near-blacks carry the entire interface. Color is not decoration.
 private val Light = lightColorScheme(
     primary = Color(0xFF202020),
@@ -91,7 +91,7 @@ private val Dark = darkColorScheme(
     scrim = Color(0x99000000)
 )
 
-/** Resolved dark-theme state for the active Emre Gallery palette (respects light/dark/system setting). */
+/** Resolved dark-theme state for the active Emre palette (respects light/dark/system setting). */
 val LocalEmreGalleryDarkTheme = staticCompositionLocalOf { false }
 
 @OptIn(ExperimentalMaterial3Api::class)

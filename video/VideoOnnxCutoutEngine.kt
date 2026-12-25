@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 
 /**
- * On-device AI subject cutout engine reusing Emre Gallery's existing onnxruntime-android:1.24.2
+ * On-device AI subject cutout engine reusing Emre's existing onnxruntime-android:1.24.2
  * and OkHttpDownloader with zero extra native .so libraries.
  * Downloads the compact U2-Net-P (~4.7 MB) ONNX model on first use into app-private storage.
  */
@@ -65,7 +65,7 @@ object VideoOnnxCutoutEngine {
     }
 
     /**
-     * Runs U2-Net-P subject segmentation on [source] using Emre Gallery's bundled ONNX Runtime
+     * Runs U2-Net-P subject segmentation on [source] using Emre's bundled ONNX Runtime
      * and returns an ARGB_8888 bitmap with transparent background.
      */
     suspend fun removeBackground(

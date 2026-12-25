@@ -162,7 +162,7 @@ object IntelligenceBackupCrypto {
                 val authenticateHeader = when {
                     magic.contentEquals(MAGIC_HEADER_V2) -> true
                     magic.contentEquals(MAGIC_HEADER_V1) -> false
-                    else -> throw InvalidBackupArchiveException("Not an encrypted Emre Gallery backup file.")
+                    else -> throw InvalidBackupArchiveException("Not an encrypted Emre backup file.")
                 }
                 val flags = dataIn.readByte()
                 if (flags != FLAG_ENCRYPTED) {

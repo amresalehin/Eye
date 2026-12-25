@@ -5,7 +5,7 @@ import androidx.compose.runtime.Composable
 import com.amresalehin.emregallery.core.catalog.MediaItem
 
 /**
- * Compatibility facade for Emre Gallery's pure-Kotlin Media3 Video Editor.
+ * Compatibility facade for Emre's pure-Kotlin Media3 Video Editor.
  */
 object CapCraftLauncher {
     val isBundled: Boolean = true

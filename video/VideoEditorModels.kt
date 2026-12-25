@@ -3,7 +3,7 @@ package com.amresalehin.emregallery.studio.video
 import android.net.Uri
 import com.amresalehin.emregallery.core.catalog.MediaItem
 
-/** Launch payload for Emre Gallery's built-in Video Editor destination. */
+/** Launch payload for Emre's built-in Video Editor destination. */
 data class VideoEditorRequest(
     val items: List<MediaItem> = emptyList(),
     val returnToViewerOnSave: Boolean = false,

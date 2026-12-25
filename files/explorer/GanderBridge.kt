@@ -15,7 +15,7 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Bridge between Emre Gallery's Files Explorer / viewers and the bundled offline Gander
+ * Bridge between Emre's Files Explorer / viewers and the bundled offline Gander
  * document viewer module (`:gander`).
  */
 object GanderBridge {
@@ -73,7 +73,7 @@ object GanderBridge {
 
     /**
      * Returns true for rich document, spreadsheet, slide, book, 3D model, and CAD formats
-     * that Emre Gallery routes directly to the bundled Gander viewer.
+     * that Emre routes directly to the bundled Gander viewer.
      */
     fun isGanderDocumentFormat(extension: String, mimeType: String): Boolean {
         val ext = extension.trim().lowercase(Locale.ROOT)
@@ -195,7 +195,7 @@ object GanderBridge {
     }
 
     /**
-     * Keeps Gander's Material 3 DayNight theme aligned with Emre Gallery's saved theme preference.
+     * Keeps Gander's Material 3 DayNight theme aligned with Emre's saved theme preference.
      */
     private fun syncNightMode(context: Context) {
         runCatching {

@@ -84,10 +84,10 @@ class AiTransparencyAndControlsTest {
     @Test
     fun customHeadersParser_supportsKeyValueLinesAndJson() {
         val fromLines = CustomAiClient.parseCustomHeaders(
-            "HTTP-Referer: https://emre.app\nX-Title: Emre Gallery"
+            "HTTP-Referer: https://emre.app\nX-Title: Emre"
         )
         assertEquals("https://emre.app", fromLines["HTTP-Referer"])
-        assertEquals("Emre Gallery", fromLines["X-Title"])
+        assertEquals("Emre", fromLines["X-Title"])
 
         val fromJson = CustomAiClient.parseCustomHeaders(
             """{"X-Api-Proxy":"token-123","X-Region":"in"}"""

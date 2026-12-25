@@ -105,7 +105,7 @@ object KnowledgeGraphEvents {
 }
 
 /**
- * Local-first SQLite WAL entity-and-relation knowledge graph for Emre Gallery,
+ * Local-first SQLite WAL entity-and-relation knowledge graph for Emre,
  * ported and optimized from `paulvisciano/knowledge-graph`'s LightRAG + EXIF/VLM
  * pipeline (`api/services/processor.py`) for zero-server mobile execution.
  *

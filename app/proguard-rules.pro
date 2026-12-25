@@ -1,4 +1,4 @@
-# ProGuard / R8 rules for Emre Gallery Release Builds
+# ProGuard / R8 rules for Emre Release Builds
 
 # Preserve annotations, signatures, inner classes, and line numbers for reflection & crash diagnostics
 -keepattributes *Annotation*,JavascriptInterface,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable

@@ -1814,7 +1814,7 @@ object RcloneEngine {
     }
 
     /**
-     * Parses either a standalone `rclone.conf` INI file or a Round Sync / Emre Gallery
+     * Parses either a standalone `rclone.conf` INI file or a Round Sync / Emre
      * backup `.zip` archive (containing `rclone.conf` and optional `tasks.json`).
      */
     fun parseImportedBytes(bytes: ByteArray): Result<RcloneBackupPayload> = runCatching {

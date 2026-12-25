@@ -12,7 +12,7 @@ import com.t8rin.imagetoolbox.core.ui.utils.ComposeApplication
 /**
  * Host Application base class used when full upstream T8RIN/ImageToolbox is bundled.
  * Extends ImageToolbox's ComposeApplication so AppActivity's ComposeActivity host
- * resolves settings & runtime setup seamlessly inside Emre Gallery's single process.
+ * resolves settings & runtime setup seamlessly inside Emre's single process.
  */
 abstract class GalleryApplicationHostBase : ComposeApplication() {
     override fun runSetup() {

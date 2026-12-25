@@ -175,7 +175,7 @@ object StorageSyncEvents {
 }
 
 /**
- * Centralized storage inspection and safe cleanup manager for Emre Gallery.
+ * Centralized storage inspection and safe cleanup manager for Emre.
  *
  * Strictly preserves user media, Locked Vault files (`filesDir/locked_vault`), custom albums,
  * user notes, and app preferences. Only targets rebuildable caches, orphaned temp/junk files,

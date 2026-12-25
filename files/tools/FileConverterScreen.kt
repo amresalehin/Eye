@@ -223,7 +223,7 @@ fun FileConverterScreen(
         queuedPaths.sumOf { File(it).let { f -> if (f.isFile) f.length() else 0L } }
     }
 
-    // Native Emre Gallery card tokens
+    // Native Emre card tokens
     val cardShape = RoundedCornerShape(16.dp)
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 

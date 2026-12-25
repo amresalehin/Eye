@@ -8,7 +8,7 @@ import kotlin.math.min
 import com.amresalehin.emregallery.core.catalog.MediaItem
 
 /**
- * Canonical structured search operators supported by Emre Gallery's power search.
+ * Canonical structured search operators supported by Emre's power search.
  */
 enum class SearchOperatorKey(
     val primaryName: String,

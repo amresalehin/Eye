@@ -259,7 +259,7 @@ private const val ASK_EMRE_USE_VAULT_CONTEXT_KEY = "use_vault_context"
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
  * workspace system prompts, live SSE streaming + stop generation, Markdown/code rendering,
- * and persistent chat threads — built in Emre Gallery's monochrome design system.
+ * and persistent chat threads — built in Emre's monochrome design system.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable

@@ -104,7 +104,7 @@ data class FileViewerRequest(
 )
 
 /**
- * Dedicated full-screen file viewer destination using Emre Gallery's floating pill chrome.
+ * Dedicated full-screen file viewer destination using Emre's floating pill chrome.
  * Supports PDF, Audio, Text/Code/CSV/JSON, ZIP archives, APK packages, and paged Hex inspection.
  */
 @Composable

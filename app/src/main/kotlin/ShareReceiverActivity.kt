@@ -250,7 +250,7 @@ class ShareReceiverActivity : ComponentActivity() {
             }
             Toast.makeText(
                 applicationContext,
-                if (saved) "Saved shared media to Emre Gallery" else "Could not save shared media",
+                if (saved) "Saved shared media to Emre" else "Could not save shared media",
                 Toast.LENGTH_SHORT
             ).show()
             finish()

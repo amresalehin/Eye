@@ -149,7 +149,7 @@ fun SettingsScreen(
                 title = "About",
                 routeKey = "About",
                 icon = Icons.Outlined.Info,
-                keywords = listOf("Version", "GitHub", "Creator", "Amre", "Emre Gallery")
+                keywords = listOf("Version", "GitHub", "Creator", "Amre", "Emre")
             )
         )
     }

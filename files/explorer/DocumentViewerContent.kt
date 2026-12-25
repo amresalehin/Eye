@@ -75,7 +75,7 @@ import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
 /**
  * Native Compose document viewer backed by the bundled Gander offline rendering engine
  * (pdf.js, docx-preview, SheetJS, PPTXjs, marked + KaTeX, DOMPurify, EPUB, STL, DXF,
- * and isolated-process PdfRenderer fallback), hosted directly inside Emre Gallery's
+ * and isolated-process PdfRenderer fallback), hosted directly inside Emre's
  * floating-pill chrome with zero Activity transition.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -432,7 +432,7 @@ internal fun DocumentViewerContent(
                 )
             }
 
-            // Floating search pill directly beneath Emre Gallery's floating top bar
+            // Floating search pill directly beneath Emre's floating top bar
             AnimatedVisibility(
                 visible = showSearchBar && renderError == null,
                 enter = fadeIn(),

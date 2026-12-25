@@ -505,7 +505,7 @@ jobs:
       - name: Upload Optimized APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: emre-gallery-apks-${{ github.sha }}
+          name: emre-apks-${{ github.sha }}
           path: app/build/outputs/apk/optimized/*.apk
           compression-level: 0
           if-no-files-found: error
@@ -515,7 +515,7 @@ jobs:
         if: inputs.include_debug_apk == true
         uses: actions/upload-artifact@v4
         with:
-          name: emre-gallery-debug-apk-${{ github.sha }}
+          name: emre-debug-apk-${{ github.sha }}
           path: app/build/outputs/apk/debug/*.apk
           compression-level: 0
           if-no-files-found: warn
@@ -532,7 +532,7 @@ jobs:
       - name: Download verified Optimized APK
         uses: actions/download-artifact@v4
         with:
-          name: emre-gallery-apks-${{ github.sha }}
+          name: emre-apks-${{ github.sha }}
           path: release-apks
 
       - name: Publish permanent APK release
@@ -552,7 +552,7 @@ jobs:
           SHORT_SHA="${GITHUB_SHA:0:12}"
           SAFE_BRANCH=$(echo "$GITHUB_REF_NAME" | tr '/ ' '--')
           TAG="build-${SAFE_BRANCH}-${SHORT_SHA}"
-          RELEASE_TITLE="Emre Gallery - ${GITHUB_REF_NAME} - ${SHORT_SHA}"
+          RELEASE_TITLE="Emre - ${GITHUB_REF_NAME} - ${SHORT_SHA}"
           RELEASE_NOTES="Automated Android build with unit tests and a verified R8-optimized APK.
 
           Branch: ${GITHUB_REF_NAME}

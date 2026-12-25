@@ -53,7 +53,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Pure Android-native image processing & MediaStore persistence engine for Emre Gallery's
+ * Pure Android-native image processing & MediaStore persistence engine for Emre's
  * bundled Image Toolbox suite.
  *
  * Uses zero third-party native dependencies so APK size, 16 KB page alignment, R8 shrinking,

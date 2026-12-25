@@ -126,11 +126,11 @@ class ImageToolboxEngineTest {
         val src = createTestBitmap(120, 80)
         val single = ImageToolboxEngine.applyWatermark(
             src,
-            WatermarkOptions(text = "Emre Gallery", tiled = false)
+            WatermarkOptions(text = "Emre", tiled = false)
         )
         val tiled = ImageToolboxEngine.applyWatermark(
             src,
-            WatermarkOptions(text = "Emre Gallery", tiled = true, rotationDegrees = -25f)
+            WatermarkOptions(text = "Emre", tiled = true, rotationDegrees = -25f)
         )
         assertEquals(120, single.width)
         assertEquals(120, tiled.width)

@@ -19,7 +19,7 @@ import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
 import kotlin.math.max
 
 /**
- * Common thumbnail and image caching utilities for Emre Gallery.
+ * Common thumbnail and image caching utilities for Emre.
  * Unifies cache keys across all screens (Home, Albums, People, Favourites, Bin, Archive, Search)
  * so thumbnails and face crops are cached once in Coil's shared ImageLoader, shared instantly
  * across screens, and used as zero-latency placeholders when expanding the fullscreen media viewer.

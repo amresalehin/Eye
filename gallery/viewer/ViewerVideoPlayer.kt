@@ -366,7 +366,7 @@ class ViewerVideoState(
     @Volatile private var initializationInFlight = false
 
     private fun nativeHandler(): Handler = synchronized(playbackHandlerLock) {
-        playbackWorker ?: HandlerThread("Eye-LibVLC").apply {
+        playbackWorker ?: HandlerThread("Emre-LibVLC").apply {
             start()
             playbackThread = this
         }.let { thread ->
@@ -819,7 +819,7 @@ class ViewerVideoState(
     /**
      * Initializes LibVLC for protocols without a Media3 source module or as the
      * guarded parser/demuxer/decoder fallback. Cookie values are read from the same
-     * session cookie jar used by Eye's browser and downloader.
+     * session cookie jar used by Emre's browser and downloader.
      */
     private fun startLibVlcPlayback(): Boolean {
         if (playbackReleased) return false

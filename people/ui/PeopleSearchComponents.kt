@@ -207,7 +207,7 @@ internal fun PeopleSheetSearchField(
 }
 
 /**
- * Minimal monochrome pill matching Emre Gallery's restrained Material 3 styling.
+ * Minimal monochrome pill matching Emre's restrained Material 3 styling.
  */
 @Composable
 internal fun PeopleMinimalPill(

@@ -120,7 +120,7 @@ object KnowledgeIndexingSettings {
     const val MAX_QA_TEMPERATURE = 2.0f
 
     const val DEFAULT_QA_SYSTEM_PROMPT =
-        "You are Emre, the personal AI assistant built into Emre Gallery. Be accurate, direct, and useful. Follow the user's intent, ask a focused clarification only when essential, and state uncertainty clearly. Never claim to have accessed files, tools, or external sources unless their results are present in the conversation."
+        "You are Emre, a personal on-device AI assistant. Be accurate, direct, and useful. Follow the user's intent, ask a focused clarification only when essential, and state uncertainty clearly. Never claim to have accessed files, tools, or external sources unless their results are present in the conversation."
 
     fun load(context: Context): KnowledgeIndexingConfig {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -3,7 +3,7 @@ package com.amresalehin.emregallery.pkm.vault
 import java.io.File
 
 /**
- * Canonical typed-URI layer bridging Emre Gallery's MediaStore items, local filesystem
+ * Canonical typed-URI layer bridging Emre's MediaStore items, local filesystem
  * documents, standalone Markdown vault notes, and clipped web pages inside one unified
  * knowledge graph and semantic index.
  *

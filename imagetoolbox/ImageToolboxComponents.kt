@@ -1178,7 +1178,7 @@ internal fun PaletteSwatchRow(
 
 /**
  * In-app monochrome gallery image picker modal sheet so users can select 1 or multiple images
- * directly from Emre Gallery without leaving Image Toolbox.
+ * directly from Emre without leaving Image Toolbox.
  */
 /**
  * App-style floating capsule search top bar (matching FloatingSearchPill & SearchBarCapsule)

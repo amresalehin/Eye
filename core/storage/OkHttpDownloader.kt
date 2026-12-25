@@ -212,7 +212,7 @@ object OkHttpDownloader {
      */
     fun getTargetStorageDir(context: Context, subfolder: String? = null): File {
         val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val emreGalleryDir = File(publicDownloads, "Emre Gallery")
+        val emreGalleryDir = File(publicDownloads, "Emre")
         if (!emreGalleryDir.exists()) {
             emreGalleryDir.mkdirs()
         }
@@ -220,7 +220,7 @@ object OkHttpDownloader {
             emreGalleryDir
         } else {
             val appExternal = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            val fallbackFolder = File(appExternal ?: context.filesDir, "Emre Gallery")
+            val fallbackFolder = File(appExternal ?: context.filesDir, "Emre")
             if (!fallbackFolder.exists()) fallbackFolder.mkdirs()
             fallbackFolder
         }

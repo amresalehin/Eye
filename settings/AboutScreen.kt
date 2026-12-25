@@ -129,7 +129,7 @@ fun AboutScreen(onBack: () -> Unit) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_app_logo),
-                                    contentDescription = "Emre Gallery logo",
+                                    contentDescription = "Emre logo",
                                     modifier = Modifier.size(48.dp),
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
@@ -137,7 +137,7 @@ fun AboutScreen(onBack: () -> Unit) {
                         }
                         Spacer(Modifier.height(16.dp))
                         Text(
-                            text = "Emre Gallery",
+                            text = "Emre",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -148,8 +148,8 @@ fun AboutScreen(onBack: () -> Unit) {
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 clipboard?.setPrimaryClip(
                                     ClipData.newPlainText(
-                                        "Emre Gallery version",
-                                        "Emre Gallery ${buildDetails.pillLabel()}"
+                                        "Emre version",
+                                        "Emre ${buildDetails.pillLabel()}"
                                     )
                                 )
                                 copiedVersion = true

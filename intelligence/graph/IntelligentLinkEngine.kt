@@ -48,7 +48,7 @@ data class IntelligentConsolidationReport(
 )
 
 /**
- * Human-like associative & temporal linking engine for Emre Gallery.
+ * Human-like associative & temporal linking engine for Emre.
  *
  * Combines three open-source memory architectures optimized for zero-server Android execution:
  * 1. **HippoRAG 2 Spreading Activation (OSU-NLP-Group)**: Weighted undirected Personalized PageRank

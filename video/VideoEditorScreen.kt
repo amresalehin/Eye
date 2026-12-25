@@ -147,7 +147,7 @@ private enum class VideoStudioTab(val label: String, val icon: ImageVector) {
 private val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 4f)
 
 /**
- * 100% native pure-Kotlin monochrome Video Editor Studio matching Emre Gallery's Image Toolbox:
+ * 100% native pure-Kotlin monochrome Video Editor Studio matching Emre's Image Toolbox:
  * floating pill top bar, fixed outlined resizable canvas with full real-time live previews
  * (color/filters, trim/cut scrubbing, crop, rotate/flip, text pill, synced BGM, and ONNX cutout),
  * choice pill rows, monochrome sliders, and floating bottom navigation dock.

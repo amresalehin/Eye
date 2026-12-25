@@ -275,7 +275,7 @@ fun WelcomeScreen(
                         // Centered large logo
                         Icon(
                             painter = painterResource(R.drawable.ic_app_logo),
-                            contentDescription = "Emre Gallery",
+                            contentDescription = "Emre",
                             modifier = Modifier
                                 .size(168.dp)
                                 .align(Alignment.Center)

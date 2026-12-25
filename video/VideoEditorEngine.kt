@@ -59,7 +59,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * Pure-Kotlin hardware-accelerated video editing engine powered by AndroidX Media3 Transformer
- * and Emre Gallery's bundled ONNX Runtime (zero extra third-party native .so libraries).
+ * and Emre's bundled ONNX Runtime (zero extra third-party native .so libraries).
  */
 object VideoEditorEngine {
 
@@ -591,7 +591,7 @@ object VideoEditorEngine {
 
     /**
      * Captures the current video frame and isolates the subject with transparent background
-     * using Emre Gallery's bundled ONNX Runtime (onnxruntime-android:1.24.2), saved as PNG.
+     * using Emre's bundled ONNX Runtime (onnxruntime-android:1.24.2), saved as PNG.
      */
     /** Decodes the frame at [positionMs] and runs ONNX subject cutout for live canvas preview. */
     suspend fun generateAiCutoutBitmap(

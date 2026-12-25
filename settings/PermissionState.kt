@@ -38,7 +38,7 @@ fun PermissionState(onRequest: () -> Unit) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             painter = painterResource(R.drawable.ic_app_logo),
-                            contentDescription = "Emre Gallery logo",
+                            contentDescription = "Emre logo",
                             modifier = Modifier.size(54.dp),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer
                         )

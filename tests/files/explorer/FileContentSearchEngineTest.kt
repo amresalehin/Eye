@@ -126,7 +126,7 @@ class FileContentSearchEngineTest {
 
         val extracted = FileContentSearchEngine.extractPdfText(pdfFile)
         assertTrue(extracted.contains("Invoice #98421"))
-        assertTrue(extracted.contains("Emre Gallery"))
+        assertTrue(extracted.contains("Emre"))
 
         val compiled = FileExplorerSearchEngine.compile("content:98421", FileSearchFilter())
         assertTrue(compiled.effectiveFilter.searchContent)

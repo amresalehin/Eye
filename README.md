@@ -38,7 +38,7 @@ Emre is built to feel calm, monochrome, and entirely yours—gathering your phot
 Kotlin source code is organized into **18 top-level domain folders** mapped via `sourceSets` in `app/build.gradle.kts`, keeping navigation flat while preserving standard `com.amresalehin.emregallery.*` package declarations.
 
 ```text
-Eye/
+Emre/
 ├── assist/                  # Android Assist system voice overlay & actions
 ├── backup/                  # Portable .emrebak (v2) backup, restore & URI remapping
 ├── batchorganizer/          # Batch workflows, presets, folder watchers & run history

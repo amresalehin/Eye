@@ -27,7 +27,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "EmreGallery"
+rootProject.name = "Emre"
 include(":app", ":gander")
 
 val enableImageToolbox = providers.gradleProperty("enableImageToolbox")

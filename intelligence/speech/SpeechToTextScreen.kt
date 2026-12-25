@@ -171,7 +171,7 @@ private val REMOTE_PRESETS = listOf(
 )
 
 /**
- * Full-screen Speech Studio inspired by Scrib, matching Emre Gallery's floating top bar,
+ * Full-screen Speech Studio inspired by Scrib, matching Emre's floating top bar,
  * floating bottom navigation bar, and minimalist monochrome card system:
  * - Transcribe: live recording, batch audio picker, inline audio player, Find & Replace,
  *   Revert, Re-transcribe, and Copy / Share / Vault .md / .txt / .srt export

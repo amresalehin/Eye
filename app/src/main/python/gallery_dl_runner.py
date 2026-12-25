@@ -363,7 +363,7 @@ def check_support(url):
     subcategory = ""
     primary_extractor = ""
 
-    # gallery-dl site-specific extractor. Direct links are handled by Eye's
+    # gallery-dl site-specific extractor. Direct links are handled by Emre's
     # direct-media provider and should not masquerade as a website extractor.
     if GALLERY_DL_AVAILABLE:
         try:

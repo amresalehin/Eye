@@ -502,7 +502,7 @@ fun OcrSettingsScreen(
                                 }
                             }
                             Text(
-                                "Each selected script is recognized independently. Eye keeps each output separate so you can switch between language results in the viewer detail drawer.",
+                                "Each selected script is recognized independently. Emre keeps each output separate so you can switch between language results in the viewer detail drawer.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

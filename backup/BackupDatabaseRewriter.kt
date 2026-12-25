@@ -9,7 +9,7 @@ import java.util.Locale
 
 /**
  * Performs WAL-safe snapshotting, referenced-URI discovery, and in-place staged URI remapping
- * across all local Emre Gallery intelligence SQLite databases.
+ * across all local Emre intelligence SQLite databases.
  */
 internal object BackupDatabaseRewriter {
 

@@ -21,10 +21,10 @@ class AndroidLiveSpeechEngineTest {
     @Test
     fun `parsedBiasingStrings splits trims deduplicates and caps entries`() {
         val cfg = SpeechToTextConfig(
-            biasingPhrases = "Emre Gallery, Conformer,\nExifTool; Emre Gallery,  ,  Kolkata "
+            biasingPhrases = "Emre, Conformer,\nExifTool; Emre,  ,  Kolkata "
         )
         assertEquals(
-            listOf("Emre Gallery", "Conformer", "ExifTool", "Kolkata"),
+            listOf("Emre", "Conformer", "ExifTool", "Kolkata"),
             cfg.parsedBiasingStrings()
         )
     }

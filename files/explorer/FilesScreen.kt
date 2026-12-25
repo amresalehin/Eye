@@ -1106,7 +1106,7 @@ fun FilesScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Eye-consistent Floating Pill Top Bar
+            // Emre-consistent Floating Pill Top Bar
             val searchPlaceholder = when {
                 activeTab.isOnLanding && activeCategory == null -> "Search files, contents, ext:pdf…"
                 else -> "Search in $currentFolderName…"
@@ -1896,7 +1896,7 @@ fun FilesScreen(
             }
         }
 
-        // Eye-consistent Multi-Select Floating Action Toolbar
+        // Emre-consistent Multi-Select Floating Action Toolbar
         AnimatedVisibility(
             visible = isSelectionMode,
             enter = fadeIn() + slideInVertically { it / 2 },

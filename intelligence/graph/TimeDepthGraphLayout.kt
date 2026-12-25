@@ -45,7 +45,7 @@ data class SpatialGraphSnapshot(
 /**
  * Pure-Kotlin deterministic time-depth spatial layout engine ported from
  * `paulvisciano/knowledge-graph`'s `ui/src/lib/components/canvas/Layout.ts`
- * and normalized into Emre Gallery's `[-1f, 1f]` 3D Constellation coordinate space.
+ * and normalized into Emre's `[-1f, 1f]` 3D Constellation coordinate space.
  *
  * Axes:
  * - **Z = Time depth**: Newest time bucket at front (`z = +0.92f`), older buckets

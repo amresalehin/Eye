@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <application>
-        <!-- Gander's standalone document hub (non-launcher; accessible from within Emre Gallery). -->
+        <!-- Gander's standalone document hub (non-launcher; accessible from within Emre). -->
         <activity
             android:name=".MainActivity"
             android:exported="false"
@@ -60,7 +60,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Internal viewer launched directly by Emre Gallery's Files Explorer and viewers. -->
+        <!-- Internal viewer launched directly by Emre's Files Explorer and viewers. -->
         <activity
             android:name=".InternalViewer"
             android:exported="false"

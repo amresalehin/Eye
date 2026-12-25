@@ -214,7 +214,7 @@ data class TakeoutSidecarMetadata(
 )
 
 /**
- * Unified, provenance-aware metadata record for any photo or video in Emre Gallery.
+ * Unified, provenance-aware metadata record for any photo or video in Emre.
  */
 data class UnifiedMediaMetadata(
     val mediaUri: String,

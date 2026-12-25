@@ -40,7 +40,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * Exports and restores portable `.emrebak` snapshots of Emre Gallery's local intelligence:
+ * Exports and restores portable `.emrebak` snapshots of Emre's local intelligence:
  * SQLite stores (People/Faces, OCR, AI Metadata, Semantic Embeddings, EXIF & Map Cache)
  * and user curation (Custom Albums, Favourites, Archive, Manual Tags/People, Recent Searches),
  * with optional PBKDF2 + AES-256-GCM passphrase encryption and automatic cross-device
@@ -411,7 +411,7 @@ object IntelligenceBackupManager {
             }
 
             if (!isZipArchive(plainZip)) {
-                throw InvalidBackupArchiveException("Selected file is not a valid Emre Gallery backup (.emrebak).")
+                throw InvalidBackupArchiveException("Selected file is not a valid Emre backup (.emrebak).")
             }
 
             onProgress(BackupProgress("Reading backup manifest…", 0.90f))
@@ -484,7 +484,7 @@ object IntelligenceBackupManager {
                 }
 
                 if (!isZipArchive(plainZip)) {
-                    throw InvalidBackupArchiveException("Selected file is not a valid Emre Gallery backup (.emrebak).")
+                    throw InvalidBackupArchiveException("Selected file is not a valid Emre backup (.emrebak).")
                 }
 
                 // Extract archive entries into staging with true compressed-byte progress.
@@ -736,7 +736,7 @@ object IntelligenceBackupManager {
     private fun validateManifest(manifest: BackupManifest) {
         if (manifest.formatVersion > BackupManifest.CURRENT_FORMAT_VERSION) {
             throw InvalidBackupArchiveException(
-                "This backup requires a newer version of Emre Gallery (format v${manifest.formatVersion})."
+                "This backup requires a newer version of Emre (format v${manifest.formatVersion})."
             )
         }
         val supportedCategories = manifest.categories.mapNotNull { BackupCategory.fromId(it) }
@@ -1198,7 +1198,7 @@ object IntelligenceBackupManager {
             }
         }.getOrElse { err ->
             if (err is InvalidBackupArchiveException) throw err
-            throw InvalidBackupArchiveException("File is not a valid Emre Gallery backup archive.", err)
+            throw InvalidBackupArchiveException("File is not a valid Emre backup archive.", err)
         }
     }
 

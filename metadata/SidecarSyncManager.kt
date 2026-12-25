@@ -11,7 +11,7 @@ import java.util.Locale
 
 /**
  * Manages two-way `.xmp` sidecar synchronization (`IMG_001.xmp` and `IMG_001.jpg.xmp`),
- * Google Takeout `.json` sidecar baking, and optional export of Emre Gallery intelligence
+ * Google Takeout `.json` sidecar baking, and optional export of Emre intelligence
  * (AI tags, user notes, and named face regions as `mwg-rs`) into portable `.xmp` sidecars.
  */
 object SidecarSyncManager {
@@ -137,7 +137,7 @@ object SidecarSyncManager {
     }
 
     /**
-     * Exports Emre Gallery's AI tags, user notes, and named face regions (`mwg-rs`)
+     * Exports Emre's AI tags, user notes, and named face regions (`mwg-rs`)
      * merged with existing metadata into a portable `.xmp` sidecar.
      */
     fun exportEmreIntelligenceToSidecar(

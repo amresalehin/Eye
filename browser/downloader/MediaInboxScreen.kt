@@ -950,7 +950,7 @@ fun TrueMediaMosaicThumbnail(
 
 /**
  * Image Stack Card displaying real downloaded media with monochrome stacked layers
- * aligned to Emre Gallery's neutral Material 3 palette.
+ * aligned to Emre's neutral Material 3 palette.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

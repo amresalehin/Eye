@@ -1,7 +1,7 @@
 /*
  * Material Icons extracted from androidx.compose.material:material-icons-extended:1.7.6
  * (Apache License 2.0, The Android Open Source Project).
- * Only the 3 icons used by Emre Gallery are included so the full
+ * Only the 3 icons used by Emre are included so the full
  * material-icons-extended dependency does not bloat APK size.
  */
 

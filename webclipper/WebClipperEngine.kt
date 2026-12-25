@@ -350,7 +350,7 @@ sealed interface WebClipResult {
 
 /**
  * Local-first Read-It-Later & Web Clipper engine modeled on Omnivore + obsidian-readitlater +
- * Karakeep on top of Emre Gallery's plain Markdown Vault + Ask Emre RAG.
+ * Karakeep on top of Emre's plain Markdown Vault + Ask Emre RAG.
  */
 object WebClipperEngine {
 
@@ -2307,8 +2307,8 @@ object WebClipperEngine {
         val html = buildString {
             appendLine("<!DOCTYPE NETSCAPE-Bookmark-file-1>")
             appendLine("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">")
-            appendLine("<TITLE>Emre Gallery Bookmarks</TITLE>")
-            appendLine("<H1>Emre Gallery Bookmarks</H1>")
+            appendLine("<TITLE>Emre Bookmarks</TITLE>")
+            appendLine("<H1>Emre Bookmarks</H1>")
             appendLine("<DL><p>")
             appendLine("    <DT><H3>Bookmarks</H3>")
             appendLine("    <DL><p>")

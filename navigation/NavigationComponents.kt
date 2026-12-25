@@ -371,7 +371,7 @@ fun SideNavigationDrawer(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_app_logo),
-                                    contentDescription = "Emre Gallery logo",
+                                    contentDescription = "Emre logo",
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.size(28.dp)
                                 )
@@ -379,7 +379,7 @@ fun SideNavigationDrawer(
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Emre Gallery", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("Emre", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("Your media library", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = onClose) {

@@ -150,7 +150,7 @@ import com.amresalehin.emregallery.navigation.GalleryFloatingSnackbarHost
 import com.amresalehin.emregallery.pkm.vault.TagSourceFilter
 
 /**
- * Minimal, strictly monochrome Bookmarks & Read-It-Later hub matching Emre Gallery's design language:
+ * Minimal, strictly monochrome Bookmarks & Read-It-Later hub matching Emre's design language:
  * - Unread / All / Highlights / Pinned / Videos / Failed / Archived / Trash triage
  * - Full-text article body search + clickable #tag filtering + List/Grid layout
  * - Full-screen distraction-free Reader View with rich Markdown, TTS, typography & progress

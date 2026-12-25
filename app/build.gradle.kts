@@ -192,6 +192,25 @@ android {
     sourceSets {
         getByName("main") {
             kotlin.directories.add(if (enableChaquopy) "src/chaquopy/java" else "src/noChaquopy/java")
+            kotlin.directories.addAll(
+                listOf(
+                    "../assist",
+                    "../browser",
+                    "../core",
+                    "../files",
+                    "../gallery",
+                    "../intelligence",
+                    "../navigation",
+                    "../people",
+                    "../pkm",
+                    "../search",
+                    "../settings",
+                    "../studio"
+                )
+            )
+        }
+        getByName("test") {
+            kotlin.directories.add("../tests")
         }
     }
 

@@ -40,7 +40,12 @@ data class PersonSummary(
     val portraitBounds: RectF? = null,
     val isPinned: Boolean = false,
     val allowSearch: Boolean = true,
-    val isMe: Boolean = false
+    val isMe: Boolean = false,
+    val isPet: Boolean = false,
+    val entityType: String = "human",
+    val petSpecies: String = "",
+    val autoDetectedPet: Boolean = false,
+    val petConfidence: Float = 0f
 )
 
 enum class PersonRelationType(

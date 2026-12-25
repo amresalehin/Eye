@@ -158,6 +158,7 @@ fun PeopleScreen(
     var queryMatchedPersonIds by remember { mutableStateOf<Set<String>?>(null) }
 
     var personFaces by remember { mutableStateOf<List<StoredFace>>(emptyList()) }
+    var personMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var personRelations by remember { mutableStateOf<List<PersonRelation>>(emptyList()) }
     var personFacts by remember { mutableStateOf<List<PersonFact>>(emptyList()) }
     var personCoAppearances by remember { mutableStateOf<List<CoAppearanceSummary>>(emptyList()) }
@@ -225,6 +226,7 @@ fun PeopleScreen(
         val pid = selectedPersonId
         if (pid == null) {
             personFaces = emptyList()
+            personMediaUris = emptySet()
             personRelations = emptyList()
             personFacts = emptyList()
             personCoAppearances = emptyList()
@@ -233,6 +235,7 @@ fun PeopleScreen(
         } else {
             withContext(Dispatchers.IO) {
                 val faces = store.facesForPerson(pid)
+                val uris = store.mediaUrisForPerson(pid)
                 val rels = store.relationsForPerson(pid)
                 val facts = store.factsForPerson(pid)
                 val coApps = store.coAppearancesForPerson(pid, limit = 12)
@@ -240,6 +243,7 @@ fun PeopleScreen(
                 val groups = store.mediaUrisByFaceCount(pid, soloOnly = false)
                 withContext(Dispatchers.Main) {
                     personFaces = faces
+                    personMediaUris = uris
                     personRelations = rels
                     personFacts = facts
                     personCoAppearances = coApps
@@ -297,6 +301,7 @@ fun PeopleScreen(
                 PersonDetailView(
                     person = selectedPerson,
                     faces = personFaces,
+                    mediaUris = personMediaUris,
                     relations = personRelations,
                     facts = personFacts,
                     coAppearances = personCoAppearances,
@@ -305,8 +310,14 @@ fun PeopleScreen(
                     hasUndoHistory = hasUndoHistory,
                     photoByUri = photoByUri,
                     gridColumns = gridColumns.coerceIn(2, 5),
-                    loadSharedUris = { otherId ->
-                        withContext(Dispatchers.IO) { store.sharedMediaUris(selectedPerson.id, otherId) }
+                    loadSharedUris = { otherId, exactOnly ->
+                        withContext(Dispatchers.IO) {
+                            if (exactOnly) {
+                                store.exactSharedMediaUris(listOf(selectedPerson.id, otherId), activeEngineId)
+                            } else {
+                                store.sharedMediaUris(selectedPerson.id, otherId)
+                            }
+                        }
                     },
                     onBack = {
                         if (initialPersonId != null && selectedPersonId == initialPersonId) onBack()
@@ -321,6 +332,11 @@ fun PeopleScreen(
                     onToggleMe = {
                         scope.launch(Dispatchers.IO) {
                             store.setPersonAsMe(selectedPerson.id, !selectedPerson.isMe)
+                        }
+                    },
+                    onTogglePet = {
+                        scope.launch(Dispatchers.IO) {
+                            store.setPersonIsPet(selectedPerson.id, !selectedPerson.isPet)
                         }
                     },
                     onManageRelations = { editingRelationsFor = selectedPerson },
@@ -488,13 +504,26 @@ private fun PeopleGridView(
     val scope = rememberCoroutineScope()
     val showBackToTop by remember { derivedStateOf { gridState.firstVisibleItemIndex > 4 } }
 
-    val filtered = remember(people, searchQuery, extraMatchedIds) {
+    var selectedCategory by remember { mutableStateOf("all") }
+    val hasPets = remember(people) { people.any { it.isPet } }
+    val filtered = remember(people, searchQuery, extraMatchedIds, selectedCategory, activeTab) {
+        val byCat = if (activeTab != PeopleTab.HOME) {
+            people
+        } else {
+            when (selectedCategory) {
+                "people" -> people.filterNot { it.isPet }
+                "pets" -> people.filter { it.isPet }
+                else -> people
+            }
+        }
         val q = searchQuery.trim()
-        if (q.isEmpty()) people
-        else people.filter {
+        if (q.isEmpty()) byCat
+        else byCat.filter {
             it.displayName.contains(q, ignoreCase = true) ||
                 it.id in extraMatchedIds ||
-                (it.isMe && q.equals("me", ignoreCase = true))
+                (it.isMe && q.equals("me", ignoreCase = true)) ||
+                (it.isPet && (q.equals("pet", ignoreCase = true) || q.equals("pets", ignoreCase = true) ||
+                    (it.petSpecies.isNotBlank() && it.petSpecies.contains(q, ignoreCase = true))))
         }
     }
 
@@ -541,18 +570,46 @@ private fun PeopleGridView(
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
 
-            if (mergeSuggestionCount > 0 && activeTab == PeopleTab.HOME) {
-                Row(
+            if (activeTab == PeopleTab.HOME && (hasPets || mergeSuggestionCount > 0)) {
+                LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PeopleMinimalPill(
-                        label = "Merge suggestions ($mergeSuggestionCount)",
-                        selected = false,
-                        onClick = onOpenMergeSuggestions
-                    )
+                    if (hasPets) {
+                        item {
+                            PeopleMinimalPill(
+                                label = "All",
+                                selected = selectedCategory == "all",
+                                onClick = { selectedCategory = "all" }
+                            )
+                        }
+                        item {
+                            PeopleMinimalPill(
+                                label = "People",
+                                selected = selectedCategory == "people",
+                                onClick = { selectedCategory = if (selectedCategory == "people") "all" else "people" }
+                            )
+                        }
+                        item {
+                            PeopleMinimalPill(
+                                label = "Pets",
+                                selected = selectedCategory == "pets",
+                                onClick = { selectedCategory = if (selectedCategory == "pets") "all" else "pets" }
+                            )
+                        }
+                    }
+                    if (mergeSuggestionCount > 0) {
+                        item {
+                            PeopleMinimalPill(
+                                label = "Merge suggestions ($mergeSuggestionCount)",
+                                selected = false,
+                                onClick = onOpenMergeSuggestions
+                            )
+                        }
+                    }
                 }
             } else {
                 Spacer(Modifier.height(8.dp))
@@ -748,6 +805,7 @@ private fun PeopleGridView(
 private fun PersonDetailView(
     person: PersonSummary,
     faces: List<StoredFace>,
+    mediaUris: Set<String>,
     relations: List<PersonRelation>,
     facts: List<PersonFact>,
     coAppearances: List<CoAppearanceSummary>,
@@ -756,13 +814,14 @@ private fun PersonDetailView(
     hasUndoHistory: Boolean,
     photoByUri: Map<String, MediaItem>,
     gridColumns: Int,
-    loadSharedUris: suspend (String) -> Set<String>,
+    loadSharedUris: suspend (String, Boolean) -> Set<String>,
     onBack: () -> Unit,
     onOpenPhoto: (MediaItem, List<MediaItem>) -> Unit,
     onOpenPerson: (String) -> Unit,
     onRename: () -> Unit,
     onMerge: () -> Unit,
     onToggleMe: () -> Unit,
+    onTogglePet: () -> Unit,
     onManageRelations: () -> Unit,
     onManageFacts: () -> Unit,
     onUndoLast: () -> Unit,
@@ -778,16 +837,38 @@ private fun PersonDetailView(
     var detailTab by remember(person.id) { mutableStateOf(PersonDetailTab.PHOTOS) }
     var photoFilter by remember(person.id) { mutableStateOf(PersonPhotoFilter.ALL) }
     var selectedCoPersonId by remember(person.id) { mutableStateOf<String?>(null) }
+    var exactComboOnly by remember(person.id) { mutableStateOf(false) }
     var sharedUrisWithSelected by remember(person.id) { mutableStateOf<Set<String>?>(null) }
 
-    LaunchedEffect(selectedCoPersonId, person.id) {
+    LaunchedEffect(selectedCoPersonId, exactComboOnly, person.id) {
         val coId = selectedCoPersonId
-        sharedUrisWithSelected = if (coId == null) null else loadSharedUris(coId)
+        sharedUrisWithSelected = if (coId == null) null else loadSharedUris(coId, exactComboOnly)
     }
 
-    val orderedItems = remember(faces, photoByUri, photoFilter, soloMediaUris, groupMediaUris, sharedUrisWithSelected) {
-        val base = faces.mapNotNull { face -> photoByUri[face.mediaUri]?.let { face to it } }
+    val orderedItems = remember(faces, mediaUris, photoByUri, photoFilter, soloMediaUris, groupMediaUris, sharedUrisWithSelected) {
+        val faceBacked = faces.mapNotNull { face -> photoByUri[face.mediaUri]?.let { face to it } }
             .distinctBy { it.second.uri }
+        val base = if (faceBacked.isNotEmpty()) {
+            faceBacked
+        } else {
+            mediaUris.mapNotNull { uri ->
+                photoByUri[uri]?.let { item ->
+                    StoredFace(
+                        mediaUri = uri,
+                        faceIndex = 0,
+                        clusterId = person.id,
+                        embedding = FloatArray(0),
+                        personId = person.id,
+                        boxLeft = 0f,
+                        boxTop = 0f,
+                        boxRight = 1f,
+                        boxBottom = 1f,
+                        confidence = person.petConfidence,
+                        engineId = person.engineId
+                    ) to item
+                }
+            }
+        }
         val byCo = sharedUrisWithSelected?.let { allowed -> base.filter { it.second.uri in allowed } } ?: base
         when (photoFilter) {
             PersonPhotoFilter.ALL -> byCo
@@ -836,8 +917,12 @@ private fun PersonDetailView(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val petBadge = if (person.isPet) {
+                        val sp = person.petSpecies.replaceFirstChar { it.uppercase() }
+                        if (sp.isNotBlank()) "$sp · " else "Pet · "
+                    } else ""
                     Text(
-                        text = "${orderedMedia.size} photos",
+                        text = "$petBadge${orderedMedia.size} photos",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -859,6 +944,20 @@ private fun PersonDetailView(
                             text = { Text(if (person.isMe) "Unmark as Me" else "Mark as Me") },
                             leadingIcon = { Icon(Icons.Outlined.Person, null) },
                             onClick = { menuExpanded = false; onToggleMe() }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    when {
+                                        person.autoDetectedPet && person.petSpecies.isNotBlank() ->
+                                            "Pet (auto-detected ${person.petSpecies})"
+                                        person.isPet -> "Remove pet label"
+                                        else -> "Categorize as pet"
+                                    }
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.Face, null) },
+                            onClick = { menuExpanded = false; onTogglePet() }
                         )
                         DropdownMenuItem(
                             text = { Text("Relationships") },
@@ -975,8 +1074,18 @@ private fun PersonDetailView(
                             selected = isSelected,
                             onClick = {
                                 selectedCoPersonId = if (isSelected) null else co.person.id
+                                if (isSelected) exactComboOnly = false
                             }
                         )
+                    }
+                    if (selectedCoPersonId != null) {
+                        item {
+                            PeopleMinimalPill(
+                                label = "Just us",
+                                selected = exactComboOnly,
+                                onClick = { exactComboOnly = !exactComboOnly }
+                            )
+                        }
                     }
                 }
             }

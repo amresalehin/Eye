@@ -16,6 +16,7 @@ object FaceRecognitionSettings {
     private const val KEY_ACTIVE_ENGINE = "active_face_engine"
     private const val KEY_ENABLED = "face_recognition_enabled"
     private const val KEY_VIDEO_ENABLED = "video_face_recognition_enabled"
+    private const val KEY_PET_ENABLED = "pet_recognition_enabled"
     private const val KEY_INDEX_ALL_FOLDERS = "index_all_folders"
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
 
@@ -30,6 +31,9 @@ object FaceRecognitionSettings {
 
     private val _videoEnabled = MutableStateFlow(false)
     @Volatile private var videoEnabledLoaded = false
+
+    private val _petEnabled = MutableStateFlow(true)
+    @Volatile private var petEnabledLoaded = false
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -115,6 +119,28 @@ object FaceRecognitionSettings {
         prefs(context).edit().putBoolean(KEY_VIDEO_ENABLED, enabled).apply()
         _videoEnabled.value = enabled
         videoEnabledLoaded = true
+    }
+
+    fun petRecognitionEnabledFlow(context: Context): StateFlow<Boolean> {
+        if (!petEnabledLoaded) {
+            _petEnabled.value = prefs(context).getBoolean(KEY_PET_ENABLED, true)
+            petEnabledLoaded = true
+        }
+        return _petEnabled.asStateFlow()
+    }
+
+    fun isPetRecognitionEnabled(context: Context): Boolean {
+        if (!petEnabledLoaded) {
+            _petEnabled.value = prefs(context).getBoolean(KEY_PET_ENABLED, true)
+            petEnabledLoaded = true
+        }
+        return _petEnabled.value
+    }
+
+    fun setPetRecognitionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PET_ENABLED, enabled).apply()
+        _petEnabled.value = enabled
+        petEnabledLoaded = true
     }
 
     private fun keyPrefix(engineId: String): String =

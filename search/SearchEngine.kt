@@ -1539,27 +1539,34 @@ class SearchEngine(private val context: Context) {
             }
             out
         }
-        val facePersonMatchUris: Set<String> = if (!searchSettings.includePeopleAndFaces || freeText.isBlank() || visibleNamedPeople.isEmpty()) {
+        val facePersonMatchUris: Set<String> = if (!searchSettings.includePeopleAndFaces || freeText.isBlank()) {
             emptySet()
         } else {
-            val matchedIds = visibleNamedPeople
-                .filter { matchesTextQuery(it.displayName, freeText) }
-                .map { it.id }
-                .toSet()
-            if (matchedIds.isEmpty()) {
-                emptySet()
-            } else {
-                withContext(Dispatchers.IO) {
-                    runCatchingNonCancellation {
-                        val eligibleFaceUris = media.asSequence()
-                            .filterNot { it.isTrashed || (!searchSettings.includeVideoFaces && it.isVideo) }
-                            .map { it.uri }
-                            .distinct()
-                            .toList()
+            withContext(Dispatchers.IO) {
+                runCatchingNonCancellation {
+                    val eligibleFaceUris = media.asSequence()
+                        .filterNot { it.isTrashed || (!searchSettings.includeVideoFaces && it.isVideo) }
+                        .map { it.uri }
+                        .distinct()
+                        .toList()
+                    val matchedIds = visibleNamedPeople
+                        .filter { matchesTextQuery(it.displayName, freeText) }
+                        .map { it.id }
+                        .toSet()
+                    val out = HashSet<String>()
+                    if (matchedIds.isNotEmpty()) {
                         val idx = faceStore.personMediaIndex(faceEngineId, eligibleFaceUris)
-                        matchedIds.flatMapTo(HashSet()) { id -> idx[id]?.mediaUris.orEmpty() }
-                    }.getOrDefault(emptySet())
-                }
+                        matchedIds.forEach { id -> out.addAll(idx[id]?.mediaUris.orEmpty()) }
+                    }
+                    out.addAll(
+                        faceStore.resolveNaturalLanguagePeopleQuery(
+                            query = freeText,
+                            engineId = faceEngineId,
+                            eligibleMediaUris = eligibleFaceUris
+                        )
+                    )
+                    out
+                }.getOrDefault(emptySet())
             }
         }
         val noteMatchUris: Set<String> = if (!searchSettings.includeNotes || freeText.isBlank()) {

@@ -1,5 +1,7 @@
 package com.amresalehin.emregallery.people.data
 
+import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
@@ -197,6 +199,20 @@ class FaceIndexingRepository(
 
             if (newlyDetectedSinceCluster > 0 || activeStore.unassignedFaceCount(engineId) > 0) {
                 activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
+            }
+
+            if (FaceRecognitionSettings.isPetRecognitionEnabled(appContext)) {
+                val petCandidateUris = candidates.filterNot { it.isVideo }.map { it.uri }
+                if (petCandidateUris.isNotEmpty()) {
+                    runCatching {
+                        PetRecognitionEngine.detectAndClusterPets(
+                            context = appContext,
+                            store = activeStore,
+                            candidateUris = petCandidateUris,
+                            engineId = engineId
+                        )
+                    }
+                }
             }
         }
 

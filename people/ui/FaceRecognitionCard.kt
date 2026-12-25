@@ -90,6 +90,9 @@ fun FaceRecognitionCard(
     val isVideoRecognitionEnabled by remember(context) {
         FaceRecognitionSettings.videoRecognitionEnabledFlow(context)
     }.collectAsStateWithLifecycle()
+    val isPetRecognitionEnabled by remember(context) {
+        FaceRecognitionSettings.petRecognitionEnabledFlow(context)
+    }.collectAsStateWithLifecycle()
 
     val selectedEngineId = when {
         activeEngineInSettings == YoloFaceConstants.ENGINE_ID -> YoloFaceConstants.ENGINE_ID
@@ -700,6 +703,31 @@ fun FaceRecognitionCard(
                         Switch(
                             checked = isVideoRecognitionEnabled,
                             onCheckedChange = { FaceRecognitionSettings.setVideoRecognitionEnabled(context, it) }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Detect pets",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Automatically recognize and group dogs, cats, and other pets",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isPetRecognitionEnabled,
+                            onCheckedChange = { FaceRecognitionSettings.setPetRecognitionEnabled(context, it) }
                         )
                     }
 

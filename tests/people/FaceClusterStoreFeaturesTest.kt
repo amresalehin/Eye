@@ -3,10 +3,15 @@ package com.amresalehin.emregallery.people.data
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emregallery.people.engine.RawFaceDetection
+import com.amresalehin.emregallery.intelligence.ask.AiMediaAnalysis
+import com.amresalehin.emregallery.people.engine.PetDetection
+import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
+import com.amresalehin.emregallery.people.engine.PetSpecies
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.engine.YoloFacePipeline
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -209,5 +214,129 @@ class FaceClusterStoreFeaturesTest {
         assertEquals(2, deduped.size)
         assertTrue(deduped.any { it.blurValue == 400f })
         assertTrue(deduped.any { it.blurValue == 300f })
+    }
+
+    @Test
+    fun polangExactGroupComboAndNaturalLanguageQueries_workCleanly() {
+        val embMe = unitVec(1f, 0f, 0f)
+        val embSis = unitVec(0f, 1f, 0f)
+        val embFriend = unitVec(0f, 0f, 1f)
+
+        // Photo 1: solo Me
+        store.replaceFacesForMedia("content://nl/solo_me", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embMe)), 1000L, engineId)
+        // Photo 2: EXACTLY Me + Sister
+        store.replaceFacesForMedia("content://nl/exact_two", listOf(
+            RawFaceDetection(0.1f, 0.1f, 0.3f, 0.3f, 0.95f, embedding = embMe),
+            RawFaceDetection(0.5f, 0.1f, 0.8f, 0.3f, 0.95f, embedding = embSis)
+        ), 2000L, engineId)
+        // Photo 3: Me + Sister + Friend (3 people)
+        store.replaceFacesForMedia("content://nl/group_three", listOf(
+            RawFaceDetection(0.1f, 0.1f, 0.3f, 0.3f, 0.95f, embedding = embMe),
+            RawFaceDetection(0.4f, 0.1f, 0.6f, 0.3f, 0.95f, embedding = embSis),
+            RawFaceDetection(0.7f, 0.1f, 0.9f, 0.3f, 0.95f, embedding = embFriend)
+        ), 3000L, engineId)
+
+        store.reclusterAll(distanceThreshold = 0.20, engineId = engineId)
+        val meId = store.facesForMedia("content://nl/solo_me", engineId).first().personId!!
+        val sisId = store.facesForMedia("content://nl/exact_two", engineId).first { it.personId != meId }.personId!!
+        val friendId = store.facesForMedia("content://nl/group_three", engineId).first { it.personId != meId && it.personId != sisId }.personId!!
+
+        store.renamePerson(meId, "Amre")
+        store.renamePerson(sisId, "Jui")
+        store.renamePerson(friendId, "Alex")
+        store.setPersonAsMe(meId, true)
+        store.upsertPersonRelation(sisId, meId, PersonRelationType.SIBLING.key, "Sister")
+        store.addPersonFact(friendId, "Nickname", "Lex")
+
+        // Inclusive shared vs exact N-people combo ("恰好这N人")
+        assertEquals(setOf("content://nl/exact_two", "content://nl/group_three"), store.sharedMediaUris(meId, sisId))
+        assertEquals(setOf("content://nl/exact_two"), store.exactSharedMediaUris(listOf(meId, sisId), engineId))
+
+        // Natural-language queries
+        assertEquals(setOf("content://nl/exact_two", "content://nl/group_three"), store.resolveNaturalLanguagePeopleQuery("me and my sister", engineId))
+        assertEquals(setOf("content://nl/exact_two"), store.resolveNaturalLanguagePeopleQuery("only me and Jui", engineId))
+        assertEquals(setOf("content://nl/solo_me"), store.resolveNaturalLanguagePeopleQuery("Amre solo", engineId))
+        assertEquals(setOf("content://nl/group_three"), store.resolveNaturalLanguagePeopleQuery("Lex", engineId))
+    }
+
+    @Test
+    fun petRecognitionAutomaticAndManualClustering_isSpeciesPartitionedAndIsolatedFromHumans() {
+        // 1. AI vision pet detection + idiom rejection
+        val hotDogAnalysis = AiMediaAnalysis(
+            mediaUri = "content://pet/hotdog",
+            title = "Street food hot dog",
+            description = "A tasty hot dog at the fair",
+            tags = listOf("hot dog", "food"),
+            suggestedCollection = ""
+        )
+        assertNull(PetRecognitionEngine.detectFromAiAnalysis(hotDogAnalysis))
+
+        val goldenAnalysis = AiMediaAnalysis(
+            mediaUri = "content://pet/dog_ai",
+            title = "Park walk",
+            description = "My golden retriever playing fetch",
+            tags = listOf("golden retriever", "park"),
+            suggestedCollection = ""
+        )
+        val aiPet = PetRecognitionEngine.detectFromAiAnalysis(goldenAnalysis)
+        assertNotNull(aiPet)
+        assertEquals(PetSpecies.DOG, aiPet!!.species)
+        assertEquals("golden retriever", aiPet.breedHint)
+
+        // 2. Semantic zero-shot pet detection
+        val dogProto = unitVec(1f, 0f, 0f)
+        val catProto = unitVec(0f, 1f, 0f)
+        val humanNeg = unitVec(0f, 0f, 1f)
+        val semDet = PetRecognitionEngine.detectFromSemanticEmbedding(
+            mediaUri = "content://pet/dog_sem",
+            imageEmbedding = unitVec(0.98f, 0.05f, 0.0f),
+            speciesPrototypes = mapOf(PetSpecies.DOG to dogProto, PetSpecies.CAT to catProto),
+            negativePrototypes = listOf(humanNeg)
+        )
+        assertNotNull(semDet)
+        assertEquals(PetSpecies.DOG, semDet!!.species)
+
+        // 3. Species-partitioned clustering in FaceClusterStore
+        val dogEmb1 = unitVec(1f, 0f, 0f)
+        val dogEmb2 = unitVec(0.99f, 0.05f, 0f)
+        val dogId1 = store.addOrClusterPetDetection(
+            PetDetection(mediaUri = "content://pet/d1", species = PetSpecies.DOG, confidence = 0.9f, detectionSource = PetRecognitionEngine.SOURCE_AI_VISION, visualEmbedding = dogEmb1),
+            engineId = engineId
+        )!!
+        val dogId2 = store.addOrClusterPetDetection(
+            PetDetection(mediaUri = "content://pet/d2", species = PetSpecies.DOG, confidence = 0.92f, detectionSource = PetRecognitionEngine.SOURCE_AI_VISION, visualEmbedding = dogEmb2),
+            engineId = engineId
+        )!!
+        // Same embedding vector but CAT species must NEVER merge into DOG cluster
+        val catId = store.addOrClusterPetDetection(
+            PetDetection(mediaUri = "content://pet/c1", species = PetSpecies.CAT, confidence = 0.88f, detectionSource = PetRecognitionEngine.SOURCE_SEMANTIC_VISION, visualEmbedding = dogEmb1),
+            engineId = engineId
+        )!!
+        assertEquals(dogId1, dogId2)
+        assertNotEquals(dogId1, catId)
+
+        // 4. Manual pet categorization is distinct from autoDetectedPet
+        store.replaceFacesForMedia("content://pet/human1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = unitVec(0f, 0f, 1f))), 1000L, engineId)
+        store.reclusterAll(distanceThreshold = 0.20, engineId = engineId)
+        val humanId = store.facesForMedia("content://pet/human1", engineId).first().personId!!
+        store.setPersonIsPet(humanId, true)
+
+        val allPeople = store.loadAllPeople(engineId).associateBy { it.id }
+        assertTrue(allPeople[humanId]!!.isPet)
+        assertFalse(allPeople[humanId]!!.autoDetectedPet)
+        assertTrue(allPeople[dogId1]!!.isPet)
+        assertTrue(allPeople[dogId1]!!.autoDetectedPet)
+        assertEquals("dog", allPeople[dogId1]!!.petSpecies)
+        assertEquals(setOf("content://pet/d1", "content://pet/d2"), store.mediaUrisForPerson(dogId1))
+
+        // 5. Natural-language pet query
+        assertEquals(setOf("content://pet/d1", "content://pet/d2"), store.resolveNaturalLanguagePeopleQuery("my dog", engineId))
+        assertEquals(setOf("content://pet/c1"), store.resolveNaturalLanguagePeopleQuery("cat", engineId))
+
+        // 6. Pet recognition setting toggle
+        assertTrue(FaceRecognitionSettings.isPetRecognitionEnabled(context))
+        FaceRecognitionSettings.setPetRecognitionEnabled(context, false)
+        assertFalse(FaceRecognitionSettings.isPetRecognitionEnabled(context))
+        FaceRecognitionSettings.setPetRecognitionEnabled(context, true)
     }
 }

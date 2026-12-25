@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
@@ -1345,7 +1348,30 @@ fun PeopleScreen(
             )
         } else {
             // Selected Person Own Page (Matching Image 2)
-            Row(
+            var selectedDetailUris by remember(selectedPerson?.id) { mutableStateOf<Set<String>>(emptySet()) }
+            val detailSelectionMode = selectedDetailUris.isNotEmpty()
+            val detailSlideSelectionController = remember(selectedPerson?.id) { HomeSlideSelectionController() }
+            val allDetailUris = remember(detailMedia) { detailMedia.mapTo(HashSet()) { it.uri } }
+            val allDetailSelected = allDetailUris.isNotEmpty() && allDetailUris.all { it in selectedDetailUris }
+
+            LaunchedEffect(allDetailUris) {
+                if (selectedDetailUris.isNotEmpty()) {
+                    val pruned = selectedDetailUris.intersect(allDetailUris)
+                    if (pruned != selectedDetailUris) selectedDetailUris = pruned
+                }
+            }
+
+            if (detailSelectionMode) {
+                CollectionSelectionTopBar(
+                    selectedCount = selectedDetailUris.size,
+                    allSelected = allDetailSelected,
+                    onClearSelection = { selectedDetailUris = emptySet() },
+                    onToggleSelectAll = {
+                        selectedDetailUris = if (allDetailSelected) emptySet() else allDetailUris
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            } else Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1713,6 +1739,25 @@ fun PeopleScreen(
                 }
             }
 
+            SideEffect {
+                detailSlideSelectionController.updateSelection(
+                    selectedUris = selectedDetailUris,
+                    onSelectionChange = { selectedDetailUris = it },
+                    onTap = { clicked ->
+                        if (selectedDetailUris.isNotEmpty()) {
+                            selectedDetailUris = if (clicked.uri in selectedDetailUris) {
+                                selectedDetailUris - clicked.uri
+                            } else {
+                                selectedDetailUris + clicked.uri
+                            }
+                        } else {
+                            stableDetailOpenHandler(clicked)
+                        }
+                    },
+                    orderedMedia = detailViewerOrderedMedia
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1728,6 +1773,7 @@ fun PeopleScreen(
                     flingBehavior = detailFlingBehavior,
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(rememberSlideSelectionGestureModifier(detailSlideSelectionController, detailListState))
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -1974,12 +2020,24 @@ fun PeopleScreen(
                             val isExpanded = group.dayLabel !in collapsedLabelSet
                             if (group.dayLabel.isNotBlank()) {
                                 item(key = "header_${group.dayKey}", contentType = "header") {
+                                    val allGroupSelected = remember(group.items, selectedDetailUris) {
+                                        group.items.isNotEmpty() && group.items.all { it.uri in selectedDetailUris }
+                                    }
                                     HomeGroupHeader(
                                         group = group,
                                         isExpanded = isExpanded,
                                         onToggleExpand = {
                                             if (isExpanded) collapsedDayLabels.add(group.dayLabel)
                                             else collapsedDayLabels.remove(group.dayLabel)
+                                        },
+                                        allSelected = allGroupSelected,
+                                        onToggleSelectGroup = {
+                                            val groupUris = group.items.mapTo(HashSet()) { it.uri }
+                                            selectedDetailUris = if (allGroupSelected) {
+                                                selectedDetailUris - groupUris
+                                            } else {
+                                                selectedDetailUris + groupUris
+                                            }
                                         }
                                     )
                                 }
@@ -1994,9 +2052,15 @@ fun PeopleScreen(
                                     val item = group.items[itemIndex]
                                     CollectionMediaListRow(
                                         item = item,
-                                        selected = false,
+                                        selected = item.uri in selectedDetailUris,
                                         onClick = {
-                                            if (onOpenPersonMedia != null) {
+                                            if (detailSelectionMode) {
+                                                selectedDetailUris = if (item.uri in selectedDetailUris) {
+                                                    selectedDetailUris - item.uri
+                                                } else {
+                                                    selectedDetailUris + item.uri
+                                                }
+                                            } else if (onOpenPersonMedia != null) {
                                                 onOpenPersonMedia(item, detailViewerOrderedMedia)
                                             } else {
                                                 onOpenMedia(item)
@@ -2004,8 +2068,9 @@ fun PeopleScreen(
                                         },
                                         onLongClick = {
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            selectedMediaForAction = item
-                                        }
+                                            selectedDetailUris = selectedDetailUris + item.uri
+                                        },
+                                        dragSelectionController = detailSlideSelectionController
                                     )
                                 }
                             } else if (isExpanded) {
@@ -2023,9 +2088,18 @@ fun PeopleScreen(
                                             columns = detailPinchGridColumns,
                                             blockIndex = rowIndex,
                                             isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
+                                            selectedUris = selectedDetailUris,
+                                            dragSelectionController = detailSlideSelectionController,
                                             onLongPress = { item ->
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                selectedMediaForAction = item
+                                                selectedDetailUris = selectedDetailUris + item.uri
+                                            },
+                                            onToggleSelection = { item ->
+                                                selectedDetailUris = if (item.uri in selectedDetailUris) {
+                                                    selectedDetailUris - item.uri
+                                                } else {
+                                                    selectedDetailUris + item.uri
+                                                }
                                             },
                                             onOpen = stableDetailOpenHandler
                                         )
@@ -2035,9 +2109,18 @@ fun PeopleScreen(
                                             containerWidth = detailContainerWidth,
                                             rowIndex = rowIndex,
                                             isSquare = (normalizedDetailGridStyle == "square"),
+                                            selectedUris = selectedDetailUris,
+                                            dragSelectionController = detailSlideSelectionController,
                                             onLongPress = { item ->
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                selectedMediaForAction = item
+                                                selectedDetailUris = selectedDetailUris + item.uri
+                                            },
+                                            onToggleSelection = { item ->
+                                                selectedDetailUris = if (item.uri in selectedDetailUris) {
+                                                    selectedDetailUris - item.uri
+                                                } else {
+                                                    selectedDetailUris + item.uri
+                                                }
                                             },
                                             onOpen = stableDetailOpenHandler
                                         )
@@ -2064,8 +2147,84 @@ fun PeopleScreen(
                         previewSections = detailScrollbarPreviewSections
                     )
                     CollectionBackToTopButton(
-                        visible = showDetailBackToTop,
+                        visible = showDetailBackToTop && !detailSelectionMode,
                         onClick = { reloadScope.launch { detailListState.scrollToItem(0) } }
+                    )
+                }
+                if (detailSelectionMode && selectedPerson != null) {
+                    val activePersonId = selectedPerson.id
+                    val selectedList = remember(selectedDetailUris) { selectedDetailUris.toList() }
+                    val detailActions = buildList {
+                        if (selectedList.size == 1) {
+                            add(
+                                CatalogueSelectionAction(
+                                    label = "Cover",
+                                    icon = Icons.Outlined.Photo,
+                                    onClick = {
+                                        val mUri = selectedList.first()
+                                        selectedDetailUris = emptySet()
+                                        reloadScope.launch(Dispatchers.IO) {
+                                            store.setPersonCover(activePersonId, mUri)
+                                            reload()
+                                        }
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Move",
+                                icon = Icons.Outlined.DriveFileMove,
+                                onClick = {
+                                    val uris = selectedList
+                                    val engId = selectedEngineId
+                                    selectedDetailUris = emptySet()
+                                    reloadScope.launch(Dispatchers.IO) {
+                                        val keys = uris.flatMap { mUri ->
+                                            store.facesForMedia(mUri, engineId = engId)
+                                                .filter { it.personId == activePersonId }
+                                                .map { it.mediaUri to it.faceIndex }
+                                        }
+                                        if (keys.isNotEmpty()) {
+                                            withContext(Dispatchers.Main) {
+                                                facesToAssign = keys
+                                                assignExcludePersonId = activePersonId
+                                                assignSourceMediaUri = uris.singleOrNull()
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Remove",
+                                icon = Icons.Outlined.Delete,
+                                isDestructive = true,
+                                onClick = {
+                                    val uris = selectedList
+                                    val engId = selectedEngineId
+                                    selectedDetailUris = emptySet()
+                                    reloadScope.launch(Dispatchers.IO) {
+                                        val keys = uris.flatMap { mUri ->
+                                            store.facesForMedia(mUri, engineId = engId)
+                                                .filter { it.personId == activePersonId }
+                                                .map { it.mediaUri to it.faceIndex }
+                                        }
+                                        if (keys.isNotEmpty()) {
+                                            store.removeFacesFromPerson(keys, engineId = engId)
+                                            reload()
+                                        }
+                                    }
+                                }
+                            )
+                        )
+                    }
+                    CollectionSelectionActionBar(
+                        actions = detailActions,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
                     )
                 }
             }

@@ -2045,13 +2045,25 @@ private fun SubmittedResultsContent(
                         key = "search_date_group_${group.dayKey}",
                         contentType = "date_header"
                     ) {
+                        val allGroupSelected = remember(group.items, selectedResultUris) {
+                            group.items.isNotEmpty() && group.items.all { it.uri in selectedResultUris }
+                        }
                         Column(modifier = Modifier.fillMaxWidth()) {
                             SearchDateGroupHeader(
                                 label = group.dayLabel,
                                 count = group.items.size,
                                 isExpanded = !isCollapsed,
                                 onToggleExpand = { onToggleGroupCollapse(group.dayKey) },
-                                isDark = isDark
+                                isDark = isDark,
+                                allSelected = allGroupSelected,
+                                onToggleSelectGroup = {
+                                    val groupUris = group.items.mapTo(HashSet()) { it.uri }
+                                    selectedResultUris = if (allGroupSelected) {
+                                        selectedResultUris - groupUris
+                                    } else {
+                                        selectedResultUris + groupUris
+                                    }
+                                }
                             )
                             Spacer(Modifier.height(4.dp))
                         }

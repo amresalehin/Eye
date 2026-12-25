@@ -575,14 +575,21 @@ fun BinScreen(
                                         key = "bin_section_${section.key}_$sectionIndex",
                                         span = StaggeredGridItemSpan.FullLine
                                     ) {
-                                        Text(
-                                            title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                        val allSectionSelected = section.items.isNotEmpty() && section.items.all { it.uri in selectedUris }
+                                        SectionSelectAllHeader(
+                                            title = title,
+                                            itemCount = section.items.size,
+                                            allSelected = allSectionSelected,
+                                            onToggleSelectGroup = {
+                                                val sectionUris = section.items.mapTo(HashSet()) { it.uri }
+                                                selectedUris = if (allSectionSelected) {
+                                                    selectedUris - sectionUris
+                                                } else {
+                                                    selectedUris + sectionUris
+                                                }
+                                            },
                                             modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(top = 8.dp, bottom = 2.dp)
+                                                .padding(top = 6.dp, bottom = 2.dp)
                                                 .testTag("bin_group_header_$sectionIndex")
                                         )
                                     }
@@ -636,14 +643,21 @@ fun BinScreen(
                                     key = "bin_section_${section.key}_$sectionIndex",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
-                                    Text(
-                                        title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                    val allSectionSelected = section.items.isNotEmpty() && section.items.all { it.uri in selectedUris }
+                                    SectionSelectAllHeader(
+                                        title = title,
+                                        itemCount = section.items.size,
+                                        allSelected = allSectionSelected,
+                                        onToggleSelectGroup = {
+                                            val sectionUris = section.items.mapTo(HashSet()) { it.uri }
+                                            selectedUris = if (allSectionSelected) {
+                                                selectedUris - sectionUris
+                                            } else {
+                                                selectedUris + sectionUris
+                                            }
+                                        },
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 8.dp, bottom = 2.dp)
+                                            .padding(top = 6.dp, bottom = 2.dp)
                                             .testTag("bin_group_header_$sectionIndex")
                                     )
                                 }

@@ -2377,6 +2377,82 @@ internal fun computeTrueMosaicQuiltLayout(
 }
 
 @Composable
+fun GroupSelectAllCheckbox(
+    allSelected: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Checkbox, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.size(22.dp),
+            shape = CircleShape,
+            color = if (allSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            border = BorderStroke(
+                width = 1.5.dp,
+                color = if (allSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                }
+            )
+        ) {
+            if (allSelected) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.padding(3.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionSelectAllHeader(
+    title: String,
+    itemCount: Int,
+    allSelected: Boolean,
+    onToggleSelectGroup: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        GroupSelectAllCheckbox(
+            allSelected = allSelected,
+            contentDescription = if (allSelected) "Deselect all in $title" else "Select all in $title",
+            onClick = onToggleSelectGroup
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = if (itemCount == 1) "1 item" else "$itemCount items",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 fun HomeGroupHeader(
     group: DayGroup,
     isExpanded: Boolean,
@@ -2403,36 +2479,15 @@ fun HomeGroupHeader(
             .padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
         if (onToggleSelectGroup != null) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.Checkbox, onClick = onToggleSelectGroup),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    modifier = Modifier.size(22.dp),
-                    shape = CircleShape,
-                    color = if (allSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    border = BorderStroke(
-                        width = 1.5.dp,
-                        color = if (allSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                        }
-                    )
-                ) {
-                    if (allSelected) {
-                        Icon(
-                            imageVector = Icons.Outlined.Check,
-                            contentDescription = "Deselect all in ${group.dayLabel}",
-                            modifier = Modifier.padding(3.dp)
-                        )
-                    }
-                }
-            }
+            GroupSelectAllCheckbox(
+                allSelected = allSelected,
+                contentDescription = if (allSelected) {
+                    "Deselect all in ${group.dayLabel}"
+                } else {
+                    "Select all in ${group.dayLabel}"
+                },
+                onClick = onToggleSelectGroup
+            )
             Spacer(Modifier.width(6.dp))
         }
         MiddleEllipsizedText(
@@ -2467,6 +2522,108 @@ fun HomeGroupHeader(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun rememberSlideSelectionGestureModifier(
+    controller: HomeSlideSelectionController,
+    listState: LazyListState
+): Modifier {
+    val density = LocalDensity.current
+    var listCoordinates by remember(listState, controller) {
+        mutableStateOf<LayoutCoordinates?>(null)
+    }
+    val latestListCoordinates = rememberUpdatedState(listCoordinates)
+
+    return Modifier
+        .onGloballyPositioned { coordinates ->
+            listCoordinates = coordinates
+            controller.updateViewport(
+                bounds = coordinates.boundsInRoot(),
+                edgeZonePx = with(density) { 160.dp.toPx() },
+                maxEdgeVelocityPxPerSecond = with(density) { 2_400.dp.toPx() }
+            )
+        }
+        .pointerInput(controller, listState) {
+            coroutineScope {
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    if (listState.isScrollInProgress) {
+                        return@awaitEachGesture
+                    }
+                    val startCoordinates = latestListCoordinates.value
+                        ?: return@awaitEachGesture
+                    val startPositionInRoot = startCoordinates.localToRoot(down.position)
+                    val startItem = controller.itemAt(startPositionInRoot)
+                        ?: return@awaitEachGesture
+
+                    val longPress = awaitLongPressOrCancellation(down.id)
+                    if (longPress == null) {
+                        val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
+                        val singlePointer = currentEvent.changes.size == 1
+                        if (upChange != null &&
+                            !upChange.pressed &&
+                            !upChange.isConsumed &&
+                            !down.isConsumed &&
+                            singlePointer &&
+                            !listState.isScrollInProgress
+                        ) {
+                            val delta = upChange.position - down.position
+                            val touchSlop = viewConfiguration.touchSlop
+                            val distanceSquared = delta.x * delta.x + delta.y * delta.y
+                            if (distanceSquared <= touchSlop * touchSlop) {
+                                controller.tap(startItem)
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    controller.begin(startItem)
+                    try {
+                        longPress.consume()
+                        var pointerPositionInRoot = startCoordinates.localToRoot(longPress.position)
+                        controller.selectAt(pointerPositionInRoot)
+
+                        val autoScrollJob = launch {
+                            var previousFrameNanos = 0L
+                            while (isActive) {
+                                val frameNanos = withFrameNanos { it }
+                                val previous = previousFrameNanos
+                                previousFrameNanos = frameNanos
+                                val velocity = controller.edgeScrollVelocity(pointerPositionInRoot)
+                                if (previous == 0L || velocity == 0f) continue
+
+                                val frameSeconds = (
+                                    (frameNanos - previous).coerceAtLeast(0L) /
+                                        1_000_000_000f
+                                    ).coerceAtMost(0.05f)
+                                val scrollDelta = velocity * frameSeconds
+                                if (kotlin.math.abs(scrollDelta) >= 0.25f) {
+                                    listState.scrollBy(scrollDelta)
+                                    controller.selectAt(pointerPositionInRoot)
+                                }
+                            }
+                        }
+
+                        try {
+                            drag(longPress.id) { change ->
+                                val activeCoordinates = latestListCoordinates.value ?: startCoordinates
+                                pointerPositionInRoot = activeCoordinates.localToRoot(change.position)
+                                controller.selectAt(pointerPositionInRoot)
+                                change.consume()
+                            }
+                        } finally {
+                            autoScrollJob.cancel()
+                        }
+                    } finally {
+                        controller.end()
+                    }
+                }
+            }
+        }
+}
+
 @Composable
 internal fun rememberSlideSelectionGestureModifier(
     controller: HomeSlideSelectionController,

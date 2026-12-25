@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -366,6 +367,25 @@ fun AddPhotosToAlbumDialog(
         }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val pickerGridState = rememberLazyGridState()
+    val slideSelectionController = remember(album.id) { HomeSlideSelectionController() }
+    val allFilteredSelected = remember(filteredCandidates, selectedUris) {
+        filteredCandidates.isNotEmpty() && filteredCandidates.all { it.uri in selectedUris }
+    }
+    SideEffect {
+        slideSelectionController.updateSelection(
+            selectedUris = selectedUris,
+            onSelectionChange = { selectedUris = it },
+            onTap = { item ->
+                selectedUris = if (item.uri in selectedUris) {
+                    selectedUris - item.uri
+                } else {
+                    selectedUris + item.uri
+                }
+            },
+            orderedMedia = filteredCandidates
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -402,6 +422,21 @@ fun AddPhotosToAlbumDialog(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (filteredCandidates.isNotEmpty()) {
+                        SectionSelectAllHeader(
+                            title = if (allFilteredSelected) "Deselect all" else "Select all",
+                            itemCount = filteredCandidates.size,
+                            allSelected = allFilteredSelected,
+                            onToggleSelectGroup = {
+                                val visibleUris = filteredCandidates.mapTo(HashSet()) { it.uri }
+                                selectedUris = if (allFilteredSelected) {
+                                    selectedUris - visibleUris
+                                } else {
+                                    selectedUris + visibleUris
+                                }
+                            }
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -418,8 +453,11 @@ fun AddPhotosToAlbumDialog(
                         } else {
                             LazyVerticalGrid(
                                 flingBehavior = rememberGalleryFlingBehavior(),
+                                state = pickerGridState,
                                 columns = GridCells.Fixed(3),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(rememberSlideSelectionGestureModifier(slideSelectionController, pickerGridState)),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -428,14 +466,8 @@ fun AddPhotosToAlbumDialog(
                                     Box(
                                         modifier = Modifier
                                             .aspectRatio(1f)
+                                            .then(rememberSlideSelectionTargetModifier(item, slideSelectionController))
                                             .clip(RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                selectedUris = if (isSelected) {
-                                                    selectedUris - item.uri
-                                                } else {
-                                                    selectedUris + item.uri
-                                                }
-                                            }
                                     ) {
                                         AsyncImage(
                                             model = remember(item.uri, context) {

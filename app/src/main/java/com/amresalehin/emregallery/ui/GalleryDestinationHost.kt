@@ -333,6 +333,8 @@ fun GalleryDestinationHost(
                 lockedFolderPinHash = generalPrefs.lockedFolderPinHash,
                 topContentPadding = topContentPadding,
                 bottomContentPadding = bottomContentPadding,
+                selectedUris = navState.homeSelectedUris,
+                onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },
                 viewModel = viewModel,
                 actions = actions,
                 modalState = modalState,
@@ -363,6 +365,8 @@ fun GalleryDestinationHost(
                 lockedFolderPinHash = generalPrefs.lockedFolderPinHash,
                 topContentPadding = topContentPadding,
                 bottomContentPadding = bottomContentPadding,
+                selectedUris = navState.homeSelectedUris,
+                onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },
                 viewModel = viewModel,
                 actions = actions,
                 modalState = modalState,
@@ -1099,7 +1103,7 @@ private fun CollectionMediaHost(
                 },
                 selectedUris = navState.homeSelectedUris,
                 onSelectionChange = { viewModel.navigation.setHomeSelectedUris(it) },
-                enableSlideSelection = false,
+                enableSlideSelection = true,
                 onOpen = onOpenInViewer
             )
         }
@@ -1116,6 +1120,8 @@ private fun FilteredCollectionHomeScreen(
     lockedFolderPinHash: String?,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
+    selectedUris: Set<String>,
+    onSelectionChange: (Set<String>) -> Unit,
     viewModel: GalleryViewModel,
     actions: MediaActionsController,
     modalState: GalleryModalState,
@@ -1149,7 +1155,13 @@ private fun FilteredCollectionHomeScreen(
             }
         },
         onShareItems = { uris -> actions.shareItems(allMedia.filter { it.uri in uris }) },
-        onAddToAlbum = null,
+        onAddToAlbum = { uris ->
+            val selected = allMedia.filter { it.uri in uris }
+            if (selected.isNotEmpty()) modalState.openAddToAlbum(selected)
+        },
+        selectedUris = selectedUris,
+        onSelectionChange = onSelectionChange,
+        enableSlideSelection = true,
         onOpen = onOpenInViewer
     )
 }

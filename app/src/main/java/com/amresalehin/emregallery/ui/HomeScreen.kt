@@ -1700,7 +1700,8 @@ fun HomeScreen(
                                         onOpen(item, expandedViewerMedia)
                                     }
                                 },
-                                onLongClick = { onSelectionChange(selectedUris + item.uri) }
+                                onLongClick = { onSelectionChange(selectedUris + item.uri) },
+                                dragSelectionController = slideSelectionController
                             )
                         }
                         }

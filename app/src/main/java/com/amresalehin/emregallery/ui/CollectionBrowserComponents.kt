@@ -178,14 +178,22 @@ fun CollectionMediaListRow(
     item: MediaItem,
     selected: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    dragSelectionController: HomeSlideSelectionController? = null
 ) {
     val context = LocalContext.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .then(rememberSlideSelectionTargetModifier(item, dragSelectionController))
             .clip(RoundedCornerShape(10.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .then(
+                if (dragSelectionController == null) {
+                    Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                } else {
+                    Modifier
+                }
+            )
             .testTag("collection_media_row_" + item.id),
         shape = RoundedCornerShape(10.dp),
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer

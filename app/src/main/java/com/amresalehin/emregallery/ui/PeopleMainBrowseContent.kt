@@ -106,6 +106,36 @@ internal fun PeopleMainBrowseContent(
                 }
             }
         }
+        var selectedMainSearchUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+        val mainSearchSlideController = remember { HomeSlideSelectionController() }
+        val allMainSearchUris = remember(mainSearchMedia) { mainSearchMedia.mapTo(HashSet()) { it.uri } }
+        val allMainSearchSelected = allMainSearchUris.isNotEmpty() && allMainSearchUris.all { it in selectedMainSearchUris }
+
+        LaunchedEffect(allMainSearchUris) {
+            if (selectedMainSearchUris.isNotEmpty()) {
+                val pruned = selectedMainSearchUris.intersect(allMainSearchUris)
+                if (pruned != selectedMainSearchUris) selectedMainSearchUris = pruned
+            }
+        }
+
+        SideEffect {
+            mainSearchSlideController.updateSelection(
+                selectedUris = selectedMainSearchUris,
+                onSelectionChange = { selectedMainSearchUris = it },
+                onTap = { clicked ->
+                    if (selectedMainSearchUris.isNotEmpty()) {
+                        selectedMainSearchUris = if (clicked.uri in selectedMainSearchUris) {
+                            selectedMainSearchUris - clicked.uri
+                        } else {
+                            selectedMainSearchUris + clicked.uri
+                        }
+                    } else {
+                        stableMainOpenHandler(clicked)
+                    }
+                },
+                orderedMedia = mainSearchViewerOrderedMedia
+            )
+        }
 
         Box(
             modifier = Modifier
@@ -120,7 +150,9 @@ internal fun PeopleMainBrowseContent(
             LazyColumn(
                 state = mainSearchListState,
                 flingBehavior = galleryFlingBehavior,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(rememberSlideSelectionGestureModifier(mainSearchSlideController, mainSearchListState)),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -129,6 +161,18 @@ internal fun PeopleMainBrowseContent(
                 ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (selectedMainSearchUris.isNotEmpty()) {
+                    item(key = "people_search_selection_bar") {
+                        CollectionSelectionTopBar(
+                            selectedCount = selectedMainSearchUris.size,
+                            allSelected = allMainSearchSelected,
+                            onClearSelection = { selectedMainSearchUris = emptySet() },
+                            onToggleSelectAll = {
+                                selectedMainSearchUris = if (allMainSearchSelected) emptySet() else allMainSearchUris
+                            }
+                        )
+                    }
+                }
                 item(key = "people_search_results_header") {
                     PeopleSearchResultsHeader(
                         people = activeMainPeopleSummaries,
@@ -169,10 +213,22 @@ internal fun PeopleMainBrowseContent(
                     mainSearchGroupedRows.forEach { (group, rowChunks) ->
                         if (group.dayLabel.isNotBlank()) {
                             item(key = "main_search_header_${group.dayKey}", contentType = "header") {
+                                val allGroupSelected = remember(group.items, selectedMainSearchUris) {
+                                    group.items.isNotEmpty() && group.items.all { it.uri in selectedMainSearchUris }
+                                }
                                 HomeGroupHeader(
                                     group = group,
                                     isExpanded = true,
-                                    onToggleExpand = {}
+                                    onToggleExpand = {},
+                                    allSelected = allGroupSelected,
+                                    onToggleSelectGroup = {
+                                        val groupUris = group.items.mapTo(HashSet()) { it.uri }
+                                        selectedMainSearchUris = if (allGroupSelected) {
+                                            selectedMainSearchUris - groupUris
+                                        } else {
+                                            selectedMainSearchUris + groupUris
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -190,6 +246,15 @@ internal fun PeopleMainBrowseContent(
                                     columns = gridColumns.coerceIn(1, 6),
                                     blockIndex = rowIndex,
                                     isLastRowInGroup = (rowIndex == rowChunks.lastIndex),
+                                    selectedUris = selectedMainSearchUris,
+                                    dragSelectionController = mainSearchSlideController,
+                                    onToggleSelection = { clicked ->
+                                        selectedMainSearchUris = if (clicked.uri in selectedMainSearchUris) {
+                                            selectedMainSearchUris - clicked.uri
+                                        } else {
+                                            selectedMainSearchUris + clicked.uri
+                                        }
+                                    },
                                     onOpen = stableMainOpenHandler
                                 )
                             } else {
@@ -198,6 +263,15 @@ internal fun PeopleMainBrowseContent(
                                     containerWidth = mainContainerWidth,
                                     rowIndex = rowIndex,
                                     isSquare = (mainNormStyle == "square"),
+                                    selectedUris = selectedMainSearchUris,
+                                    dragSelectionController = mainSearchSlideController,
+                                    onToggleSelection = { clicked ->
+                                        selectedMainSearchUris = if (clicked.uri in selectedMainSearchUris) {
+                                            selectedMainSearchUris - clicked.uri
+                                        } else {
+                                            selectedMainSearchUris + clicked.uri
+                                        }
+                                    },
                                     onOpen = stableMainOpenHandler
                                 )
                             }

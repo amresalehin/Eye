@@ -1003,7 +1003,9 @@ fun SearchDateGroupHeader(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     modifier: Modifier = Modifier,
-    isDark: Boolean = false
+    isDark: Boolean = false,
+    allSelected: Boolean = false,
+    onToggleSelectGroup: (() -> Unit)? = null
 ) {
     val textColor = searchPrimaryTextColor(isDark)
     val secondaryText = searchSecondaryTextColor(isDark)
@@ -1015,6 +1017,14 @@ fun SearchDateGroupHeader(
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onToggleSelectGroup != null) {
+            GroupSelectAllCheckbox(
+                allSelected = allSelected,
+                contentDescription = if (allSelected) "Deselect all in $label" else "Select all in $label",
+                onClick = onToggleSelectGroup
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         MiddleEllipsizedText(
             text = label,
             style = MaterialTheme.typography.titleMedium.copy(

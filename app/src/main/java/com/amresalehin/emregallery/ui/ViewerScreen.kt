@@ -218,6 +218,21 @@ fun ViewerScreen(
     val viewerStackTopPicks by viewerPrefsRepo.stackTopPicks.collectAsState(initial = emptyMap())
     val viewerFavourites by viewerPrefsRepo.favourites.collectAsState(initial = emptySet())
     var localBinnedStackUris by remember(items) { mutableStateOf<Set<String>>(emptySet()) }
+    var viewerStackVisualSignals by remember {
+        mutableStateOf(com.amresalehin.emregallery.data.PhotoStackSignalStore.peekCachedSignals())
+    }
+    LaunchedEffect(viewerPhotoStacksEnabled, items, localBinnedStackUris, storyGroups) {
+        val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
+        if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
+            return@LaunchedEffect
+        }
+        val loaded = com.amresalehin.emregallery.data.PhotoStackSignalStore.loadSignalsForMedia(
+            context = context,
+            media = eligibleItems,
+            onProgressiveUpdate = { partial -> viewerStackVisualSignals = partial }
+        )
+        viewerStackVisualSignals = loaded
+    }
     val viewerStackProjection = remember(
         items,
         localBinnedStackUris,
@@ -225,7 +240,8 @@ fun ViewerScreen(
         viewerUnstackedStackIds,
         viewerStackTopPicks,
         viewerFavourites,
-        storyGroups
+        storyGroups,
+        viewerStackVisualSignals
     ) {
         val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
         if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
@@ -235,7 +251,8 @@ fun ViewerScreen(
                 sortedMedia = eligibleItems,
                 unstackedIds = viewerUnstackedStackIds,
                 customTopPicks = viewerStackTopPicks,
-                favourites = viewerFavourites
+                favourites = viewerFavourites,
+                visualSignals = viewerStackVisualSignals
             )
         }
     }

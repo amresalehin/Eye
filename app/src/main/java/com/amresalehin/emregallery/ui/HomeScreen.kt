@@ -597,13 +597,31 @@ fun HomeScreen(
     // outside that composition prevents the hidden Home list from being reconstructed
     // as an empty LazyColumn (which would clamp its retained scroll index to zero).
     val persistentGridState = gridState ?: remember(listState) { HomeScreenGridState() }
+    var stackVisualSignals by remember {
+        mutableStateOf(com.amresalehin.emregallery.data.PhotoStackSignalStore.peekCachedSignals())
+    }
+    LaunchedEffect(photoStacksEnabled, collectionDisplayMedia, sortOrder) {
+        if (!photoStacksEnabled ||
+            collectionDisplayMedia.size < 2 ||
+            com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder)
+        ) {
+            return@LaunchedEffect
+        }
+        val loaded = com.amresalehin.emregallery.data.PhotoStackSignalStore.loadSignalsForMedia(
+            context = context,
+            media = collectionDisplayMedia,
+            onProgressiveUpdate = { partial -> stackVisualSignals = partial }
+        )
+        stackVisualSignals = loaded
+    }
     val stackProjection = remember(
         collectionDisplayMedia,
         photoStacksEnabled,
         unstackedStackIds,
         stackTopPicks,
         favouritesSet,
-        sortOrder
+        sortOrder,
+        stackVisualSignals
     ) {
         if (!photoStacksEnabled || com.amresalehin.emregallery.data.RandomSortOrder.isRandom(sortOrder)) {
             com.amresalehin.emregallery.data.StackedMediaProjection(collectionDisplayMedia, emptyMap(), emptyMap())
@@ -612,7 +630,8 @@ fun HomeScreen(
                 sortedMedia = collectionDisplayMedia,
                 unstackedIds = unstackedStackIds,
                 customTopPicks = stackTopPicks,
-                favourites = favouritesSet
+                favourites = favouritesSet,
+                visualSignals = stackVisualSignals
             )
         }
     }

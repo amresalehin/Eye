@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.History
@@ -79,6 +80,7 @@ import java.util.Locale
 
 internal enum class PeopleTab(val label: String, val icon: ImageVector) {
     HOME("People", Icons.Outlined.Face),
+    MERGE("Merge", Icons.Outlined.CompareArrows),
     HIDDEN("Hidden", Icons.Outlined.VisibilityOff),
     HISTORY("History", Icons.Outlined.History)
 }
@@ -320,6 +322,7 @@ private fun PeopleCapsuleBottomNavigationBar(
 internal fun PeopleFloatingNavigationBar(
     current: PeopleTab,
     hiddenBadgeCount: Int,
+    mergeBadgeCount: Int = 0,
     onSelect: (PeopleTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -329,7 +332,11 @@ internal fun PeopleFloatingNavigationBar(
                 label = tab.label,
                 icon = tab.icon,
                 selected = current == tab,
-                badgeCount = if (tab == PeopleTab.HIDDEN) hiddenBadgeCount else 0,
+                badgeCount = when (tab) {
+                    PeopleTab.MERGE -> mergeBadgeCount
+                    PeopleTab.HIDDEN -> hiddenBadgeCount
+                    else -> 0
+                },
                 testTag = "people_nav_${tab.label.lowercase(Locale.ROOT)}",
                 onClick = { onSelect(tab) }
             )

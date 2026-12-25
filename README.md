@@ -35,8 +35,6 @@ Emre is built to feel calm, monochrome, and entirely yours—gathering your phot
 
 ## Folder Structure
 
-Kotlin source code is organized into **18 top-level domain folders** mapped via `sourceSets` in `app/build.gradle.kts`, keeping navigation flat while preserving standard `com.amresalehin.emregallery.*` package declarations.
-
 ```text
 Emre/
 ├── assist/                  # Android Assist system voice overlay & actions
@@ -100,7 +98,3 @@ cd eye
 ```
 
 Optional local flags: `-PbuildLlamaNative=false` · `-PenableChaquopy=false` · `-PenableImageToolbox=false`
-
-## License
-
-`[All Rights Reserved]`

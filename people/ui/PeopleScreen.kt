@@ -15,6 +15,24 @@ import com.amresalehin.emregallery.gallery.home.FastScrollSection
 import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
 import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
 import com.amresalehin.emregallery.gallery.home.HomeSlideSelectionController
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.SortByAlpha
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.testTag
+import com.amresalehin.emregallery.core.catalog.RandomSortOrder
+import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
+import kotlin.math.roundToInt
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureModifier
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -206,7 +224,7 @@ fun PeopleScreen(
     initialPersonId: String? = null,
     isVisible: Boolean = true,
     gridColumns: Int = 3,
-    @Suppress("UNUSED_PARAMETER") gridStyle: String = "square",
+    gridStyle: String = "square",
     onOpenPersonMedia: ((MediaItem, List<MediaItem>) -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") isMediaCatalogReady: Boolean = true,
     @Suppress("UNUSED_PARAMETER") isRefreshing: Boolean = false,
@@ -244,7 +262,6 @@ fun PeopleScreen(
     var renamingPerson by remember { mutableStateOf<PersonSummary?>(null) }
     var mergingPerson by remember { mutableStateOf<PersonSummary?>(null) }
     var editingFace by remember { mutableStateOf<StoredFace?>(null) }
-    var showMergeSuggestionsDialog by remember { mutableStateOf(false) }
     var editingRelationsFor by remember { mutableStateOf<PersonSummary?>(null) }
     var editingFactsFor by remember { mutableStateOf<PersonSummary?>(null) }
     var bulkAssignFaces by remember { mutableStateOf<Pair<String, List<Pair<String, Int>>>?>(null) }
@@ -357,14 +374,13 @@ fun PeopleScreen(
         searchQuery = searchQuery,
         isMainPhotoSearchActive = false
     ) || renamingPerson != null || mergingPerson != null || editingFace != null ||
-        showMergeSuggestionsDialog || editingRelationsFor != null || editingFactsFor != null || bulkAssignFaces != null
+        editingRelationsFor != null || editingFactsFor != null || bulkAssignFaces != null
 
     BackHandler(enabled = interceptBack) {
         when {
             renamingPerson != null -> renamingPerson = null
             mergingPerson != null -> mergingPerson = null
             editingFace != null -> editingFace = null
-            showMergeSuggestionsDialog -> showMergeSuggestionsDialog = false
             editingRelationsFor != null -> editingRelationsFor = null
             editingFactsFor != null -> editingFactsFor = null
             bulkAssignFaces != null -> bulkAssignFaces = null
@@ -405,6 +421,7 @@ fun PeopleScreen(
                     hasUndoHistory = hasUndoHistory,
                     photoByUri = photoByUri,
                     gridColumns = gridColumns.coerceIn(2, 5),
+                    gridStyle = gridStyle,
                     allPeople = allPeople,
                     loadSharedUris = { otherIds, exactOnly ->
                         withContext(Dispatchers.IO) {
@@ -498,7 +515,7 @@ fun PeopleScreen(
                     onToggleVoice = { voiceController.toggleListening() },
                     people = if (activeTab == PeopleTab.HOME) visiblePeople else hiddenPeople,
                     hiddenCount = hiddenPeople.size,
-                    mergeSuggestionCount = mergeSuggestions.size,
+                    mergeSuggestions = mergeSuggestions,
                     recentCorrections = recentCorrections,
                     onUndoLast = {
                         scope.launch {
@@ -506,7 +523,17 @@ fun PeopleScreen(
                             if (undone != null) snackbarHostState.showSnackbar(undone)
                         }
                     },
-                    onOpenMergeSuggestions = { showMergeSuggestionsDialog = true },
+                    onAcceptMerge = { suggestion ->
+                        scope.launch(Dispatchers.IO) {
+                            store.mergePeople(suggestion.source.id, suggestion.target.id)
+                        }
+                        showUndoableSnackbar("Merged similar people")
+                    },
+                    onDismissSuggestion = { suggestion ->
+                        scope.launch(Dispatchers.IO) {
+                            store.dismissMergeSuggestion(suggestion.source.id, suggestion.target.id, activeEngineId)
+                        }
+                    },
                     onBack = onBack,
                     onOpenIndexStatus = onOpenIndexStatus,
                     onOpenPerson = { selectedPersonId = it.id },
@@ -611,24 +638,6 @@ fun PeopleScreen(
         )
     }
 
-    if (showMergeSuggestionsDialog) {
-        MergeSuggestionsDialog(
-            suggestions = mergeSuggestions,
-            onDismiss = { showMergeSuggestionsDialog = false },
-            onAcceptMerge = { suggestion ->
-                scope.launch(Dispatchers.IO) {
-                    store.mergePeople(suggestion.source.id, suggestion.target.id)
-                }
-                showUndoableSnackbar("Merged similar people")
-            },
-            onDismissSuggestion = { suggestion ->
-                scope.launch(Dispatchers.IO) {
-                    store.dismissMergeSuggestion(suggestion.source.id, suggestion.target.id, activeEngineId)
-                }
-            }
-        )
-    }
-
     editingRelationsFor?.let { target ->
         ManageRelationsDialog(
             person = target,
@@ -706,10 +715,11 @@ private fun PeopleGridView(
     onToggleVoice: () -> Unit,
     people: List<PersonSummary>,
     hiddenCount: Int,
-    mergeSuggestionCount: Int,
+    mergeSuggestions: List<MergeSuggestion>,
     recentCorrections: List<CorrectionEntry>,
     onUndoLast: () -> Unit,
-    onOpenMergeSuggestions: () -> Unit,
+    onAcceptMerge: (MergeSuggestion) -> Unit,
+    onDismissSuggestion: (MergeSuggestion) -> Unit,
     onBack: () -> Unit,
     onOpenIndexStatus: () -> Unit,
     onOpenPerson: (PersonSummary) -> Unit,
@@ -718,20 +728,20 @@ private fun PeopleGridView(
     onBulkMergePeople: (List<PersonSummary>) -> Unit
 ) {
     val gridState = rememberLazyGridState()
+    val mergeListState = rememberLazyListState()
     val historyListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val showGridBackToTop by remember { derivedStateOf { gridState.firstVisibleItemIndex > 4 } }
+    val showMergeBackToTop by remember { derivedStateOf { mergeListState.firstVisibleItemIndex > 2 } }
     val showHistoryBackToTop by remember { derivedStateOf { historyListState.firstVisibleItemIndex > 2 } }
-    val showHomeFilterRow = rememberAutoHideGridFilterRow(
-        gridState = gridState,
-        enabled = activeTab == PeopleTab.HOME,
-        resetKey = activeTab
-    )
 
     var selectedCategory by remember { mutableStateOf("all") }
     var sortMode by remember { mutableStateOf(PeopleSortMode.COUNT) }
+    var peopleGridColumns by remember { mutableIntStateOf(3) }
+    var showViewOptionsSheet by remember { mutableStateOf(false) }
     var selectedPersonIds by remember(activeTab) { mutableStateOf<Set<String>>(emptySet()) }
-    val inSelectionMode = selectedPersonIds.isNotEmpty() && activeTab != PeopleTab.HISTORY
+    val isListOnlyTab = activeTab == PeopleTab.HISTORY || activeTab == PeopleTab.MERGE
+    val inSelectionMode = selectedPersonIds.isNotEmpty() && !isListOnlyTab
     val hasPets = remember(people) { people.any { it.isPet } }
     val filtered = remember(people, searchQuery, extraMatchedIds, selectedCategory, activeTab, sortMode) {
         val byCat = if (activeTab != PeopleTab.HOME) {
@@ -815,7 +825,7 @@ private fun PeopleGridView(
                     onClick = {
                         focusManager.clearFocus()
                         keyboardController?.hide()
-                        if (searchQuery.isNotEmpty() && activeTab != PeopleTab.HISTORY) {
+                        if (searchQuery.isNotEmpty() && !isListOnlyTab) {
                             onSearchQueryChange("")
                         } else {
                             onBack()
@@ -829,9 +839,9 @@ private fun PeopleGridView(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                if (activeTab == PeopleTab.HISTORY) {
+                if (isListOnlyTab) {
                     Text(
-                        text = "History",
+                        text = if (activeTab == PeopleTab.MERGE) "Merge" else "History",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -926,66 +936,116 @@ private fun PeopleGridView(
                     }
                 }
                 IconButton(
-                    onClick = onOpenIndexStatus,
-                    modifier = Modifier.size(40.dp)
+                    onClick = { showViewOptionsSheet = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("people_view_options_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = "Face indexing",
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "View options",
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
 
-            AnimatedVisibility(
-                visible = showHomeFilterRow && activeTab == PeopleTab.HOME && !inSelectionMode && (filtered.size > 1 || hasPets || mergeSuggestionCount > 0),
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                CenteredScrollablePillRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    spacing = 8.dp,
-                    outlinedRow = false
-                ) {
-                    if (hasPets) {
-                        PeopleMinimalPill(
-                            label = "All",
-                            selected = selectedCategory == "all",
-                            onClick = { selectedCategory = "all" }
-                        )
-                        PeopleMinimalPill(
-                            label = "People",
-                            selected = selectedCategory == "people",
-                            onClick = { selectedCategory = if (selectedCategory == "people") "all" else "people" }
-                        )
-                        PeopleMinimalPill(
-                            label = "Pets",
-                            selected = selectedCategory == "pets",
-                            onClick = { selectedCategory = if (selectedCategory == "pets") "all" else "pets" }
-                        )
+            Spacer(Modifier.height(4.dp))
+
+            if (activeTab == PeopleTab.MERGE) {
+                if (mergeSuggestions.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomClearance),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CompareArrows,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Text(
+                                text = "No merge suggestions",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    PeopleSortMode.entries.forEach { mode ->
-                        PeopleMinimalPill(
-                            label = mode.label,
-                            selected = sortMode == mode,
-                            onClick = { sortMode = mode }
-                        )
-                    }
-                    if (mergeSuggestionCount > 0) {
-                        PeopleMinimalPill(
-                            label = "Merge suggestions ($mergeSuggestionCount)",
-                            selected = false,
-                            onClick = onOpenMergeSuggestions
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = mergeListState,
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 4.dp,
+                                bottom = bottomClearance + 16.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            items(
+                                mergeSuggestions,
+                                key = { "${it.target.id}_${it.source.id}" }
+                            ) { s ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceEvenly,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            SuggestionAvatar(s.target)
+                                            Icon(
+                                                imageVector = Icons.Outlined.CompareArrows,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            SuggestionAvatar(s.source)
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            PeopleMinimalPill(
+                                                label = "Merge",
+                                                selected = true,
+                                                onClick = { onAcceptMerge(s) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            PeopleMinimalPill(
+                                                label = "Different",
+                                                selected = false,
+                                                onClick = { onDismissSuggestion(s) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HomeFastScrollbar(
+                            listState = mergeListState,
+                            topContentPadding = 4.dp,
+                            bottomContentPadding = bottomClearance + 16.dp,
+                            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            }
-            Spacer(Modifier.height(4.dp))
-
-            if (activeTab == PeopleTab.HISTORY) {
+            } else if (activeTab == PeopleTab.HISTORY) {
                 if (recentCorrections.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -1120,7 +1180,7 @@ private fun PeopleGridView(
                 Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Fixed(peopleGridColumns),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomClearance + 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -1237,11 +1297,18 @@ private fun PeopleGridView(
         }
 
         CollectionBackToTopButton(
-            visible = if (activeTab == PeopleTab.HISTORY) showHistoryBackToTop else showGridBackToTop,
+            visible = when (activeTab) {
+                PeopleTab.HISTORY -> showHistoryBackToTop
+                PeopleTab.MERGE -> showMergeBackToTop
+                else -> showGridBackToTop
+            },
             onClick = {
                 scope.launch {
-                    if (activeTab == PeopleTab.HISTORY) historyListState.scrollToItem(0)
-                    else gridState.scrollToItem(0)
+                    when (activeTab) {
+                        PeopleTab.HISTORY -> historyListState.scrollToItem(0)
+                        PeopleTab.MERGE -> mergeListState.scrollToItem(0)
+                        else -> gridState.scrollToItem(0)
+                    }
                 }
             },
             bottomPadding = bottomClearance + 8.dp
@@ -1295,6 +1362,7 @@ private fun PeopleGridView(
             PeopleFloatingNavigationBar(
                 current = activeTab,
                 hiddenBadgeCount = hiddenCount,
+                mergeBadgeCount = mergeSuggestions.size,
                 onSelect = onSelectTab,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1302,6 +1370,23 @@ private fun PeopleGridView(
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             )
         }
+    }
+
+    if (showViewOptionsSheet) {
+        PeopleViewOptionsBottomSheet(
+            gridColumns = peopleGridColumns,
+            sortMode = sortMode,
+            selectedCategory = selectedCategory,
+            hasPets = hasPets,
+            onGridColumnsChange = { peopleGridColumns = it },
+            onSortModeChange = { sortMode = it },
+            onCategoryChange = { selectedCategory = it },
+            onOpenIndexStatus = {
+                showViewOptionsSheet = false
+                onOpenIndexStatus()
+            },
+            onDismiss = { showViewOptionsSheet = false }
+        )
     }
 }
 
@@ -1319,6 +1404,7 @@ private fun PersonDetailView(
     hasUndoHistory: Boolean,
     photoByUri: Map<String, MediaItem>,
     gridColumns: Int,
+    gridStyle: String,
     allPeople: List<PersonSummary>,
     loadSharedUris: suspend (List<String>, Boolean) -> Set<String>,
     onBack: () -> Unit,
@@ -1348,6 +1434,12 @@ private fun PersonDetailView(
         resetKey = person.id
     )
     var menuExpanded by remember { mutableStateOf(false) }
+    var showDetailViewOptions by remember { mutableStateOf(false) }
+    var detailGridColumns by remember(person.id, gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
+    var detailGridStyle by remember(person.id, gridStyle) { mutableStateOf(gridStyle) }
+    var detailSortOrder by remember(person.id) { mutableStateOf("date_taken_desc") }
+    var detailGroupBy by remember(person.id) { mutableStateOf("none") }
+    val randomSeed by RandomSortOrder.seed.collectAsStateWithLifecycle()
     var actionFace by remember { mutableStateOf<StoredFace?>(null) }
     var detailTab by remember(person.id) { mutableStateOf(PersonDetailTab.PHOTOS) }
     var photoFilter by remember(person.id) { mutableStateOf(PersonPhotoFilter.ALL) }
@@ -1412,7 +1504,9 @@ private fun PersonDetailView(
         selectedFolderFilter,
         soloMediaUris,
         groupMediaUris,
-        sharedUrisWithSelected
+        sharedUrisWithSelected,
+        detailSortOrder,
+        randomSeed
     ) {
         val byCo = sharedUrisWithSelected?.let { allowed -> baseItems.filter { it.second.uri in allowed } } ?: baseItems
         val byScope = when (photoFilter) {
@@ -1429,9 +1523,24 @@ private fun PersonDetailView(
             }
         }
         val folder = selectedFolderFilter
-        if (folder == null) byDate
+        val filteredList = if (folder == null) byDate
         else byDate.filter { (_, item) ->
             item.relativePath.trim('/').substringAfterLast('/').equals(folder, ignoreCase = true)
+        }
+        when {
+            RandomSortOrder.isRandom(detailSortOrder) -> filteredList.shuffled(java.util.Random(randomSeed))
+            detailSortOrder == "date_taken_asc" -> filteredList.sortedBy { (_, item) ->
+                item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
+            }
+            detailSortOrder == "date_added_asc" -> filteredList.sortedBy { it.second.dateAddedSeconds }
+            detailSortOrder == "date_added_desc" -> filteredList.sortedByDescending { it.second.dateAddedSeconds }
+            detailSortOrder == "name_asc" -> filteredList.sortedBy { it.second.name.lowercase(Locale.getDefault()) }
+            detailSortOrder == "name_desc" -> filteredList.sortedByDescending { it.second.name.lowercase(Locale.getDefault()) }
+            detailSortOrder == "size_asc" -> filteredList.sortedBy { it.second.sizeBytes }
+            detailSortOrder == "size_desc" -> filteredList.sortedByDescending { it.second.sizeBytes }
+            else -> filteredList.sortedByDescending { (_, item) ->
+                item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
+            }
         }
     }
     val orderedMedia = remember(orderedItems) { orderedItems.map { it.second } }
@@ -1534,10 +1643,23 @@ private fun PersonDetailView(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                IconButton(
+                    onClick = { showDetailViewOptions = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("person_detail_view_options_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = "View options",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.MoreVert,
@@ -1614,137 +1736,89 @@ private fun PersonDetailView(
                 }
             }
 
-            // Auto-hiding Centered Filter + Relationships + Facts + Multi-Person "With" Strips
+            // Single Auto-Hiding Centered Filter Row (With, Date, Folder, Relations, Notes)
             AnimatedVisibility(
                 visible = showDetailFilterRow && !inSelectionMode,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    CenteredScrollablePillRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        spacing = 8.dp,
-                        outlinedRow = false
-                    ) {
-                        if (detailTab == PersonDetailTab.PHOTOS) {
-                            PersonPhotoFilter.entries.forEach { f ->
-                                PeopleMinimalPill(
-                                    label = f.label,
-                                    selected = photoFilter == f,
-                                    onClick = { photoFilter = f }
-                                )
-                            }
+                val withPillLabel = remember(selectedCoPersonIds, exactComboOnly, allPeople) {
+                    when {
+                        selectedCoPersonIds.isEmpty() -> "With"
+                        selectedCoPersonIds.size == 1 -> {
+                            val other = allPeople.firstOrNull { it.id == selectedCoPersonIds.first() }
+                            val name = other?.displayName?.ifBlank { if (other.isMe) "Me" else "Unnamed" } ?: "1"
+                            if (exactComboOnly) "Just us · $name" else "With $name"
                         }
+                        else -> if (exactComboOnly) "Just us (${selectedCoPersonIds.size})" else "With (${selectedCoPersonIds.size})"
+                    }
+                }
+                CenteredScrollablePillRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    spacing = 8.dp,
+                    outlinedRow = false
+                ) {
+                    if (detailTab == PersonDetailTab.PHOTOS) {
+                        PersonPhotoFilter.entries.forEach { f ->
+                            PeopleMinimalPill(
+                                label = f.label,
+                                selected = photoFilter == f,
+                                onClick = { photoFilter = f }
+                            )
+                        }
+                    }
+                    if (allPeople.size > 1) {
                         PeopleMinimalPill(
-                            label = if (dateFilter == PersonDateFilter.ANY) "Date" else dateFilter.label,
-                            selected = dateFilter != PersonDateFilter.ANY,
-                            onClear = if (dateFilter != PersonDateFilter.ANY) ({ dateFilter = PersonDateFilter.ANY }) else null,
-                            onClick = { showDatePickerDialog = true }
+                            label = withPillLabel,
+                            selected = selectedCoPersonIds.isNotEmpty(),
+                            onClear = if (selectedCoPersonIds.isNotEmpty()) ({
+                                selectedCoPersonIds = emptySet()
+                                exactComboOnly = false
+                            }) else null,
+                            onClick = { showWithPeopleDialog = true }
                         )
-                        if (availableFolders.size > 1) {
-                            PeopleMinimalPill(
-                                label = selectedFolderFilter ?: "Folder",
-                                selected = selectedFolderFilter != null,
-                                onClear = if (selectedFolderFilter != null) ({ selectedFolderFilter = null }) else null,
-                                onClick = { showFolderPickerDialog = true }
-                            )
-                        }
-                        relations.forEach { rel ->
-                            PeopleMinimalPill(
-                                label = "${rel.label} · ${rel.otherPersonName}",
-                                selected = false,
-                                onClick = { onOpenPerson(rel.toPersonId) }
-                            )
-                        }
-                        facts.take(4).forEach { fact ->
-                            PeopleMinimalPill(
-                                label = "${fact.key}: ${fact.value}",
-                                selected = false,
-                                onClick = onManageFacts
-                            )
-                        }
+                    }
+                    PeopleMinimalPill(
+                        label = if (dateFilter == PersonDateFilter.ANY) "Date" else dateFilter.label,
+                        selected = dateFilter != PersonDateFilter.ANY,
+                        onClear = if (dateFilter != PersonDateFilter.ANY) ({ dateFilter = PersonDateFilter.ANY }) else null,
+                        onClick = { showDatePickerDialog = true }
+                    )
+                    if (availableFolders.size > 1) {
                         PeopleMinimalPill(
-                            label = "+ Relation",
+                            label = selectedFolderFilter ?: "Folder",
+                            selected = selectedFolderFilter != null,
+                            onClear = if (selectedFolderFilter != null) ({ selectedFolderFilter = null }) else null,
+                            onClick = { showFolderPickerDialog = true }
+                        )
+                    }
+                    relations.forEach { rel ->
+                        PeopleMinimalPill(
+                            label = "${rel.label} · ${rel.otherPersonName}",
                             selected = false,
-                            onClick = onManageRelations
+                            onClick = { onOpenPerson(rel.toPersonId) }
                         )
+                    }
+                    facts.take(4).forEach { fact ->
                         PeopleMinimalPill(
-                            label = "+ Note",
+                            label = "${fact.key}: ${fact.value}",
                             selected = false,
                             onClick = onManageFacts
                         )
                     }
-
-                    // Multi-person "With" Co-Appearance Strip
-                    val extraSelectedCoPeople = remember(selectedCoPersonIds, coAppearances, allPeople) {
-                        val coIds = coAppearances.mapTo(HashSet()) { it.person.id }
-                        allPeople.filter { it.id in selectedCoPersonIds && it.id !in coIds }
-                    }
-                    if (coAppearances.isNotEmpty() || selectedCoPersonIds.isNotEmpty() || allPeople.size > 1) {
-                        CenteredScrollablePillRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            spacing = 8.dp,
-                            outlinedRow = false
-                        ) {
-                            Text(
-                                text = "With",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                            extraSelectedCoPeople.forEach { other ->
-                                val name = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
-                                PeopleMinimalPill(
-                                    label = name,
-                                    selected = true,
-                                    onClear = {
-                                        selectedCoPersonIds = selectedCoPersonIds - other.id
-                                        if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
-                                    },
-                                    onClick = {
-                                        selectedCoPersonIds = selectedCoPersonIds - other.id
-                                        if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
-                                    }
-                                )
-                            }
-                            coAppearances.forEach { co ->
-                                val isSelected = co.person.id in selectedCoPersonIds
-                                val name = co.person.displayName.ifBlank { if (co.person.isMe) "Me" else "Unnamed" }
-                                PeopleMinimalPill(
-                                    label = "$name (${co.sharedPhotoCount})",
-                                    selected = isSelected,
-                                    onClick = {
-                                        selectedCoPersonIds = if (isSelected) {
-                                            selectedCoPersonIds - co.person.id
-                                        } else {
-                                            selectedCoPersonIds + co.person.id
-                                        }
-                                        if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
-                                    }
-                                )
-                            }
-                            if (selectedCoPersonIds.isNotEmpty()) {
-                                PeopleMinimalPill(
-                                    label = "Just us",
-                                    selected = exactComboOnly,
-                                    onClick = { exactComboOnly = !exactComboOnly }
-                                )
-                            }
-                            if (allPeople.size > 1) {
-                                PeopleMinimalPill(
-                                    label = "+ With",
-                                    selected = false,
-                                    onClick = { showWithPeopleDialog = true }
-                                )
-                            }
-                        }
-                    }
+                    PeopleMinimalPill(
+                        label = "+ Relation",
+                        selected = false,
+                        onClick = onManageRelations
+                    )
+                    PeopleMinimalPill(
+                        label = "+ Note",
+                        selected = false,
+                        onClick = onManageFacts
+                    )
                 }
             }
 
@@ -1776,10 +1850,33 @@ private fun PersonDetailView(
                     }
                     out
                 }
+                val groupedDetailSections = remember(orderedItems, detailGroupBy) {
+                    if (detailGroupBy == "none") null
+                    else {
+                        val dayFmt = SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault())
+                        val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+                        val yearFmt = SimpleDateFormat("yyyy", Locale.getDefault())
+                        val map = LinkedHashMap<String, MutableList<Pair<StoredFace, MediaItem>>>()
+                        for (pair in orderedItems) {
+                            val item = pair.second
+                            val ts = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
+                            val key = when (detailGroupBy) {
+                                "day" -> if (ts > 0L) dayFmt.format(Date(ts)) else "Unknown"
+                                "month" -> if (ts > 0L) monthFmt.format(Date(ts)) else "Unknown"
+                                "year" -> if (ts > 0L) yearFmt.format(Date(ts)) else "Unknown"
+                                "folder" -> item.relativePath.trim('/').substringAfterLast('/').ifBlank { "Root" }
+                                "initial" -> item.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                                else -> ""
+                            }
+                            map.getOrPut(key) { ArrayList() }.add(pair)
+                        }
+                        map.entries.map { it.key to it.value.toList() }
+                    }
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Fixed(gridColumns),
+                    columns = GridCells.Fixed(detailGridColumns),
                     contentPadding = PaddingValues(
                         start = 2.dp,
                         end = 2.dp,
@@ -1792,11 +1889,94 @@ private fun PersonDetailView(
                         .fillMaxSize()
                         .then(rememberSlideSelectionGestureModifier(slideSelectionController, gridState))
                 ) {
-                    items(orderedItems, key = { it.second.uri }) { (face, item) ->
+                    if (groupedDetailSections != null) {
+                        groupedDetailSections.forEach { (header, sectionItems) ->
+                            item(key = "hdr_$header", span = { GridItemSpan(maxLineSpan) }) {
+                                Text(
+                                    text = header,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                            items(sectionItems, key = { it.second.uri }) { (face, item) ->
+                                val isSelected = item.uri in selectedMediaUris
+                                val cellRatio = if (detailTab == PersonDetailTab.PHOTOS && detailGridStyle != "square" && item.width > 0 && item.height > 0) {
+                                    (item.width.toFloat() / item.height.toFloat()).coerceIn(0.7f, 1.5f)
+                                } else 1f
+                                Box(
+                                    modifier = Modifier
+                                        .aspectRatio(cellRatio)
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                        .then(rememberSlideSelectionTargetModifier(item, slideSelectionController))
+                                ) {
+                                    if (detailTab == PersonDetailTab.FACES) {
+                                        PeopleFaceThumbnail(
+                                            mediaUri = face.mediaUri,
+                                            faceIndex = face.faceIndex,
+                                            engineId = face.engineId,
+                                            bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom),
+                                            fallbackText = person.displayName,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        AsyncImage(
+                                            model = item.uri,
+                                            contentDescription = item.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.28f))
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.inverseSurface,
+                                            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(22.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = "Selected",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    } else if (!inSelectionMode) {
+                                        IconButton(
+                                            onClick = { actionFace = face },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.MoreVert,
+                                                contentDescription = "Photo options",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else items(orderedItems, key = { it.second.uri }) { (face, item) ->
                         val isSelected = item.uri in selectedMediaUris
+                        val cellRatio = if (detailTab == PersonDetailTab.PHOTOS && detailGridStyle != "square" && item.width > 0 && item.height > 0) {
+                            (item.width.toFloat() / item.height.toFloat()).coerceIn(0.7f, 1.5f)
+                        } else 1f
                         Box(
                             modifier = Modifier
-                                .aspectRatio(1f)
+                                .aspectRatio(cellRatio)
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .then(rememberSlideSelectionTargetModifier(item, slideSelectionController))
                         ) {
@@ -2016,37 +2196,84 @@ private fun PersonDetailView(
         )
     }
 
+    if (showDetailViewOptions) {
+        HomeViewOptionsBottomSheet(
+            sortOrder = detailSortOrder,
+            groupBy = detailGroupBy,
+            gridColumns = detailGridColumns,
+            gridStyle = detailGridStyle,
+            onSortOrderChange = { detailSortOrder = it },
+            onGroupByChange = { detailGroupBy = it },
+            onGridColumnsChange = { detailGridColumns = it },
+            onGridStyleChange = { detailGridStyle = it },
+            onDismiss = { showDetailViewOptions = false },
+            hideFolderSortSection = true,
+            resetGridColumns = gridColumns.coerceIn(2, 5)
+        )
+    }
+
     if (showWithPeopleDialog) {
-        val otherPeople = remember(allPeople, person.id) {
-            allPeople.filter { it.id != person.id }
+        val coCountById = remember(coAppearances) {
+            coAppearances.associate { it.person.id to it.sharedPhotoCount }
+        }
+        val orderedOtherPeople = remember(allPeople, coAppearances, person.id) {
+            val coIds = coAppearances.mapTo(LinkedHashSet()) { it.person.id }
+            val topCo = coAppearances.map { it.person }
+            val rest = allPeople.filter { it.id != person.id && it.id !in coIds }
+            topCo + rest
         }
         AlertDialog(
             onDismissRequest = { showWithPeopleDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("With other people", style = MaterialTheme.typography.titleMedium) },
+            title = { Text("With", style = MaterialTheme.typography.titleMedium) },
             text = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    otherPeople.take(30).forEach { other ->
-                        val isSelected = other.id in selectedCoPersonIds
-                        val label = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
+                    if (selectedCoPersonIds.isNotEmpty()) {
                         PeopleMinimalPill(
-                            label = label,
-                            selected = isSelected,
-                            onClick = {
-                                selectedCoPersonIds = if (isSelected) {
-                                    selectedCoPersonIds - other.id
-                                } else {
-                                    selectedCoPersonIds + other.id
-                                }
-                                if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
-                            }
+                            label = "Just us",
+                            selected = exactComboOnly,
+                            onClick = { exactComboOnly = !exactComboOnly }
                         )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        orderedOtherPeople.take(36).forEach { other ->
+                            val isSelected = other.id in selectedCoPersonIds
+                            val baseName = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
+                            val sharedCount = coCountById[other.id]
+                            val label = if (sharedCount != null) "$baseName ($sharedCount)" else baseName
+                            PeopleMinimalPill(
+                                label = label,
+                                selected = isSelected,
+                                onClick = {
+                                    selectedCoPersonIds = if (isSelected) {
+                                        selectedCoPersonIds - other.id
+                                    } else {
+                                        selectedCoPersonIds + other.id
+                                    }
+                                    if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
+                                }
+                            )
+                        }
                     }
                 }
             },
+            dismissButton = if (selectedCoPersonIds.isNotEmpty()) {
+                {
+                    TextButton(
+                        onClick = {
+                            selectedCoPersonIds = emptySet()
+                            exactComboOnly = false
+                            showWithPeopleDialog = false
+                        }
+                    ) { Text("Clear") }
+                }
+            } else null,
             confirmButton = {
                 TextButton(onClick = { showWithPeopleDialog = false }) { Text("Done") }
             }
@@ -2085,79 +2312,256 @@ private fun PersonDetailView(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MergeSuggestionsDialog(
-    suggestions: List<MergeSuggestion>,
-    onDismiss: () -> Unit,
-    onAcceptMerge: (MergeSuggestion) -> Unit,
-    onDismissSuggestion: (MergeSuggestion) -> Unit
+private fun PeopleViewOptionsBottomSheet(
+    gridColumns: Int,
+    sortMode: PeopleSortMode,
+    selectedCategory: String,
+    hasPets: Boolean,
+    onGridColumnsChange: (Int) -> Unit,
+    onSortModeChange: (PeopleSortMode) -> Unit,
+    onCategoryChange: (String) -> Unit,
+    onOpenIndexStatus: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = { Text("Possible duplicates", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            if (suggestions.isEmpty()) {
+    var tempColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(2, 5)) }
+    var tempSortMode by remember(sortMode) { mutableStateOf(sortMode) }
+    var tempCategory by remember(selectedCategory) { mutableStateOf(selectedCategory) }
+
+    val applyAndDismiss = {
+        onGridColumnsChange(tempColumns)
+        onSortModeChange(tempSortMode)
+        onCategoryChange(tempCategory)
+        onDismiss()
+    }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        sheetState = sheetState,
+        onDismissRequest = applyAndDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // 1. Columns section (matching HomeViewOptionsBottomSheet)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "No merge suggestions",
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Columns",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    suggestions.take(4).forEach { s ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer
+                Spacer(Modifier.width(16.dp))
+                Icon(
+                    imageVector = Icons.Default.GridView,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+                Slider(
+                    value = tempColumns.toFloat(),
+                    onValueChange = { tempColumns = it.roundToInt() },
+                    valueRange = 2f..5f,
+                    steps = 2,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                        .testTag("people_view_columns_slider"),
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        activeTickColor = MaterialTheme.colorScheme.onPrimary,
+                        inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Apps,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "$tempColumns",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            // 2. Sort By section (matching HomeViewOptionsBottomSheet cards)
+            Text(
+                text = "Sort By",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            val sortOptions = listOf(
+                Triple(PeopleSortMode.COUNT, "Most photos", Icons.Outlined.Photo),
+                Triple(PeopleSortMode.NAME, "Name", Icons.Outlined.SortByAlpha),
+                Triple(PeopleSortMode.RECENT, "Recent", Icons.Outlined.History)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                sortOptions.forEach { (mode, label, icon) ->
+                    val isSelected = tempSortMode == mode
+                    Surface(
+                        onClick = { tempSortMode = mode },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(74.dp)
+                            .testTag("people_sort_card_${mode.name.lowercase(Locale.ROOT)}")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SuggestionAvatar(s.target)
-                                    Icon(
-                                        imageVector = Icons.Outlined.CompareArrows,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    SuggestionAvatar(s.source)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    PeopleMinimalPill(
-                                        label = "Merge",
-                                        selected = true,
-                                        onClick = { onAcceptMerge(s) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    PeopleMinimalPill(
-                                        label = "Different",
-                                        selected = false,
-                                        onClick = { onDismissSuggestion(s) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (hasPets) {
+                Text(
+                    text = "Filter",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val filterOptions = listOf(
+                    "all" to "All",
+                    "people" to "People",
+                    "pets" to "Pets"
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    filterOptions.forEach { (key, label) ->
+                        val isSelected = tempCategory == key
+                        Surface(
+                            onClick = { tempCategory = key },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = if (isSelected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+
+            // 3. Indexing status action card
+            Surface(
+                onClick = {
+                    onGridColumnsChange(tempColumns)
+                    onSortModeChange(tempSortMode)
+                    onCategoryChange(tempCategory)
+                    onOpenIndexStatus()
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("people_view_options_indexing")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Face indexing",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // 4. Reset to Default pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                PeopleMinimalPill(
+                    label = "Reset to Default",
+                    selected = false,
+                    onClick = {
+                        tempColumns = 3
+                        tempSortMode = PeopleSortMode.COUNT
+                        tempCategory = "all"
+                    }
+                )
+            }
         }
-    )
+    }
 }
 
 @Composable

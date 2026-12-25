@@ -50,7 +50,9 @@ class FaceClusterStore private constructor(context: Context) :
 
     private val appContext = context.applicationContext
     private val visibleCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<PersonSummary>>>()
-    private val personFacesCache = android.util.LruCache<String, List<StoredFace>>(64)
+    private val personFacesCache = ConcurrentHashMap<String, List<StoredFace>>()
+    @Volatile
+    private var allFacesPreloadedEngine: String? = null
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -642,7 +644,8 @@ class FaceClusterStore private constructor(context: Context) :
         } else {
             visibleCacheByEngine.remove(engineId)
         }
-        personFacesCache.evictAll()
+        personFacesCache.clear()
+        allFacesPreloadedEngine = null
     }
 
     // ---- Ingestion & Indexing ----
@@ -1613,18 +1616,49 @@ class FaceClusterStore private constructor(context: Context) :
     }
 
     fun getCachedFacesForPerson(personId: String): List<StoredFace>? =
-        personFacesCache.get(personId)
+        personFacesCache[personId]
 
-    fun prefetchPeopleFaces(personIds: List<String>) {
-        for (pid in personIds) {
-            if (personFacesCache.get(pid) == null) {
-                runCatching { facesForPerson(pid) }
+    fun preloadAllPeopleFaces(engineId: String = YoloFaceConstants.ENGINE_ID) {
+        if (allFacesPreloadedEngine == engineId && personFacesCache.isNotEmpty()) return
+        val sql = """
+            SELECT cp.person_id, f.media_uri, f.face_index, fc.cluster_id, f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways, f.engine_id
+            FROM faces f
+            JOIN face_clusters fc ON f.face_id = fc.face_id
+            JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
+            WHERE f.engine_id = ?
+            ORDER BY f.creation_time DESC
+        """.trimIndent()
+        val grouped = HashMap<String, ArrayList<StoredFace>>(64)
+        readableDatabase.rawQuery(sql, arrayOf(engineId)).use { c ->
+            while (c.moveToNext()) {
+                val pid = c.getString(0)
+                grouped.getOrPut(pid) { ArrayList() }.add(
+                    StoredFace(
+                        mediaUri = c.getString(1),
+                        faceIndex = c.getInt(2),
+                        clusterId = c.getString(3),
+                        embedding = FloatArray(0),
+                        personId = pid,
+                        boxLeft = c.getFloat(4),
+                        boxTop = c.getFloat(5),
+                        boxRight = c.getFloat(6),
+                        boxBottom = c.getFloat(7),
+                        confidence = c.getFloat(8),
+                        blurValue = c.getFloat(9),
+                        isSideways = c.getInt(10) != 0,
+                        engineId = c.getString(11)
+                    )
+                )
             }
         }
+        for ((pid, faces) in grouped) {
+            personFacesCache[pid] = faces
+        }
+        allFacesPreloadedEngine = engineId
     }
 
     fun facesForPerson(personId: String): List<StoredFace> {
-        personFacesCache.get(personId)?.let { return it }
+        personFacesCache[personId]?.let { return it }
         val sql = """
             SELECT f.media_uri, f.face_index, fc.cluster_id, f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways, f.engine_id
             FROM faces f
@@ -1655,7 +1689,7 @@ class FaceClusterStore private constructor(context: Context) :
                 )
             }
         }
-        personFacesCache.put(personId, list)
+        personFacesCache[personId] = list
         return list
     }
 

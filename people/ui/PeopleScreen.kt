@@ -325,9 +325,10 @@ fun PeopleScreen(
         hiddenPeople = secondary.first
         mergeSuggestions = secondary.second
         recentCorrections = secondary.third
-        if (selectedPersonId == null && vis.isNotEmpty()) {
-            val topIds = vis.take(8).map { it.id }
-            withContext(Dispatchers.IO) { store.prefetchPeopleFaces(topIds) }
+        if (vis.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                runCatching { store.preloadAllPeopleFaces(activeEngineId) }
+            }
         }
     }
 
@@ -1901,6 +1902,7 @@ private fun PersonDetailView(
                     )
                 }
             } else {
+                val orderedFaces = remember(orderedItems) { orderedItems.map { it.first } }
                 if (detailTab == PersonDetailTab.PHOTOS) {
                     PrefetchUpcomingMediaThumbnails(
                         media = orderedMedia,
@@ -1912,6 +1914,36 @@ private fun PersonDetailView(
                             }
                         }
                     )
+                } else {
+                    PrefetchUpcomingFaceThumbnails(
+                        faces = orderedFaces,
+                        visibleLastIndexProvider = {
+                            if (useStaggered) {
+                                staggeredGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            } else {
+                                gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            }
+                        }
+                    )
+                }
+                // Warm first 12 face crops gently while viewing Photos so switching to Faces is instant
+                val appCtx = LocalContext.current.applicationContext
+                LaunchedEffect(person.id, orderedFaces) {
+                    if (detailTab == PersonDetailTab.PHOTOS && orderedFaces.isNotEmpty()) {
+                        delay(260L)
+                        val loader = coil.Coil.imageLoader(appCtx)
+                        orderedFaces.take(12).forEach { f ->
+                            loader.enqueue(
+                                ThumbnailUtils.buildFaceThumbnailRequest(
+                                    context = appCtx,
+                                    mediaUri = f.mediaUri,
+                                    faceIndex = f.faceIndex,
+                                    engineId = f.engineId,
+                                    bounds = android.graphics.RectF(f.boxLeft, f.boxTop, f.boxRight, f.boxBottom)
+                                )
+                            )
+                        }
+                    }
                 }
                 val (detailSections, detailFastScrollSections) = remember(orderedItems, detailGroupBy, detailTab) {
                     val fastOut = ArrayList<FastScrollSection>()
@@ -2363,6 +2395,46 @@ private fun PersonDetailView(
                 TextButton(onClick = { actionFace = null }) { Text("Close") }
             }
         )
+    }
+}
+
+@Composable
+private fun PrefetchUpcomingFaceThumbnails(
+    faces: List<StoredFace>,
+    visibleLastIndexProvider: () -> Int,
+    prefetchCount: Int = 24
+) {
+    val appContext = LocalContext.current.applicationContext
+    val currentFaces by androidx.compose.runtime.rememberUpdatedState(faces)
+    LaunchedEffect(appContext, prefetchCount) {
+        val imageLoader = coil.Coil.imageLoader(appContext)
+        val prefetchedKeys = LinkedHashSet<String>(128)
+        snapshotFlow {
+            visibleLastIndexProvider() to currentFaces.size
+        }
+            .distinctUntilChanged()
+            .collect { (lastIdx, _) ->
+                val list = currentFaces
+                if (list.isEmpty() || lastIdx < 0) return@collect
+                val start = lastIdx.coerceIn(0, list.lastIndex)
+                val end = (start + prefetchCount).coerceAtMost(list.lastIndex)
+                for (i in start..end) {
+                    val f = list[i]
+                    val key = "${f.engineId}|${f.mediaUri}#${f.faceIndex}"
+                    if (prefetchedKeys.add(key)) {
+                        imageLoader.enqueue(
+                            ThumbnailUtils.buildFaceThumbnailRequest(
+                                context = appContext,
+                                mediaUri = f.mediaUri,
+                                faceIndex = f.faceIndex,
+                                engineId = f.engineId,
+                                bounds = android.graphics.RectF(f.boxLeft, f.boxTop, f.boxRight, f.boxBottom)
+                            )
+                        )
+                    }
+                }
+                if (prefetchedKeys.size > 256) prefetchedKeys.clear()
+            }
     }
 }
 

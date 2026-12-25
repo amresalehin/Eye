@@ -502,6 +502,15 @@ fun IndexingStatusScreen(
                 refreshTrigger = manualRefreshTick
             )
 
+            // 6. Bookmarks AI Enrichment & Indexing Card
+            BookmarkIndexingCard(
+                cardBackground = cardBackground,
+                cardBorder = cardBorder,
+                numberFormat = numberFormat,
+                onOpenAiSettings = onOpenAiSettings,
+                refreshTrigger = manualRefreshTick
+            )
+
             Spacer(Modifier.navigationBarsPadding())
             Spacer(Modifier.height(16.dp))
         }

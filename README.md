@@ -1,12 +1,20 @@
-# Emre
+<div align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="Emre app icon" width="96" height="96" />
+  <h1>Emre</h1>
+  <p><code>Kotlin</code> · <code>Jetpack Compose</code> · <code>Material 3</code> · <code>Android 8.0+</code></p>
+</div>
 
 **Emre** is my dream project meant for creating a personal life companion that seamlessly tracks my daily journeys, wellness, reflections, media moments, and digital footprints. The name **Emre** has roots associated with two distinct linguistic traditions. It is commonly connected to the Turkish **Emre**, which is associated with the Old Turkic root *amraq / amran*, expressing **love, affection, longing, or being beloved**. Another etymological interpretation connects **Emreh** to the Persian **hamrāh (همراه)**, literally meaning **“companion” or “fellow traveler.”**
 
 Together, these roots align closely with Emre’s purpose: **to preserve what you love, understand what matters to you, and remain your companion throughout your digital life.** It is still in its childhood, growing and cherishing every day.
 
-`Kotlin` · `Jetpack Compose` · `Material 3` · `Android 8.0+`
-
 ---
+
+## Screenshots
+
+| Gallery | Discover | File Explorer | Image Editor |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/gallery.png" alt="Gallery" width="200" /> | <img src="docs/screenshots/discover.png" alt="Discover" width="200" /> | <img src="docs/screenshots/file_explorer.png" alt="File Explorer" width="200" /> | <img src="docs/screenshots/image_editor.png" alt="Image Editor" width="200" /> |
 
 ## A Quiet Space for What Matters
 
@@ -84,6 +92,7 @@ Emre/
 ├── app/                     # AndroidManifest, Compose resources, assets, Python & build.gradle.kts
 ├── gander/                  # Local network inspection library module
 ├── native/                  # C/C++ & JNI native sources
+├── docs/                    # README screenshots
 └── scripts/                 # Build and maintenance scripts
 ```
 

@@ -99,109 +99,109 @@ fun OcrIndexingCard(
         PpOcrV5ScriptPack.normalizeSelection(ocrState.ppOcrScriptPacks)
     }
 
-    var downloadingLanguageCode by remember { mutableStateOf<String?>(null) }
+    val appContext = remember(context) { context.applicationContext ?: context }
     var downloadError by remember { mutableStateOf<String?>(null) }
-    var readyTesseractLanguages by remember(context, activeTesseractModel) {
-        mutableStateOf<Set<String>?>(null)
+    val ocrInventory by remember(appContext) {
+        OcrSyncEvents.modelInventoryFlow(appContext)
+    }.collectAsState()
+    val sharedPreparingKey by OcrSyncEvents.preparingKey.collectAsState()
+    val downloadingLanguageCode: String? = when {
+        sharedPreparingKey == null -> null
+        sharedPreparingKey!!.startsWith("deep_read:") -> sharedPreparingKey!!.removePrefix("deep_read:")
+        sharedPreparingKey!!.startsWith("ppocr:") -> sharedPreparingKey!!.removePrefix("ppocr:")
+        sharedPreparingKey!!.startsWith("tess:${activeTesseractModel.id}:") ->
+            sharedPreparingKey!!.removePrefix("tess:${activeTesseractModel.id}:")
+        else -> sharedPreparingKey
     }
-    var readyPpOcrPacks by remember(context) {
-        mutableStateOf<Set<String>?>(null)
+    val readyTesseractLanguages: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyTesseract(activeTesseractModel) else null
+    val readyPpOcrPacks: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyPpOcrFamilies else null
+    var selectedDeepReadModel by remember(appContext) {
+        mutableStateOf(DeepReadModelManager.getSelectedModel(appContext))
     }
-    var selectedDeepReadModel by remember(context) {
-        mutableStateOf(DeepReadModelManager.getSelectedModel(context))
-    }
-    var readyDeepReadModels by remember(context) {
-        mutableStateOf<Set<String>?>(null)
-    }
-    val modelInventoryVersion by com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
-    val syncedDeepReadModelId by com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsState()
+    val readyDeepReadModels: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyDeepReadModels else null
+    val modelInventoryVersion by OcrSyncEvents.modelInventoryVersion.collectAsState()
+    val syncedDeepReadModelId by OcrSyncEvents.selectedDeepReadModelId.collectAsState()
 
     LaunchedEffect(syncedDeepReadModelId) {
         if (syncedDeepReadModelId != null) {
-            selectedDeepReadModel = DeepReadModelManager.getSelectedModel(context)
+            selectedDeepReadModel = DeepReadModelManager.getSelectedModel(appContext)
         }
     }
 
-    LaunchedEffect(context, activeTesseractModel, modelInventoryVersion) {
-        readyTesseractLanguages = withContext(Dispatchers.IO) {
-            TesseractOcr.supportedLanguages.values.filterTo(mutableSetOf()) { code ->
-                TesseractOcr.isLanguageInstalled(context, code, activeTesseractModel) ||
-                    TesseractOcr.isLanguageBundledInAssets(context, code, activeTesseractModel)
-            }
-        }
-    }
-
-    LaunchedEffect(context, modelInventoryVersion) {
-        readyPpOcrPacks = withContext(Dispatchers.IO) {
-            PpOcrV5ModelFamily.entries.filterTo(mutableSetOf()) { family ->
-                PpOcrV5ModelManager.isFamilyReady(context, family)
-            }.mapTo(mutableSetOf()) { it.code }
-        }
-        readyDeepReadModels = withContext(Dispatchers.IO) {
-            DeepReadModel.OCR_ONLY_MODELS.filter { DeepReadModelManager.isModelInstalled(context, it) }
-                .mapTo(mutableSetOf()) { it.id }
+    LaunchedEffect(appContext, modelInventoryVersion) {
+        withContext(Dispatchers.IO) {
+            OcrSyncEvents.refreshModelInventory(appContext)
         }
     }
 
     fun downloadAndSelectDeepReadModel(model: DeepReadModel) {
-        if (downloadingLanguageCode != null || ocrState.isRunning) return
-        downloadingLanguageCode = model.id
+        if (sharedPreparingKey != null || ocrState.isRunning) return
+        val prepKey = OcrSyncEvents.deepReadPreparingKey(model.id)
+        OcrSyncEvents.setPreparingKey(prepKey)
         downloadError = null
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    DeepReadModelManager.downloadModel(context, model)
+                    DeepReadModelManager.downloadModel(appContext, model)
+                    OcrSyncEvents.refreshModelInventory(appContext)
                 }
-                readyDeepReadModels = readyDeepReadModels.orEmpty() + model.id
                 selectedDeepReadModel = model
-                DeepReadModelManager.setSelectedModel(context, model)
+                DeepReadModelManager.setSelectedModel(appContext, model)
                 onDeepReadModelChange()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 downloadError = e.message ?: "Failed to download ${model.shortName}."
             } finally {
-                downloadingLanguageCode = null
+                if (OcrSyncEvents.preparingKey.value == prepKey) {
+                    OcrSyncEvents.setPreparingKey(null)
+                }
             }
         }
     }
 
     fun downloadAndSelectPpOcrPack(pack: PpOcrV5ScriptPack, shouldSelect: Boolean) {
-        if (downloadingLanguageCode != null || ocrState.isRunning) return
+        if (sharedPreparingKey != null || ocrState.isRunning) return
         val familyCode = pack.modelFamily.code
-        downloadingLanguageCode = familyCode
+        val prepKey = OcrSyncEvents.ppOcrPreparingKey(familyCode)
+        OcrSyncEvents.setPreparingKey(prepKey)
         downloadError = null
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
+                    PpOcrV5ModelManager.prepareCoreAndPacks(appContext, listOf(pack))
+                    OcrSyncEvents.refreshModelInventory(appContext)
                 }
-                readyPpOcrPacks = readyPpOcrPacks.orEmpty() + familyCode
                 if (shouldSelect) onTogglePpOcrScriptPack(pack.code)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 downloadError = e.message ?: "Failed to install ${pack.title}."
             } finally {
-                downloadingLanguageCode = null
+                if (OcrSyncEvents.preparingKey.value == prepKey) {
+                    OcrSyncEvents.setPreparingKey(null)
+                }
             }
         }
     }
 
     fun downloadAndSelectLanguage(code: String, shouldSelect: Boolean) {
-        if (downloadingLanguageCode != null || ocrState.isRunning) return
-        downloadingLanguageCode = code
+        if (sharedPreparingKey != null || ocrState.isRunning) return
+        val prepKey = OcrSyncEvents.tesseractPreparingKey(activeTesseractModel, code)
+        OcrSyncEvents.setPreparingKey(prepKey)
         downloadError = null
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    TesseractOcr.prepareLanguages(context, listOf(code), activeTesseractModel)
+                    TesseractOcr.prepareLanguages(appContext, listOf(code), activeTesseractModel)
+                    OcrSyncEvents.refreshModelInventory(appContext)
                 }
-                readyTesseractLanguages = readyTesseractLanguages.orEmpty() + code
                 if (shouldSelect) onToggleLanguage(code)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 downloadError = e.message ?: "Failed to install language '$code'."
             } finally {
-                downloadingLanguageCode = null
+                if (OcrSyncEvents.preparingKey.value == prepKey) {
+                    OcrSyncEvents.setPreparingKey(null)
+                }
             }
         }
     }

@@ -551,6 +551,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         updateEngineState()
         if (userInitiated) {
             IndexingStatusCountsCache.clear(context)
+            viewModelScope.launch(Dispatchers.IO) {
+                com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.refreshModelInventory(context)
+            }
             com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.notifyModelInventoryChanged()
             syncImmediateSnapshot(
                 media = currentAllMedia.ifEmpty { currentPhotos },
@@ -1689,6 +1692,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         )
                     )
                 }
+                com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.refreshModelInventory(context)
                 com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.notifyModelInventoryChanged()
                 refreshCounts()
             }.onFailure { err ->

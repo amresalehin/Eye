@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.alpha
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
 import com.amresalehin.emregallery.intelligence.ask.AiStoreEvents
@@ -88,9 +91,7 @@ import com.amresalehin.emregallery.intelligence.ocr.LanguageChip
 import com.amresalehin.emregallery.intelligence.ocr.LanguageChipAvailability
 import com.amresalehin.emregallery.intelligence.ocr.SegmentOption
 import com.amresalehin.emregallery.people.ui.PeopleMinimalPill
-import com.amresalehin.emregallery.studio.metadata.MetadataActionsSection
-import com.amresalehin.emregallery.studio.metadata.ProvenanceActionsSection
-import com.amresalehin.emregallery.studio.metadata.rememberUnifiedMediaMetadata
+import com.amresalehin.emregallery.studio.metadata.MetadataManagementDrawerCard
 
 enum class DetailDrawerTab {
     OVERVIEW, ACTIONS
@@ -1758,7 +1759,6 @@ fun ActionsTabContent(
     onAddPersonClick: (() -> Unit)? = null,
     allMediaByUri: Map<String, MediaItem> = emptyMap(),
     onOpenMetadataExplorer: ((com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata) -> Unit)? = null,
-    onOpenProvenanceExplorer: ((com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata) -> Unit)? = null,
     onOpenMetadataEditor: ((com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata) -> Unit)? = null,
     onOpenMetadataUndoHistory: (() -> Unit)? = null,
     onPrivacyShare: (() -> Unit)? = null,
@@ -1769,48 +1769,66 @@ fun ActionsTabContent(
     val hasPeople = detectedFaces.isNotEmpty()
 
     val context = LocalContext.current
+    val appContext = remember(context) { context.applicationContext ?: context }
     val viewerTesseractModel = if (detailsState.ocrModel.equals("best", ignoreCase = true)) {
         TesseractModel.BEST
     } else {
         TesseractModel.FAST
     }
-    var readyViewerTesseractLanguages by remember(context, viewerTesseractModel) {
-        mutableStateOf<Set<String>?>(null)
+    val ocrInventory by remember(appContext) {
+        com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.modelInventoryFlow(appContext)
+    }.collectAsStateWithLifecycle()
+    val sharedOcrPreparingKey by com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.preparingKey.collectAsStateWithLifecycle()
+    val ocrRestoreVersion by com.amresalehin.emregallery.studio.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    var ocrResumeTick by remember { mutableIntStateOf(0) }
+    val ocrLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(ocrLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ocrResumeTick++
+            }
+        }
+        ocrLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { ocrLifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var preparingViewerTesseractLanguage by remember(context, viewerTesseractModel) {
-        mutableStateOf<String?>(null)
+
+    val readyViewerTesseractLanguages: Set<String>? = if (ocrInventory.loaded) {
+        ocrInventory.readyTesseract(viewerTesseractModel)
+    } else {
+        null
     }
+    val preparingViewerTesseractLanguage: String? = sharedOcrPreparingKey
+        ?.takeIf { it.startsWith("tess:${viewerTesseractModel.id}:") }
+        ?.removePrefix("tess:${viewerTesseractModel.id}:")
 
     val ocrModelInventoryVersion by com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.modelInventoryVersion.collectAsStateWithLifecycle()
     val syncedDeepReadModelId by com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsStateWithLifecycle()
 
-    LaunchedEffect(context, viewerTesseractModel, ocrModelInventoryVersion) {
-        readyViewerTesseractLanguages = withContext(Dispatchers.IO) {
-            TesseractOcr.supportedLanguages.values.filterTo(mutableSetOf()) { code ->
-                TesseractOcr.isLanguageInstalled(context, code, viewerTesseractModel) ||
-                    TesseractOcr.isLanguageBundledInAssets(context, code, viewerTesseractModel)
-            }
+    LaunchedEffect(appContext, ocrModelInventoryVersion, ocrRestoreVersion, ocrResumeTick) {
+        withContext(Dispatchers.IO) {
+            com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.refreshModelInventory(appContext)
         }
     }
 
     suspend fun prepareViewerTesseractLanguage(code: String): Boolean {
         if (code in readyViewerTesseractLanguages.orEmpty()) return true
-        if (preparingViewerTesseractLanguage != null && preparingViewerTesseractLanguage != code) return false
+        val prepKey = com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.tesseractPreparingKey(viewerTesseractModel, code)
+        if (sharedOcrPreparingKey != null && sharedOcrPreparingKey != prepKey) return false
 
-        preparingViewerTesseractLanguage = code
+        com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.setPreparingKey(prepKey)
         return try {
             withContext(Dispatchers.IO) {
-                TesseractOcr.prepareLanguages(context, listOf(code), viewerTesseractModel)
+                TesseractOcr.prepareLanguages(appContext, listOf(code), viewerTesseractModel)
+                com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.refreshModelInventory(appContext)
             }
-            readyViewerTesseractLanguages = readyViewerTesseractLanguages.orEmpty() + code
             true
         } catch (err: Exception) {
             if (err is kotlinx.coroutines.CancellationException) throw err
             detailsState.ocrError = err.message ?: "Failed to install language data"
             false
         } finally {
-            if (preparingViewerTesseractLanguage == code) {
-                preparingViewerTesseractLanguage = null
+            if (com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
+                com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.setPreparingKey(null)
             }
         }
     }
@@ -1823,12 +1841,6 @@ fun ActionsTabContent(
         hasSavedNote = withContext(Dispatchers.IO) {
             noteStore.getNote(item.uri).isNotBlank()
         }
-    }
-
-    val unifiedMetadata = if (onOpenMetadataExplorer != null && onOpenMetadataEditor != null) {
-        rememberUnifiedMediaMetadata(item)
-    } else {
-        null
     }
 
     LazyColumn(
@@ -1844,24 +1856,16 @@ fun ActionsTabContent(
             }
         }
 
-        // 0a. Metadata Actions
+        // 0. Unified Metadata Management, Explorer, Editor, Sidecar Sync & Undo
         if (onOpenMetadataExplorer != null && onOpenMetadataEditor != null) {
-            item(key = "actions_metadata") {
-                MetadataActionsSection(
+            item(key = "actions_metadata_management") {
+                MetadataManagementDrawerCard(
                     item = item,
-                    meta = unifiedMetadata,
+                    allMediaByUri = allMediaByUri,
                     onOpenExplorer = onOpenMetadataExplorer,
                     onOpenEditor = onOpenMetadataEditor,
                     onOpenUndoHistory = { onOpenMetadataUndoHistory?.invoke() },
                     onPrivacyShare = { onPrivacyShare?.invoke() }
-                )
-            }
-
-            // 0b. Provenance (separated from Metadata)
-            item(key = "actions_provenance") {
-                ProvenanceActionsSection(
-                    meta = unifiedMetadata,
-                    onOpenProvenanceExplorer = onOpenProvenanceExplorer ?: onOpenMetadataExplorer
                 )
             }
         }
@@ -1928,7 +1932,7 @@ fun ActionsTabContent(
 
         // 3. OCR Section
         item(key = "actions_ocr") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val isDeepRead = detailsState.ocrEngine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
                     detailsState.ocrEngine.equals("deep_read", ignoreCase = true) ||
                     detailsState.ocrEngine.equals("deepread", ignoreCase = true)
@@ -1937,66 +1941,64 @@ fun ActionsTabContent(
                         detailsState.ocrEngine.equals("ppocrv5", ignoreCase = true)
                     )
                 val isMlKit = !isDeepRead && !isPpOcr && detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
-                var readyPpOcrPacks by remember(context) { mutableStateOf<Set<String>?>(null) }
-                var preparingPpOcrPack by remember(context) { mutableStateOf<String?>(null) }
-                var selectedDeepReadModel by remember(context) {
+                val readyPpOcrPacks: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyPpOcrFamilies else null
+                val preparingPpOcrPack: String? = sharedOcrPreparingKey
+                    ?.takeIf { it.startsWith("ppocr:") }
+                    ?.removePrefix("ppocr:")
+                var selectedDeepReadModel by remember(appContext) {
                     mutableStateOf(DeepReadModel.fromId(detailsState.deepReadModelId))
                 }
-                var readyDeepReadModels by remember(context) { mutableStateOf<Set<String>?>(null) }
-                var preparingDeepReadModel by remember(context) { mutableStateOf<String?>(null) }
+                val readyDeepReadModels: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyDeepReadModels else null
+                val preparingDeepReadModel: String? = sharedOcrPreparingKey
+                    ?.takeIf { it.startsWith("deep_read:") }
+                    ?.removePrefix("deep_read:")
                 LaunchedEffect(syncedDeepReadModelId, detailsState.deepReadModelId) {
                     selectedDeepReadModel = DeepReadModel.fromId(detailsState.deepReadModelId)
                 }
-                LaunchedEffect(context, ocrModelInventoryVersion) {
-                    readyPpOcrPacks = withContext(Dispatchers.IO) {
-                        PpOcrV5ModelFamily.entries.filter { PpOcrV5ModelManager.isFamilyReady(context, it) }
-                            .mapTo(mutableSetOf()) { it.code }
-                    }
-                    readyDeepReadModels = withContext(Dispatchers.IO) {
-                        DeepReadModel.OCR_ONLY_MODELS.filter { DeepReadModelManager.isModelInstalled(context, it) }
-                            .mapTo(mutableSetOf()) { it.id }
-                    }
-                }
                 suspend fun prepareViewerDeepReadModel(model: DeepReadModel): Boolean {
                     if (model.id in readyDeepReadModels.orEmpty()) return true
-                    if (preparingDeepReadModel != null && preparingDeepReadModel != model.id) return false
-                    preparingDeepReadModel = model.id
+                    val prepKey = com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.deepReadPreparingKey(model.id)
+                    if (sharedOcrPreparingKey != null && sharedOcrPreparingKey != prepKey) return false
+                    com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.setPreparingKey(prepKey)
                     return try {
                         withContext(Dispatchers.IO) {
-                            DeepReadModelManager.downloadModel(context, model)
+                            DeepReadModelManager.downloadModel(appContext, model)
+                            com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.refreshModelInventory(appContext)
                         }
-                        readyDeepReadModels = readyDeepReadModels.orEmpty() + model.id
                         true
                     } catch (err: Exception) {
                         if (err is kotlinx.coroutines.CancellationException) throw err
                         detailsState.deepReadError = err.message ?: "Failed to download ${model.shortName}"
                         false
                     } finally {
-                        if (preparingDeepReadModel == model.id) preparingDeepReadModel = null
+                        if (com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
+                            com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.setPreparingKey(null)
+                        }
                     }
                 }
                 suspend fun prepareViewerPpOcrPack(pack: PpOcrV5ScriptPack): Boolean {
                     val familyCode = pack.modelFamily.code
                     if (familyCode in readyPpOcrPacks.orEmpty()) return true
-                    if (preparingPpOcrPack != null && preparingPpOcrPack != familyCode) return false
-                    preparingPpOcrPack = familyCode
+                    val prepKey = com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.ppOcrPreparingKey(familyCode)
+                    if (sharedOcrPreparingKey != null && sharedOcrPreparingKey != prepKey) return false
+                    com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.setPreparingKey(prepKey)
                     return try {
                         withContext(Dispatchers.IO) {
-                            PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(pack))
+                            PpOcrV5ModelManager.prepareCoreAndPacks(appContext, listOf(pack))
+                            com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.refreshModelInventory(appContext)
                         }
-                        readyPpOcrPacks = readyPpOcrPacks.orEmpty() + familyCode
                         true
                     } catch (err: Exception) {
                         if (err is kotlinx.coroutines.CancellationException) throw err
                         detailsState.ocrError = err.message ?: "Failed to install ${pack.title}"
                         false
                     } finally {
-                        if (preparingPpOcrPack == familyCode) preparingPpOcrPack = null
+                        if (com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
+                            com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.setPreparingKey(null)
+                        }
                     }
                 }
-                val isPreparingLanguage = preparingViewerTesseractLanguage != null ||
-                    preparingPpOcrPack != null ||
-                    preparingDeepReadModel != null
+                val isPreparingLanguage = sharedOcrPreparingKey != null
                 val canRunOcr = !detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage
                 val runOcr: () -> Unit = {
                     if (canRunOcr) {
@@ -2359,11 +2361,8 @@ fun ActionsTabContent(
                     val ocrAiConfig by ocrAiPrefs
                         .aiConfigFor(com.amresalehin.emregallery.core.preferences.AiFeatureSlot.OCR_DEEP_READ)
                         .collectAsStateWithLifecycle(initialValue = com.amresalehin.emregallery.core.preferences.AiConfig())
-                    var installedAiOcrModel by remember(context) { mutableStateOf<DeepReadModel?>(null) }
-                    LaunchedEffect(context, ocrModelInventoryVersion) {
-                        installedAiOcrModel = withContext(Dispatchers.IO) {
-                            AiOcrEnricher.installedModels(context).firstOrNull()
-                        }
+                    val installedAiOcrModel = remember(ocrInventory.installedAiOcrModelId) {
+                        ocrInventory.installedAiOcrModelId?.let { DeepReadModel.fromId(it) }
                     }
                     val cloudOrAssignedProviderReady = ocrAiConfig.hasCredentials &&
                         ocrAiConfig.enabled &&

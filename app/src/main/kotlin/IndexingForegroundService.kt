@@ -254,7 +254,7 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
-                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE, TASK_SPEECH, TASK_VISUAL_GRAPH).forEach { t ->
+                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE, TASK_SPEECH, TASK_VISUAL_GRAPH, TASK_BOOKMARKS).forEach { t ->
                     updateState(task = t, running = false, paused = false, error = null)
                 }
                 stopServiceIfIdle()
@@ -276,6 +276,7 @@ class IndexingForegroundService : Service() {
             ACTION_START_KNOWLEDGE -> TASK_KNOWLEDGE
             ACTION_START_SPEECH -> TASK_SPEECH
             ACTION_START_VISUAL_GRAPH -> TASK_VISUAL_GRAPH
+            ACTION_START_BOOKMARKS -> TASK_BOOKMARKS
             else -> return START_NOT_STICKY
         }
         val title = taskDisplayName(taskKey)
@@ -356,6 +357,11 @@ class IndexingForegroundService : Service() {
                                 ?: getVisualGraphMode(applicationContext)
                         )
                     }
+                    ACTION_START_BOOKMARKS -> {
+                        finalError = runBookmarks(
+                            rescanAll = intent?.getBooleanExtra(EXTRA_RESCAN_ALL, false) == true
+                        )
+                    }
                 }
                 if (taskKey in RESUMABLE_TASKS && finalError == null) {
                     markTaskUnfinished(applicationContext, taskKey, false)
@@ -411,6 +417,7 @@ class IndexingForegroundService : Service() {
         TASK_KNOWLEDGE -> "Knowledge"
         TASK_SPEECH -> "Speech"
         TASK_VISUAL_GRAPH -> "Graph"
+        TASK_BOOKMARKS -> "Bookmarks"
         else -> "Indexing"
     }
 
@@ -1103,6 +1110,86 @@ class IndexingForegroundService : Service() {
             // Continuous unconstrained operation without artificial thermal cooldown
             kotlinx.coroutines.yield()
         }
+    }
+
+    private suspend fun runBookmarks(rescanAll: Boolean): String? {
+        val allClips = runCatching {
+            com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.listClips(applicationContext)
+        }.getOrDefault(emptyList())
+        val targets = if (rescanAll) {
+            allClips
+        } else {
+            allClips.filter { it.summary.isNullOrBlank() && it.aiTags.isEmpty() }
+        }
+        val total = targets.size
+        if (total == 0) {
+            updateState(
+                task = TASK_BOOKMARKS,
+                running = false,
+                paused = false,
+                processed = allClips.size,
+                total = allClips.size,
+                failed = 0,
+                currentItemName = "",
+                currentItemStatus = if (allClips.isEmpty()) "No bookmarks" else "All bookmarks enriched",
+                error = null
+            )
+            return null
+        }
+
+        var processed = 0
+        var failed = 0
+        var lastFailureReason: String? = null
+        updateState(
+            task = TASK_BOOKMARKS,
+            running = true,
+            paused = pauseSignalFor(TASK_BOOKMARKS).value,
+            processed = 0,
+            total = total,
+            failed = 0,
+            currentItemName = targets.first().title,
+            currentItemStatus = "Starting…",
+            error = null
+        )
+        postProgress(TASK_BOOKMARKS, "Bookmarks", "0 / $total", 0, total, force = true)
+
+        for (clip in targets) {
+            awaitResume(TASK_BOOKMARKS)
+            currentCoroutineContext().ensureActive()
+            updateState(
+                task = TASK_BOOKMARKS,
+                running = true,
+                paused = pauseSignalFor(TASK_BOOKMARKS).value,
+                processed = processed,
+                total = total,
+                failed = failed,
+                currentItemName = clip.title,
+                currentItemStatus = "Enriching…",
+                error = null
+            )
+            val outcome = com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.enrichClipWithAiDetailed(
+                applicationContext,
+                clip
+            )
+            processed++
+            if (outcome is com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.AiEnrichmentOutcome.Failure) {
+                failed++
+                lastFailureReason = outcome.reason
+            }
+            updateState(
+                task = TASK_BOOKMARKS,
+                running = true,
+                paused = pauseSignalFor(TASK_BOOKMARKS).value,
+                processed = processed,
+                total = total,
+                failed = failed,
+                currentItemName = clip.title,
+                currentItemStatus = "$processed / $total",
+                error = null
+            )
+            postProgress(TASK_BOOKMARKS, "Bookmarks", "$processed / $total", processed, total)
+        }
+        return if (failed > 0 && failed == total) lastFailureReason else null
     }
 
     private suspend fun runAi(
@@ -2382,6 +2469,7 @@ class IndexingForegroundService : Service() {
         const val TASK_KNOWLEDGE = "knowledge"
         const val TASK_SPEECH = "speech"
         const val TASK_VISUAL_GRAPH = "visual_graph"
+        const val TASK_BOOKMARKS = "bookmarks"
         const val VISUAL_GRAPH_MODE_REBUILD = "rebuild"
         const val VISUAL_GRAPH_MODE_ENRICH = "enrich"
         const val VISUAL_GRAPH_MODE_DEDUPE = "dedupe"
@@ -2403,6 +2491,7 @@ class IndexingForegroundService : Service() {
         private const val ACTION_START_KNOWLEDGE = "com.amresalehin.emregallery.indexing.START_KNOWLEDGE"
         private const val ACTION_START_SPEECH = "com.amresalehin.emregallery.indexing.START_SPEECH"
         private const val ACTION_START_VISUAL_GRAPH = "com.amresalehin.emregallery.indexing.START_VISUAL_GRAPH"
+        private const val ACTION_START_BOOKMARKS = "com.amresalehin.emregallery.indexing.START_BOOKMARKS"
         private const val ACTION_PAUSE = "com.amresalehin.emregallery.indexing.PAUSE"
         private const val ACTION_RESUME = "com.amresalehin.emregallery.indexing.RESUME"
         private const val ACTION_CANCEL = "com.amresalehin.emregallery.indexing.CANCEL"
@@ -2492,6 +2581,14 @@ class IndexingForegroundService : Service() {
             command(context, ACTION_DOWNLOAD_MODEL) {
                 putExtra(EXTRA_FORCE, force)
                 putExtra(EXTRA_ENGINE_ID, engineId)
+            }
+
+        fun startBookmarks(
+            context: Context,
+            rescanAll: Boolean = false
+        ) =
+            command(context, ACTION_START_BOOKMARKS) {
+                putExtra(EXTRA_RESCAN_ALL, rescanAll)
             }
 
         fun startAi(

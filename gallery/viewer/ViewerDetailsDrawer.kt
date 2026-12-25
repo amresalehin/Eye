@@ -86,7 +86,11 @@ class ViewerDetailsState(
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
     var ocrEngine by mutableStateOf(defaultOcrEngine)
     var deepReadModelId by mutableStateOf(
-        com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel.DEFAULT.id
+        runCatching {
+            com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager.getSelectedModel(
+                context.applicationContext ?: context
+            ).id
+        }.getOrDefault(com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel.DEFAULT.id)
     )
     val selectedOcrResults: List<OcrLanguageResult>
         get() {

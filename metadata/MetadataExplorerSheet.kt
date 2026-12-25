@@ -11,13 +11,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,24 +39,14 @@ import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
 
 /**
- * Compact card embedded in ViewerDetailsDrawer to launch the full Metadata Explorer,
- * single-item metadata/date/GPS editor, sidecar export, privacy-scrubbed share, and undo history.
+ * Loads and remembers [UnifiedMediaMetadata] once for the active viewer item so the
+ * separated Metadata and Provenance sections share a single extraction pass.
  */
 @Composable
-fun MetadataManagementDrawerCard(
-    item: MediaItem,
-    allMediaByUri: Map<String, MediaItem>,
-    onOpenExplorer: (UnifiedMediaMetadata) -> Unit,
-    onOpenEditor: (UnifiedMediaMetadata) -> Unit,
-    onOpenUndoHistory: () -> Unit,
-    onPrivacyShare: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+fun rememberUnifiedMediaMetadata(item: MediaItem): UnifiedMediaMetadata? {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val syncVersion by MetadataSyncEvents.version.collectAsState()
     var unified by remember(item.uri) { mutableStateOf<UnifiedMediaMetadata?>(null) }
-    var isExportingSidecar by remember { mutableStateOf(false) }
 
     LaunchedEffect(item.uri, syncVersion) {
         unified = withContext(Dispatchers.IO) {
@@ -62,156 +55,255 @@ fun MetadataManagementDrawerCard(
             }.getOrNull()
         }
     }
+    return unified
+}
 
-    val meta = unified
-    Surface(
+/**
+ * Metadata actions section in ViewerDetailsDrawer's Actions tab.
+ * Matches the icon-free titleMedium header and clean pill-row treatment of sibling sections.
+ */
+@Composable
+fun MetadataActionsSection(
+    item: MediaItem,
+    meta: UnifiedMediaMetadata?,
+    onOpenExplorer: (UnifiedMediaMetadata) -> Unit,
+    onOpenEditor: (UnifiedMediaMetadata) -> Unit,
+    onOpenUndoHistory: () -> Unit,
+    onPrivacyShare: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isExportingSidecar by remember(item.uri) { mutableStateOf(false) }
+
+    Column(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Metadata & Provenance",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                if (meta != null) {
-                    Text(
-                        text = "${meta.allTags.size} tags",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
+            Text(
+                text = "Metadata",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             if (meta != null) {
-                // Badges row: Provenance, C2PA, Sidecar, HDR, Conflicts
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (meta.captureDateSource != MetadataSource.UNKNOWN) {
-                        MetadataBadgePill("Date: ${meta.captureDateSource.displayName}")
-                    }
-                    if (meta.c2pa.present) {
-                        MetadataBadgePill(
-                            text = if (meta.c2pa.aiGenerated) "C2PA · AI" else "C2PA Verified",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                    if (meta.hasSidecarXmp) {
-                        MetadataBadgePill(".xmp Sidecar")
-                    }
-                    if (meta.hasTakeoutJson) {
-                        MetadataBadgePill("Takeout JSON")
-                    }
-                    if (meta.video?.isHdr == true) {
-                        MetadataBadgePill(meta.video.hdrFormat)
-                    }
-                    if (meta.computational.isUltraHdr) {
-                        MetadataBadgePill("Ultra HDR")
-                    }
-                    if (meta.computational.isMotionPhoto) {
-                        MetadataBadgePill("Motion Photo")
-                    }
-                    if (meta.hasConflict) {
-                        MetadataBadgePill(
-                            text = "${meta.conflicts.size} Conflict${if (meta.conflicts.size > 1) "s" else ""}",
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                }
+                Text(
+                    text = "${meta.allTags.size} tags",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+        }
 
-            // Primary actions row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = { meta?.let(onOpenExplorer) },
-                    enabled = meta != null,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Explorer", style = MaterialTheme.typography.labelMedium)
-                }
-                FilledTonalButton(
-                    onClick = { meta?.let(onOpenEditor) },
-                    enabled = meta != null,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Edit", style = MaterialTheme.typography.labelMedium)
-                }
-                OutlinedButton(
-                    onClick = {
-                        if (isExportingSidecar) return@OutlinedButton
-                        isExportingSidecar = true
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                SidecarSyncManager.exportEmreIntelligenceToSidecar(context, item)
-                            }
-                            isExportingSidecar = false
-                            Toast.makeText(
-                                context,
-                                if (res.isSuccess) "Saved ${res.getOrNull()?.name ?: ".xmp"}" else "Sidecar export failed: ${res.exceptionOrNull()?.message}",
-                                Toast.LENGTH_SHORT
-                            ).show()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MetadataActionPill(
+                label = "Explorer",
+                icon = Icons.Default.Explore,
+                enabled = meta != null,
+                onClick = { meta?.let(onOpenExplorer) }
+            )
+            MetadataActionPill(
+                label = "Edit",
+                icon = Icons.Outlined.Edit,
+                enabled = meta != null,
+                onClick = { meta?.let(onOpenEditor) }
+            )
+            MetadataActionPill(
+                label = if (isExportingSidecar) "Saving..." else "Sync .xmp",
+                icon = Icons.Default.InsertDriveFile,
+                enabled = !isExportingSidecar,
+                onClick = {
+                    if (isExportingSidecar) return@MetadataActionPill
+                    isExportingSidecar = true
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            SidecarSyncManager.exportEmreIntelligenceToSidecar(context, item)
                         }
-                    },
-                    enabled = !isExportingSidecar,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.InsertDriveFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isExportingSidecar) "Saving..." else "Sync .xmp", style = MaterialTheme.typography.labelMedium)
+                        isExportingSidecar = false
+                        Toast.makeText(
+                            context,
+                            if (res.isSuccess) "Saved ${res.getOrNull()?.name ?: ".xmp"}" else "Sidecar export failed: ${res.exceptionOrNull()?.message}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
-                OutlinedButton(
-                    onClick = onPrivacyShare,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Private Share", style = MaterialTheme.typography.labelMedium)
-                }
-                OutlinedButton(
-                    onClick = onOpenUndoHistory,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Undo", style = MaterialTheme.typography.labelMedium)
-                }
+            )
+            MetadataActionPill(
+                label = "Private Share",
+                icon = Icons.Default.Shield,
+                enabled = true,
+                onClick = onPrivacyShare
+            )
+            MetadataActionPill(
+                label = "Undo",
+                icon = Icons.Default.History,
+                enabled = true,
+                onClick = onOpenUndoHistory
+            )
+        }
+    }
+}
+
+/**
+ * Provenance section in ViewerDetailsDrawer's Actions tab, separated from Metadata actions.
+ * Matches the icon-free titleMedium header and clean pill treatment of sibling sections.
+ */
+@Composable
+fun ProvenanceActionsSection(
+    meta: UnifiedMediaMetadata?,
+    onOpenProvenanceExplorer: ((UnifiedMediaMetadata) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val hasSignals = meta != null && (
+        meta.captureDateSource != MetadataSource.UNKNOWN ||
+            meta.c2pa.present ||
+            meta.hasSidecarXmp ||
+            meta.hasTakeoutJson ||
+            meta.video?.isHdr == true ||
+            meta.computational.isUltraHdr ||
+            meta.computational.isMotionPhoto ||
+            meta.hasConflict
+        )
+    if (!hasSignals || meta == null) return
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Provenance",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (onOpenProvenanceExplorer != null) {
+                Text(
+                    text = "Inspect",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onOpenProvenanceExplorer(meta) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (meta.captureDateSource != MetadataSource.UNKNOWN) {
+                MetadataBadgePill(
+                    text = "Date: ${meta.captureDateSource.displayName}",
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+            if (meta.c2pa.present) {
+                MetadataBadgePill(
+                    text = if (meta.c2pa.aiGenerated) "C2PA · AI" else "C2PA Verified",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+            if (meta.hasSidecarXmp) {
+                MetadataBadgePill(
+                    text = ".xmp Sidecar",
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+            if (meta.hasTakeoutJson) {
+                MetadataBadgePill(
+                    text = "Takeout JSON",
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+            if (meta.video?.isHdr == true) {
+                MetadataBadgePill(
+                    text = meta.video.hdrFormat,
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+            if (meta.computational.isUltraHdr) {
+                MetadataBadgePill(
+                    text = "Ultra HDR",
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+            if (meta.computational.isMotionPhoto) {
+                MetadataBadgePill(
+                    text = "Motion Photo",
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+            if (meta.hasConflict) {
+                MetadataBadgePill(
+                    text = "${meta.conflicts.size} Conflict${if (meta.conflicts.size > 1) "s" else ""}",
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    onClick = onOpenProvenanceExplorer?.let { { it(meta) } }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetadataActionPill(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .alpha(if (enabled) 1f else 0.45f)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -220,16 +312,22 @@ fun MetadataManagementDrawerCard(
 private fun MetadataBadgePill(
     text: String,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: (() -> Unit)? = null
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
-        color = containerColor
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .clip(CircleShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -248,11 +346,12 @@ fun MetadataExplorerBottomSheet(
     item: MediaItem,
     initialMetadata: UnifiedMediaMetadata,
     onDismiss: () -> Unit,
-    onEditClick: () -> Unit
+    onEditClick: () -> Unit,
+    initialNamespace: MetadataNamespace? = null
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
-    var selectedNamespace by remember { mutableStateOf<MetadataNamespace?>(null) }
+    var selectedNamespace by remember(initialNamespace) { mutableStateOf<MetadataNamespace?>(initialNamespace) }
     var showRawKeys by remember { mutableStateOf(false) }
 
     val availableNamespaces = remember(initialMetadata.allTags) {

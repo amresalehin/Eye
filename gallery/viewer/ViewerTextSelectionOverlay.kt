@@ -180,6 +180,24 @@ object ViewerTextSelectionGeometry {
         return cross <= eps * hypot(dx.toDouble(), dy.toDouble()).toFloat()
     }
 
+    /**
+     * Returns true when [boxes] contains real, selectable text (at least 2 Unicode letters
+     * or digits across valid polygons), filtering out stray punctuation or 1-char OCR noise.
+     */
+    fun hasSelectableText(boxes: List<OcrTextBox>): Boolean {
+        var meaningfulChars = 0
+        for (box in boxes) {
+            if (!box.isValid) continue
+            for (ch in box.text) {
+                if (ch.isLetterOrDigit()) {
+                    meaningfulChars++
+                    if (meaningfulChars >= 2) return true
+                }
+            }
+        }
+        return false
+    }
+
     fun joinSelectedText(boxes: List<OcrTextBox>, selectedIndices: Set<Int>): String {
         val selected = selectedIndices
             .filter { it in boxes.indices }
@@ -417,7 +435,7 @@ fun ViewerTextSelectionPillBar(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (boxCount > 0) "Select Text ($boxCount)" else "Select Text",
+                            text = "Select Text",
                             color = Color.White,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold

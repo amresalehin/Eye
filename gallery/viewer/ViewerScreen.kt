@@ -35,11 +35,6 @@ import com.amresalehin.emregallery.core.catalog.StoryGroup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
-import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -68,7 +63,6 @@ import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ScreenRotation
-import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -99,13 +93,7 @@ import coil.size.Size
 import com.amresalehin.emregallery.core.catalog.CustomAlbum
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import android.graphics.RectF
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.engine.FaceImageDecoder
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.data.PersonSummary
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
-import com.amresalehin.emregallery.people.data.StoredFace
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -139,9 +127,6 @@ import com.amresalehin.emregallery.core.media.ThumbnailBoundsTracker
 import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.gallery.collections.ViewerPhotoStackStrip
-import com.amresalehin.emregallery.people.ui.AssignFacesSheet
-import com.amresalehin.emregallery.people.ui.FaceBoundingBoxEditorDialog
-import com.amresalehin.emregallery.people.ui.PeopleMinimalPill
 import com.amresalehin.emregallery.people.ui.ViewerFaceBoxesOverlay
 import com.amresalehin.emregallery.people.ui.ViewerOverlayFace
 
@@ -421,143 +406,109 @@ fun ViewerScreen(
         }
     }
 
-    // Interactive on-photo OCR text selection overlay state (Step 4)
+    // Smart dynamic on-photo OCR text selection overlay state
     var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emregallery.intelligence.ocr.OcrTextBox>>(emptyList()) }
     var isTextSelectionActive by remember(item.uri) { mutableStateOf(false) }
-    val restoreVersion by com.amresalehin.emregallery.studio.backup.BackupRestoreEvents.restoreVersion.collectAsState()
-    val viewerFaceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
-    val rawViewerFaceEngineId by remember(context) {
-        FaceRecognitionSettings.activeEngineFlow(context)
-    }.collectAsStateWithLifecycle()
-    val viewerFaceEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawViewerFaceEngineId)
-    var isFaceOverlayActive by remember(item.uri) { mutableStateOf(false) }
-    var viewerOverlayFaces by remember(item.uri, viewerFaceEngineId, restoreVersion) { mutableStateOf<List<ViewerOverlayFace>>(emptyList()) }
-    var viewerOverlayImageDims by remember(item.uri) { mutableStateOf(Pair(0, 0)) }
-    var viewerOverlayReloadTick by remember(item.uri) { mutableIntStateOf(0) }
-    var viewerOverlayFaceToAssign by remember(item.uri) { mutableStateOf<StoredFace?>(null) }
-    var viewerOverlayTagBoxOpen by remember(item.uri) { mutableStateOf(false) }
-    var viewerOverlayManualBounds by remember(item.uri) { mutableStateOf<RectF?>(null) }
-    var viewerOverlayPeople by remember(viewerFaceEngineId, restoreVersion) { mutableStateOf<List<PersonSummary>>(emptyList()) }
-    val overlayRefreshGeneration = remember(item.uri, viewerFaceEngineId, restoreVersion) { AtomicInteger(0) }
-
-    LaunchedEffect(item.uri, isFaceOverlayActive, viewerOverlayReloadTick, viewerFaceEngineId, restoreVersion) {
-        if (!isFaceOverlayActive || item.isVideo) return@LaunchedEffect
-        suspend fun refreshOverlay() {
-            val request = overlayRefreshGeneration.incrementAndGet()
-            val loaded = withContext(Dispatchers.IO) {
-                val faces = viewerFaceStore.facesForMedia(item.uri, viewerFaceEngineId)
-                val people = viewerFaceStore.loadAllPeopleCached(viewerFaceEngineId)
-                val peopleById = people.associateBy { it.id }
-                val overlay = faces.map { f ->
-                    val person = f.personId?.let { peopleById[it] }
-                    val stored = StoredFace(
-                        mediaUri = f.mediaUri,
-                        faceIndex = f.faceIndex,
-                        clusterId = f.clusterId,
-                        embedding = FloatArray(0),
-                        personId = f.personId,
-                        boxLeft = f.boxLeft,
-                        boxTop = f.boxTop,
-                        boxRight = f.boxRight,
-                        boxBottom = f.boxBottom,
-                        engineId = f.engineId
-                    )
-                    val resolvedName = person?.takeIf { it.isNamed }?.displayName
-                        ?: f.displayName.takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
-                        ?: ""
-                    ViewerOverlayFace(
-                        face = stored,
-                        personId = person?.id ?: f.personId,
-                        displayName = resolvedName,
-                        isNamed = resolvedName.isNotBlank()
-                    )
-                }
-                val oriented = runCatching {
-                    FaceImageDecoder.decodeOrientedImage(context, android.net.Uri.parse(item.uri), maxDimension = 256)
-                }.getOrNull()
-                val dims = if (oriented != null) {
-                    Pair(oriented.originalWidth, oriented.originalHeight)
-                } else {
-                    Pair(item.width.coerceAtLeast(1), item.height.coerceAtLeast(1))
-                }
-                Triple(overlay, people, dims)
-            }
-            if (request == overlayRefreshGeneration.get()) {
-                viewerOverlayFaces = loaded.first
-                viewerOverlayPeople = loaded.second
-                viewerOverlayImageDims = loaded.third
-            }
-        }
-
-        kotlinx.coroutines.coroutineScope {
-            launch {
-                merge(
-                    com.amresalehin.emregallery.people.data.FaceStoreEvents.mediaUpdates
-                        .filter { it.isBlank() || it == item.uri }
-                        .map { Unit },
-                    com.amresalehin.emregallery.people.data.FaceStoreEvents.peopleUpdates
-                ).collectLatest {
-                    refreshOverlay()
-                }
-            }
-            refreshOverlay()
-        }
-    }
     var isScanningTextForOverlay by remember(item.uri) { mutableStateOf(false) }
     var selectedTextBoxIndices by remember(item.uri) { mutableStateOf<Set<Int>>(emptySet()) }
     val latestTextItemUri by rememberUpdatedState(item.uri)
-    suspend fun loadViewerTextBoxesForCurrentItem() {
-        if (!isPlayableMedia) {
-            val cachedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                val results = com.amresalehin.emregallery.intelligence.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(item.uri))
-                val resolvedEngine = com.amresalehin.emregallery.intelligence.ocr.OcrEngine.fromId(defaultOcrEngine)
-                val preferredEngine = resolvedEngine.id
-                val activeLanguages = when (resolvedEngine) {
-                    com.amresalehin.emregallery.intelligence.ocr.OcrEngine.PP_OCRV5 -> defaultPpOcrScriptPacks
-                    com.amresalehin.emregallery.intelligence.ocr.OcrEngine.GOOGLE_ML_KIT -> defaultMlKitLanguages
-                    com.amresalehin.emregallery.intelligence.ocr.OcrEngine.TESSERACT -> defaultOcrLanguages
-                    com.amresalehin.emregallery.intelligence.ocr.OcrEngine.DEEP_READ_VLM -> emptySet()
-                }
-                val engineMatches = results.filter { it.engine.equals(preferredEngine, ignoreCase = true) && it.hasBoxes }
-                val activeMatches = if (activeLanguages.isNotEmpty()) {
-                    engineMatches.filter { res ->
-                        val modelMatches = resolvedEngine != com.amresalehin.emregallery.intelligence.ocr.OcrEngine.TESSERACT ||
-                            res.modelId.equals(defaultOcrModel, ignoreCase = true)
-                        modelMatches && activeLanguages.any { it.equals(res.languageCode, ignoreCase = true) }
-                    }
-                } else {
-                    emptyList()
-                }
-                val boxPool = when {
-                    activeMatches.isNotEmpty() -> activeMatches
-                    engineMatches.isNotEmpty() -> engineMatches
-                    else -> {
-                        val ppMatches = results.filter { it.engine == com.amresalehin.emregallery.intelligence.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
-                        if (ppMatches.isNotEmpty()) ppMatches else results.filter { it.hasBoxes }
-                    }
-                }
-                com.amresalehin.emregallery.intelligence.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(boxPool)
+    suspend fun loadViewerTextBoxesForCurrentItem(allowAutoDetect: Boolean = false) {
+        if (isPlayableMedia || isRemoteStream || isStoryMode) {
+            viewerTextBoxes = emptyList()
+            isTextSelectionActive = false
+            selectedTextBoxIndices = emptySet()
+            return
+        }
+        val targetUri = item.uri
+        val (cachedBoxes, hasCompletedScan) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val results = com.amresalehin.emregallery.intelligence.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(targetUri))
+            val resolvedEngine = com.amresalehin.emregallery.intelligence.ocr.OcrEngine.fromId(defaultOcrEngine)
+            val preferredEngine = resolvedEngine.id
+            val activeLanguages = when (resolvedEngine) {
+                com.amresalehin.emregallery.intelligence.ocr.OcrEngine.PP_OCRV5 -> defaultPpOcrScriptPacks
+                com.amresalehin.emregallery.intelligence.ocr.OcrEngine.GOOGLE_ML_KIT -> defaultMlKitLanguages
+                com.amresalehin.emregallery.intelligence.ocr.OcrEngine.TESSERACT -> defaultOcrLanguages
+                com.amresalehin.emregallery.intelligence.ocr.OcrEngine.DEEP_READ_VLM -> emptySet()
             }
+            val engineMatches = results.filter { it.engine.equals(preferredEngine, ignoreCase = true) && it.hasBoxes }
+            val activeMatches = if (activeLanguages.isNotEmpty()) {
+                engineMatches.filter { res ->
+                    val modelMatches = resolvedEngine != com.amresalehin.emregallery.intelligence.ocr.OcrEngine.TESSERACT ||
+                        res.modelId.equals(defaultOcrModel, ignoreCase = true)
+                    modelMatches && activeLanguages.any { it.equals(res.languageCode, ignoreCase = true) }
+                }
+            } else {
+                emptyList()
+            }
+            val boxPool = when {
+                activeMatches.isNotEmpty() -> activeMatches
+                engineMatches.isNotEmpty() -> engineMatches
+                else -> {
+                    val ppMatches = results.filter { it.engine == com.amresalehin.emregallery.intelligence.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
+                    if (ppMatches.isNotEmpty()) ppMatches else results.filter { it.hasBoxes }
+                }
+            }
+            val merged = com.amresalehin.emregallery.intelligence.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(boxPool)
+            val scannedBefore = results.any {
+                it.status == com.amresalehin.emregallery.intelligence.ocr.OcrResultStatus.SUCCESS ||
+                    it.status == com.amresalehin.emregallery.intelligence.ocr.OcrResultStatus.EMPTY
+            }
+            merged to scannedBefore
+        }
+        if (latestTextItemUri != targetUri) return
+
+        if (ViewerTextSelectionGeometry.hasSelectableText(cachedBoxes)) {
             viewerTextBoxes = cachedBoxes
-            if (cachedBoxes.isEmpty()) {
-                isTextSelectionActive = false
-                selectedTextBoxIndices = emptySet()
+            return
+        }
+
+        if (hasCompletedScan || !allowAutoDetect) {
+            viewerTextBoxes = emptyList()
+            isTextSelectionActive = false
+            selectedTextBoxIndices = emptySet()
+            return
+        }
+
+        // Silent smart text probe after brief settle delay so rapid swiping cancels cleanly.
+        delay(280L)
+        if (latestTextItemUri != targetUri) return
+        val detectedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val uri = android.net.Uri.parse(targetUri)
+                val resolvedEngine = com.amresalehin.emregallery.intelligence.ocr.OcrEngine.fromId(defaultOcrEngine)
+                val usePpOcr = resolvedEngine == com.amresalehin.emregallery.intelligence.ocr.OcrEngine.PP_OCRV5 &&
+                    com.amresalehin.emregallery.intelligence.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
+                        .all { com.amresalehin.emregallery.intelligence.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
+                val recognized = if (usePpOcr) {
+                    com.amresalehin.emregallery.intelligence.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
+                } else {
+                    com.amresalehin.emregallery.intelligence.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                }
+                com.amresalehin.emregallery.intelligence.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
+                com.amresalehin.emregallery.intelligence.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(recognized)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                emptyList()
             }
+        }
+        if (latestTextItemUri != targetUri) return
+        if (ViewerTextSelectionGeometry.hasSelectableText(detectedBoxes)) {
+            viewerTextBoxes = detectedBoxes
         } else {
             viewerTextBoxes = emptyList()
             isTextSelectionActive = false
             selectedTextBoxIndices = emptySet()
         }
     }
-    LaunchedEffect(item.uri, isPlayableMedia, hasCompletedEnterTransition) {
+    LaunchedEffect(item.uri, isPlayableMedia, isRemoteStream, isStoryMode, hasCompletedEnterTransition) {
         if (!hasCompletedEnterTransition) return@LaunchedEffect
-        loadViewerTextBoxesForCurrentItem()
+        loadViewerTextBoxesForCurrentItem(allowAutoDetect = true)
     }
     LaunchedEffect(item.uri, isPlayableMedia) {
         if (isPlayableMedia) return@LaunchedEffect
         com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
             if (mutatedUri == null || mutatedUri == item.uri) {
-                loadViewerTextBoxesForCurrentItem()
+                loadViewerTextBoxesForCurrentItem(allowAutoDetect = false)
             }
         }
     }
@@ -942,12 +893,11 @@ fun ViewerScreen(
         // Priority 2: Dismiss active viewer overlays before exiting the viewer
         BackHandler(
             enabled = !videoState.isFullscreen && !isClosing &&
-                (showDetails || isTextSelectionActive || isFaceOverlayActive)
+                (showDetails || isTextSelectionActive)
         ) {
             when {
                 showDetails -> onToggleDetails()
                 isTextSelectionActive -> isTextSelectionActive = false
-                isFaceOverlayActive -> isFaceOverlayActive = false
             }
         }
 
@@ -956,7 +906,7 @@ fun ViewerScreen(
         // commits does not disable this handler and cancel its coroutine before `onBack()` executes.
         PredictiveBackHandler(
             enabled = !videoState.isFullscreen &&
-                !showDetails && !isTextSelectionActive && !isFaceOverlayActive
+                !showDetails && !isTextSelectionActive
         ) { progressFlow: Flow<BackEventCompat> ->
             if (isClosing) {
                 progressFlow.collect { }
@@ -1154,31 +1104,7 @@ fun ViewerScreen(
                     transitionProgressProvider = { transitionProgress.value },
                     targetBounds = currentBounds,
                     dismissOffsetYProvider = { dismissOffsetY.value },
-                    isVideoSurfaceReady = !isClosing && (!videoState.isUsingLibVlc || hasCompletedEnterTransition),
-                    faceOverlayFaces = if (
-                        isCurrent &&
-                        isFaceOverlayActive &&
-                        !isPlayableMedia &&
-                        !videoState.isFullscreen &&
-                        !isStoryMode &&
-                        !showDetails &&
-                        !isClosing
-                    ) viewerOverlayFaces else emptyList(),
-                    faceOverlayImageDims = viewerOverlayImageDims,
-                    isFaceOverlayActive = isCurrent &&
-                        isFaceOverlayActive &&
-                        !isPlayableMedia &&
-                        !videoState.isFullscreen &&
-                        !isStoryMode &&
-                        !showDetails &&
-                        !isClosing,
-                    onTapFace = { entry ->
-                        if (entry.isNamed && !entry.personId.isNullOrBlank() && onOpenPerson != null) {
-                            onOpenPerson(entry.personId, viewerFaceEngineId)
-                        } else {
-                            viewerOverlayFaceToAssign = entry.face
-                        }
-                    }
+                    isVideoSurfaceReady = !isClosing && (!videoState.isUsingLibVlc || hasCompletedEnterTransition)
                 )
             }
 
@@ -1287,7 +1213,25 @@ fun ViewerScreen(
                         )
                     }
 
-                    if (!isPlayableMedia && !isRemoteStream && !videoState.isFullscreen && !isStoryMode) {
+                    val hasDetectedText = remember(viewerTextBoxes) {
+                        ViewerTextSelectionGeometry.hasSelectableText(viewerTextBoxes)
+                    }
+                    val showTextSelectionBar = !isPlayableMedia &&
+                        !isRemoteStream &&
+                        !videoState.isFullscreen &&
+                        !isStoryMode &&
+                        (isTextSelectionActive || hasDetectedText)
+                    AnimatedVisibility(
+                        visible = showTextSelectionBar,
+                        enter = fadeIn(animationSpec = tween(180)) + expandVertically(
+                            expandFrom = Alignment.Bottom,
+                            animationSpec = tween(180)
+                        ),
+                        exit = fadeOut(animationSpec = tween(140)) + shrinkVertically(
+                            shrinkTowards = Alignment.Bottom,
+                            animationSpec = tween(140)
+                        )
+                    ) {
                         Row(
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
@@ -1302,7 +1246,6 @@ fun ViewerScreen(
                                 boxCount = viewerTextBoxes.size,
                                 selectedCount = selectedTextBoxIndices.size,
                                 onToggleSelectionMode = {
-                                    isFaceOverlayActive = false
                                     triggerTextSelectionMode()
                                 },
                                 onCopySelected = {
@@ -1370,32 +1313,6 @@ fun ViewerScreen(
                                     selectedTextBoxIndices = emptySet()
                                 }
                             )
-                            if (!isTextSelectionActive) {
-                                PeopleMinimalPill(
-                                    label = if (isFaceOverlayActive && viewerOverlayFaces.isNotEmpty()) {
-                                        "Faces · ${viewerOverlayFaces.size}"
-                                    } else {
-                                        "Faces"
-                                    },
-                                    selected = isFaceOverlayActive,
-                                    leadingIcon = Icons.Outlined.Face,
-                                    onClick = {
-                                        val next = !isFaceOverlayActive
-                                        isFaceOverlayActive = next
-                                        if (next) {
-                                            isTextSelectionActive = false
-                                            selectedTextBoxIndices = emptySet()
-                                        }
-                                    }
-                                )
-                                if (isFaceOverlayActive) {
-                                    PeopleMinimalPill(
-                                        label = "Tag",
-                                        leadingIcon = Icons.Default.PersonAdd,
-                                        onClick = { viewerOverlayTagBoxOpen = true }
-                                    )
-                                }
-                            }
                         }
                     }
 
@@ -1501,149 +1418,6 @@ fun ViewerScreen(
                                 ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, targetItem.uri)
                                 coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
                             }
-                        }
-                    }
-                )
-            }
-
-            val overlayAssignFace = viewerOverlayFaceToAssign
-            if (overlayAssignFace != null) {
-                AssignFacesSheet(
-                    faceCount = 1,
-                    allPeople = viewerOverlayPeople,
-                    onDismissDetection = {
-                        val target = overlayAssignFace
-                        viewerOverlayFaceToAssign = null
-                        coroutineScope.launch(Dispatchers.IO) {
-                            viewerFaceStore.dismissFaces(
-                                faces = listOf(target.mediaUri to target.faceIndex),
-                                engineId = viewerFaceEngineId
-                            )
-                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
-                        }
-                    },
-                    onDismiss = { viewerOverlayFaceToAssign = null },
-                    onAssignToExisting = { targetPerson ->
-                        val target = overlayAssignFace
-                        viewerOverlayFaceToAssign = null
-                        coroutineScope.launch(Dispatchers.IO) {
-                            viewerFaceStore.assignFacesToPerson(
-                                faces = listOf(target.mediaUri to target.faceIndex),
-                                targetPersonId = targetPerson.id,
-                                engineId = viewerFaceEngineId
-                            )
-                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
-                        }
-                    },
-                    onCreateNewPerson = { newName ->
-                        val target = overlayAssignFace
-                        viewerOverlayFaceToAssign = null
-                        coroutineScope.launch(Dispatchers.IO) {
-                            viewerFaceStore.splitFacesIntoNewPerson(
-                                faces = listOf(target.mediaUri to target.faceIndex),
-                                newPersonName = newName,
-                                engineId = viewerFaceEngineId
-                            )
-                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
-                        }
-                    }
-                )
-            }
-
-            if (viewerOverlayTagBoxOpen) {
-                val placeholder = remember(item.uri, viewerFaceEngineId) {
-                    StoredFace(
-                        mediaUri = item.uri,
-                        faceIndex = -1,
-                        clusterId = "",
-                        embedding = FloatArray(0),
-                        boxLeft = 0f,
-                        boxTop = 0f,
-                        boxRight = 0f,
-                        boxBottom = 0f,
-                        confidence = 1f,
-                        quality = 1f,
-                        engineId = viewerFaceEngineId
-                    )
-                }
-                FaceBoundingBoxEditorDialog(
-                    face = placeholder,
-                    title = "Tag face",
-                    confirmLabel = "Next",
-                    onDismiss = { viewerOverlayTagBoxOpen = false },
-                    onSave = { left, top, right, bottom ->
-                        viewerOverlayTagBoxOpen = false
-                        viewerOverlayManualBounds = RectF(left, top, right, bottom)
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val loaded = viewerFaceStore.loadVisiblePeopleCached(viewerFaceEngineId)
-                            withContext(Dispatchers.Main) { viewerOverlayPeople = loaded }
-                        }
-                    }
-                )
-            }
-
-            val overlayManualBounds = viewerOverlayManualBounds
-            if (overlayManualBounds != null) {
-                AssignFacesSheet(
-                    faceCount = 1,
-                    allPeople = viewerOverlayPeople,
-                    onDismiss = { viewerOverlayManualBounds = null },
-                    onAssignToExisting = { targetPerson ->
-                        val bounds = overlayManualBounds
-                        viewerOverlayManualBounds = null
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val embedded = runCatching {
-                                val engFactory = FaceEngineRegistry.getFactory(viewerFaceEngineId)
-                                if (engFactory != null && engFactory.isInstalled(context)) {
-                                    val threshold = FaceRecognitionSettings.detectionConfidence(context, viewerFaceEngineId)
-                                    engFactory.create(context, threshold).use { engine ->
-                                        engine.embedFaces(
-                                            android.net.Uri.parse(item.uri),
-                                            listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
-                                        ).firstOrNull()?.embedding
-                                    }
-                                } else null
-                            }.getOrNull()
-                            viewerFaceStore.addManualFaceTag(
-                                mediaUri = item.uri,
-                                left = bounds.left,
-                                top = bounds.top,
-                                right = bounds.right,
-                                bottom = bounds.bottom,
-                                targetPersonId = targetPerson.id,
-                                rawEmbedding = embedded,
-                                engineId = viewerFaceEngineId
-                            )
-                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
-                        }
-                    },
-                    onCreateNewPerson = { newName ->
-                        val bounds = overlayManualBounds
-                        viewerOverlayManualBounds = null
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val embedded = runCatching {
-                                val engFactory = FaceEngineRegistry.getFactory(viewerFaceEngineId)
-                                if (engFactory != null && engFactory.isInstalled(context)) {
-                                    val threshold = FaceRecognitionSettings.detectionConfidence(context, viewerFaceEngineId)
-                                    engFactory.create(context, threshold).use { engine ->
-                                        engine.embedFaces(
-                                            android.net.Uri.parse(item.uri),
-                                            listOf(RawFaceDetection(faceIndex = 0, bounds = bounds))
-                                        ).firstOrNull()?.embedding
-                                    }
-                                } else null
-                            }.getOrNull()
-                            viewerFaceStore.addManualFaceTag(
-                                mediaUri = item.uri,
-                                left = bounds.left,
-                                top = bounds.top,
-                                right = bounds.right,
-                                bottom = bounds.bottom,
-                                newPersonName = newName,
-                                rawEmbedding = embedded,
-                                engineId = viewerFaceEngineId
-                            )
-                            withContext(Dispatchers.Main) { viewerOverlayReloadTick++ }
                         }
                     }
                 )

@@ -3,6 +3,8 @@ package com.amresalehin.emregallery.gallery.viewer
 import com.amresalehin.emregallery.intelligence.ocr.OcrPoint
 import com.amresalehin.emregallery.intelligence.ocr.OcrTextBox
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ViewerTextSelectionGeometryTest {
@@ -117,5 +119,27 @@ class ViewerTextSelectionGeometryTest {
             OcrTextBox("Next", listOf(OcrPoint(0.1f, 0.4f), OcrPoint(0.5f, 0.4f), OcrPoint(0.5f, 0.5f), OcrPoint(0.1f, 0.5f)))
         )
         assertEquals("Hello World\nNext", ViewerTextSelectionGeometry.joinSelectedText(boxes, setOf(0, 1, 2)))
+    }
+
+    @Test
+    fun hasSelectableTextFiltersOutEmptyNoiseAndSingleCharFalsePositives() {
+        val validQuad = listOf(
+            OcrPoint(0.1f, 0.1f),
+            OcrPoint(0.4f, 0.1f),
+            OcrPoint(0.4f, 0.2f),
+            OcrPoint(0.1f, 0.2f)
+        )
+        assertFalse(ViewerTextSelectionGeometry.hasSelectableText(emptyList()))
+        assertFalse(ViewerTextSelectionGeometry.hasSelectableText(listOf(OcrTextBox("   ", validQuad))))
+        assertFalse(ViewerTextSelectionGeometry.hasSelectableText(listOf(OcrTextBox("---...", validQuad))))
+        assertFalse(ViewerTextSelectionGeometry.hasSelectableText(listOf(OcrTextBox("I", validQuad))))
+        assertFalse(
+            ViewerTextSelectionGeometry.hasSelectableText(
+                listOf(OcrTextBox("Hello", listOf(OcrPoint(0.1f, 0.1f), OcrPoint(0.2f, 0.1f))))
+            )
+        )
+        assertTrue(ViewerTextSelectionGeometry.hasSelectableText(listOf(OcrTextBox("OK", validQuad))))
+        assertTrue(ViewerTextSelectionGeometry.hasSelectableText(listOf(OcrTextBox("42", validQuad))))
+        assertTrue(ViewerTextSelectionGeometry.hasSelectableText(listOf(OcrTextBox("বাংলা", validQuad))))
     }
 }

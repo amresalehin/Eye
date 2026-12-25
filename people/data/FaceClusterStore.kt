@@ -50,6 +50,7 @@ class FaceClusterStore private constructor(context: Context) :
 
     private val appContext = context.applicationContext
     private val visibleCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<PersonSummary>>>()
+    private val personFacesCache = android.util.LruCache<String, List<StoredFace>>(64)
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -641,6 +642,7 @@ class FaceClusterStore private constructor(context: Context) :
         } else {
             visibleCacheByEngine.remove(engineId)
         }
+        personFacesCache.evictAll()
     }
 
     // ---- Ingestion & Indexing ----
@@ -1610,7 +1612,19 @@ class FaceClusterStore private constructor(context: Context) :
         return null
     }
 
+    fun getCachedFacesForPerson(personId: String): List<StoredFace>? =
+        personFacesCache.get(personId)
+
+    fun prefetchPeopleFaces(personIds: List<String>) {
+        for (pid in personIds) {
+            if (personFacesCache.get(pid) == null) {
+                runCatching { facesForPerson(pid) }
+            }
+        }
+    }
+
     fun facesForPerson(personId: String): List<StoredFace> {
+        personFacesCache.get(personId)?.let { return it }
         val sql = """
             SELECT f.media_uri, f.face_index, fc.cluster_id, f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways, f.engine_id
             FROM faces f
@@ -1641,6 +1655,7 @@ class FaceClusterStore private constructor(context: Context) :
                 )
             }
         }
+        personFacesCache.put(personId, list)
         return list
     }
 

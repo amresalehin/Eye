@@ -32,6 +32,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.testTag
 import com.amresalehin.emregallery.core.catalog.RandomSortOrder
 import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
+import com.amresalehin.emregallery.core.media.ThumbnailUtils
+import com.amresalehin.emregallery.gallery.home.PrefetchUpcomingMediaThumbnails
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -262,13 +264,20 @@ fun PeopleScreen(
     val hasUndoHistory = recentCorrections.isNotEmpty()
     var queryMatchedPersonIds by remember { mutableStateOf<Set<String>?>(null) }
 
-    var personFaces by remember { mutableStateOf<List<StoredFace>>(emptyList()) }
-    var personMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var personRelations by remember { mutableStateOf<List<PersonRelation>>(emptyList()) }
-    var personFacts by remember { mutableStateOf<List<PersonFact>>(emptyList()) }
-    var personCoAppearances by remember { mutableStateOf<List<CoAppearanceSummary>>(emptyList()) }
-    var soloMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var groupMediaUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var personFaces by remember(selectedPersonId, storeVersion, restoreVersion) {
+        val cached = selectedPersonId?.let { store.getCachedFacesForPerson(it) }.orEmpty()
+        mutableStateOf(cached)
+    }
+    var personMediaUris by remember(selectedPersonId, storeVersion, restoreVersion) {
+        val cached = selectedPersonId?.let { store.getCachedFacesForPerson(it) }.orEmpty()
+        mutableStateOf<Set<String>>(cached.mapTo(LinkedHashSet()) { it.mediaUri })
+    }
+    var personRelations by remember(selectedPersonId) { mutableStateOf<List<PersonRelation>>(emptyList()) }
+    var personFacts by remember(selectedPersonId) { mutableStateOf<List<PersonFact>>(emptyList()) }
+    var personCoAppearances by remember(selectedPersonId) { mutableStateOf<List<CoAppearanceSummary>>(emptyList()) }
+    var coAppearancesLoadedFor by remember(selectedPersonId, storeVersion) { mutableStateOf<String?>(null) }
+    var soloMediaUris by remember(selectedPersonId) { mutableStateOf<Set<String>>(emptySet()) }
+    var groupMediaUris by remember(selectedPersonId) { mutableStateOf<Set<String>>(emptySet()) }
 
     var renamingPerson by remember { mutableStateOf<PersonSummary?>(null) }
     var mergingPerson by remember { mutableStateOf<PersonSummary?>(null) }
@@ -316,6 +325,10 @@ fun PeopleScreen(
         hiddenPeople = secondary.first
         mergeSuggestions = secondary.second
         recentCorrections = secondary.third
+        if (selectedPersonId == null && vis.isNotEmpty()) {
+            val topIds = vis.take(8).map { it.id }
+            withContext(Dispatchers.IO) { store.prefetchPeopleFaces(topIds) }
+        }
     }
 
     LaunchedEffect(searchQuery, storeVersion, activeEngineId) {
@@ -340,31 +353,36 @@ fun PeopleScreen(
             personRelations = emptyList()
             personFacts = emptyList()
             personCoAppearances = emptyList()
+            coAppearancesLoadedFor = null
             soloMediaUris = emptySet()
             groupMediaUris = emptySet()
         } else {
-            // Stage 1: primary grid items & badges first
-            val primary = withContext(Dispatchers.IO) {
-                val faces = runCatching { store.facesForPerson(pid) }.getOrDefault(emptyList())
-                val uris = if (faces.isNotEmpty()) faces.mapTo(LinkedHashSet()) { it.mediaUri }
-                    else runCatching { store.mediaUrisForPerson(pid) }.getOrDefault(emptySet())
-                val rels = runCatching { store.relationsForPerson(pid) }.getOrDefault(emptyList())
-                val facts = runCatching { store.factsForPerson(pid) }.getOrDefault(emptyList())
-                Pair(faces to uris, rels to facts)
+            // Stage 1: only query faces if not already served synchronously from cache
+            val cachedFaces = store.getCachedFacesForPerson(pid)
+            if (cachedFaces == null) {
+                val (faces, uris) = withContext(Dispatchers.IO) {
+                    val loaded = runCatching { store.facesForPerson(pid) }.getOrDefault(emptyList())
+                    val uriSet = if (loaded.isNotEmpty()) loaded.mapTo(LinkedHashSet()) { it.mediaUri }
+                        else runCatching { store.mediaUrisForPerson(pid) }.getOrDefault(emptySet())
+                    loaded to uriSet
+                }
+                personFaces = faces
+                personMediaUris = uris
             }
-            personFaces = primary.first.first
-            personMediaUris = primary.first.second
-            personRelations = primary.second.first
-            personFacts = primary.second.second
-            // Stage 2: co-appearances + single-pass solo/group split
-            val secondary = withContext(Dispatchers.IO) {
-                val coApps = runCatching { store.coAppearancesForPerson(pid, limit = 12) }.getOrDefault(emptyList())
-                val (solos, groups) = runCatching { store.splitSoloAndGroupMediaUris(pid) }.getOrDefault(emptySet<String>() to emptySet())
-                Triple(coApps, solos, groups)
+            // Stage 2: lightweight relations/facts + deferred solo/group split (never blocks first frame)
+            val (rels, facts) = withContext(Dispatchers.IO) {
+                val r = runCatching { store.relationsForPerson(pid) }.getOrDefault(emptyList())
+                val f = runCatching { store.factsForPerson(pid) }.getOrDefault(emptyList())
+                r to f
             }
-            personCoAppearances = secondary.first
-            soloMediaUris = secondary.second
-            groupMediaUris = secondary.third
+            personRelations = rels
+            personFacts = facts
+            delay(180L)
+            val (solos, groups) = withContext(Dispatchers.IO) {
+                runCatching { store.splitSoloAndGroupMediaUris(pid) }.getOrDefault(emptySet<String>() to emptySet())
+            }
+            soloMediaUris = solos
+            groupMediaUris = groups
         }
     }
 
@@ -434,6 +452,20 @@ fun PeopleScreen(
                     gridColumns = gridColumns.coerceIn(2, 5),
                     gridStyle = gridStyle,
                     allPeople = allPeople,
+                    onLoadCoAppearances = {
+                        val pid = selectedPerson.id
+                        if (coAppearancesLoadedFor != pid) {
+                            coAppearancesLoadedFor = pid
+                            scope.launch {
+                                val loaded = withContext(Dispatchers.IO) {
+                                    runCatching { store.coAppearancesForPerson(pid, limit = 16) }.getOrDefault(emptyList())
+                                }
+                                if (selectedPersonId == pid) {
+                                    personCoAppearances = loaded
+                                }
+                            }
+                        }
+                    },
                     loadSharedUris = { otherIds, exactOnly ->
                         withContext(Dispatchers.IO) {
                             if (otherIds.isEmpty()) return@withContext emptySet()
@@ -1427,6 +1459,7 @@ private fun PersonDetailView(
     gridColumns: Int,
     gridStyle: String,
     allPeople: List<PersonSummary>,
+    onLoadCoAppearances: () -> Unit,
     loadSharedUris: suspend (List<String>, Boolean) -> Set<String>,
     onBack: () -> Unit,
     onOpenPhoto: (MediaItem, List<MediaItem>) -> Unit,
@@ -1810,7 +1843,7 @@ private fun PersonDetailView(
                                 selectedCoPersonIds = emptySet()
                                 exactComboOnly = false
                             }) else null,
-                            onClick = { showWithPeopleDialog = true }
+                            onClick = { onLoadCoAppearances(); showWithPeopleDialog = true }
                         )
                     }
                     PeopleMinimalPill(
@@ -1868,43 +1901,59 @@ private fun PersonDetailView(
                     )
                 }
             } else {
-                val detailFastScrollSections = remember(orderedItems) {
-                    val monthFmt = SimpleDateFormat("MMM yyyy", Locale.getDefault())
-                    val out = ArrayList<FastScrollSection>()
-                    var lastLabel: String? = null
-                    orderedItems.forEachIndexed { idx, (_, mediaItem) ->
-                        val ts = mediaItem.dateTakenMillis.takeIf { it > 0L } ?: (mediaItem.dateAddedSeconds * 1000L)
-                        val label = if (ts > 0L) monthFmt.format(Date(ts)) else ""
-                        if (label.isNotBlank() && label != lastLabel) {
-                            out.add(FastScrollSection(itemIndex = idx, label = label))
-                            lastLabel = label
+                if (detailTab == PersonDetailTab.PHOTOS) {
+                    PrefetchUpcomingMediaThumbnails(
+                        media = orderedMedia,
+                        visibleLastIndexProvider = {
+                            if (useStaggered) {
+                                staggeredGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            } else {
+                                gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            }
                         }
-                    }
-                    out
+                    )
                 }
-                val detailSections = remember(orderedItems, detailGroupBy, detailTab) {
+                val (detailSections, detailFastScrollSections) = remember(orderedItems, detailGroupBy, detailTab) {
+                    val fastOut = ArrayList<FastScrollSection>()
                     if (detailGroupBy == "none") {
                         val title = if (detailTab == PersonDetailTab.FACES) "All faces" else "All photos"
-                        listOf(title to orderedItems)
+                        val monthFmt = SimpleDateFormat("MMM yyyy", Locale.getDefault())
+                        var lastLabel: String? = null
+                        orderedItems.forEachIndexed { idx, (_, mediaItem) ->
+                            val ts = mediaItem.dateTakenMillis.takeIf { it > 0L } ?: (mediaItem.dateAddedSeconds * 1000L)
+                            val label = if (ts > 0L) monthFmt.format(Date(ts)) else ""
+                            if (label.isNotBlank() && label != lastLabel) {
+                                fastOut.add(FastScrollSection(itemIndex = idx + 1, label = label))
+                                lastLabel = label
+                            }
+                        }
+                        listOf(title to orderedItems) to fastOut
                     } else {
-                        val dayFmt = SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault())
-                        val monthFmt = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-                        val yearFmt = SimpleDateFormat("yyyy", Locale.getDefault())
+                        val fmt = when (detailGroupBy) {
+                            "day" -> SimpleDateFormat("EEE, MMM d, yyyy", Locale.getDefault())
+                            "month" -> SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+                            "year" -> SimpleDateFormat("yyyy", Locale.getDefault())
+                            else -> null
+                        }
                         val map = LinkedHashMap<String, MutableList<Pair<StoredFace, MediaItem>>>()
                         for (pair in orderedItems) {
                             val item = pair.second
                             val ts = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
                             val key = when (detailGroupBy) {
-                                "day" -> if (ts > 0L) dayFmt.format(Date(ts)) else "Unknown"
-                                "month" -> if (ts > 0L) monthFmt.format(Date(ts)) else "Unknown"
-                                "year" -> if (ts > 0L) yearFmt.format(Date(ts)) else "Unknown"
+                                "day", "month", "year" -> if (ts > 0L && fmt != null) fmt.format(Date(ts)) else "Unknown"
                                 "folder" -> item.relativePath.trim('/').substringAfterLast('/').ifBlank { "Root" }
                                 "initial" -> item.name.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
                                 else -> ""
                             }
                             map.getOrPut(key) { ArrayList() }.add(pair)
                         }
-                        map.entries.map { it.key to it.value.toList() }
+                        var runningIndex = 0
+                        val sectionsList = map.entries.map { (k, v) ->
+                            fastOut.add(FastScrollSection(itemIndex = runningIndex, label = k))
+                            runningIndex += 1 + v.size
+                            k to v.toList()
+                        }
+                        sectionsList to fastOut
                     }
                 }
                 val normalizedDetailStyle = normalizeHomeGridStyle(detailGridStyle)
@@ -2370,8 +2419,16 @@ private fun PersonDetailMediaTile(
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
+                        val context = LocalContext.current
+                        val thumbRequest = remember(item.uri, item.dateModifiedSeconds, item.sizeBytes, item.durationMillis, item.isVideo, context) {
+                            ThumbnailUtils.buildThumbnailRequest(
+                                context = context,
+                                uri = item.uri,
+                                cacheVersion = ThumbnailUtils.thumbnailVersionToken(item)
+                            )
+                        }
                         AsyncImage(
-                            model = item.uri,
+                            model = thumbRequest,
                             contentDescription = item.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -2459,8 +2516,16 @@ private fun PersonDetailMediaTile(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
+                val context = LocalContext.current
+                val thumbRequest = remember(item.uri, item.dateModifiedSeconds, item.sizeBytes, item.durationMillis, item.isVideo, context) {
+                    ThumbnailUtils.buildThumbnailRequest(
+                        context = context,
+                        uri = item.uri,
+                        cacheVersion = ThumbnailUtils.thumbnailVersionToken(item)
+                    )
+                }
                 AsyncImage(
-                    model = item.uri,
+                    model = thumbRequest,
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

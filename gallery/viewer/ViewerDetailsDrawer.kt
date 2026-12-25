@@ -425,6 +425,7 @@ fun ViewerDetailsDrawer(
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
     var explorerMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata?>(null) }
+    var explorerInitialNamespace by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.studio.metadata.MetadataNamespace?>(null) }
     var editorMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata?>(null) }
     var showMetadataUndoHistory by remember { mutableStateOf(false) }
     val mediaByUri = remember(items) { items.associateBy { it.uri } }
@@ -901,7 +902,14 @@ fun ViewerDetailsDrawer(
                                 null
                             },
                             allMediaByUri = mediaByUri,
-                            onOpenMetadataExplorer = { meta -> explorerMetadata = meta },
+                            onOpenMetadataExplorer = { meta ->
+                                explorerInitialNamespace = null
+                                explorerMetadata = meta
+                            },
+                            onOpenProvenanceExplorer = { meta ->
+                                explorerInitialNamespace = com.amresalehin.emregallery.studio.metadata.MetadataNamespace.PROVENANCE
+                                explorerMetadata = meta
+                            },
                             onOpenMetadataEditor = { meta -> editorMetadata = meta },
                             onOpenMetadataUndoHistory = { showMetadataUndoHistory = true },
                             onPrivacyShare = {
@@ -1396,9 +1404,14 @@ fun ViewerDetailsDrawer(
         MetadataExplorerBottomSheet(
             item = item,
             initialMetadata = meta,
-            onDismiss = { explorerMetadata = null },
+            initialNamespace = explorerInitialNamespace,
+            onDismiss = {
+                explorerMetadata = null
+                explorerInitialNamespace = null
+            },
             onEditClick = {
                 explorerMetadata = null
+                explorerInitialNamespace = null
                 editorMetadata = meta
             }
         )

@@ -88,7 +88,9 @@ import com.amresalehin.emregallery.intelligence.ocr.LanguageChip
 import com.amresalehin.emregallery.intelligence.ocr.LanguageChipAvailability
 import com.amresalehin.emregallery.intelligence.ocr.SegmentOption
 import com.amresalehin.emregallery.people.ui.PeopleMinimalPill
-import com.amresalehin.emregallery.studio.metadata.MetadataManagementDrawerCard
+import com.amresalehin.emregallery.studio.metadata.MetadataActionsSection
+import com.amresalehin.emregallery.studio.metadata.ProvenanceActionsSection
+import com.amresalehin.emregallery.studio.metadata.rememberUnifiedMediaMetadata
 
 enum class DetailDrawerTab {
     OVERVIEW, ACTIONS
@@ -1756,6 +1758,7 @@ fun ActionsTabContent(
     onAddPersonClick: (() -> Unit)? = null,
     allMediaByUri: Map<String, MediaItem> = emptyMap(),
     onOpenMetadataExplorer: ((com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata) -> Unit)? = null,
+    onOpenProvenanceExplorer: ((com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata) -> Unit)? = null,
     onOpenMetadataEditor: ((com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata) -> Unit)? = null,
     onOpenMetadataUndoHistory: (() -> Unit)? = null,
     onPrivacyShare: (() -> Unit)? = null,
@@ -1822,6 +1825,12 @@ fun ActionsTabContent(
         }
     }
 
+    val unifiedMetadata = if (onOpenMetadataExplorer != null && onOpenMetadataEditor != null) {
+        rememberUnifiedMediaMetadata(item)
+    } else {
+        null
+    }
+
     LazyColumn(
         flingBehavior = rememberGalleryFlingBehavior(),
         state = listState,
@@ -1835,16 +1844,24 @@ fun ActionsTabContent(
             }
         }
 
-        // 0. Unified Metadata Management, Explorer, Editor, Sidecar Sync & Undo
+        // 0a. Metadata Actions
         if (onOpenMetadataExplorer != null && onOpenMetadataEditor != null) {
-            item(key = "actions_metadata_management") {
-                MetadataManagementDrawerCard(
+            item(key = "actions_metadata") {
+                MetadataActionsSection(
                     item = item,
-                    allMediaByUri = allMediaByUri,
+                    meta = unifiedMetadata,
                     onOpenExplorer = onOpenMetadataExplorer,
                     onOpenEditor = onOpenMetadataEditor,
                     onOpenUndoHistory = { onOpenMetadataUndoHistory?.invoke() },
                     onPrivacyShare = { onPrivacyShare?.invoke() }
+                )
+            }
+
+            // 0b. Provenance (separated from Metadata)
+            item(key = "actions_provenance") {
+                ProvenanceActionsSection(
+                    meta = unifiedMetadata,
+                    onOpenProvenanceExplorer = onOpenProvenanceExplorer ?: onOpenMetadataExplorer
                 )
             }
         }
@@ -1911,7 +1928,7 @@ fun ActionsTabContent(
 
         // 3. OCR Section
         item(key = "actions_ocr") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val isDeepRead = detailsState.ocrEngine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
                     detailsState.ocrEngine.equals("deep_read", ignoreCase = true) ||
                     detailsState.ocrEngine.equals("deepread", ignoreCase = true)

@@ -54,6 +54,11 @@ class FaceClusterStore private constructor(context: Context) :
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.enableWriteAheadLogging()
+        runCatching {
+            db.rawQuery("PRAGMA synchronous = NORMAL", null).use { }
+            db.rawQuery("PRAGMA temp_store = MEMORY", null).use { }
+            db.rawQuery("PRAGMA cache_size = -8000", null).use { }
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -368,7 +373,7 @@ class FaceClusterStore private constructor(context: Context) :
                 db.execSQL("DELETE FROM face_clusters WHERE face_id IN (SELECT face_id FROM faces WHERE media_uri = ?)", arrayOf(uri))
                 db.execSQL("DELETE FROM not_person_feedback WHERE face_id IN (SELECT face_id FROM faces WHERE media_uri = ?)", arrayOf(uri))
                 db.delete("faces", "media_uri = ?", arrayOf(uri))
-                db.delete("pet_detections", "media_uri = ?", arrayOf(uri))
+                runCatching { db.delete("pet_detections", "media_uri = ?", arrayOf(uri)) }
                 db.delete("indexed_media", "media_uri = ?", arrayOf(uri))
             }
             db.setTransactionSuccessful()
@@ -1031,6 +1036,7 @@ class FaceClusterStore private constructor(context: Context) :
             ORDER BY p.is_me DESC, p.is_pinned DESC, (CASE WHEN LENGTH(TRIM(p.display_name)) > 0 THEN 0 ELSE 1 END) ASC, face_count DESC
         """.trimIndent()
 
+        val portraitsByPerson = batchPickPortraitFaces(engineId)
         val result = ArrayList<PersonSummary>()
         val seenIds = HashSet<String>()
         readableDatabase.rawQuery(sql, arrayOf(engineId)).use { c ->
@@ -1052,7 +1058,7 @@ class FaceClusterStore private constructor(context: Context) :
                 val isNamed = name.isNotBlank()
                 if (!isNamed && !hidden && !isMe && count < minFacesForUnnamed) continue
 
-                val portrait = pickPortraitFace(pid, coverFaceId, engineId)
+                val portrait = portraitsByPerson[pid] ?: pickPortraitFace(pid, coverFaceId, engineId)
                 seenIds.add(pid)
                 result.add(
                     PersonSummary(
@@ -1140,6 +1146,76 @@ class FaceClusterStore private constructor(context: Context) :
         return result
     }
 
+    /**
+     * Batch-resolves the best portrait face for every person in [engineId] using 2 queries total
+     * (explicit user covers + single ordered fallback pass), eliminating N+1 queries on large libraries.
+     */
+    private fun batchPickPortraitFaces(engineId: String): Map<String, StoredFace> {
+        val db = readableDatabase
+        val out = HashMap<String, StoredFace>()
+        // 1. Explicit user-selected cover faces
+        val coverSql = """
+            SELECT p.person_id, f.media_uri, f.face_index, COALESCE(fc.cluster_id, ''),
+                   f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways
+            FROM people p
+            JOIN faces f ON p.cover_face_id = f.face_id
+            LEFT JOIN face_clusters fc ON f.face_id = fc.face_id
+            WHERE p.engine_id = ? AND p.cover_face_id IS NOT NULL AND p.cover_face_id != ''
+        """.trimIndent()
+        db.rawQuery(coverSql, arrayOf(engineId)).use { c ->
+            while (c.moveToNext()) {
+                val pid = c.getString(0)
+                out[pid] = StoredFace(
+                    mediaUri = c.getString(1),
+                    faceIndex = c.getInt(2),
+                    clusterId = c.getString(3),
+                    embedding = FloatArray(0),
+                    personId = pid,
+                    boxLeft = c.getFloat(4),
+                    boxTop = c.getFloat(5),
+                    boxRight = c.getFloat(6),
+                    boxBottom = c.getFloat(7),
+                    confidence = c.getFloat(8),
+                    blurValue = c.getFloat(9),
+                    isSideways = c.getInt(10) != 0,
+                    engineId = engineId
+                )
+            }
+        }
+        // 2. Single ordered pass for all remaining people without explicit covers
+        val fallbackSql = """
+            SELECT cp.person_id, f.media_uri, f.face_index, fc.cluster_id,
+                   f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways
+            FROM faces f
+            JOIN face_clusters fc ON f.face_id = fc.face_id
+            JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
+            WHERE f.engine_id = ?
+            ORDER BY cp.person_id ASC, f.is_sideways ASC, f.score DESC, f.blur DESC, f.media_uri ASC, f.face_index ASC
+        """.trimIndent()
+        db.rawQuery(fallbackSql, arrayOf(engineId)).use { c ->
+            while (c.moveToNext()) {
+                val pid = c.getString(0)
+                if (pid in out) continue
+                out[pid] = StoredFace(
+                    mediaUri = c.getString(1),
+                    faceIndex = c.getInt(2),
+                    clusterId = c.getString(3),
+                    embedding = FloatArray(0),
+                    personId = pid,
+                    boxLeft = c.getFloat(4),
+                    boxTop = c.getFloat(5),
+                    boxRight = c.getFloat(6),
+                    boxBottom = c.getFloat(7),
+                    confidence = c.getFloat(8),
+                    blurValue = c.getFloat(9),
+                    isSideways = c.getInt(10) != 0,
+                    engineId = engineId
+                )
+            }
+        }
+        return out
+    }
+
     private fun pickPortraitFace(personId: String, coverFaceId: String?, engineId: String): StoredFace? {
         if (!coverFaceId.isNullOrBlank()) {
             getFaceById(coverFaceId)?.let { return it }
@@ -1220,11 +1296,13 @@ class FaceClusterStore private constructor(context: Context) :
         readableDatabase.rawQuery(sql, arrayOf(personId)).use { c ->
             while (c.moveToNext()) out.add(c.getString(0))
         }
-        readableDatabase.rawQuery(
-            "SELECT DISTINCT media_uri FROM pet_detections WHERE person_id = ?",
-            arrayOf(personId)
-        ).use { c ->
-            while (c.moveToNext()) out.add(c.getString(0))
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT DISTINCT media_uri FROM pet_detections WHERE person_id = ?",
+                arrayOf(personId)
+            ).use { c ->
+                while (c.moveToNext()) c.getString(0)?.let { out.add(it) }
+            }
         }
         return out
     }
@@ -1332,16 +1410,18 @@ class FaceClusterStore private constructor(context: Context) :
                 counts[pid] = (counts[pid] ?: 0) + 1
             }
         }
-        readableDatabase.rawQuery(
-            "SELECT person_id, media_uri FROM pet_detections WHERE engine_id = ?",
-            arrayOf(engineId)
-        ).use { c ->
-            while (c.moveToNext()) {
-                val pid = c.getString(0)
-                val uri = c.getString(1)
-                if (filter != null && uri !in filter) continue
-                byPerson.getOrPut(pid) { LinkedHashSet() }.add(uri)
-                counts[pid] = (counts[pid] ?: 0) + 1
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT person_id, media_uri FROM pet_detections WHERE engine_id = ?",
+                arrayOf(engineId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val pid = c.getString(0) ?: continue
+                    val uri = c.getString(1) ?: continue
+                    if (filter != null && uri !in filter) continue
+                    byPerson.getOrPut(pid) { LinkedHashSet() }.add(uri)
+                    counts[pid] = (counts[pid] ?: 0) + 1
+                }
             }
         }
         return byPerson.mapValues { (pid, uris) -> PersonMediaIndex(counts[pid] ?: uris.size, uris) }
@@ -2068,28 +2148,46 @@ class FaceClusterStore private constructor(context: Context) :
         return urisA.intersect(urisB)
     }
 
-    fun mediaUrisByFaceCount(personId: String, soloOnly: Boolean): Set<String> {
+    /**
+     * Computes both solo (1 face) and group (2+ faces) media URI sets for [personId]
+     * in a single indexed SQL pass instead of two correlated subqueries.
+     */
+    fun splitSoloAndGroupMediaUris(personId: String): Pair<Set<String>, Set<String>> {
         val db = readableDatabase
         val engineId = resolvePersonEngineId(db, personId)
-        val op = if (soloOnly) "= 1" else ">= 2"
         val sql = """
-            SELECT DISTINCT f.media_uri
-            FROM cluster_person cp
-            JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id
-            JOIN faces f ON fc.face_id = f.face_id
-            WHERE cp.person_id = ? AND f.engine_id = ?
-              AND (SELECT COUNT(*) FROM faces f_all WHERE f_all.media_uri = f.media_uri AND f_all.engine_id = f.engine_id) $op
+            SELECT f_all.media_uri, COUNT(*) AS face_cnt
+            FROM faces f_all
+            WHERE f_all.engine_id = ?
+              AND f_all.media_uri IN (
+                  SELECT DISTINCT f.media_uri
+                  FROM cluster_person cp
+                  JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id
+                  JOIN faces f ON fc.face_id = f.face_id
+                  WHERE cp.person_id = ? AND f.engine_id = ?
+              )
+            GROUP BY f_all.media_uri
         """.trimIndent()
-        val out = LinkedHashSet<String>()
-        db.rawQuery(sql, arrayOf(personId, engineId)).use { c ->
-            while (c.moveToNext()) out.add(c.getString(0))
+        val solo = LinkedHashSet<String>()
+        val group = LinkedHashSet<String>()
+        db.rawQuery(sql, arrayOf(engineId, personId, engineId)).use { c ->
+            while (c.moveToNext()) {
+                val uri = c.getString(0)
+                if (c.getInt(1) == 1) solo.add(uri) else group.add(uri)
+            }
         }
-        return out
+        return solo to group
+    }
+
+    fun mediaUrisByFaceCount(personId: String, soloOnly: Boolean): Set<String> {
+        val (solo, group) = splitSoloAndGroupMediaUris(personId)
+        return if (soloOnly) solo else group
     }
 
     /**
      * PoLang exact-N-people combo ("just these people"): returns media URIs that contain
-     * ALL of [personIds] and NO other recognized people outside [personIds].
+     * ALL of [personIds] and NO other recognized or unclustered faces outside [personIds].
+     * Scoped to the anchor person's media so it runs in O(person_photos) instead of O(all_faces).
      */
     fun exactSharedMediaUris(
         personIds: Collection<String>,
@@ -2097,27 +2195,36 @@ class FaceClusterStore private constructor(context: Context) :
     ): Set<String> {
         val target = personIds.filter { it.isNotBlank() }.toSet()
         if (target.isEmpty()) return emptySet()
+        val anchorPersonId = target.first()
         val db = readableDatabase
         val peopleByMedia = HashMap<String, MutableSet<String>>()
+        val totalFacesByMedia = HashMap<String, Int>()
         val sql = """
             SELECT f.media_uri, cp.person_id
             FROM faces f
-            JOIN face_clusters fc ON f.face_id = fc.face_id
-            JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
+            LEFT JOIN face_clusters fc ON f.face_id = fc.face_id
+            LEFT JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
             WHERE f.engine_id = ?
+              AND f.media_uri IN (
+                  SELECT DISTINCT f0.media_uri
+                  FROM cluster_person cp0
+                  JOIN face_clusters fc0 ON cp0.cluster_id = fc0.cluster_id
+                  JOIN faces f0 ON fc0.face_id = f0.face_id
+                  WHERE cp0.person_id = ? AND f0.engine_id = ?
+              )
         """.trimIndent()
-        db.rawQuery(sql, arrayOf(engineId)).use { c ->
+        db.rawQuery(sql, arrayOf(engineId, anchorPersonId, engineId)).use { c ->
             while (c.moveToNext()) {
                 val uri = c.getString(0)
-                val pid = c.getString(1)
-                peopleByMedia.getOrPut(uri) { HashSet() }.add(pid)
+                totalFacesByMedia[uri] = (totalFacesByMedia[uri] ?: 0) + 1
+                if (!c.isNull(1)) {
+                    peopleByMedia.getOrPut(uri) { HashSet() }.add(c.getString(1))
+                }
             }
         }
-        // Also count total detected faces per media so unclustered faces outside the set exclude the photo.
-        val faceCounts = getFaceCountsByMediaUri(engineId)
         val out = LinkedHashSet<String>()
         for ((uri, peopleSet) in peopleByMedia) {
-            if (peopleSet == target && (faceCounts[uri] ?: target.size) <= target.size) {
+            if (peopleSet == target && (totalFacesByMedia[uri] ?: target.size) <= target.size) {
                 out.add(uri)
             }
         }

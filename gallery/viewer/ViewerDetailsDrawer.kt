@@ -23,6 +23,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.core.catalog.CustomAlbum
 import com.amresalehin.emregallery.core.catalog.MediaItem
@@ -48,6 +51,7 @@ import com.amresalehin.emregallery.core.preferences.shareMultipleMediaItems
 import com.amresalehin.emregallery.people.data.DetectedMediaFace
 import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.people.data.FaceIndexingRepository
+import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import com.amresalehin.emregallery.people.data.FaceStoreEvents
 import com.amresalehin.emregallery.people.data.PersonSummary
@@ -425,23 +429,28 @@ fun ViewerDetailsDrawer(
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
     var explorerMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata?>(null) }
-    var explorerInitialNamespace by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.studio.metadata.MetadataNamespace?>(null) }
     var editorMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.studio.metadata.UnifiedMediaMetadata?>(null) }
     var showMetadataUndoHistory by remember { mutableStateOf(false) }
     val mediaByUri = remember(items) { items.associateBy { it.uri } }
     val restoreVersion by com.amresalehin.emregallery.studio.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
-    val rawActiveEngineId by remember(context) {
-        FaceRecognitionSettings.activeEngineFlow(context)
+    val appContext = remember(context) { context.applicationContext ?: context }
+    val rawActiveEngineId by remember(appContext) {
+        FaceRecognitionSettings.activeEngineFlow(appContext)
     }.collectAsStateWithLifecycle()
+    val faceModelStatus by remember(appContext) {
+        FaceRecognitionSettings.faceModelStatusFlow(appContext)
+    }.collectAsStateWithLifecycle()
+    val serviceTaskStates by IndexingForegroundService.taskStates.collectAsStateWithLifecycle()
+    val serviceModelSnap = serviceTaskStates[IndexingForegroundService.TASK_MODEL]
     val activeEngineId = FaceRecognitionSettings.normalizeEngineId(rawActiveEngineId)
     var selectedDrawerEngineId by rememberSaveable(activeEngineId) { mutableStateOf(activeEngineId) }
     LaunchedEffect(activeEngineId) {
         selectedDrawerEngineId = activeEngineId
     }
     val factory = remember(selectedDrawerEngineId) {
-        FaceEngineRegistry.getFactory(selectedDrawerEngineId) ?: YoloFaceEngineFactory
+        FaceEngineRegistry.getFactory(selectedDrawerEngineId)
     }
 
     var detectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }
@@ -469,8 +478,16 @@ fun ViewerDetailsDrawer(
             showFaceChooserDialog = false
         }
     }
-    var isInstallingModel by remember { mutableStateOf(false) }
-    var modelInstallProgress by remember { mutableStateOf<String?>(null) }
+    val isServiceDownloadingSelectedModel = serviceModelSnap?.running == true &&
+        FaceRecognitionSettings.normalizeEngineId(serviceModelSnap.engineId) == selectedDrawerEngineId
+    val isInstallingModel = isServiceDownloadingSelectedModel
+    val modelInstallProgress = if (isServiceDownloadingSelectedModel) {
+        val stageLabel = serviceModelSnap?.stage.orEmpty()
+            .ifBlank { "downloading" }
+            .replaceFirstChar { it.uppercase() }
+        val pct = serviceModelSnap?.processed?.coerceIn(0, 100) ?: 0
+        if (pct > 0) "$stageLabel ($pct%)" else "$stageLabel..."
+    } else null
 
     val faceRefreshGeneration = remember(item.uri, selectedDrawerEngineId, restoreVersion) { AtomicInteger(0) }
     LaunchedEffect(item.uri, faceReloadKey, selectedDrawerEngineId, factory, restoreVersion) {
@@ -535,10 +552,22 @@ fun ViewerDetailsDrawer(
         }
     }
 
-    var isModelInstalled by remember(selectedDrawerEngineId) { mutableStateOf(false) }
-    LaunchedEffect(selectedDrawerEngineId, faceReloadKey, factory) {
-        isModelInstalled = withContext(Dispatchers.IO) {
-            runCatching { factory.isInstalled(context) }.getOrDefault(false)
+    var resumeCheckTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeCheckTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val isModelInstalled = faceModelStatus.isInstalled(selectedDrawerEngineId)
+    LaunchedEffect(selectedDrawerEngineId, faceReloadKey, isProcessingActive, restoreVersion, resumeCheckTick, isServiceDownloadingSelectedModel) {
+        withContext(Dispatchers.IO) {
+            FaceRecognitionSettings.refreshModelStatus(appContext)
         }
     }
 
@@ -598,55 +627,28 @@ fun ViewerDetailsDrawer(
     }
 
     val cancelScan: () -> Unit = {
+        if (isServiceDownloadingSelectedModel) {
+            IndexingForegroundService.cancel(appContext, IndexingForegroundService.TASK_MODEL)
+        }
         singleScanJob?.cancel()
         singleScanJob = null
         scanPhase = null
     }
 
-    var installModelJob by remember(selectedDrawerEngineId) { mutableStateOf<Job?>(null) }
-    DisposableEffect(selectedDrawerEngineId) {
-        onDispose {
-            installModelJob?.cancel()
-            installModelJob = null
-        }
-    }
-
     val installModel: () -> Unit = {
-        if (!isInstallingModel && !FaceProcessingCoordinator.isBusy(context)) {
-            isInstallingModel = true
-            modelInstallProgress = "Starting download..."
-            installModelJob?.cancel()
-            installModelJob = coroutineScope.launch {
-                val installHandle = FaceProcessingCoordinator.beginOperation(
-                    operationId = "viewer_model_install",
-                    type = FaceProcessingOperation.MODEL_DOWNLOAD,
-                    engineId = selectedDrawerEngineId,
-                    description = "Installing face model"
-                )
-                try {
-                    val repo = FaceIndexingRepository(context.applicationContext, factory)
-                    repo.downloadModel(
-                        force = true,
-                        onDetailedProgress = { p ->
-                            modelInstallProgress = "${p.stage.replaceFirstChar { it.uppercase() }} (${p.percentage}%)"
-                        }
-                    )
-                    faceReloadKey++
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastScanError = "Failed to download model: ${e.localizedMessage ?: e.message}"
-                } finally {
-                    installHandle.close()
-                    isInstallingModel = false
-                    modelInstallProgress = null
-                }
-            }
+        if (!isInstallingModel && !FaceProcessingCoordinator.isBusy(appContext)) {
+            IndexingForegroundService.downloadModel(
+                context = appContext,
+                force = true,
+                engineId = selectedDrawerEngineId
+            )
         }
     }
 
     val isScanning = singleScanJob?.isActive == true
     val faceUiState = remember(
+        selectedDrawerEngineId,
+        factory,
         isModelInstalled,
         isInstallingModel,
         modelInstallProgress,
@@ -803,7 +805,7 @@ fun ViewerDetailsDrawer(
                             selectedEngineId = selectedDrawerEngineId,
                             onSelectEngine = { newEngine ->
                                 if (!FaceProcessingCoordinator.isBusy(context)) {
-                                    val switched = FaceRecognitionSettings.setActiveEngine(context, newEngine)
+                                    val switched = FaceRecognitionSettings.setActiveEngine(appContext, newEngine)
                                     if (switched) {
                                         selectedDrawerEngineId = newEngine
                                     }
@@ -902,14 +904,7 @@ fun ViewerDetailsDrawer(
                                 null
                             },
                             allMediaByUri = mediaByUri,
-                            onOpenMetadataExplorer = { meta ->
-                                explorerInitialNamespace = null
-                                explorerMetadata = meta
-                            },
-                            onOpenProvenanceExplorer = { meta ->
-                                explorerInitialNamespace = com.amresalehin.emregallery.studio.metadata.MetadataNamespace.PROVENANCE
-                                explorerMetadata = meta
-                            },
+                            onOpenMetadataExplorer = { meta -> explorerMetadata = meta },
                             onOpenMetadataEditor = { meta -> editorMetadata = meta },
                             onOpenMetadataUndoHistory = { showMetadataUndoHistory = true },
                             onPrivacyShare = {
@@ -1404,14 +1399,9 @@ fun ViewerDetailsDrawer(
         MetadataExplorerBottomSheet(
             item = item,
             initialMetadata = meta,
-            initialNamespace = explorerInitialNamespace,
-            onDismiss = {
-                explorerMetadata = null
-                explorerInitialNamespace = null
-            },
+            onDismiss = { explorerMetadata = null },
             onEditClick = {
                 explorerMetadata = null
-                explorerInitialNamespace = null
                 editorMetadata = meta
             }
         )

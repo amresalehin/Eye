@@ -824,6 +824,7 @@ class IndexingForegroundService : Service() {
                 }
             )
         } finally {
+            FaceRecognitionSettings.refreshModelStatus(applicationContext)
             serviceHandle.close()
         }
     }

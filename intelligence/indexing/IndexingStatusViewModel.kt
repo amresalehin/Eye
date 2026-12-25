@@ -152,6 +152,24 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         updateEngineState()
         startServiceMonitoring()
         viewModelScope.launch {
+            FaceRecognitionSettings.faceModelStatusFlow(context).collect { modelStatus ->
+                _uiState.update { state ->
+                    if (state.engine.isBuffaloLInstalled == modelStatus.isBuffaloLInstalled &&
+                        state.engine.isYoloInstalled == modelStatus.isYoloInstalled
+                    ) {
+                        state
+                    } else {
+                        state.copy(
+                            engine = state.engine.copy(
+                                isBuffaloLInstalled = modelStatus.isBuffaloLInstalled,
+                                isYoloInstalled = modelStatus.isYoloInstalled
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
             com.amresalehin.emregallery.studio.backup.BackupRestoreEvents.restoreCompleted.collect {
                 updateEngineState()
                 refreshCounts()
@@ -511,8 +529,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun updateEngineState() {
         val (buffaloName, buffaloFailure) = FaceIndexingRepository.queryEngineInfo(context, BuffaloLFaceEngineFactory)
         val (_, yoloFailure) = FaceIndexingRepository.queryEngineInfo(context, YoloFaceEngineFactory)
-        val buffaloInstalled = BuffaloLFaceEngineFactory.isInstalled(context)
-        val yoloInstalled = YoloFaceModelManager.isInstalled(context)
+        val modelStatus = FaceRecognitionSettings.refreshModelStatus(context)
+        val buffaloInstalled = modelStatus.isBuffaloLInstalled
+        val yoloInstalled = modelStatus.isYoloInstalled
 
         _uiState.update { state ->
             state.copy(

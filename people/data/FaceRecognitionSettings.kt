@@ -2,8 +2,10 @@ package com.amresalehin.emregallery.people.data
 
 import android.content.Context
 import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory
 import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFaceModelManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,6 +13,17 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Dual-engine preferences for on-device face recognition (YOLO v5 & Buffalo L).
  */
+data class FaceModelInstallStatus(
+    val isYoloInstalled: Boolean = false,
+    val isBuffaloLInstalled: Boolean = false
+) {
+    fun isInstalled(engineId: String): Boolean = when (engineId) {
+        BuffaloLFaceEngine.ENGINE_ID -> isBuffaloLInstalled
+        YoloFaceConstants.ENGINE_ID -> isYoloInstalled
+        else -> false
+    }
+}
+
 object FaceRecognitionSettings {
     private const val PREFS_NAME = "face_recognition_settings"
     private const val KEY_ACTIVE_ENGINE = "active_face_engine"
@@ -35,6 +48,9 @@ object FaceRecognitionSettings {
     private val _petEnabled = MutableStateFlow(true)
     @Volatile private var petEnabledLoaded = false
 
+    private val _faceModelStatus = MutableStateFlow(FaceModelInstallStatus())
+    @Volatile private var faceModelStatusLoaded = false
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -45,11 +61,42 @@ object FaceRecognitionSettings {
 
     private fun ensureActiveEngineLoaded(context: Context) {
         if (!activeEngineLoaded) {
-            val saved = normalizeEngineId(prefs(context).getString(KEY_ACTIVE_ENGINE, YoloFaceConstants.ENGINE_ID))
+            val appCtx = context.applicationContext ?: context
+            val savedRaw = prefs(appCtx).getString(KEY_ACTIVE_ENGINE, null)
+            val saved = if (savedRaw != null) {
+                normalizeEngineId(savedRaw)
+            } else {
+                val yoloInstalled = runCatching { YoloFaceModelManager.isInstalled(appCtx) }.getOrDefault(false)
+                val buffaloInstalled = runCatching { BuffaloLFaceEngine.isModelInstalled(appCtx) }.getOrDefault(false)
+                when {
+                    buffaloInstalled && !yoloInstalled -> BuffaloLFaceEngine.ENGINE_ID
+                    else -> YoloFaceConstants.ENGINE_ID
+                }
+            }
             _activeEngine.value = saved
             FaceEngineRegistry.activeId = saved
             activeEngineLoaded = true
         }
+    }
+
+    fun refreshModelStatus(context: Context): FaceModelInstallStatus {
+        val appCtx = context.applicationContext ?: context
+        val yoloInstalled = runCatching { YoloFaceModelManager.isInstalled(appCtx) }.getOrDefault(false)
+        val buffaloInstalled = runCatching { BuffaloLFaceEngineFactory.isInstalled(appCtx) }.getOrDefault(false)
+        val status = FaceModelInstallStatus(
+            isYoloInstalled = yoloInstalled,
+            isBuffaloLInstalled = buffaloInstalled
+        )
+        _faceModelStatus.value = status
+        faceModelStatusLoaded = true
+        return status
+    }
+
+    fun faceModelStatusFlow(context: Context): StateFlow<FaceModelInstallStatus> {
+        if (!faceModelStatusLoaded) {
+            refreshModelStatus(context)
+        }
+        return _faceModelStatus.asStateFlow()
     }
 
     fun activeEngineFlow(context: Context): StateFlow<String> {

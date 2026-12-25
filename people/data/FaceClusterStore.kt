@@ -1952,6 +1952,62 @@ class FaceClusterStore private constructor(context: Context) :
         return out
     }
 
+    // ---- Pipeline Comparison (Buffalo L vs YOLO v5) ----
+
+    fun findCommonIndexedMediaUri(engineA: String, engineB: String): String? {
+        val sql = """
+            SELECT a.media_uri
+            FROM indexed_media a
+            JOIN indexed_media b ON a.media_uri = b.media_uri
+            WHERE a.engine_id = ? AND b.engine_id = ? AND a.face_count > 0 AND b.face_count > 0
+            ORDER BY a.indexed_at DESC
+            LIMIT 1
+        """.trimIndent()
+        return querySingleString(readableDatabase, sql, arrayOf(engineA, engineB))
+    }
+
+    fun compareEnginesOnMedia(
+        mediaUri: String,
+        @Suppress("UNUSED_PARAMETER") context: Context? = null,
+        engineA: String = com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID,
+        engineB: String = YoloFaceConstants.ENGINE_ID
+    ): EngineComparisonResult {
+        val facesA = facesForMedia(mediaUri, engineA).map {
+            EngineComparisonFace(it.faceIndex, RectF(it.boxLeft, it.boxTop, it.boxRight, it.boxBottom), 1f)
+        }
+        val facesB = facesForMedia(mediaUri, engineB).map {
+            EngineComparisonFace(it.faceIndex, RectF(it.boxLeft, it.boxTop, it.boxRight, it.boxBottom), 1f)
+        }
+        var matches = 0
+        val usedB = BooleanArray(facesB.size)
+        for (a in facesA) {
+            var bestIdx = -1
+            var bestIou = 0f
+            for (j in facesB.indices) {
+                if (usedB[j]) continue
+                val b = facesB[j].bounds
+                val interL = maxOf(a.bounds.left, b.left)
+                val interT = maxOf(a.bounds.top, b.top)
+                val interR = minOf(a.bounds.right, b.right)
+                val interB = minOf(a.bounds.bottom, b.bottom)
+                val interArea = maxOf(0f, interR - interL) * maxOf(0f, interB - interT)
+                val areaA = maxOf(0f, a.bounds.width()) * maxOf(0f, a.bounds.height())
+                val areaB = maxOf(0f, b.width()) * maxOf(0f, b.height())
+                val denom = areaA + areaB - interArea
+                val iou = if (denom > 0f) interArea / denom else 0f
+                if (iou >= FaceRecognitionSettings.COMPARISON_IOU_THRESHOLD && iou > bestIou) {
+                    bestIou = iou
+                    bestIdx = j
+                }
+            }
+            if (bestIdx >= 0) {
+                usedB[bestIdx] = true
+                matches++
+            }
+        }
+        return EngineComparisonResult(mediaUri, engineA, facesA, engineB, facesB, matches)
+    }
+
     // ---- Internal Helpers ----
 
     private fun resolvePersonEngineId(db: SQLiteDatabase, personId: String): String =
@@ -2038,7 +2094,7 @@ class FaceClusterStore private constructor(context: Context) :
         db.rawQuery(sql, args).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getInt(0) else null }
 
     companion object {
-        const val DB_NAME = "emre_people.db"
+        const val DB_NAME = "face_index.db"
         const val DATABASE_NAME = DB_NAME
         private const val DB_VERSION = 2
         private const val KEY_GROUPING_DIRTY = "grouping_dirty"

@@ -99,6 +99,21 @@ data class MergeSuggestion(
     val distance: Float
 )
 
+data class EngineComparisonFace(
+    val faceIndex: Int,
+    val bounds: RectF,
+    val confidence: Float
+)
+
+data class EngineComparisonResult(
+    val mediaUri: String,
+    val engineA: String,
+    val facesA: List<EngineComparisonFace>,
+    val engineB: String,
+    val facesB: List<EngineComparisonFace>,
+    val matchingFaceCount: Int
+)
+
 data class CorrectionEntry(
     val id: Long,
     val actionType: String,

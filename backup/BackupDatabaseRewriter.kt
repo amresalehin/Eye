@@ -149,6 +149,8 @@ internal object BackupDatabaseRewriter {
 
                     if (dbName == "face_index.db") {
                         remapFaceIdColumn(db, "faces", "face_id", uriMap, isUniqueColumn = true)
+                        remapFaceIdColumn(db, "face_clusters", "face_id", uriMap, isUniqueColumn = true)
+                        remapFaceIdColumn(db, "not_person_feedback", "face_id", uriMap)
                         remapFaceIdColumn(db, "people", "cover_face_id", uriMap)
                         remapFaceIdColumn(db, "clusters", "representative_face_id", uriMap)
                         remapFaceIdColumn(db, "review_suggestions", "face_id", uriMap)

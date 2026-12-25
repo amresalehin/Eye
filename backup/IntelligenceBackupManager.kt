@@ -90,7 +90,7 @@ object IntelligenceBackupManager {
         val namedPeople = queryCountSafe(
             appCtx,
             "face_index.db",
-            "SELECT COUNT(*) FROM people WHERE TRIM(name) != ''"
+            "SELECT COUNT(*) FROM people WHERE TRIM(display_name) != ''"
         )
         val faces = queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM faces")
         val ocrDocs = queryCountSafe(appCtx, "ocr_search.db", "SELECT COUNT(*) FROM ocr_search_documents")
@@ -239,7 +239,7 @@ object IntelligenceBackupManager {
                         put("archive", it.archive.size)
                     }
                     if (BackupCategory.FACES in categories) {
-                        put("people", queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM people WHERE TRIM(name) != ''"))
+                        put("people", queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM people WHERE TRIM(display_name) != ''"))
                         put("faces", queryCountSafe(appCtx, "face_index.db", "SELECT COUNT(*) FROM faces"))
                     }
                     if (BackupCategory.OCR in categories) {

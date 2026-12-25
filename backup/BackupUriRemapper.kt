@@ -129,6 +129,17 @@ object BackupUriRemapper {
      */
     fun rewriteFaceId(faceId: String?, uriMap: Map<String, String>): String? {
         if (faceId.isNullOrBlank() || uriMap.isEmpty()) return faceId
+        val pipeIdx = faceId.indexOf('|')
+        if (pipeIdx > 0) {
+            val hashAfterPipe = faceId.lastIndexOf('#')
+            if (hashAfterPipe > pipeIdx + 1) {
+                val enginePrefix = faceId.substring(0, pipeIdx)
+                val embeddedUri = faceId.substring(pipeIdx + 1, hashAfterPipe)
+                val newUri = uriMap[embeddedUri] ?: return faceId
+                val indexSuffix = faceId.substring(hashAfterPipe + 1)
+                return "$enginePrefix|$newUri#$indexSuffix"
+            }
+        }
         val firstHash = faceId.indexOf('#')
         val lastHash = faceId.lastIndexOf('#')
         if (firstHash <= 0 || lastHash <= 0) return faceId

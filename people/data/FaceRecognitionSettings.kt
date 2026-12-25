@@ -20,6 +20,7 @@ object FaceRecognitionSettings {
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
 
     const val LOW_DETECTION_CONFIDENCE_THRESHOLD = 0.35f
+    const val COMPARISON_IOU_THRESHOLD = 0.50f
 
     private val _activeEngine = MutableStateFlow(YoloFaceConstants.ENGINE_ID)
     @Volatile private var activeEngineLoaded = false

@@ -33,6 +33,62 @@ Emre is built to feel calm, monochrome, and entirely yours—gathering your phot
 | **Maps, Metadata & Storage** | OSMDroid 6.1.20, AndroidX ExifInterface, `metadata-extractor`, Perl ExifTool (JNI), DataStore, WorkManager, Biometric |
 | **Cloud, Web & Python** | Rclone (JNI), Brave Adblock lists, Chaquopy 17.2 (`yt-dlp`, `gallery-dl`), OkHttp, Jsoup |
 
+## Folder Structure
+
+Kotlin source code is organized into **18 top-level domain folders** mapped via `sourceSets` in `app/build.gradle.kts`, keeping navigation flat while preserving standard `com.amresalehin.emregallery.*` package declarations.
+
+```text
+Eye/
+├── assist/                  # Android Assist system voice overlay & actions
+├── backup/                  # Portable .emrebak (v2) backup, restore & URI remapping
+├── batchorganizer/          # Batch workflows, presets, folder watchers & run history
+├── browser/                 # Built-in browser & media downloader
+│   ├── adblock/             # Brave Adblock filter engine & lists
+│   ├── downloader/          # Media Inbox (yt-dlp & gallery-dl integration)
+│   └── web/                 # Browser tabs, webview & navigation controls
+├── core/                    # Shared foundations across all domains
+│   ├── catalog/             # Media catalog & repository layer
+│   ├── media/               # MediaStore models, playback & caching utilities
+│   ├── preferences/         # DataStore & app-wide settings state
+│   ├── storage/             # File I/O, SAF & persistence helpers
+│   └── ui/                  # Monochrome Material 3 theme & reusable Compose components
+├── datefixer/               # EXIF / filename date parser & timestamp fixer
+├── files/                   # Local & cloud file management
+│   ├── explorer/            # File Explorer, content search, SAF roots & Recycle Bin
+│   ├── rclone/              # Native Rclone (JNI) remotes, transfers & local serve
+│   └── tools/               # Disk Tree, Duplicate Finder, File Converter & App Manager
+├── gallery/                 # Core photo & video library experience
+│   ├── albums/              # Albums, Album Catalogue, Device & Hidden Folders
+│   ├── collections/         # Favourites, Archive, Bin, Tag Tree & Stack Similar
+│   ├── home/                # Home timeline & Library Overview
+│   ├── map/                 # OSMDroid Photo Map, custom places & GPX geotagging
+│   └── viewer/              # Media viewer, Media3/LibVLC playback & live overlays
+├── imagetoolbox/            # Image Toolbox integration & editing bridge
+├── intelligence/            # On-device AI, vision, graph & voice engines
+│   ├── ask/                 # Ask Emre vault chat, attachments & context compaction
+│   ├── graph/               # 3D Constellation, Visual Graph & GLiNER cross-linking
+│   ├── indexing/            # Background indexing workers & live status monitor
+│   ├── ocr/                 # Tesseract, ML Kit, Florence-2, DeepRead & llama.cpp vision
+│   ├── semantic/            # CLIP ONNX embeddings & semantic reranking
+│   └── speech/              # Whisper ONNX, NeMo ASR & live speech transcripts
+├── metadata/                # EXIF/IPTC/XMP explorer, ExifTool (JNI), C2PA & Privacy Scrubber
+├── navigation/              # Top-level app routes, nav graph & shell scaffolding
+├── people/                  # On-device face recognition & people management
+│   ├── data/                # Face embeddings, clusters & correction history
+│   ├── engine/              # InsightFace SCRFD + ArcFace ONNX pipeline
+│   └── ui/                  # People Catalogue, merge/split & Hidden People screens
+├── search/                  # Unified search bar, filters & result ranking
+├── settings/                # App preferences, model management & AI provider config
+├── vault/                   # Biometric Locked Folder Vault & encrypted storage
+├── video/                   # Media3 Transformer video editor & ONNX cutout effects
+├── webclipper/              # Distraction-free Web Clip Reader, stacks & highlights
+├── tests/                   # Unit tests mirroring each domain folder
+├── app/                     # AndroidManifest, Compose resources, assets, Python & build.gradle.kts
+├── gander/                  # Local network inspection library module
+├── native/                  # C/C++ & JNI native sources
+└── scripts/                 # Build and maintenance scripts
+```
+
 ## Building Emre
 
 Requires **JDK 21**, **Android SDK 37**, **NDK `27.2.12479018`**, **CMake `3.22.1`**, and **Python 3.10–3.15**.

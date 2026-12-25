@@ -164,6 +164,7 @@ fun GalleryDestinationHost(
             peopleMedia = visibleMediaState.peopleMedia.ifEmpty { visibleMediaState.homeVisibleMedia },
             isMediaCatalogReady = visibleMediaState.peopleMediaReady,
             activePersonId = navState.activePersonId,
+            isRefreshing = mediaState.isRefreshing,
             viewModel = viewModel,
             onOpenInViewer = onOpenInViewer,
             onBack = onBack
@@ -866,6 +867,7 @@ private fun PersistentPeopleHost(
     peopleMedia: List<MediaItem>,
     isMediaCatalogReady: Boolean,
     activePersonId: String?,
+    isRefreshing: Boolean,
     viewModel: GalleryViewModel,
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onBack: () -> Unit
@@ -906,7 +908,7 @@ private fun PersistentPeopleHost(
             onOpenMedia = { item -> onOpenInViewer(item, peopleMedia) },
             onOpenPersonMedia = { item, personOrderedMedia -> onOpenInViewer(item, personOrderedMedia) },
             onOpenIndexStatus = { viewModel.navigation.navigateTo(Destination.INDEXING_STATUS) },
-            isRefreshing = mediaState.isRefreshing,
+            isRefreshing = isRefreshing,
             onRefresh = { viewModel.refreshMedia(userInitiated = true) }
         )
     }

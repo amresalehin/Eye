@@ -1235,14 +1235,7 @@ private fun TagTreeListCard(
                 }
                 val subtitle = buildString {
                     append(formatItemCount(node.totalMediaCount))
-                    if (selectionMode) {
-                    CatalogueSelectionBadge(
-                        selected = selected,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                    )
-                } else if (hasChildren) {
+                    if (hasChildren) {
                         append(" · ${node.children.size} ${if (node.children.size == 1) "sub-tag" else "sub-tags"}")
                     }
                 }

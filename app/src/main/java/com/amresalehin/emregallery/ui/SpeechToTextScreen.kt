@@ -189,8 +189,7 @@ private val REMOTE_PRESETS = listOf(
  * - Models: compact Whisper ONNX rows with All / Installed / Recommended filters & storage total
  * - Settings: Engine, Language, Options, and Remote presets with Test & privacy host badge
  */
-@OptIn(ExperimentalLayoutApi::class)
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SpeechToTextScreen(
     onOpenAiSettings: (() -> Unit)? = null,

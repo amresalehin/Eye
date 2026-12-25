@@ -1431,7 +1431,7 @@ fun PeopleScreen(
                 CollectionSelectionTopBar(
                     selectedCount = selectedDetailUris.size,
                     allSelected = allDetailSelected,
-                    onClearSelection = { selectedDetailUris = emptySet() },
+                    onClose = { selectedDetailUris = emptySet() },
                     onToggleSelectAll = {
                         selectedDetailUris = if (allDetailSelected) emptySet() else allDetailUris
                     },

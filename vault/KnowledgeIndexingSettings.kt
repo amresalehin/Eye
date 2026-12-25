@@ -119,7 +119,9 @@ object KnowledgeIndexingSettings {
     const val DEFAULT_QA_TEMPERATURE = 0.6f
     const val MAX_QA_TEMPERATURE = 2.0f
 
-    const val DEFAULT_QA_SYSTEM_PROMPT =
+    const val DEFAULT_QA_SYSTEM_PROMPT = ""
+
+    private const val LEGACY_DEFAULT_QA_SYSTEM_PROMPT =
         "You are Emre, a personal on-device AI assistant. Be accurate, direct, and useful. Follow the user's intent, ask a focused clarification only when essential, and state uncertainty clearly. Never claim to have accessed files, tools, or external sources unless their results are present in the conversation."
 
     fun load(context: Context): KnowledgeIndexingConfig {
@@ -150,6 +152,7 @@ object KnowledgeIndexingSettings {
             ?: DEFAULT_QA_TEMPERATURE
         val qaPrompt = prefs.getString(KEY_QA_SYSTEM_PROMPT, null)
             ?.trim()
+            ?.takeUnless { it == LEGACY_DEFAULT_QA_SYSTEM_PROMPT }
             .orEmpty()
         val qaPromptProfiles = AskEmrePromptProfile.entries
             .filter { it != AskEmrePromptProfile.GLOBAL_INSTRUCTIONS }

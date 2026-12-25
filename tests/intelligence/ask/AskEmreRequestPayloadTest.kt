@@ -57,8 +57,9 @@ class AskEmreRequestPayloadTest {
     }
 
     @Test
-    fun editablePromptProfiles_areEmptyByDefaultAndBuiltInBaseRemainsAvailable() {
+    fun editablePromptProfilesAndDefaultSystemPrompt_areCompletelyEmptyByDefault() {
         val config = KnowledgeIndexingConfig()
+        assertEquals("", KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT)
 
         AskEmrePromptProfile.entries.forEach { profile ->
             assertEquals("", config.promptFor(profile))
@@ -67,10 +68,11 @@ class AskEmreRequestPayloadTest {
 
         val prompt = VaultGroundedQaEngine.buildAskEmreSystemPrompt(
             tuning = config,
-            taskProfile = AskEmrePromptProfile.GENERAL_CHAT
+            taskProfile = AskEmrePromptProfile.GENERAL_CHAT,
+            includeSourceContextInstructions = true,
+            strictQueryMode = true
         )
-        assertTrue(prompt.contains(KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT))
-        assertFalse(prompt.contains("Task-specific instructions (General Chat)"))
+        assertEquals("", prompt)
     }
 
     @Test

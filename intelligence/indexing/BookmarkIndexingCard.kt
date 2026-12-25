@@ -36,13 +36,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.core.preferences.AiProviderProfile
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
 import com.amresalehin.emregallery.people.ui.IndexingCardAction
 import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
 import com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine
 import com.amresalehin.emregallery.studio.backup.BackupRestoreEvents
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
@@ -86,8 +89,7 @@ private fun BookmarkScannerIcon(
 
 private data class BookmarkIndexingCounts(
     val totalBookmarks: Int = 0,
-    val enrichedBookmarks: Int = 0,
-    val loaded: Boolean = false
+    val enrichedBookmarks: Int = 0
 )
 
 /**
@@ -98,16 +100,19 @@ private data class BookmarkIndexingCounts(
 fun BookmarkIndexingCard(
     cardBackground: Color,
     cardBorder: BorderStroke,
-    numberFormat: NumberFormat,
+    @Suppress("UNUSED_PARAMETER") numberFormat: NumberFormat,
     onOpenAiSettings: (() -> Unit)? = null,
     refreshTrigger: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
     val aiPrefs = remember(context) { PreferencesRepository.getInstance(context) }
     val aiConfig by remember(aiPrefs) {
         aiPrefs.aiConfigFor(AiFeatureSlot.BOOKMARKS)
     }.collectAsStateWithLifecycle(initialValue = AiConfig())
+    val allProviders by aiPrefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
+    val featureAssignments by aiPrefs.aiFeatureAssignments.collectAsStateWithLifecycle(initialValue = emptyMap())
     val clipsVersion by WebClipperEngine.clipsVersion.collectAsStateWithLifecycle()
     val restoreVersion by BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val serviceTaskStates by IndexingForegroundService.taskStates.collectAsStateWithLifecycle()
@@ -119,29 +124,35 @@ fun BookmarkIndexingCard(
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     var counts by remember { mutableStateOf(BookmarkIndexingCounts()) }
-    var hasLocalFallback by remember { mutableStateOf(false) }
+    var localProfiles by remember { mutableStateOf<List<AiProviderProfile>>(emptyList()) }
 
     LaunchedEffect(context, clipsVersion, restoreVersion, refreshTrigger, bookmarkTask?.running, bookmarkTask?.processed) {
-        val loadedCounts = withContext(Dispatchers.IO) {
+        counts = withContext(Dispatchers.IO) {
             val clips = runCatching { WebClipperEngine.listClips(context) }.getOrDefault(emptyList())
             val enriched = clips.count { !it.summary.isNullOrBlank() || it.aiTags.isNotEmpty() }
             BookmarkIndexingCounts(
                 totalBookmarks = clips.size,
-                enrichedBookmarks = enriched,
-                loaded = true
+                enrichedBookmarks = enriched
             )
         }
-        counts = loadedCounts
     }
 
     LaunchedEffect(context, aiConfig, restoreVersion, refreshTrigger) {
-        hasLocalFallback = withContext(Dispatchers.IO) {
-            runCatching { LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context).isNotEmpty() }
-                .getOrDefault(false)
+        localProfiles = withContext(Dispatchers.IO) {
+            runCatching { LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context) }
+                .getOrDefault(emptyList())
         }
     }
 
-    val isAiReady = (aiConfig.isConfigured && aiConfig.enabled) || hasLocalFallback
+    val configuredProviders = remember(allProviders, localProfiles) {
+        val remoteConfigured = allProviders.filter {
+            it.isConfigured && !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+        }
+        (localProfiles + remoteConfigured).distinctBy { it.id }
+    }
+    val selectedProviderId = featureAssignments[AiFeatureSlot.BOOKMARKS] ?: aiConfig.providerId
+
+    val isAiReady = (aiConfig.isConfigured && aiConfig.enabled) || localProfiles.isNotEmpty()
     val liveTotal = if (isTaskActive && bookmarkTask.total > 0) {
         bookmarkTask.total
     } else {
@@ -162,21 +173,6 @@ fun BookmarkIndexingCard(
     }
     val isCompleted = isAiReady && !isTaskActive && counts.totalBookmarks > 0 && counts.enrichedBookmarks >= counts.totalBookmarks
     val taskError = bookmarkTask?.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
-
-    val providerLabel = when {
-        aiConfig.isConfigured && aiConfig.enabled -> {
-            val model = aiConfig.modelId.trim()
-            val name = aiConfig.providerName.trim()
-            when {
-                name.isNotBlank() && model.isNotBlank() -> "$name · $model"
-                name.isNotBlank() -> name
-                model.isNotBlank() -> model
-                else -> "Configured"
-            }
-        }
-        hasLocalFallback -> "On-device AI"
-        else -> "Not configured"
-    }
 
     fun startOrToggle() {
         if (!isAiReady) {
@@ -415,7 +411,7 @@ fun BookmarkIndexingCard(
                 }
             }
 
-            // Expanded Minimal Body matching sibling cards
+            // Expanded Body: Model choice selector pill row + Action Button Grid (matching AiIndexingCard)
             AnimatedVisibility(visible = expanded) {
                 Column(
                     modifier = Modifier
@@ -423,43 +419,76 @@ fun BookmarkIndexingCard(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val leftSummary = when {
-                            !counts.loaded -> "Loading…"
-                            isRunning && !bookmarkTask.currentItemName.isNullOrBlank() ->
-                                "${numberFormat.format(liveProcessed)} / ${numberFormat.format(liveTotal)} · ${bookmarkTask.currentItemName}"
-                            isPaused -> "Paused · ${numberFormat.format(liveProcessed)} / ${numberFormat.format(liveTotal)}"
-                            counts.totalBookmarks == 0 -> "0 bookmarks"
-                            else -> "${numberFormat.format(counts.enrichedBookmarks)} / ${numberFormat.format(counts.totalBookmarks)} enriched"
+                    if (configuredProviders.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Model",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                            ) {
+                                CenteredScrollablePillRow(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(3.dp),
+                                    rowModifier = Modifier.fillMaxHeight(),
+                                    spacing = 4.dp,
+                                    outlinedRow = false
+                                ) {
+                                    configuredProviders.forEach { provider ->
+                                        val selected = provider.id == selectedProviderId
+                                        Surface(
+                                            onClick = {
+                                                scope.launch {
+                                                    try {
+                                                        aiPrefs.setAiFeatureProvider(AiFeatureSlot.BOOKMARKS, provider.id)
+                                                    } catch (_: Exception) {}
+                                                }
+                                            },
+                                            enabled = !isTaskActive,
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                            modifier = Modifier
+                                                .height(38.dp)
+                                                .widthIn(min = 72.dp, max = 160.dp)
+                                                .testTag("bookmark_provider_${provider.id}")
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 14.dp)
+                                            ) {
+                                                Text(
+                                                    text = provider.name,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Text(
-                            text = leftSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "$percent%",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
                     }
-
-                    Text(
-                        text = "Model: $providerLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
 
                     if (taskError != null) {
                         Text(

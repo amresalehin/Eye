@@ -222,6 +222,7 @@ object FaceProcessingCoordinator {
 
 class YoloFacePipeline(context: Context) : FaceEngine {
 
+    private val appContext: Context = context.applicationContext
     override val engineId: String = YoloFaceConstants.ENGINE_ID
     override val displayName: String = YoloFaceConstants.DISPLAY_NAME
     override val modelVersion: String = YoloFaceConstants.MODEL_VERSION
@@ -279,6 +280,23 @@ class YoloFacePipeline(context: Context) : FaceEngine {
             embedAlignedFace(scaled)
         } finally {
             scaled.recycle()
+        }
+    }
+
+    override fun embedFaces(
+        imageUri: android.net.Uri,
+        detections: List<RawFaceDetection>
+    ): List<RawFaceDetection> {
+        if (detections.isEmpty()) return emptyList()
+        val decoded = FaceImageDecoder.decodeOrientedImage(appContext, imageUri, maxDimension = 1280)
+            ?: return detections
+        return try {
+            detections.map { det ->
+                val emb = embedManualCrop(decoded.bitmap, det.box)
+                if (emb != null && emb.isNotEmpty()) det.copy(embedding = emb) else det
+            }
+        } finally {
+            decoded.bitmap.recycle()
         }
     }
 

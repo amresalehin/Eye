@@ -28,6 +28,7 @@ import kotlin.math.min
  */
 class BuffaloLFaceEngine(context: Context) : FaceEngine {
 
+    private val appContext: Context = context.applicationContext
     override val engineId: String = ENGINE_ID
     override val displayName: String = DISPLAY_NAME
     override val modelVersion: String = MODEL_VERSION
@@ -78,6 +79,23 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
             inferEmbedding(scaled)
         } finally {
             scaled.recycle()
+        }
+    }
+
+    override fun embedFaces(
+        imageUri: android.net.Uri,
+        detections: List<RawFaceDetection>
+    ): List<RawFaceDetection> {
+        if (detections.isEmpty()) return emptyList()
+        val decoded = FaceImageDecoder.decodeOrientedImage(appContext, imageUri, maxDimension = 1280)
+            ?: return detections
+        return try {
+            detections.map { det ->
+                val emb = embedManualCrop(decoded.bitmap, det.box)
+                if (emb != null && emb.isNotEmpty()) det.copy(embedding = emb) else det
+            }
+        } finally {
+            decoded.bitmap.recycle()
         }
     }
 

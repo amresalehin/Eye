@@ -15,6 +15,7 @@ object FaceRecognitionSettings {
     private const val PREFS_NAME = "face_recognition_settings"
     private const val KEY_ACTIVE_ENGINE = "active_face_engine"
     private const val KEY_ENABLED = "face_recognition_enabled"
+    private const val KEY_VIDEO_ENABLED = "video_face_recognition_enabled"
     private const val KEY_INDEX_ALL_FOLDERS = "index_all_folders"
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
 
@@ -25,6 +26,9 @@ object FaceRecognitionSettings {
 
     private val _enabledNonNull = MutableStateFlow(true)
     @Volatile private var enabledLoaded = false
+
+    private val _videoEnabled = MutableStateFlow(false)
+    @Volatile private var videoEnabledLoaded = false
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -90,7 +94,27 @@ object FaceRecognitionSettings {
 
     fun disableFaceRecognition(context: Context) = setFaceRecognitionEnabled(context, false)
 
-    fun isVideoRecognitionEnabled(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = false
+    fun videoRecognitionEnabledFlow(context: Context): StateFlow<Boolean> {
+        if (!videoEnabledLoaded) {
+            _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, false)
+            videoEnabledLoaded = true
+        }
+        return _videoEnabled.asStateFlow()
+    }
+
+    fun isVideoRecognitionEnabled(context: Context): Boolean {
+        if (!videoEnabledLoaded) {
+            _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, false)
+            videoEnabledLoaded = true
+        }
+        return _videoEnabled.value
+    }
+
+    fun setVideoRecognitionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_VIDEO_ENABLED, enabled).apply()
+        _videoEnabled.value = enabled
+        videoEnabledLoaded = true
+    }
 
     private fun keyPrefix(engineId: String): String =
         if (normalizeEngineId(engineId) == BuffaloLFaceEngine.ENGINE_ID) "buffalo" else "yolo"

@@ -967,12 +967,28 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 2. Matching People. Filter by name before querying SQLite personMediaIndex.
-        val nameMatchedPeople = liveIndexHits.people.mapNotNull { person ->
-            if (person.displayName.isBlank()) return@mapNotNull null
+        // 2. Matching People. Match by name, relationship graph ("my sister", "wife", "me"), and saved facts/aliases.
+        val relationMatches = runCatchingNonCancellation {
+            faceStore.findPeopleByRelationQuery(effectiveQuery, faceEngineId)
+        }.getOrDefault(emptyList())
+        val factMatches = runCatchingNonCancellation {
+            faceStore.findPeopleByFactOrAlias(effectiveQuery, faceEngineId)
+        }.getOrDefault(emptyList())
+        val scoredByPersonId = LinkedHashMap<String, Pair<PersonSummary, Int>>()
+        for (person in liveIndexHits.people) {
+            if (person.displayName.isBlank()) continue
             val nameScore = FuzzySearchMatcher.score(person.displayName, effectiveQuery)
-            if (nameScore > 0) person to nameScore else null
+            if (nameScore > 0) scoredByPersonId[person.id] = person to nameScore
         }
+        for (person in relationMatches) {
+            val prev = scoredByPersonId[person.id]?.second ?: 0
+            if (95 > prev) scoredByPersonId[person.id] = person to 95
+        }
+        for (person in factMatches) {
+            val prev = scoredByPersonId[person.id]?.second ?: 0
+            if (85 > prev) scoredByPersonId[person.id] = person to 85
+        }
+        val nameMatchedPeople = scoredByPersonId.values.toList()
         val matchingPeople = if (nameMatchedPeople.isEmpty()) {
             emptyList()
         } else {

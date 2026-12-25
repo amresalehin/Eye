@@ -39,7 +39,71 @@ data class PersonSummary(
     val portraitFaceIndex: Int? = null,
     val portraitBounds: RectF? = null,
     val isPinned: Boolean = false,
-    val allowSearch: Boolean = true
+    val allowSearch: Boolean = true,
+    val isMe: Boolean = false
+)
+
+enum class PersonRelationType(
+    val key: String,
+    val defaultLabel: String,
+    val inverseKey: String
+) {
+    SPOUSE("spouse", "Spouse", "spouse"),
+    PARTNER("partner", "Partner", "partner"),
+    PARENT("parent", "Parent", "child"),
+    CHILD("child", "Child", "parent"),
+    SIBLING("sibling", "Sibling", "sibling"),
+    RELATIVE("relative", "Relative", "relative"),
+    FRIEND("friend", "Friend", "friend"),
+    COLLEAGUE("colleague", "Colleague", "colleague"),
+    PET("pet", "Pet", "custom"),
+    CUSTOM("custom", "Custom", "custom");
+
+    companion object {
+        fun fromKey(raw: String?): PersonRelationType =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: CUSTOM
+
+        fun inverseOf(raw: String?): PersonRelationType = fromKey(fromKey(raw).inverseKey)
+    }
+}
+
+data class PersonRelation(
+    val id: Long,
+    val fromPersonId: String,
+    val toPersonId: String,
+    val relationType: String,
+    val label: String,
+    val otherPersonName: String = "",
+    val otherPortraitUri: String? = null,
+    val otherPortraitFaceIndex: Int? = null,
+    val otherPortraitBounds: RectF? = null,
+    val engineId: String = YoloFaceConstants.ENGINE_ID
+)
+
+data class PersonFact(
+    val id: Long,
+    val personId: String,
+    val key: String,
+    val value: String,
+    val updatedAt: Long = 0L
+)
+
+data class CoAppearanceSummary(
+    val person: PersonSummary,
+    val sharedPhotoCount: Int
+)
+
+data class MergeSuggestion(
+    val source: PersonSummary,
+    val target: PersonSummary,
+    val distance: Float
+)
+
+data class CorrectionEntry(
+    val id: Long,
+    val actionType: String,
+    val description: String,
+    val createdAt: Long
 )
 
 data class StoredFace(

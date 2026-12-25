@@ -80,6 +80,9 @@ fun FaceRecognitionCard(
     val isEnabled by remember(context) {
         FaceRecognitionSettings.faceRecognitionEnabledFlow(context)
     }.collectAsStateWithLifecycle()
+    val videoScanEnabled by remember(context) {
+        FaceRecognitionSettings.videoRecognitionEnabledFlow(context)
+    }.collectAsStateWithLifecycle()
 
     val isYolo = activeEngineId == YoloFaceConstants.ENGINE_ID
     val engineId = if (isYolo) YoloFaceConstants.ENGINE_ID else BuffaloLFaceEngine.ENGINE_ID
@@ -239,6 +242,30 @@ fun FaceRecognitionCard(
 
                 if (showTuning && isInstalled) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Scan videos",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = "Sample keyframes to detect people in videos",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = videoScanEnabled,
+                                onCheckedChange = {
+                                    FaceRecognitionSettings.setVideoRecognitionEnabled(context, it)
+                                }
+                            )
+                        }
                         Text(
                             text = "Detection ${(finding.detectionConfidence * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelMedium

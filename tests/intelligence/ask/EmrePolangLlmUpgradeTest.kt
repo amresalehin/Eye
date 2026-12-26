@@ -317,13 +317,13 @@ class EmrePolangLlmUpgradeTest {
             AiToolCall("c2", "gallery_list_people", "{}"),
             AiToolCall("c3", "browser_extract_page", "{}")
         )
-        assertTrue(EmreParallelToolPolicy.canParallelize(readBatch))
+        assertTrue(EmreParallelToolPolicy.canParallelize(readBatch.map { it.name }))
 
         val mixedBatch = listOf(
             AiToolCall("c1", "gallery_search", "{}"),
             AiToolCall("c2", "develop_edit_photo", "{}")
         )
-        assertFalse(EmreParallelToolPolicy.canParallelize(mixedBatch))
+        assertFalse(EmreParallelToolPolicy.canParallelize(mixedBatch.map { it.name }))
     }
 
     @Test

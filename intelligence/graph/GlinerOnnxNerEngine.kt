@@ -132,13 +132,19 @@ object GlinerOnnxNerEngine {
                 }
                 val tmp = File(dir, "$name.part")
                 if (tmp.exists()) tmp.delete()
-                downloadFile(urlStr, tmp, awaitIfResumed) { fileBytes, fileTotal ->
-                    val total = if (fileTotal > 0L) maxOf(estimatedTotal, completedBase + fileTotal) else estimatedTotal
-                    onProgress(completedBase + fileBytes, total)
+                try {
+                    downloadFile(urlStr, tmp, awaitIfResumed) { fileBytes, fileTotal ->
+                        val total = if (fileTotal > 0L) maxOf(estimatedTotal, completedBase + fileTotal) else estimatedTotal
+                        onProgress(completedBase + fileBytes, total)
+                    }
+                } catch (t: Throwable) {
+                    runCatching { tmp.delete() }
+                    throw t
                 }
-                if (tmp.length() < minBytes) {
+                val actualBytes = tmp.length()
+                if (actualBytes < minBytes) {
                     tmp.delete()
-                    throw IOException("Downloaded $name is incomplete (${tmp.length()} bytes)")
+                    throw IOException("Downloaded $name is incomplete ($actualBytes bytes)")
                 }
                 if (target.exists()) target.delete()
                 if (!tmp.renameTo(target)) {

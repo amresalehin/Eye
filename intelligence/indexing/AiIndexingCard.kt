@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -134,8 +135,47 @@ fun AiIndexingCard(
             .fillMaxWidth()
             .testTag("ai_indexing_card")
     ) {
+        val hasOnlyFailuresLeft = aiState.hasApiKey && !aiState.isRunning && !isCompleted &&
+            aiTotalPhotos > 0 && aiState.failedCount > 0 &&
+            (aiState.processed + aiState.failedCount) >= aiTotalPhotos
+        val aiSubtitle = when {
+            isPaused -> buildString {
+                append("Paused")
+                if (aiTotalPhotos > 0) {
+                    append(" · ")
+                    append(numberFormat.format(aiState.processed.coerceAtMost(aiTotalPhotos)))
+                    append(" / ")
+                    append(numberFormat.format(aiTotalPhotos))
+                    append(" photos")
+                }
+                if (aiState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(aiState.failedCount))
+                    append(" failed")
+                }
+            }
+            !aiState.hasApiKey -> "AI not configured"
+            !countsReady && !aiState.isRunning && aiTotalPhotos <= 0 -> "Loading…"
+            aiTotalPhotos <= 0 -> "No photos in scope"
+            else -> buildString {
+                append(numberFormat.format(aiState.processed.coerceAtMost(aiTotalPhotos)))
+                append(" / ")
+                append(numberFormat.format(aiTotalPhotos))
+                append(" photos")
+                if (aiState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(aiState.failedCount))
+                    append(" failed")
+                }
+                if (isRunning && aiState.itemsPerMinute > 0) {
+                    append(" · ")
+                    append(numberFormat.format(aiState.itemsPerMinute))
+                    append("/min")
+                }
+            }
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: AI Icon, Title, Dynamic Corner Box (matches OcrIndexingCard & FaceRecognitionCard)
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -155,26 +195,6 @@ fun AiIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val aiSubtitle = when {
-                    !countsReady && !aiState.isRunning && aiTotalPhotos <= 0 -> "Loading…"
-                    aiTotalPhotos <= 0 -> "No photos in scope"
-                    else -> buildString {
-                        append(numberFormat.format(aiState.processed.coerceAtMost(aiTotalPhotos)))
-                        append(" / ")
-                        append(numberFormat.format(aiTotalPhotos))
-                        append(" photos")
-                        if (aiState.failedCount > 0) {
-                            append(" · ")
-                            append(numberFormat.format(aiState.failedCount))
-                            append(" failed")
-                        }
-                        if (isRunning && aiState.itemsPerMinute > 0) {
-                            append(" · ")
-                            append(numberFormat.format(aiState.itemsPerMinute))
-                            append("/min")
-                        }
-                    }
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Vision",
@@ -193,8 +213,11 @@ fun AiIndexingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("ai_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("ai_status_subtitle")
                     )
                 }
 
@@ -219,14 +242,14 @@ fun AiIndexingCard(
                     Surface(
                         onClick = {
                             when {
-                                !aiState.hasApiKey -> onOpenAiSettings?.invoke()
                                 isRunning || isPaused -> onToggleAi()
-                                !isRunning && !isPaused && aiState.failedCount > 0 -> onRetryFailedAi()
+                                !aiState.hasApiKey -> onOpenAiSettings?.invoke()
+                                hasOnlyFailuresLeft -> onRetryFailedAi()
                                 isCompleted -> onReindexAi()
                                 aiTotalPhotos > 0 -> onToggleAi()
                             }
                         },
-                        enabled = !aiState.hasApiKey || aiTotalPhotos > 0,
+                        enabled = !aiState.hasApiKey || aiTotalPhotos > 0 || aiState.isRunning,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -306,7 +329,7 @@ fun AiIndexingCard(
                                         )
                                     )
                                 }
-                                aiState.failedCount > 0 -> {
+                                hasOnlyFailuresLeft -> {
                                     Icon(
                                         Icons.Outlined.Refresh,
                                         contentDescription = "Retry failed",

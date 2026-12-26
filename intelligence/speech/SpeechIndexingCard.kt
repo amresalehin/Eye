@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -476,8 +477,46 @@ fun SpeechIndexingCard(
             .fillMaxWidth()
             .testTag("speech_indexing_card")
     ) {
+        val speechNumberFormat = remember { java.text.NumberFormat.getIntegerInstance() }
+        val activeFailedCount = if (speechIsActive) (speechTask?.failed ?: 0) else failedAudioFiles.size
+        val hasOnlyFailuresLeft = engineReady && !speechIsActive && !isCompleted &&
+            liveTotal > 0 && failedAudioFiles.isNotEmpty() &&
+            (liveProcessed + failedAudioFiles.size) >= liveTotal
+        val speechSubtitle = when {
+            isDownloadingModel -> "Downloading model · $progressPercent%"
+            isDeletingModel -> "Removing model…"
+            isPaused -> buildString {
+                append("Paused")
+                if (liveTotal > 0) {
+                    append(" · ")
+                    append(speechNumberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
+                    append(" / ")
+                    append(speechNumberFormat.format(liveTotal))
+                    append(" audio files")
+                }
+                if (activeFailedCount > 0) {
+                    append(" · ")
+                    append(speechNumberFormat.format(activeFailedCount))
+                    append(" failed")
+                }
+            }
+            needsCloudConfiguration -> "Cloud STT not configured"
+            needsModelDownload -> "Whisper model not downloaded"
+            liveTotal > 0 -> buildString {
+                append(speechNumberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
+                append(" / ")
+                append(speechNumberFormat.format(liveTotal))
+                append(" audio files")
+                if (activeFailedCount > 0) {
+                    append(" · ")
+                    append(speechNumberFormat.format(activeFailedCount))
+                    append(" failed")
+                }
+            }
+            else -> "No audio files found"
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: pixel-identical to OcrIndexingCard, AiIndexingCard, SemanticIndexingCard & KnowledgeVaultIndexingCard
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -497,41 +536,6 @@ fun SpeechIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val speechNumberFormat = remember { java.text.NumberFormat.getIntegerInstance() }
-                val activeFailedCount = if (speechIsActive) (speechTask?.failed ?: 0) else failedAudioFiles.size
-                val speechSubtitle = when {
-                    isDownloadingModel -> "Downloading model · $progressPercent%"
-                    isDeletingModel -> "Removing model…"
-                    isPaused -> buildString {
-                        append("Paused")
-                        if (liveTotal > 0) {
-                            append(" · ")
-                            append(speechNumberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
-                            append(" / ")
-                            append(speechNumberFormat.format(liveTotal))
-                            append(" audio files")
-                        }
-                        if (activeFailedCount > 0) {
-                            append(" · ")
-                            append(speechNumberFormat.format(activeFailedCount))
-                            append(" failed")
-                        }
-                    }
-                    needsCloudConfiguration -> "Cloud STT not configured"
-                    needsModelDownload -> "Whisper model not downloaded"
-                    liveTotal > 0 -> buildString {
-                        append(speechNumberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
-                        append(" / ")
-                        append(speechNumberFormat.format(liveTotal))
-                        append(" audio files")
-                        if (activeFailedCount > 0) {
-                            append(" · ")
-                            append(speechNumberFormat.format(activeFailedCount))
-                            append(" failed")
-                        }
-                    }
-                    else -> "No audio files found"
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Speech",
@@ -550,8 +554,11 @@ fun SpeechIndexingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("speech_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("speech_status_subtitle")
                     )
                 }
 
@@ -580,7 +587,7 @@ fun SpeechIndexingCard(
                             speechIsActive -> togglePauseSpeech()
                             needsCloudConfiguration -> onOpenAiSettings?.invoke() ?: run { expanded = true }
                             needsModelDownload -> toggleWhisperModel()
-                            failedAudioFiles.isNotEmpty() && engineReady -> retryFailedAudio()
+                            hasOnlyFailuresLeft -> retryFailedAudio()
                             isCompleted -> transcribeSelectedAudio(rescanAll = true)
                             else -> transcribeSelectedAudio(rescanAll = false)
                         }
@@ -717,7 +724,7 @@ fun SpeechIndexingCard(
                                     maxLines = 1
                                 )
                             }
-                            failedAudioFiles.isNotEmpty() && engineReady -> {
+                            hasOnlyFailuresLeft -> {
                                 Icon(
                                     imageVector = Icons.Outlined.Refresh,
                                     contentDescription = "Retry failed",

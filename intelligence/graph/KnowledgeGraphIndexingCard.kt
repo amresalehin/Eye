@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -147,9 +148,10 @@ fun KnowledgeGraphIndexingCard(
     val progressCurrent = graphTask?.processed ?: 0
     val progressTotal = graphTask?.total ?: 0
     val runModeLabel = graphTask?.stage.orEmpty()
-    val isDownloadingGliner = isRunning && runModeLabel == "Downloading GLiNER"
+    val failedCount = graphTask?.failed ?: 0
+    val isDownloadingGliner = isTaskActive && runModeLabel == "Downloading GLiNER"
 
-    LaunchedEffect(kgVersion, restoreVersion, refreshTrigger, graphTask?.running) {
+    LaunchedEffect(kgVersion, restoreVersion, refreshTrigger, graphTask?.running, graphTask?.stage) {
         val (loadedStats, hasGliner) = withContext(Dispatchers.IO) {
             runCatching {
                 kgStore.getGraphStats() to GlinerOnnxNerEngine.isInstalled(context.applicationContext)
@@ -271,8 +273,26 @@ fun KnowledgeGraphIndexingCard(
             .fillMaxWidth()
             .testTag("knowledge_graph_card")
     ) {
+        val failedSuffix = if (failedCount > 0) " · ${numberFormat.format(failedCount)} failed" else ""
+        val graphSubtitle = when {
+            isPaused && isDownloadingGliner -> "Paused · $progressPercent%"
+            isDownloadingGliner -> "Downloading GLiNER · $progressPercent%"
+            isPaused -> if (progressTotal > 0) {
+                "Paused · ${numberFormat.format(progressCurrent)} / ${numberFormat.format(progressTotal)}$failedSuffix"
+            } else {
+                "Paused"
+            }
+            isTaskActive -> if (progressTotal > 0) {
+                "${runModeLabel.ifBlank { "Building" }} · ${numberFormat.format(progressCurrent)} / ${numberFormat.format(progressTotal)}$failedSuffix"
+            } else {
+                runModeLabel.ifBlank { "Working…" }
+            }
+            stats.totalEntities > 0 || stats.totalRelations > 0 ->
+                "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
+            else -> "Not built yet"
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: pixel-identical to OcrIndexingCard, AiIndexingCard, SemanticIndexingCard & KnowledgeVaultIndexingCard
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -292,17 +312,6 @@ fun KnowledgeGraphIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val graphSubtitle = when {
-                    isDownloadingGliner -> "Downloading GLiNER · $progressPercent%"
-                    isTaskActive -> if (progressTotal > 0) {
-                        "${runModeLabel.ifBlank { "Building" }} · ${numberFormat.format(progressCurrent)} / ${numberFormat.format(progressTotal)}"
-                    } else {
-                        runModeLabel.ifBlank { "Working…" }
-                    }
-                    stats.totalEntities > 0 || stats.totalRelations > 0 ->
-                        "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
-                    else -> "Not built yet"
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Graph",
@@ -321,8 +330,11 @@ fun KnowledgeGraphIndexingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("knowledge_graph_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("knowledge_graph_status_subtitle")
                     )
                 }
 
@@ -683,7 +695,12 @@ fun KnowledgeGraphIndexingCard(
                                 IndexingCardAction(
                                     label = "Clear Data",
                                     leadingIcon = Icons.Outlined.DeleteOutline,
-                                    enabled = !isTaskActive && !isClearing && (stats.totalEntities > 0 || stats.totalRelations > 0),
+                                    enabled = !isTaskActive && !isClearing && (
+                                        stats.totalEntities > 0 ||
+                                            stats.totalRelations > 0 ||
+                                            !lastError.isNullOrBlank() ||
+                                            !statusMessage.isNullOrBlank()
+                                        ),
                                     isDestructive = true,
                                     onClick = { clearGraphData() },
                                     testTag = "knowledge_graph_action_clear"

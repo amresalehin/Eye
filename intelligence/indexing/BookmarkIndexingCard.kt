@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -125,6 +126,7 @@ fun BookmarkIndexingCard(
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
+    var isResetting by remember { mutableStateOf(false) }
     var counts by remember { mutableStateOf(BookmarkIndexingCounts()) }
     var isAiReady by remember { mutableStateOf(false) }
 
@@ -175,13 +177,10 @@ fun BookmarkIndexingCard(
     val taskError = bookmarkTask?.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
 
     fun startOrToggle() {
-        if (!isAiReady) {
-            onOpenAiSettings?.invoke()
-            return
-        }
         when {
             isRunning -> IndexingForegroundService.pause(context, IndexingForegroundService.TASK_BOOKMARKS)
             isPaused -> IndexingForegroundService.resume(context, IndexingForegroundService.TASK_BOOKMARKS)
+            !isAiReady -> onOpenAiSettings?.invoke()
             isCompleted -> IndexingForegroundService.startBookmarks(context, rescanAll = true)
             else -> IndexingForegroundService.startBookmarks(context, rescanAll = false)
         }
@@ -195,8 +194,49 @@ fun BookmarkIndexingCard(
             .fillMaxWidth()
             .testTag("bookmark_indexing_card")
     ) {
+        val bookmarkSubtitle = when {
+            isPaused -> buildString {
+                append("Paused")
+                if (liveTotal > 0) {
+                    append(" · ")
+                    append(numberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
+                    append(" / ")
+                    append(numberFormat.format(liveTotal))
+                    append(" bookmarks")
+                }
+                if (failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(failedCount))
+                    append(" failed")
+                }
+            }
+            isRunning && liveTotal > 0 -> buildString {
+                append(numberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
+                append(" / ")
+                append(numberFormat.format(liveTotal))
+                append(" bookmarks")
+                if (failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(failedCount))
+                    append(" failed")
+                }
+            }
+            !isAiReady -> "AI not configured"
+            liveTotal > 0 -> buildString {
+                append(numberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
+                append(" / ")
+                append(numberFormat.format(liveTotal))
+                append(" bookmarks")
+                if (failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(failedCount))
+                    append(" failed")
+                }
+            }
+            else -> "No bookmarks saved"
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: pixel-identical to OcrIndexingCard, AiIndexingCard, SemanticIndexingCard, KnowledgeVaultIndexingCard & SpeechIndexingCard
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -216,21 +256,6 @@ fun BookmarkIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val bookmarkSubtitle = when {
-                    !isAiReady -> "AI not configured"
-                    liveTotal > 0 -> buildString {
-                        append(numberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
-                        append(" / ")
-                        append(numberFormat.format(liveTotal))
-                        append(" bookmarks")
-                        if (failedCount > 0) {
-                            append(" · ")
-                            append(numberFormat.format(failedCount))
-                            append(" failed")
-                        }
-                    }
-                    else -> "No bookmarks saved"
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Bookmarks",
@@ -249,8 +274,11 @@ fun BookmarkIndexingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("bookmark_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("bookmark_status_subtitle")
                     )
                 }
 
@@ -300,23 +328,6 @@ fun BookmarkIndexingCard(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         when {
-                            !isAiReady -> {
-                                Icon(
-                                    imageVector = Icons.Default.Key,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Configure",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    maxLines = 1
-                                )
-                            }
                             isRunning -> {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(13.dp),
@@ -353,6 +364,23 @@ fun BookmarkIndexingCard(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.secondary
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                            !isAiReady -> {
+                                Icon(
+                                    imageVector = Icons.Default.Key,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Configure",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     ),
                                     maxLines = 1
                                 )
@@ -561,7 +589,7 @@ fun BookmarkIndexingCard(
                                         label = "Reset",
                                         leadingIcon = Icons.Outlined.DeleteOutline,
                                         isDestructive = true,
-                                        enabled = !isTaskActive,
+                                        enabled = !isTaskActive && !isResetting,
                                         onClick = { showResetDialog = true },
                                         testTag = "bookmark_action_reset"
                                     )
@@ -593,11 +621,22 @@ fun BookmarkIndexingCard(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isResetting,
                     onClick = {
                         showResetDialog = false
+                        if (isResetting) return@TextButton
+                        isResetting = true
                         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_BOOKMARKS)
                         scope.launch {
-                            WebClipperEngine.clearAiEnrichment(context)
+                            try {
+                                WebClipperEngine.clearAiEnrichment(context)
+                                IndexingForegroundService.clearIdleTaskSnapshot(
+                                    context,
+                                    IndexingForegroundService.TASK_BOOKMARKS
+                                )
+                            } finally {
+                                isResetting = false
+                            }
                         }
                     }
                 ) {

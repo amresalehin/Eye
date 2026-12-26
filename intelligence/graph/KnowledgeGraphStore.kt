@@ -1207,11 +1207,15 @@ class KnowledgeGraphStore private constructor(context: Context) :
     fun clearAll() {
         runCatching {
             val db = writableDatabase
+            ensurePinnedPositionsTable(db)
+            ensureIntelligentLinkTables(db)
             db.beginTransaction()
             try {
                 db.delete(TABLE_RELATIONS, null, null)
                 db.delete(TABLE_ENTITIES, null, null)
                 db.delete(TABLE_PINNED_POSITIONS, null, null)
+                db.delete(TABLE_SUGGESTED_LINKS, null, null)
+                db.delete(TABLE_DISMISSED_LINKS, null, null)
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()

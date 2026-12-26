@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.intelligence.ocr
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -222,8 +223,46 @@ fun OcrIndexingCard(
             .fillMaxWidth()
             .testTag("ocr_indexing_card")
     ) {
+        val unitLabel = if (ocrState.includeVideos) "items" else "photos"
+        val ocrSubtitle = when {
+            isPaused -> buildString {
+                append("Paused")
+                if (indexingPhotoCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(ocrState.processed.coerceAtMost(indexingPhotoCount)))
+                    append(" / ")
+                    append(numberFormat.format(indexingPhotoCount))
+                    append(" ")
+                    append(unitLabel)
+                }
+                if (ocrState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(ocrState.failedCount))
+                    append(" failed")
+                }
+            }
+            !countsReady && !ocrState.isRunning && indexingPhotoCount <= 0 -> "Loading…"
+            indexingPhotoCount <= 0 -> if (ocrState.includeVideos) "No media in scope" else "No photos in scope"
+            else -> buildString {
+                append(numberFormat.format(ocrState.processed.coerceAtMost(indexingPhotoCount)))
+                append(" / ")
+                append(numberFormat.format(indexingPhotoCount))
+                append(" ")
+                append(unitLabel)
+                if (ocrState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(ocrState.failedCount))
+                    append(" failed")
+                }
+                if (isRunning && ocrState.itemsPerMinute > 0) {
+                    append(" · ")
+                    append(numberFormat.format(ocrState.itemsPerMinute))
+                    append("/min")
+                }
+            }
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: OCR icon, OCR Title, Dynamic Corner Box
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,28 +283,6 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val unitLabel = if (ocrState.includeVideos) "items" else "photos"
-                val ocrSubtitle = when {
-                    !countsReady && !ocrState.isRunning && indexingPhotoCount <= 0 -> "Loading…"
-                    indexingPhotoCount <= 0 -> if (ocrState.includeVideos) "No media in scope" else "No photos in scope"
-                    else -> buildString {
-                        append(numberFormat.format(ocrState.processed.coerceAtMost(indexingPhotoCount)))
-                        append(" / ")
-                        append(numberFormat.format(indexingPhotoCount))
-                        append(" ")
-                        append(unitLabel)
-                        if (ocrState.failedCount > 0) {
-                            append(" · ")
-                            append(numberFormat.format(ocrState.failedCount))
-                            append(" failed")
-                        }
-                        if (isRunning && ocrState.itemsPerMinute > 0) {
-                            append(" · ")
-                            append(numberFormat.format(ocrState.itemsPerMinute))
-                            append("/min")
-                        }
-                    }
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "OCR",
@@ -284,8 +301,11 @@ fun OcrIndexingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("ocr_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("ocr_status_subtitle")
                     )
                 }
 
@@ -311,13 +331,13 @@ fun OcrIndexingCard(
                 Box {
                     Surface(
                         onClick = {
-                            if (isCompleted) {
-                                onReindexOcr()
-                            } else if (indexingPhotoCount > 0) {
-                                onToggleOcr()
+                            when {
+                                isRunning || isPaused -> onToggleOcr()
+                                isCompleted -> onReindexOcr()
+                                indexingPhotoCount > 0 -> onToggleOcr()
                             }
                         },
-                        enabled = indexingPhotoCount > 0,
+                        enabled = indexingPhotoCount > 0 || ocrState.isRunning,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)

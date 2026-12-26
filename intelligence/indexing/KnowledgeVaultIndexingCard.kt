@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -379,8 +380,21 @@ fun KnowledgeVaultIndexingCard(
             .fillMaxWidth()
             .testTag("knowledge_vault_card")
     ) {
+        val failedSuffix = if (liveFailed > 0) " · ${numberFormat.format(liveFailed)} failed" else ""
+        val knowledgeSubtitle = when {
+            isDownloadingModel -> if (downloadTotalBytes > 0L) "Downloading model · $downloadPercent%" else "Downloading model…"
+            isPaused -> if (liveTotal > 0) {
+                "Paused · ${numberFormat.format(liveProcessed.coerceAtMost(liveTotal))} / ${numberFormat.format(liveTotal)} files$failedSuffix"
+            } else {
+                "Paused$failedSuffix"
+            }
+            !effectiveModelInstalled -> "Model not downloaded"
+            liveTotal > 0 -> "${numberFormat.format(liveProcessed.coerceAtMost(liveTotal))} / ${numberFormat.format(liveTotal)} files$failedSuffix"
+            liveProcessed > 0 -> "${numberFormat.format(liveProcessed)} files indexed$failedSuffix"
+            else -> "No files indexed$failedSuffix"
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: pixel-identical to OcrIndexingCard, SemanticIndexingCard & FaceRecognitionCard
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -400,14 +414,6 @@ fun KnowledgeVaultIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val failedSuffix = if (liveFailed > 0) " · ${numberFormat.format(liveFailed)} failed" else ""
-                val knowledgeSubtitle = when {
-                    isDownloadingModel -> if (downloadTotalBytes > 0L) "Downloading model · $downloadPercent%" else "Downloading model…"
-                    !effectiveModelInstalled -> "Model not downloaded"
-                    liveTotal > 0 -> "${numberFormat.format(liveProcessed.coerceAtMost(liveTotal))} / ${numberFormat.format(liveTotal)} files$failedSuffix"
-                    liveProcessed > 0 -> "${numberFormat.format(liveProcessed)} files indexed$failedSuffix"
-                    else -> "No files indexed$failedSuffix"
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Knowledge",
@@ -426,8 +432,11 @@ fun KnowledgeVaultIndexingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("knowledge_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("knowledge_status_subtitle")
                     )
                 }
 
@@ -462,6 +471,7 @@ fun KnowledgeVaultIndexingCard(
                     onClick = {
                         when {
                             isDownloadingModel -> requestStopDownload()
+                            isTaskActive -> triggerIndexing(rescanAll = false)
                             !effectiveModelInstalled -> requestModelDownload()
                             isCompleted || hasOnlyFailuresLeft -> triggerIndexing(rescanAll = true)
                             else -> triggerIndexing(rescanAll = false)

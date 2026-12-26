@@ -1,6 +1,13 @@
 package com.amresalehin.emregallery.intelligence.graph
 
+import androidx.test.core.app.ApplicationProvider
+import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeDocument
+import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore
+import com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.intelligence.semantic.SemanticModelProfile
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -109,6 +116,122 @@ class KnowledgeGraphSystemTest {
             assertEquals("2026-08", target!!.bucketKey)
         } finally {
             Locale.setDefault(prevLocale)
+        }
+    }
+
+    @Test
+    fun enrichSource_readsActiveProfileKnowledgeModelAndSkipsMarkingMissingText() = runBlocking {
+        KnowledgeGraphStore.resetInstanceForRestore()
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val kgStore = KnowledgeGraphStore.getInstance(ctx)
+        kgStore.clearAll()
+        val prevProfile = SemanticIndexingSettings.getSelectedProfile(ctx)
+        try {
+            SemanticIndexingSettings.setSelectedProfile(ctx, SemanticModelProfile.FAST)
+            val modelId = SemanticModelProfile.FAST.knowledgeModelId
+            val uri = "knowledge://file/profile-test.md"
+            val chunkText = "# Constitutional History\n\nSarkaria Commission reviewed Centre State Relations on 1988-01-15. Sarkaria Commission published its final report."
+            val store = MediaKnowledgeStore.getInstance(ctx)
+            store.saveDocumentWithEmbeddings(
+                doc = MediaKnowledgeDocument(
+                    mediaUri = uri,
+                    fullText = chunkText,
+                    chunks = listOf(chunkText),
+                    contentHash = "hash-profile-test",
+                    title = "Constitutional History"
+                ),
+                chunkEmbeddings = listOf(FloatArray(4) { 0.5f }),
+                modelId = modelId,
+                fileFingerprint = "fp-1"
+            )
+
+            val okResult = KnowledgeGraphExtractor.enrichSource(ctx, uri, "Constitutional History")
+            assertTrue("Expected shouldMarkEnriched=true when text exists", okResult.shouldMarkEnriched)
+            assertFalse("Expected llmFailed=false when cloud LLM is not configured", okResult.llmFailed)
+            assertTrue("Expected local heuristic triples to be added", okResult.triplesAdded > 0)
+
+            val missingResult = KnowledgeGraphExtractor.enrichSource(ctx, "knowledge://file/does-not-exist.md", "Missing")
+            assertFalse("Missing text must NOT be marked enriched", missingResult.shouldMarkEnriched)
+            assertEquals("No indexed text found", missingResult.message)
+        } finally {
+            SemanticIndexingSettings.setSelectedProfile(ctx, prevProfile)
+            kgStore.clearAll()
+        }
+    }
+
+    @Test
+    fun knowledgeGraphStore_clearAllClearsEntitiesRelationsSuggestedAndDismissedLinks() {
+        KnowledgeGraphStore.resetInstanceForRestore()
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = KnowledgeGraphStore.getInstance(ctx)
+        store.clearAll()
+
+        store.upsertExtractedTriples(
+            sourceUri = "knowledge://note/clear-test",
+            triples = listOf(
+                ExtractedTriple("Alpha Concept", GraphNodeKind.CONCEPT, GraphRelationType.RELATES_TO, "Beta Concept", GraphNodeKind.CONCEPT)
+            )
+        )
+        val entities = store.getAllEntities()
+        assertTrue(entities.size >= 2)
+        val srcId = entities[0].id
+        val dstId = entities[1].id
+        store.upsertSuggestedLinks(
+            listOf(
+                SuggestedGraphLink(
+                    sourceId = srcId,
+                    targetId = dstId,
+                    relationType = GraphRelationType.RELATES_TO,
+                    confidence = 0.9f,
+                    reason = "test",
+                    method = "unit_test"
+                )
+            )
+        )
+        assertTrue(store.getPendingSuggestedLinks().isNotEmpty())
+        assertTrue(store.dismissSuggestedLink(srcId, dstId))
+        assertTrue(store.getDismissedPairKeys().isNotEmpty())
+        KnowledgeGraphExtractor.markSourceEnriched(ctx, "knowledge://note/clear-test", "fp-clear")
+        assertTrue(KnowledgeGraphExtractor.isSourceEnriched(ctx, "knowledge://note/clear-test", "fp-clear"))
+
+        store.clearAll()
+
+        val stats = store.getGraphStats()
+        assertEquals(0, stats.totalEntities)
+        assertEquals(0, stats.totalRelations)
+        assertTrue(store.getPendingSuggestedLinks().isEmpty())
+        assertTrue(store.getDismissedPairKeys().isEmpty())
+        assertFalse(KnowledgeGraphExtractor.isSourceEnriched(ctx, "knowledge://note/clear-test", "fp-clear"))
+    }
+
+    @Test
+    fun deduplicateEntitiesWithEmbeddings_mergesLexicalDuplicatesAndReportsCompleteProgress() = runBlocking {
+        KnowledgeGraphStore.resetInstanceForRestore()
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = KnowledgeGraphStore.getInstance(ctx)
+        store.clearAll()
+        try {
+            store.upsertExtractedTriples(
+                sourceUri = "knowledge://note/dedupe-test",
+                triples = listOf(
+                    ExtractedTriple("Atom", GraphNodeKind.CONCEPT, GraphRelationType.RELATES_TO, "Quantum Physics", GraphNodeKind.CONCEPT),
+                    ExtractedTriple("Atoms", GraphNodeKind.CONCEPT, GraphRelationType.RELATES_TO, "Quantum Physics", GraphNodeKind.CONCEPT)
+                )
+            )
+            var lastProcessed = -1
+            var lastTotal = -1
+            val merged = KnowledgeGraphExtractor.deduplicateEntitiesWithEmbeddings(
+                context = ctx,
+                onProgress = { p, t ->
+                    lastProcessed = p
+                    lastTotal = t
+                }
+            )
+            assertTrue("Expected plural lexical duplicate to merge", merged >= 1)
+            assertTrue("Expected progress total > 0", lastTotal > 0)
+            assertEquals("Expected final progress to reach 100%", lastTotal, lastProcessed)
+        } finally {
+            store.clearAll()
         }
     }
 }

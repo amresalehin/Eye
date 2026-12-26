@@ -13,6 +13,8 @@ import com.amresalehin.emregallery.intelligence.semantic.SemanticModelProfile
 import com.amresalehin.emregallery.intelligence.semantic.SemanticModelManager
 import com.amresalehin.emregallery.intelligence.semantic.SemanticVectorMath
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
@@ -31,7 +33,9 @@ data class ExtractedTriple(
 data class GraphEnrichResult(
     val triplesAdded: Int,
     val usedLlm: Boolean,
-    val message: String
+    val message: String,
+    val shouldMarkEnriched: Boolean = true,
+    val llmFailed: Boolean = false
 )
 
 /**
@@ -316,7 +320,13 @@ object KnowledgeGraphExtractor {
         val appCtx = context.applicationContext
         val text = resolveSourceText(appCtx, sourceUri)
         if (text.isNullOrBlank()) {
-            return@withContext GraphEnrichResult(0, false, "No indexed text found")
+            return@withContext GraphEnrichResult(
+                triplesAdded = 0,
+                usedLlm = false,
+                message = "No indexed text found",
+                shouldMarkEnriched = false,
+                llmFailed = false
+            )
         }
 
         val remoteConfig = runCatching {
@@ -327,13 +337,16 @@ object KnowledgeGraphExtractor {
             remoteConfig.isConfigured &&
             !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remoteConfig.baseUrl)
 
+        var cloudAttemptedAndFailed = false
         if (cloudReady && remoteConfig != null) {
             val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = 4)
             val allExtracted = ArrayList<ExtractedTriple>()
             val carryoverEntities = LinkedHashSet<String>()
             val client = CustomAiClient()
             val cleanTitle = docTitle.trim().take(80)
+            var successfulChunks = 0
             for (idx in chunks.indices) {
+                currentCoroutineContext().ensureActive()
                 beforeEachChunk()
                 val chunk = chunks[idx]
                 // Cross-chunk context carryover so pronouns in chunks 2..N resolve cleanly
@@ -377,6 +390,7 @@ object KnowledgeGraphExtractor {
                 }.getOrNull()
 
                 if (result != null && result.isSuccess) {
+                    successfulChunks++
                     val raw = result.getOrNull().orEmpty().ifBlank { sb.toString() }
                     val parsed = parseLlmJson(raw)
                     allExtracted.addAll(parsed)
@@ -386,6 +400,10 @@ object KnowledgeGraphExtractor {
                         if (t.obj.length in 2..40) carryoverEntities.add(t.obj)
                     }
                 }
+            }
+
+            if (chunks.isNotEmpty() && successfulChunks == 0) {
+                cloudAttemptedAndFailed = true
             }
 
             val deduped = deduplicateTriples(allExtracted)
@@ -398,19 +416,29 @@ object KnowledgeGraphExtractor {
                     return@withContext GraphEnrichResult(
                         triplesAdded = count,
                         usedLlm = true,
-                        message = "Added $count AI links (${chunks.size} chunks)"
+                        message = "Added $count AI links (${chunks.size} chunks)",
+                        shouldMarkEnriched = true,
+                        llmFailed = false
                     )
                 }
             }
         }
 
+        currentCoroutineContext().ensureActive()
         beforeEachChunk()
         val localCount = ingestHeuristicTriples(appCtx, sourceUri, docTitle, text)
         val engineLabel = if (GlinerOnnxNerEngine.isInstalled(appCtx)) "GLiNER" else "local"
+        val fallbackMessage = if (cloudAttemptedAndFailed) {
+            if (localCount > 0) "AI failed · added $localCount $engineLabel links" else "AI enrichment failed"
+        } else {
+            if (localCount > 0) "Added $localCount $engineLabel links" else "No new concepts found"
+        }
         GraphEnrichResult(
             triplesAdded = localCount,
             usedLlm = false,
-            message = if (localCount > 0) "Added $localCount $engineLabel links" else "No new concepts found"
+            message = fallbackMessage,
+            shouldMarkEnriched = !cloudAttemptedAndFailed,
+            llmFailed = cloudAttemptedAndFailed
         )
     }
 
@@ -448,10 +476,12 @@ object KnowledgeGraphExtractor {
             .filter { it.size >= 2 }
             .sumOf { minOf(it.size, maxEntitiesPerKind) }
             .coerceAtLeast(1)
-        var processedEntities = 0
+        val totalSteps = if (canEmbed) totalEntities * 2 else totalEntities
+        var completedSteps = 0
 
         for ((_, group) in byKind) {
             if (group.size < 2) continue
+            currentCoroutineContext().ensureActive()
             // Sort canonical candidates first: higher degree, then cleaner/longer label
             val sorted = group
                 .sortedWith(
@@ -464,7 +494,10 @@ object KnowledgeGraphExtractor {
             val lexicalCanonicalByNorm = HashMap<String, GraphEntity>(sorted.size)
             val survivors = ArrayList<GraphEntity>(sorted.size)
             for ((entityIndex, entity) in sorted.withIndex()) {
-                if (entityIndex % 16 == 0) beforeEachBatch()
+                if (entityIndex % 16 == 0) {
+                    currentCoroutineContext().ensureActive()
+                    beforeEachBatch()
+                }
                 val norm = normalizeForDedup(entity.label)
                 if (norm.length >= 3) {
                     val existing = lexicalCanonicalByNorm[norm]
@@ -475,40 +508,67 @@ object KnowledgeGraphExtractor {
                         survivors.add(entity)
                     }
                 }
-                processedEntities++
-                if (processedEntities % 4 == 0 || processedEntities >= totalEntities) {
-                    onProgress(processedEntities, totalEntities)
+                completedSteps++
+                if (completedSteps % 4 == 0 || completedSteps >= totalSteps) {
+                    onProgress(completedSteps.coerceAtMost(totalSteps), totalSteps)
                 }
             }
 
             // Pass 2: Dense E5-Base / MiniLM cosine similarity deduplication
-            if (canEmbed && survivors.size >= 2) {
-                beforeEachBatch()
-                val labels = survivors.map { it.label }
-                val vectors = MediaKnowledgeEmbedder.embedBatch(
-                    context = appCtx,
-                    texts = labels,
-                    profile = profile,
-                    batchSize = 8
-                )
-                val mergedIndices = BooleanArray(survivors.size)
-                for (i in survivors.indices) {
-                    if (i % 16 == 0) beforeEachBatch()
-                    if (mergedIndices[i]) continue
-                    val vecI = vectors[i] ?: continue
-                    val canonical = survivors[i]
-                    for (j in (i + 1) until survivors.size) {
-                        if (mergedIndices[j]) continue
-                        val vecJ = vectors[j] ?: continue
-                        val sim = SemanticVectorMath.dotProduct(vecI, vecJ)
-                        if (sim >= similarityThreshold) {
-                            mergedIndices[j] = true
-                            aliasToCanonical[survivors[j].id] = canonical.id
+            if (canEmbed) {
+                val lexicalSkipped = (sorted.size - survivors.size).coerceAtLeast(0)
+                if (survivors.size >= 2) {
+                    val vectors = arrayOfNulls<FloatArray>(survivors.size)
+                    val embedChunkSize = 32
+                    var offset = 0
+                    while (offset < survivors.size) {
+                        currentCoroutineContext().ensureActive()
+                        beforeEachBatch()
+                        val end = minOf(offset + embedChunkSize, survivors.size)
+                        val chunkLabels = survivors.subList(offset, end).map { it.label }
+                        val chunkVectors = MediaKnowledgeEmbedder.embedBatch(
+                            context = appCtx,
+                            texts = chunkLabels,
+                            profile = profile,
+                            batchSize = 8
+                        )
+                        for (k in chunkVectors.indices) {
+                            vectors[offset + k] = chunkVectors[k]
+                        }
+                        offset = end
+                        val stepNow = (completedSteps + lexicalSkipped + (offset / 2)).coerceAtMost(totalSteps)
+                        onProgress(stepNow, totalSteps)
+                    }
+                    val mergedIndices = BooleanArray(survivors.size)
+                    for (i in survivors.indices) {
+                        if (i % 16 == 0) {
+                            currentCoroutineContext().ensureActive()
+                            beforeEachBatch()
+                        }
+                        if (mergedIndices[i]) continue
+                        val vecI = vectors[i] ?: continue
+                        val canonical = survivors[i]
+                        for (j in (i + 1) until survivors.size) {
+                            if (mergedIndices[j]) continue
+                            val vecJ = vectors[j] ?: continue
+                            val sim = SemanticVectorMath.dotProduct(vecI, vecJ)
+                            if (sim >= similarityThreshold) {
+                                mergedIndices[j] = true
+                                aliasToCanonical[survivors[j].id] = canonical.id
+                            }
+                        }
+                        if (i % 16 == 0) {
+                            val stepNow = (completedSteps + lexicalSkipped + (survivors.size / 2) + ((i + 1) / 2))
+                                .coerceAtMost(totalSteps)
+                            onProgress(stepNow, totalSteps)
                         }
                     }
                 }
+                completedSteps = (completedSteps + sorted.size).coerceAtMost(totalSteps)
+                onProgress(completedSteps, totalSteps)
             }
         }
+        onProgress(totalSteps, totalSteps)
 
         if (aliasToCanonical.isEmpty()) return@withContext 0
         withContext(Dispatchers.IO) {
@@ -582,6 +642,7 @@ object KnowledgeGraphExtractor {
         minSimilarity: Float? = null,
         maxDocs: Int = 5_000
     ): Int = withContext(Dispatchers.Default) {
+        currentCoroutineContext().ensureActive()
         val appCtx = context.applicationContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val threshold = minSimilarity ?: defaultDocumentSimilarityThreshold(profile)
@@ -621,10 +682,17 @@ object KnowledgeGraphExtractor {
     }
 
     private fun resolveSourceText(context: Context, sourceUri: String): String? {
-        val fromStore = runCatching {
-            MediaKnowledgeStore.getInstance(context).getDocumentFullText(sourceUri)
+        val appCtx = context.applicationContext
+        val activeModelId = SemanticIndexingSettings.getSelectedProfile(appCtx).knowledgeModelId
+        val store = MediaKnowledgeStore.getInstance(appCtx)
+        val fromActiveProfile = runCatching {
+            store.getDocumentFullText(sourceUri, modelId = activeModelId)
         }.getOrNull()
-        if (!fromStore.isNullOrBlank()) return fromStore
+        if (!fromActiveProfile.isNullOrBlank()) return fromActiveProfile
+        val fromDefaultStore = runCatching {
+            store.getDocumentFullText(sourceUri)
+        }.getOrNull()
+        if (!fromDefaultStore.isNullOrBlank()) return fromDefaultStore
 
         val localPath = KnowledgeUri.extractLocalPath(sourceUri)
         if (!localPath.isNullOrBlank()) {

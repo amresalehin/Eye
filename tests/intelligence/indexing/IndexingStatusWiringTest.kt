@@ -443,4 +443,50 @@ class IndexingStatusWiringTest {
         assertFalse(failedFileUri in remainingFailed)
         assertFalse(prefs.contains("processed_${IndexingForegroundService.TASK_KNOWLEDGE}"))
     }
+
+    @Test
+    fun foregroundService_cancelClearsPendingUnfinishedAndAutoTasksImmediately() {
+        IndexingForegroundService.markTaskUnfinished(context, IndexingForegroundService.TASK_OCR, true)
+        IndexingForegroundService.markTaskUnfinished(context, IndexingForegroundService.TASK_FACE, true)
+        IndexingForegroundService.savePendingResumeTasks(
+            context,
+            listOf(IndexingForegroundService.TASK_OCR, IndexingForegroundService.TASK_FACE)
+        )
+        IndexingForegroundService.markAutoTask(context, IndexingForegroundService.TASK_OCR, true)
+        IndexingForegroundService.markAutoTask(context, IndexingForegroundService.TASK_FACE, true)
+
+        assertTrue(IndexingForegroundService.TASK_OCR in IndexingForegroundService.getUnfinishedAndPendingTasks(context))
+        assertTrue(IndexingForegroundService.TASK_FACE in IndexingForegroundService.getUnfinishedAndPendingTasks(context))
+
+        // Cancelling a single task must immediately remove only that task from unfinished & pending resume
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_OCR)
+        val afterSingleCancel = IndexingForegroundService.getUnfinishedAndPendingTasks(context)
+        assertFalse(IndexingForegroundService.TASK_OCR in afterSingleCancel)
+        assertTrue(IndexingForegroundService.TASK_FACE in afterSingleCancel)
+
+        // Cancelling all tasks (task = null) must wipe all remaining unfinished & pending resume entries
+        IndexingForegroundService.cancel(context, null)
+        assertTrue(IndexingForegroundService.getUnfinishedAndPendingTasks(context).isEmpty())
+    }
+
+    @Test
+    fun foregroundService_clearIdleTaskSnapshotClearsFailedAndLegacyKeys() {
+        val prefs = context.getSharedPreferences(IndexingForegroundService.STATE_PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(IndexingForegroundService.KEY_TASK, IndexingForegroundService.TASK_OCR)
+            .putBoolean(IndexingForegroundService.KEY_RUNNING, true)
+            .putInt(IndexingForegroundService.KEY_PROCESSED, 12)
+            .putInt(IndexingForegroundService.KEY_FAILED, 3)
+            .putInt("processed_${IndexingForegroundService.TASK_OCR}", 12)
+            .putInt("failed_${IndexingForegroundService.TASK_OCR}", 3)
+            .apply()
+
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_OCR)
+
+        assertFalse(prefs.contains("processed_${IndexingForegroundService.TASK_OCR}"))
+        assertFalse(prefs.contains("failed_${IndexingForegroundService.TASK_OCR}"))
+        assertFalse(prefs.getBoolean(IndexingForegroundService.KEY_RUNNING, true))
+        assertEquals(0, prefs.getInt(IndexingForegroundService.KEY_PROCESSED, -1))
+        assertEquals(0, prefs.getInt(IndexingForegroundService.KEY_FAILED, -1))
+    }
 }

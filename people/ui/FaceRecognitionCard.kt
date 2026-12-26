@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.people.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -185,8 +186,52 @@ fun FaceRecognitionCard(
             .fillMaxWidth()
             .testTag("face_recognition_card")
     ) {
+        val faceSubtitle = when {
+            selectedOption == "disable" -> "Disabled"
+            isDownloading -> "Downloading model · $downloadPercent%"
+            !isModelInstalled -> "Model not downloaded"
+            isClusteringActive -> currentFindingState.groupingStatus.ifBlank {
+                currentClusteringState.statusMessage ?: "Clustering faces…"
+            }
+            isScanningPaused -> buildString {
+                append("Paused")
+                if (effectiveTotalPhotos > 0) {
+                    append(" · ")
+                    append(numberFormat.format(currentFindingState.processed.coerceAtMost(effectiveTotalPhotos)))
+                    append(" / ")
+                    append(numberFormat.format(effectiveTotalPhotos))
+                }
+                if (currentFindingState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(currentFindingState.failedCount))
+                    append(" failed")
+                }
+            }
+            !countsReady && !currentFindingState.isRunning && effectiveTotalPhotos <= 0 -> "Loading…"
+            effectiveTotalPhotos <= 0 -> "No photos in scope"
+            else -> buildString {
+                append(numberFormat.format(currentFindingState.processed.coerceAtMost(effectiveTotalPhotos)))
+                append(" / ")
+                append(numberFormat.format(effectiveTotalPhotos))
+                if (currentFindingState.totalDetected > 0) {
+                    append(" · ")
+                    append(numberFormat.format(currentFindingState.totalDetected))
+                    append(" faces")
+                }
+                if (currentClusteringState.summaries.isNotEmpty()) {
+                    append(" · ")
+                    append(numberFormat.format(currentClusteringState.summaries.size))
+                    append(" people")
+                }
+                if (currentFindingState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(currentFindingState.failedCount))
+                    append(" failed")
+                }
+            }
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: Face Icon, Title, Dynamic Corner Box
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -207,36 +252,6 @@ fun FaceRecognitionCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val faceSubtitle = when {
-                    selectedOption == "disable" -> "Disabled"
-                    isDownloading -> "Downloading model · $downloadPercent%"
-                    !isModelInstalled -> "Model not downloaded"
-                    isClusteringActive -> currentFindingState.groupingStatus.ifBlank {
-                        currentClusteringState.statusMessage ?: "Clustering faces…"
-                    }
-                    !countsReady && !currentFindingState.isRunning && effectiveTotalPhotos <= 0 -> "Loading…"
-                    effectiveTotalPhotos <= 0 -> "No photos in scope"
-                    else -> buildString {
-                        append(numberFormat.format(currentFindingState.processed.coerceAtMost(effectiveTotalPhotos)))
-                        append(" / ")
-                        append(numberFormat.format(effectiveTotalPhotos))
-                        if (currentFindingState.totalDetected > 0) {
-                            append(" · ")
-                            append(numberFormat.format(currentFindingState.totalDetected))
-                            append(" faces")
-                        }
-                        if (currentClusteringState.summaries.isNotEmpty()) {
-                            append(" · ")
-                            append(numberFormat.format(currentClusteringState.summaries.size))
-                            append(" people")
-                        }
-                        if (currentFindingState.failedCount > 0) {
-                            append(" · ")
-                            append(numberFormat.format(currentFindingState.failedCount))
-                            append(" failed")
-                        }
-                    }
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Face",
@@ -255,8 +270,11 @@ fun FaceRecognitionCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("face_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("face_status_subtitle")
                     )
                 }
 

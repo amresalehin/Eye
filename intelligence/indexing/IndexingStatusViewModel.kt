@@ -1110,16 +1110,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         engineId: String = YoloFaceConstants.ENGINE_ID
     ) {
         val state = _uiState.value
-        val faceCandidateMedia = if (FaceRecognitionSettings.isVideoRecognitionEnabled(context)) {
-            currentAllMedia.ifEmpty { currentPhotos }
-        } else {
-            currentPhotos
-        }
-        if (faceCandidateMedia.isEmpty()) return
-
         val targetState = if (engineId == YoloFaceConstants.ENGINE_ID) state.yoloFaceFinding else state.faceFinding
-        val isInstalled = if (engineId == YoloFaceConstants.ENGINE_ID) state.engine.isYoloInstalled else state.engine.isBuffaloLInstalled
-
         if (targetState.isRunning) {
             val paused = !targetState.isPaused
             if (engineId == YoloFaceConstants.ENGINE_ID) {
@@ -1130,6 +1121,15 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_FACE) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_FACE)
             return
         }
+
+        val faceCandidateMedia = if (FaceRecognitionSettings.isVideoRecognitionEnabled(context)) {
+            currentAllMedia.ifEmpty { currentPhotos }
+        } else {
+            currentPhotos
+        }
+        if (faceCandidateMedia.isEmpty()) return
+
+        val isInstalled = if (engineId == YoloFaceConstants.ENGINE_ID) state.engine.isYoloInstalled else state.engine.isBuffaloLInstalled
 
         // Only prevent concurrent face/model tasks on the shared face store; OCR and AI Vision can run concurrently.
         if (state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading ||
@@ -1190,6 +1190,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun stopFaceFinding(engineId: String = YoloFaceConstants.ENGINE_ID) {
+        optimisticGuardUntilByTask.remove(IndexingForegroundService.TASK_FACE)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_FACE)
         if (engineId == YoloFaceConstants.ENGINE_ID) {
             _uiState.update { it.copy(yoloFaceFinding = it.yoloFaceFinding.copy(isRunning = false, isPaused = false, itemsPerMinute = 0)) }
@@ -1262,10 +1263,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
         }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_MODEL] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.downloadModel(context, force, engineId = engineId)
     }
 
     fun cancelModelDownload(engineId: String = YoloFaceConstants.ENGINE_ID) {
+        optimisticGuardUntilByTask.remove(IndexingForegroundService.TASK_MODEL)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_MODEL)
         if (engineId == YoloFaceConstants.ENGINE_ID) {
             _uiState.update {
@@ -1601,33 +1604,36 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleLocationIndexing() {
         val state = _uiState.value
-        if (!state.countsReady || currentPhotos.isEmpty()) return
         if (state.location.isRunning) {
             val paused = !state.location.isPaused
             _uiState.update { it.copy(location = it.location.copy(isPaused = paused)) }
             if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_LOCATION) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_LOCATION)
             return
         }
-        if (state.ocr.isRunning || state.ai.isRunning || state.faceFinding.isRunning ||
-            state.yoloFaceFinding.isRunning || state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading
-        ) return
+        if (!state.countsReady || currentPhotos.isEmpty()) return
         if (state.location.processed >= currentPhotos.size) return
 
         locationStartTimeMillis = System.currentTimeMillis()
         locationStartProcessed = state.location.processed
         _uiState.update { it.copy(location = it.location.copy(isRunning = true, isPaused = false)) }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_LOCATION] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startLocation(context, rescanAll = false)
     }
 
     fun stopLocationIndexing() {
+        optimisticGuardUntilByTask.remove(IndexingForegroundService.TASK_LOCATION)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_LOCATION)
         _uiState.update { it.copy(location = it.location.copy(isRunning = false, isPaused = false)) }
+        refreshCounts()
     }
 
     fun clearAndReindexLocation() {
+        if (_uiState.value.location.isRunning) return
+        IndexingStatusCountsCache.clear(context)
         locationStartTimeMillis = System.currentTimeMillis()
         locationStartProcessed = 0
         _uiState.update { it.copy(location = it.location.copy(isRunning = true, isPaused = false, processed = 0, locatedCount = 0)) }
+        optimisticGuardUntilByTask[IndexingForegroundService.TASK_LOCATION] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startLocation(context, rescanAll = true)
     }
 
@@ -1635,18 +1641,18 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleOcr() {
         val state = _uiState.value
-        val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
-            currentAllMedia.ifEmpty { currentPhotos }
-        } else {
-            currentPhotos
-        }
-        if (ocrCandidateMedia.isEmpty()) return
         if (state.ocr.isRunning) {
             val paused = !state.ocr.isPaused
             _uiState.update { it.copy(ocr = it.ocr.copy(isPaused = paused)) }
             if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_OCR) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_OCR)
             return
         }
+        val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
+            currentAllMedia.ifEmpty { currentPhotos }
+        } else {
+            currentPhotos
+        }
+        if (ocrCandidateMedia.isEmpty()) return
         // OCR can run concurrently with AI Vision, Face Scan, and Location.
         val scopedOcrTotal = OcrIndexingSettings.filterMediaForOcrIndexing(
             context,
@@ -1670,8 +1676,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun stopOcr() {
+        optimisticGuardUntilByTask.remove(IndexingForegroundService.TASK_OCR)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_OCR)
         _uiState.update { it.copy(ocr = it.ocr.copy(isRunning = false, isPaused = false)) }
+        refreshCounts()
     }
 
     fun clearAndReindexOcr() {
@@ -1792,13 +1800,13 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleAiIndexing() {
         val state = _uiState.value
-        if (state.ai.scopedTotalPhotos <= 0 || !state.ai.hasApiKey) return
         if (state.ai.isRunning) {
             val paused = !state.ai.isPaused
             _uiState.update { it.copy(ai = it.ai.copy(isPaused = paused)) }
             if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_AI) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_AI)
             return
         }
+        if (state.ai.scopedTotalPhotos <= 0 || !state.ai.hasApiKey) return
         // AI Vision can run concurrently with OCR, Face Scan, and Location.
         if (state.ai.processed >= state.ai.scopedTotalPhotos) return
 
@@ -1810,13 +1818,15 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun stopAiIndexing() {
+        optimisticGuardUntilByTask.remove(IndexingForegroundService.TASK_AI)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_AI)
         _uiState.update { it.copy(ai = it.ai.copy(isRunning = false, isPaused = false, itemsPerMinute = 0, currentItemName = "")) }
+        refreshCounts()
     }
 
     fun clearAndReindexAi() {
         val state = _uiState.value
-        if (!state.ai.hasApiKey || state.ai.scopedTotalPhotos <= 0) return
+        if (state.ai.isRunning || !state.ai.hasApiKey || state.ai.scopedTotalPhotos <= 0) return
         // AI Vision can run concurrently with OCR, Face Scan, and Location.
         IndexingStatusCountsCache.clear(context)
         aiStartTimeMillis = System.currentTimeMillis()
@@ -1838,6 +1848,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearAiCache() {
+        if (_uiState.value.ai.isRunning) return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 aiStore.clearSearchIndexCache()
@@ -1889,7 +1900,6 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun toggleSemanticIndexing() {
         val state = _uiState.value.semantic
-        if (!state.isModelInstalled || state.scopedTotalPhotos <= 0) return
         if (state.isRunning) {
             val paused = !state.isPaused
             _uiState.update { it.copy(semantic = it.semantic.copy(isPaused = paused)) }
@@ -1897,6 +1907,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_SEMANTIC)
             return
         }
+        if (!state.isModelInstalled || state.scopedTotalPhotos <= 0) return
         if (state.processed >= state.scopedTotalPhotos) return
         _uiState.update { it.copy(semantic = it.semantic.copy(isRunning = true, isPaused = false, error = null)) }
         optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC] = System.currentTimeMillis() + 1_500L
@@ -1904,6 +1915,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun stopSemanticIndexing() {
+        optimisticGuardUntilByTask.remove(IndexingForegroundService.TASK_SEMANTIC)
+        optimisticGuardUntilByTask.remove(IndexingForegroundService.TASK_SEMANTIC_MODEL)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SEMANTIC)
         IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_SEMANTIC_MODEL)
         _uiState.update {
@@ -1918,11 +1931,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 )
             )
         }
+        refreshCounts()
     }
 
     fun clearAndReindexSemantic() {
         val state = _uiState.value.semantic
-        if (!state.isModelInstalled || state.scopedTotalPhotos <= 0) return
+        if (state.isRunning || !state.isModelInstalled || state.scopedTotalPhotos <= 0) return
         IndexingStatusCountsCache.clear(context)
         _uiState.update { it.copy(semantic = it.semantic.copy(isRunning = true, isPaused = false, processed = 0, error = null)) }
         optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC] = System.currentTimeMillis() + 1_500L
@@ -1930,6 +1944,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun clearSemanticEmbeddings() {
+        if (_uiState.value.semantic.isRunning) return
         val profile = SemanticIndexingSettings.getSelectedProfile(context)
         viewModelScope.launch {
             withContext(Dispatchers.IO) {

@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.intelligence.indexing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -138,8 +139,40 @@ fun SemanticIndexingCard(
             .fillMaxWidth()
             .testTag("semantic_indexing_card")
     ) {
+        val semanticSubtitle = when {
+            isDownloading -> if (semanticState.downloadTotalBytes > 0L) "Downloading model · $percent%" else "Downloading model…"
+            isPaused -> buildString {
+                append("Paused")
+                if (scopedTotal > 0) {
+                    append(" · ")
+                    append(numberFormat.format(semanticState.processed.coerceAtMost(scopedTotal)))
+                    append(" / ")
+                    append(numberFormat.format(scopedTotal))
+                    append(" items")
+                }
+                if (semanticState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(semanticState.failedCount))
+                    append(" skipped")
+                }
+            }
+            !semanticState.isModelInstalled -> "Model not downloaded"
+            !countsReady && !semanticState.isRunning && scopedTotal <= 0 -> "Loading…"
+            scopedTotal <= 0 -> "No items in scope"
+            else -> buildString {
+                append(numberFormat.format(semanticState.processed.coerceAtMost(scopedTotal)))
+                append(" / ")
+                append(numberFormat.format(scopedTotal))
+                append(" items")
+                if (semanticState.failedCount > 0) {
+                    append(" · ")
+                    append(numberFormat.format(semanticState.failedCount))
+                    append(" skipped")
+                }
+            }
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Header Row: Scanner Icon, Title, Stop button, Dynamic Corner Box Pill
+            // Header Row: Icon, Title + Marquee Subtitle, Dynamic Corner Box
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -159,23 +192,6 @@ fun SemanticIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                val semanticSubtitle = when {
-                    isDownloading -> if (semanticState.downloadTotalBytes > 0L) "Downloading model · $percent%" else "Downloading model…"
-                    !semanticState.isModelInstalled -> "Model not downloaded"
-                    !countsReady && !semanticState.isRunning && scopedTotal <= 0 -> "Loading…"
-                    scopedTotal <= 0 -> "No items in scope"
-                    else -> buildString {
-                        append(numberFormat.format(semanticState.processed.coerceAtMost(scopedTotal)))
-                        append(" / ")
-                        append(numberFormat.format(scopedTotal))
-                        append(" items")
-                        if (semanticState.failedCount > 0) {
-                            append(" · ")
-                            append(numberFormat.format(semanticState.failedCount))
-                            append(" skipped")
-                        }
-                    }
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Search",
@@ -194,8 +210,11 @@ fun SemanticIndexingCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("semantic_status_subtitle")
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("semantic_status_subtitle")
                     )
                 }
 
@@ -222,12 +241,13 @@ fun SemanticIndexingCard(
                         onClick = {
                             when {
                                 isDownloading -> onStopSemantic()
+                                isRunning || isPaused -> onToggleSemantic()
                                 !semanticState.isModelInstalled -> onDownloadModel()
                                 isCompleted -> onReindexSemantic()
                                 scopedTotal > 0 -> onToggleSemantic()
                             }
                         },
-                        enabled = !semanticState.isModelInstalled || isDownloading || scopedTotal > 0,
+                        enabled = !semanticState.isModelInstalled || isDownloading || scopedTotal > 0 || semanticState.isRunning,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)

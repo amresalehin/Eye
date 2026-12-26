@@ -27,64 +27,32 @@ class IndexingResumeWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val inputTasks = inputData.getStringArray(KEY_TASKS)?.toList().orEmpty()
+        // Only resume tasks still marked pending/unfinished in prefs so explicitly cancelled tasks
+        // are never resurrected from stale WorkManager inputData.
         val persistedTasks = IndexingForegroundService.getUnfinishedAndPendingTasks(applicationContext)
-        val tasks = (inputTasks + persistedTasks).distinct()
-        if (tasks.isEmpty()) return Result.success()
+        if (persistedTasks.isEmpty()) return Result.success()
 
-        val remaining = tasks.toMutableList()
+        val remaining = persistedTasks.toMutableList()
+        val deferred = mutableListOf<String>()
         return try {
-            val prefs = PreferencesRepository.getInstance(applicationContext)
-            for (task in tasks) {
-                when (task) {
-                    IndexingForegroundService.TASK_OCR -> {
-                        val languages = runCatching { prefs.ocrLanguages.first().toList() }.getOrDefault(listOf("eng"))
-                        val mlKit = runCatching { prefs.mlKitLanguages.first().toList() }
-                            .getOrDefault(listOf(MlKitLanguage.LATIN.code))
-                        val ppOcr = runCatching { prefs.ppOcrScriptPacks.first().toList() }.getOrDefault(listOf("en"))
-                        val model = runCatching { prefs.ocrModel.first() }.getOrDefault("fast")
-                        val engine = runCatching { prefs.ocrEngine.first() }.getOrDefault("tesseract")
-                        IndexingForegroundService.startOcr(
-                            context = applicationContext,
-                            languages = languages,
-                            rescanAll = false,
-                            modelId = model,
-                            engineId = engine,
-                            mlKitLanguages = mlKit,
-                            ppOcrPacks = ppOcr
-                        )
-                    }
-                    IndexingForegroundService.TASK_FACE -> {
-                        val engineId = FaceRecognitionSettings.getActiveEngine(applicationContext)
-                        IndexingForegroundService.startFace(
-                            context = applicationContext,
-                            rescanAll = false,
-                            engineId = engineId
-                        )
-                    }
-                    IndexingForegroundService.TASK_LOCATION -> {
-                        IndexingForegroundService.startLocation(applicationContext, rescanAll = false)
-                    }
-                    IndexingForegroundService.TASK_AI -> {
-                        IndexingForegroundService.startAi(applicationContext, rescanAll = false)
-                    }
-                    IndexingForegroundService.TASK_SEMANTIC -> {
-                        IndexingForegroundService.startSemantic(applicationContext, rescanAll = false)
-                    }
-                    IndexingForegroundService.TASK_KNOWLEDGE -> {
-                        IndexingForegroundService.startKnowledge(applicationContext, rescanAll = false)
-                    }
-                    IndexingForegroundService.TASK_SPEECH -> {
-                        IndexingForegroundService.startSpeechTranscription(applicationContext, rescanAll = false)
-                    }
-                    IndexingForegroundService.TASK_VISUAL_GRAPH -> {
-                        IndexingForegroundService.startVisualGraph(applicationContext)
-                    }
-                    IndexingForegroundService.TASK_BOOKMARKS -> {
-                        IndexingForegroundService.startBookmarks(applicationContext, rescanAll = false)
-                    }
+            for (task in persistedTasks) {
+                if (IndexingForegroundService.isTaskActiveInProcess(task)) {
+                    remaining.remove(task)
+                    continue
+                }
+                if (!IndexingForegroundService.canAutoRunTask(applicationContext, task)) {
+                    remaining.remove(task)
+                    continue
+                }
+                val started = IndexingForegroundService.startResumableTask(applicationContext, task)
+                if (!started) {
+                    deferred.add(task)
                 }
                 remaining.remove(task)
+            }
+            if (deferred.isNotEmpty()) {
+                Log.i(TAG, "Deferring foreground indexing resume until app returns to foreground: $deferred")
+                IndexingForegroundService.savePendingResumeTasks(applicationContext, deferred)
             }
             Result.success()
         } catch (cancelled: CancellationException) {
@@ -127,6 +95,13 @@ class IndexingResumeWorker(
                     .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
             }.onFailure { err ->
                 Log.w(TAG, "Failed to enqueue indexing resume work", err)
+            }
+        }
+
+        fun cancel(context: Context) {
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .cancelUniqueWork(UNIQUE_WORK_NAME)
             }
         }
     }

@@ -172,9 +172,12 @@ import com.amresalehin.emregallery.people.data.PersonRelationType
 import com.amresalehin.emregallery.people.data.PersonSummary
 import com.amresalehin.emregallery.people.data.StoredFace
 import com.amresalehin.emregallery.studio.backup.BackupRestoreEvents
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.BoxWithConstraints
 import com.amresalehin.emregallery.gallery.home.JustifiedMosaicRow
@@ -298,17 +301,51 @@ fun PeopleScreen(
         onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
     )
 
-    fun showUndoableSnackbar(message: String) {
+    val mutationSnackbarMutex = remember { Mutex() }
+
+    fun showMutationSnackbar(
+        message: String,
+        undoable: Boolean = false,
+        mutation: suspend () -> Unit
+    ) {
         scope.launch {
-            val res = snackbarHostState.showSnackbar(
-                message = message,
-                actionLabel = "Undo",
-                duration = SnackbarDuration.Short
-            )
-            if (res == SnackbarResult.ActionPerformed) {
-                val undone = withContext(Dispatchers.IO) { store.undoLastCorrection(activeEngineId) }
-                if (undone != null) {
-                    snackbarHostState.showSnackbar(undone, duration = SnackbarDuration.Short)
+            mutationSnackbarMutex.withLock {
+                val previousCorrectionId = if (undoable) {
+                    withContext(Dispatchers.IO) { store.latestCorrectionId(activeEngineId) }
+                } else {
+                    null
+                }
+
+                try {
+                    mutation()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    snackbarHostState.showSnackbar(
+                        "Couldn't complete action",
+                        duration = SnackbarDuration.Short
+                    )
+                    return@withLock
+                }
+
+                val correctionId = if (undoable) {
+                    withContext(Dispatchers.IO) { store.latestCorrectionId(activeEngineId) }
+                        ?.takeIf { it != previousCorrectionId }
+                } else {
+                    null
+                }
+                val result = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = if (correctionId != null) "Undo" else null,
+                    duration = SnackbarDuration.Short
+                )
+                if (result == SnackbarResult.ActionPerformed && correctionId != null) {
+                    val undone = withContext(Dispatchers.IO) {
+                        store.undoCorrection(correctionId, activeEngineId)
+                    }
+                    if (undone != null) {
+                        snackbarHostState.showSnackbar(undone, duration = SnackbarDuration.Short)
+                    }
                 }
             }
         }
@@ -549,25 +586,28 @@ fun PeopleScreen(
                         }
                     },
                     onRemoveFace = { face ->
-                        scope.launch(Dispatchers.IO) {
-                            store.removeFaceFromPerson(face.mediaUri, face.faceIndex, activeEngineId)
+                        showMutationSnackbar("Removed face from person", undoable = true) {
+                            withContext(Dispatchers.IO) {
+                                store.removeFaceFromPerson(face.mediaUri, face.faceIndex, activeEngineId)
+                            }
                         }
-                        showUndoableSnackbar("Removed face from person")
                     },
                     onBulkRemoveFaces = { facePairs ->
-                        scope.launch(Dispatchers.IO) {
-                            store.dismissFaces(facePairs, activeEngineId)
+                        showMutationSnackbar("Removed ${facePairs.size} face(s)") {
+                            withContext(Dispatchers.IO) {
+                                store.dismissFaces(facePairs, activeEngineId)
+                            }
                         }
-                        showUndoableSnackbar("Removed ${facePairs.size} face(s)")
                     },
                     onBulkMoveFaces = { facePairs ->
                         bulkAssignFaces = selectedPerson.id to facePairs
                     },
                     onBulkSplitFaces = { facePairs ->
-                        scope.launch(Dispatchers.IO) {
-                            store.splitFacesIntoNewPerson(facePairs, "", activeEngineId)
+                        showMutationSnackbar("Split ${facePairs.size} face(s) into new person") {
+                            withContext(Dispatchers.IO) {
+                                store.splitFacesIntoNewPerson(facePairs, "", activeEngineId)
+                            }
                         }
-                        showUndoableSnackbar("Split ${facePairs.size} face(s) into new person")
                     }
                 )
             } else {
@@ -590,13 +630,14 @@ fun PeopleScreen(
                         }
                     },
                     onAcceptMerge = { suggestion ->
-                        mergeSuggestions = mergeSuggestions.filterNot {
-                            it.source.id == suggestion.source.id || it.target.id == suggestion.source.id
+                        showMutationSnackbar("Merged similar people", undoable = true) {
+                            withContext(Dispatchers.IO) {
+                                store.mergePeople(suggestion.source.id, suggestion.target.id)
+                            }
+                            mergeSuggestions = mergeSuggestions.filterNot {
+                                it.source.id == suggestion.source.id || it.target.id == suggestion.source.id
+                            }
                         }
-                        scope.launch(Dispatchers.IO) {
-                            store.mergePeople(suggestion.source.id, suggestion.target.id)
-                        }
-                        showUndoableSnackbar("Merged similar people")
                     },
                     onDismissSuggestion = { suggestion ->
                         mergeSuggestions = mergeSuggestions.filterNot {
@@ -611,25 +652,17 @@ fun PeopleScreen(
                     onOpenIndexStatus = onOpenIndexStatus,
                     onOpenPerson = { selectedPersonId = it.id },
                     onBulkPinPeople = { ids, pinned ->
-                        scope.launch(Dispatchers.IO) {
-                            store.setPeoplePinnedBatch(ids, pinned)
-                        }
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (pinned) "Pinned ${ids.size}" else "Unpinned ${ids.size}",
-                                duration = SnackbarDuration.Short
-                            )
+                        showMutationSnackbar(if (pinned) "Pinned ${ids.size}" else "Unpinned ${ids.size}") {
+                            withContext(Dispatchers.IO) {
+                                store.setPeoplePinnedBatch(ids, pinned)
+                            }
                         }
                     },
                     onBulkHidePeople = { ids, hidden ->
-                        scope.launch(Dispatchers.IO) {
-                            store.setPeopleHiddenBatch(ids, hidden)
-                        }
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                if (hidden) "Hidden ${ids.size}" else "Unhidden ${ids.size}",
-                                duration = SnackbarDuration.Short
-                            )
+                        showMutationSnackbar(if (hidden) "Hidden ${ids.size}" else "Unhidden ${ids.size}") {
+                            withContext(Dispatchers.IO) {
+                                store.setPeopleHiddenBatch(ids, hidden)
+                            }
                         }
                     },
                     onBulkMergePeople = { selectedList ->
@@ -643,10 +676,11 @@ fun PeopleScreen(
                             )
                             val target = sorted.first()
                             val sources = sorted.drop(1)
-                            scope.launch(Dispatchers.IO) {
-                                store.mergePeopleBatch(sources.map { it.id }, target.id)
+                            showMutationSnackbar("Merged ${selectedList.size} people") {
+                                withContext(Dispatchers.IO) {
+                                    store.mergePeopleBatch(sources.map { it.id }, target.id)
+                                }
                             }
-                            showUndoableSnackbar("Merged ${selectedList.size} people")
                         }
                     }
                 )
@@ -660,8 +694,9 @@ fun PeopleScreen(
             onDismiss = { renamingPerson = null },
             onConfirm = { newName ->
                 renamingPerson = null
-                scope.launch(Dispatchers.IO) { store.renamePerson(target.id, newName) }
-                showUndoableSnackbar("Updated name")
+                showMutationSnackbar("Updated name", undoable = true) {
+                    withContext(Dispatchers.IO) { store.renamePerson(target.id, newName) }
+                }
             }
         )
     }
@@ -674,17 +709,19 @@ fun PeopleScreen(
             onDismiss = { bulkAssignFaces = null },
             onAssignToExisting = { target ->
                 bulkAssignFaces = null
-                scope.launch(Dispatchers.IO) {
-                    store.assignFacesToPerson(facePairs, target.id, activeEngineId)
+                showMutationSnackbar("Moved ${facePairs.size} face(s)") {
+                    withContext(Dispatchers.IO) {
+                        store.assignFacesToPerson(facePairs, target.id, activeEngineId)
+                    }
                 }
-                showUndoableSnackbar("Moved ${facePairs.size} face(s)")
             },
             onCreateNewPerson = { name ->
                 bulkAssignFaces = null
-                scope.launch(Dispatchers.IO) {
-                    store.splitFacesIntoNewPerson(facePairs, name, activeEngineId)
+                showMutationSnackbar("Moved ${facePairs.size} face(s) to $name") {
+                    withContext(Dispatchers.IO) {
+                        store.splitFacesIntoNewPerson(facePairs, name, activeEngineId)
+                    }
                 }
-                showUndoableSnackbar("Moved ${facePairs.size} face(s) to $name")
             }
         )
     }
@@ -697,16 +734,16 @@ fun PeopleScreen(
             onDismiss = { mergingPerson = null },
             onAssignToExisting = { target ->
                 mergingPerson = null
-                scope.launch(Dispatchers.IO) {
-                    store.mergePeople(source.id, target.id)
-                    withContext(Dispatchers.Main) { selectedPersonId = target.id }
+                showMutationSnackbar("Merged people", undoable = true) {
+                    withContext(Dispatchers.IO) { store.mergePeople(source.id, target.id) }
+                    selectedPersonId = target.id
                 }
-                showUndoableSnackbar("Merged people")
             },
             onCreateNewPerson = { name ->
                 mergingPerson = null
-                scope.launch(Dispatchers.IO) { store.renamePerson(source.id, name) }
-                showUndoableSnackbar("Updated name")
+                showMutationSnackbar("Updated name", undoable = true) {
+                    withContext(Dispatchers.IO) { store.renamePerson(source.id, name) }
+                }
             }
         )
     }

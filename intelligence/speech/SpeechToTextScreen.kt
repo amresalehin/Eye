@@ -1675,7 +1675,7 @@ fun SpeechToTextScreen(
                                             }
                                         )
                                         SttActionPill(
-                                            label = "Vault",
+                                            label = "Notes",
                                             icon = Icons.Outlined.Description,
                                             emphasized = true,
                                             onClick = {
@@ -1685,7 +1685,7 @@ fun SpeechToTextScreen(
                                                     withContext(Dispatchers.Main) {
                                                         Toast.makeText(
                                                             context,
-                                                            if (file != null) "Saved to Vault" else "Vault export failed",
+                                                            if (file != null) "Saved to Notes" else "Export failed",
                                                             Toast.LENGTH_SHORT
                                                         ).show()
                                                     }
@@ -2717,7 +2717,7 @@ fun SpeechToTextScreen(
             },
             text = {
                 Text(
-                    text = "Removes all saved transcripts and local recordings. Vault notes stay untouched.",
+                    text = "Removes all saved transcripts and local recordings. Saved notes stay untouched.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -294,7 +294,7 @@ object VaultGroundedQaEngine {
                 }
                 if (hasVaultText) {
                     appendLine()
-                    appendLine("RETRIEVED VAULT EXCERPTS:")
+                    appendLine("RETRIEVED STORAGE EXCERPTS:")
                     appendLine(vaultContext)
                 } else if (strictQueryMode && !hasAttachedText) {
                     appendLine()

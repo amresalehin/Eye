@@ -27,7 +27,7 @@ data class EmreMemoryItem(
 }
 
 enum class EmreAgentToolCapability(val key: String, val label: String) {
-    VAULT_NOTES("notes", "Vault Notes"),
+    VAULT_NOTES("notes", "Local Storage"),
     WEB_SEARCH("web", "Web Search"),
     WEBPAGE_READ("webpage", "Web Reader"),
     KNOWLEDGE_GRAPH("graph", "Knowledge Graph"),
@@ -530,8 +530,8 @@ class EmreKhojStore private constructor(context: Context) : SQLiteOpenHelper(
             EmreAgentProfile(
                 id = AGENT_ID_GENERAL,
                 name = "Emre General",
-                description = "Balanced personal assistant with vault, web, and memory tools",
-                persona = "You are Emre, a concise, grounded personal assistant. Prioritize facts from the user's local vault and saved memories, cite sources inline as [1], [2], and keep answers clear and direct.",
+                description = "Balanced personal assistant with local storage, web, and memory tools",
+                persona = "You are Emre, a concise, grounded personal assistant. Prioritize facts from the user's local storage and saved memories, cite sources inline as [1], [2], and keep answers clear and direct.",
                 enabledCapabilities = EmreAgentToolCapability.entries.toSet(),
                 deepResearchDefault = false,
                 useMemories = true,
@@ -541,7 +541,7 @@ class EmreKhojStore private constructor(context: Context) : SQLiteOpenHelper(
             EmreAgentProfile(
                 id = AGENT_ID_RESEARCHER,
                 name = "Deep Researcher",
-                description = "Multi-step vault + web investigator with verifiable citations",
+                description = "Multi-step local storage + web investigator with verifiable citations",
                 persona = "You are Emre Deep Researcher. Break complex questions into focused sub-queries across local notes and the web, cross-check conflicting evidence, and deliver a structured, citation-backed synthesis.",
                 enabledCapabilities = setOf(
                     EmreAgentToolCapability.VAULT_NOTES,

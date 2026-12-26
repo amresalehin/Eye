@@ -168,7 +168,7 @@ object EmreDeepResearchEngine {
                 plannedQueries = subQueries,
                 vaultHitsCount = addedVault,
                 webHitsCount = addedWeb,
-                statusNote = "Gathered $addedVault vault + $addedWeb web sources"
+                statusNote = "Gathered $addedVault local + $addedWeb web sources"
             )
 
             // Stop early if we already have rich evidence
@@ -275,10 +275,10 @@ object EmreDeepResearchEngine {
                             )
                             if (!passes) return@mapNotNull null
                             EvidenceItem(
-                                title = hit.title.ifBlank { file?.name ?: "Vault Note" },
+                                title = hit.title.ifBlank { file?.name ?: "Local File" },
                                 uri = hit.uri,
                                 localPath = localPath,
-                                sourceKind = "Vault",
+                                sourceKind = "Storage",
                                 snippet = hit.snippet.take(MAX_SNIPPET_CHARS)
                             )
                         }
@@ -482,7 +482,7 @@ object EmreDeepResearchEngine {
             appendLine("Research Question: $query")
             appendLine()
             if (evidence.isEmpty()) {
-                appendLine("No local vault or web documents matched the query. Answer carefully from general knowledge and note that no local/web sources were retrieved.")
+                appendLine("No local storage or web documents matched the query. Answer carefully from general knowledge and note that no local/web sources were retrieved.")
             } else {
                 appendLine("Retrieved Evidence:")
                 evidence.forEachIndexed { idx, ev ->
@@ -510,7 +510,7 @@ object EmreDeepResearchEngine {
 
     private fun buildExtractiveSynthesis(query: String, evidence: List<EvidenceItem>): String {
         if (evidence.isEmpty()) {
-            return "No matching vault notes or web results were found for \"$query\". Configure an AI provider in AI Settings for full LLM synthesis, or broaden your filters."
+            return "No matching local files or web results were found for \"$query\". Configure an AI provider in AI Settings for full LLM synthesis, or broaden your filters."
         }
         return buildString {
             appendLine("Found ${evidence.size} relevant source${if (evidence.size == 1) "" else "s"} for \"$query\" (extractive offline summary):")

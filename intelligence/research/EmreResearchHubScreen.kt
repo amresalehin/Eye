@@ -1419,7 +1419,7 @@ private fun ResearchTabContent(
 
                             if (report != null) {
                                 ResearchChoicePill(
-                                    label = "Save to Vault",
+                                    label = "Save",
                                     selected = false,
                                     onClick = { onSaveToVault(report) }
                                 )
@@ -1454,7 +1454,7 @@ private fun ResearchTabContent(
                             )
                             if (generatedAssetFile != null) {
                                 ResearchChoicePill(
-                                    label = "Open in Vault",
+                                    label = "Open",
                                     selected = true,
                                     onClick = { onOpenLocalFile(generatedAssetFile) }
                                 )
@@ -2078,7 +2078,7 @@ private fun AutomationEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Save report to Vault", style = MaterialTheme.typography.bodyMedium)
+                    Text("Save report", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = saveToVault, onCheckedChange = { saveToVault = it })
                 }
             }

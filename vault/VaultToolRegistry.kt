@@ -832,7 +832,7 @@ object VaultToolRegistry {
     // 15. deep_research (Khoj iterative multi-step vault + web research)
     class DeepResearchTool : VaultAgentTool {
         override val name = "deep_research"
-        override val description = "Run multi-step iterative research across local vault notes and the web with citations."
+        override val description = "Run multi-step iterative research across local storage files and the web with citations."
         override val statusLabel = "Running deep research…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
@@ -860,7 +860,7 @@ object VaultToolRegistry {
     // 16. generate_mermaid_diagram (Khoj Mermaid.js diagram generator)
     class GenerateMermaidDiagramTool : VaultAgentTool {
         override val name = "generate_mermaid_diagram"
-        override val description = "Generate a validated Mermaid.js diagram (flowchart, sequenceDiagram, mindmap, classDiagram, timeline, etc.) and save it to the Vault diagrams folder."
+        override val description = "Generate a validated Mermaid.js diagram (flowchart, sequenceDiagram, mindmap, classDiagram, timeline, etc.) and save it to the local diagrams folder."
         override val statusLabel = "Generating Mermaid diagram…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
@@ -868,7 +868,7 @@ object VaultToolRegistry {
             .put("properties", JSONObject()
                 .put("description", JSONObject().put("type", "string").put("description", "What the diagram should depict"))
                 .put("diagram_type", JSONObject().put("type", "string").put("description", "Optional Mermaid diagram type (flowchart, mindmap, sequenceDiagram, timeline)"))
-                .put("save_to_vault", JSONObject().put("type", "boolean").put("description", "Save markdown file to Vault/diagrams (default true)")))
+                .put("save_to_vault", JSONObject().put("type", "boolean").put("description", "Save markdown file to local diagrams folder (default true)")))
             .put("required", JSONArray().put("description"))
 
         override suspend fun execute(
@@ -886,7 +886,7 @@ object VaultToolRegistry {
                 diagramType = diagramType,
                 saveToVault = saveToVault
             )
-            val savedNote = result.savedFile?.let { "\n\nSaved to Vault: `${it.name}`" }.orEmpty()
+            val savedNote = result.savedFile?.let { "\n\nSaved: `${it.name}`" }.orEmpty()
             return ToolExecutionResult(
                 success = true,
                 content = "```mermaid\n${result.code}\n```$savedNote"
@@ -897,14 +897,14 @@ object VaultToolRegistry {
     // 17. generate_excalidraw_diagram (Khoj Excalidraw scene generator)
     class GenerateExcalidrawDiagramTool : VaultAgentTool {
         override val name = "generate_excalidraw_diagram"
-        override val description = "Generate a valid Excalidraw v2 .excalidraw JSON scene file with auto-laid-out monochrome boxes and arrows and save it to Vault/diagrams."
+        override val description = "Generate a valid Excalidraw v2 .excalidraw JSON scene file with auto-laid-out monochrome boxes and arrows and save it to the local diagrams folder."
         override val statusLabel = "Generating Excalidraw scene…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
             .put("type", "object")
             .put("properties", JSONObject()
                 .put("description", JSONObject().put("type", "string").put("description", "Concepts, steps, or architecture to draw"))
-                .put("save_to_vault", JSONObject().put("type", "boolean").put("description", "Save .excalidraw file to Vault/diagrams (default true)")))
+                .put("save_to_vault", JSONObject().put("type", "boolean").put("description", "Save .excalidraw file to local diagrams folder (default true)")))
             .put("required", JSONArray().put("description"))
 
         override suspend fun execute(
@@ -932,7 +932,7 @@ object VaultToolRegistry {
     // 18. generate_image (Khoj text-to-image via OpenAI-compatible or Replicate)
     class GenerateImageTool : VaultAgentTool {
         override val name = "generate_image"
-        override val description = "Generate an image from a text prompt using the configured OpenAI-compatible or Replicate image provider and save it to Vault/generated."
+        override val description = "Generate an image from a text prompt using the configured OpenAI-compatible or Replicate image provider and save it to the local generated folder."
         override val statusLabel = "Generating image…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
@@ -958,7 +958,7 @@ object VaultToolRegistry {
             }
             val detail = buildString {
                 append("Generated image via ${result.provider}.")
-                result.savedFile?.let { append(" Saved to Vault: `${it.name}`.") }
+                result.savedFile?.let { append(" Saved: `${it.name}`.") }
                 result.remoteUrl?.let { append(" URL: $it") }
             }
             return ToolExecutionResult(true, detail)

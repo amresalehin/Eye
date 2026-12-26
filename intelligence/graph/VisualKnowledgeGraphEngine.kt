@@ -213,7 +213,7 @@ object VisualKnowledgeGraphEngine {
         }
         appendLine(".")
         if (neighbors.isNotEmpty()) {
-            appendLine("Connected nodes in my vault:")
+            appendLine("Connected nodes in my storage:")
             for ((nb, rel) in neighbors.take(14)) {
                 append("- [")
                 append(formatRelationLabel(rel))

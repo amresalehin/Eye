@@ -396,7 +396,7 @@ class BrowserHistoryManager(private val context: Context) {
                 )
             }
 
-            val maxHist = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(appContext).browserMaxHistory)
+            val maxHist = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).browserMaxHistory)
             val sortedHist = list.sortedByDescending { it.lastVisitedMillis }
             prefs[historyKey] = encodeSites(if (maxHist == Int.MAX_VALUE) sortedHist else sortedHist.take(maxHist))
         }

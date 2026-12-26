@@ -315,25 +315,23 @@ fun PeopleScreen(
 
     LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId) {
         if (!isVisible) return@LaunchedEffect
-        // Stage 1: render visible people immediately (from cache or single-pass batch load)
+        // Stage 1: render visible people immediately (from cache or fast cover-first query)
         val vis = withContext(Dispatchers.IO) {
             runCatching { store.loadVisiblePeopleCached(activeEngineId) }.getOrDefault(emptyList())
         }
         visiblePeople = vis
-        // Stage 2: load secondary tabs & merge suggestions without blocking first frame
-        val secondary = withContext(Dispatchers.IO) {
-            val hid = runCatching { store.loadHiddenPeople(activeEngineId) }.getOrDefault(emptyList())
-            val suggestions = runCatching { store.findMergeSuggestions(activeEngineId) }.getOrDefault(emptyList())
-            val history = runCatching { store.getRecentCorrections(activeEngineId, limit = 25) }.getOrDefault(emptyList())
-            Triple(hid, suggestions, history)
+        // Stage 2: lightweight hidden people + recent corrections (fast indexed queries)
+        val (hid, history) = withContext(Dispatchers.IO) {
+            val h = runCatching { store.loadHiddenPeople(activeEngineId) }.getOrDefault(emptyList())
+            val rec = runCatching { store.getRecentCorrections(activeEngineId, limit = 25) }.getOrDefault(emptyList())
+            h to rec
         }
-        hiddenPeople = secondary.first
-        mergeSuggestions = secondary.second
-        recentCorrections = secondary.third
-        if (vis.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                runCatching { store.preloadAllPeopleFaces(activeEngineId) }
-            }
+        hiddenPeople = hid
+        recentCorrections = history
+        // Stage 3: defer heavy pairwise merge-suggestion computation until UI is settled
+        delay(350L)
+        mergeSuggestions = withContext(Dispatchers.IO) {
+            runCatching { store.findMergeSuggestions(activeEngineId) }.getOrDefault(emptyList())
         }
     }
 

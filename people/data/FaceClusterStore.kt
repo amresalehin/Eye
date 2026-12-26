@@ -1368,13 +1368,22 @@ class FaceClusterStore private constructor(context: Context) :
     }
 
     fun loadHiddenPeople(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): List<PersonSummary> =
-        loadPeople(engineId = engineId, includeHidden = true, minFacesForUnnamed = 1).filter { it.isHidden }
+        loadPeople(engineId = engineId, includeHidden = true, minFacesForUnnamed = 1, onlyHidden = true)
 
     fun loadAllPeople(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): List<PersonSummary> =
         loadPeople(engineId = engineId, includeHidden = true, minFacesForUnnamed = 1)
 
-    private fun loadPeople(engineId: String, includeHidden: Boolean, minFacesForUnnamed: Int): List<PersonSummary> {
-        val whereClause = if (includeHidden) "WHERE p.engine_id = ?" else "WHERE p.engine_id = ? AND p.is_hidden = 0"
+    private fun loadPeople(
+        engineId: String,
+        includeHidden: Boolean,
+        minFacesForUnnamed: Int,
+        onlyHidden: Boolean = false
+    ): List<PersonSummary> {
+        val whereClause = when {
+            onlyHidden -> "WHERE p.engine_id = ? AND p.is_hidden = 1"
+            includeHidden -> "WHERE p.engine_id = ?"
+            else -> "WHERE p.engine_id = ? AND p.is_hidden = 0"
+        }
         val sql = """
             SELECT
                 p.person_id,
@@ -1394,14 +1403,31 @@ class FaceClusterStore private constructor(context: Context) :
             FROM people p
             JOIN cluster_person cp ON p.person_id = cp.person_id
             JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id
-            JOIN faces f ON fc.face_id = f.face_id
             $whereClause
             GROUP BY p.person_id
             ORDER BY p.is_me DESC, p.is_pinned DESC, (CASE WHEN LENGTH(TRIM(p.display_name)) > 0 THEN 0 ELSE 1 END) ASC, face_count DESC
         """.trimIndent()
 
-        val portraitsByPerson = batchPickPortraitFaces(engineId)
-        val result = ArrayList<PersonSummary>()
+        class RawPersonRow(
+            val pid: String,
+            val name: String,
+            val hidden: Boolean,
+            val pinned: Boolean,
+            val isMe: Boolean,
+            val isPetFlag: Boolean,
+            val entityType: String,
+            val petSpecies: String,
+            val autoDetectedPet: Boolean,
+            val petConfidence: Float,
+            val coverFaceId: String?,
+            val updatedAt: Long,
+            val count: Int,
+            val clusterCount: Int,
+            val isNamed: Boolean
+        )
+
+        val rows = ArrayList<RawPersonRow>()
+        val neededIds = HashSet<String>()
         val seenIds = HashSet<String>()
         readableDatabase.rawQuery(sql, arrayOf(engineId)).use { c ->
             while (c.moveToNext()) {
@@ -1421,33 +1447,50 @@ class FaceClusterStore private constructor(context: Context) :
                 val clusterCount = c.getInt(13)
                 val isNamed = name.isNotBlank()
                 if (!isNamed && !hidden && !isMe && count < minFacesForUnnamed) continue
-
-                val portrait = portraitsByPerson[pid] ?: pickPortraitFace(pid, coverFaceId, engineId)
+                neededIds.add(pid)
                 seenIds.add(pid)
-                result.add(
-                    PersonSummary(
-                        id = pid,
-                        displayName = name,
-                        faceCount = count,
-                        sampleUri = portrait?.mediaUri,
-                        isHidden = hidden,
-                        isNamed = isNamed,
-                        clusterCount = clusterCount,
-                        updatedAt = updatedAt,
-                        engineId = engineId,
-                        portraitUri = portrait?.mediaUri,
-                        portraitFaceIndex = portrait?.faceIndex,
-                        portraitBounds = portrait?.let { RectF(it.boxLeft, it.boxTop, it.boxRight, it.boxBottom) },
-                        isPinned = pinned,
-                        isMe = isMe,
-                        isPet = isPetFlag || entityType == "pet",
-                        entityType = entityType,
-                        petSpecies = petSpecies,
-                        autoDetectedPet = autoDetectedPet,
-                        petConfidence = petConfidence
+                rows.add(
+                    RawPersonRow(
+                        pid, name, hidden, pinned, isMe, isPetFlag, entityType,
+                        petSpecies, autoDetectedPet, petConfidence, coverFaceId,
+                        updatedAt, count, clusterCount, isNamed
                     )
                 )
             }
+        }
+
+        val portraitsByPerson = if (neededIds.isEmpty()) {
+            emptyMap()
+        } else {
+            batchPickPortraitFaces(engineId, neededIds)
+        }
+
+        val result = ArrayList<PersonSummary>(rows.size)
+        for (r in rows) {
+            val portrait = portraitsByPerson[r.pid] ?: pickPortraitFace(r.pid, r.coverFaceId, engineId)
+            result.add(
+                PersonSummary(
+                    id = r.pid,
+                    displayName = r.name,
+                    faceCount = r.count,
+                    sampleUri = portrait?.mediaUri,
+                    isHidden = r.hidden,
+                    isNamed = r.isNamed,
+                    clusterCount = r.clusterCount,
+                    updatedAt = r.updatedAt,
+                    engineId = engineId,
+                    portraitUri = portrait?.mediaUri,
+                    portraitFaceIndex = portrait?.faceIndex,
+                    portraitBounds = portrait?.let { RectF(it.boxLeft, it.boxTop, it.boxRight, it.boxBottom) },
+                    isPinned = r.pinned,
+                    isMe = r.isMe,
+                    isPet = r.isPetFlag || r.entityType == "pet",
+                    entityType = r.entityType,
+                    petSpecies = r.petSpecies,
+                    autoDetectedPet = r.autoDetectedPet,
+                    petConfidence = r.petConfidence
+                )
+            )
         }
 
         // Also include automatic pet identities backed by `pet_detections`.
@@ -1510,14 +1553,36 @@ class FaceClusterStore private constructor(context: Context) :
         return result
     }
 
+    private fun isBetterPortraitCandidate(
+        candSideways: Boolean,
+        candScore: Float,
+        candBlur: Float,
+        candUri: String,
+        candIndex: Int,
+        cur: StoredFace
+    ): Boolean {
+        if (candSideways != cur.isSideways) return !candSideways
+        if (candScore != cur.confidence) return candScore > cur.confidence
+        if (candBlur != cur.blurValue) return candBlur > cur.blurValue
+        val uriCmp = candUri.compareTo(cur.mediaUri)
+        if (uriCmp != 0) return uriCmp < 0
+        return candIndex < cur.faceIndex
+    }
+
     /**
-     * Batch-resolves the best portrait face for every person in [engineId] using 2 queries total
-     * (explicit user covers + single ordered fallback pass), eliminating N+1 queries on large libraries.
+     * Fast cover-first portrait resolution:
+     * 1. Reads persisted `people.cover_face_id` via PK join (O(people), zero full-table sort).
+     * 2. Only if any needed person lacks a persisted cover, does a single unordered linear scan
+     *    in Kotlin (avoiding SQLite's expensive 6-column temp B-tree sort) and persists the
+     *    chosen `cover_face_id` so subsequent loads stay instant.
      */
-    private fun batchPickPortraitFaces(engineId: String): Map<String, StoredFace> {
+    private fun batchPickPortraitFaces(
+        engineId: String,
+        neededPersonIds: Set<String>? = null
+    ): Map<String, StoredFace> {
         val db = readableDatabase
         val out = HashMap<String, StoredFace>()
-        // 1. Explicit user-selected cover faces
+        // 1. Persisted / user-selected cover faces (fast PK join on faces.face_id)
         val coverSql = """
             SELECT p.person_id, f.media_uri, f.face_index, COALESCE(fc.cluster_id, ''),
                    f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways
@@ -1529,6 +1594,7 @@ class FaceClusterStore private constructor(context: Context) :
         db.rawQuery(coverSql, arrayOf(engineId)).use { c ->
             while (c.moveToNext()) {
                 val pid = c.getString(0)
+                if (neededPersonIds != null && pid !in neededPersonIds) continue
                 out[pid] = StoredFace(
                     mediaUri = c.getString(1),
                     faceIndex = c.getInt(2),
@@ -1546,35 +1612,77 @@ class FaceClusterStore private constructor(context: Context) :
                 )
             }
         }
-        // 2. Single ordered pass for all remaining people without explicit covers
+
+        // Fast exit when every requested person already has a persisted cover face
+        if (neededPersonIds != null && out.size >= neededPersonIds.size) {
+            return out
+        }
+
+        val missingIds = neededPersonIds?.filterTo(HashSet()) { it !in out }
+        // 2. Single unordered linear pass (no SQLite temp B-tree sort) for people missing covers
         val fallbackSql = """
-            SELECT cp.person_id, f.media_uri, f.face_index, fc.cluster_id,
+            SELECT cp.person_id, f.face_id, f.media_uri, f.face_index, fc.cluster_id,
                    f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways
             FROM faces f
             JOIN face_clusters fc ON f.face_id = fc.face_id
             JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
             WHERE f.engine_id = ?
-            ORDER BY cp.person_id ASC, f.is_sideways ASC, f.score DESC, f.blur DESC, f.media_uri ASC, f.face_index ASC
         """.trimIndent()
+        val chosenFaceIds = HashMap<String, String>()
         db.rawQuery(fallbackSql, arrayOf(engineId)).use { c ->
             while (c.moveToNext()) {
                 val pid = c.getString(0)
-                if (pid in out) continue
-                out[pid] = StoredFace(
-                    mediaUri = c.getString(1),
-                    faceIndex = c.getInt(2),
-                    clusterId = c.getString(3),
-                    embedding = FloatArray(0),
-                    personId = pid,
-                    boxLeft = c.getFloat(4),
-                    boxTop = c.getFloat(5),
-                    boxRight = c.getFloat(6),
-                    boxBottom = c.getFloat(7),
-                    confidence = c.getFloat(8),
-                    blurValue = c.getFloat(9),
-                    isSideways = c.getInt(10) != 0,
-                    engineId = engineId
-                )
+                if (missingIds != null && pid !in missingIds) continue
+                if (missingIds == null && pid in out && pid !in chosenFaceIds) continue
+                val faceId = c.getString(1)
+                val uri = c.getString(2)
+                val faceIndex = c.getInt(3)
+                val score = c.getFloat(9)
+                val blur = c.getFloat(10)
+                val isSideways = c.getInt(11) != 0
+                val existing = out[pid]
+                if (existing == null || isBetterPortraitCandidate(isSideways, score, blur, uri, faceIndex, existing)) {
+                    out[pid] = StoredFace(
+                        mediaUri = uri,
+                        faceIndex = faceIndex,
+                        clusterId = c.getString(4),
+                        embedding = FloatArray(0),
+                        personId = pid,
+                        boxLeft = c.getFloat(5),
+                        boxTop = c.getFloat(6),
+                        boxRight = c.getFloat(7),
+                        boxBottom = c.getFloat(8),
+                        confidence = score,
+                        blurValue = blur,
+                        isSideways = isSideways,
+                        engineId = engineId
+                    )
+                    chosenFaceIds[pid] = faceId
+                }
+            }
+        }
+
+        // Persist auto-picked cover_face_id so future loads skip step 2 completely
+        if (chosenFaceIds.isNotEmpty()) {
+            runCatching {
+                val wdb = writableDatabase
+                if (!wdb.inTransaction()) {
+                    wdb.beginTransaction()
+                    try {
+                        val stmt = wdb.compileStatement(
+                            "UPDATE people SET cover_face_id = ? WHERE person_id = ? AND (cover_face_id IS NULL OR cover_face_id = '')"
+                        )
+                        for ((pid, fid) in chosenFaceIds) {
+                            stmt.clearBindings()
+                            stmt.bindString(1, fid)
+                            stmt.bindString(2, pid)
+                            stmt.executeUpdateDelete()
+                        }
+                        wdb.setTransactionSuccessful()
+                    } finally {
+                        wdb.endTransaction()
+                    }
+                }
             }
         }
         return out
@@ -1992,8 +2100,8 @@ class FaceClusterStore private constructor(context: Context) :
         setMeta(writableDatabase, metaKey(engineId, KEY_GROUPING_ERROR), error)
     }
 
-    fun ensurePersonCovers(@Suppress("UNUSED_PARAMETER") engineId: String = YoloFaceConstants.ENGINE_ID) {
-        // Portrait selection is computed dynamically from best score/blur unless pinned by user.
+    fun ensurePersonCovers(engineId: String = YoloFaceConstants.ENGINE_ID) {
+        runCatching { batchPickPortraitFaces(engineId, neededPersonIds = null) }
     }
 
     // ---- Auto-Merge Suggestion Queue ----

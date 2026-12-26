@@ -67,7 +67,12 @@ class FaceThumbnailFetcher(
         val cacheFile = diskCacheFile(context, cacheKey)
         if (cacheFile.exists() && cacheFile.length() > 0L) {
             val cached = try {
-                android.graphics.BitmapFactory.decodeFile(cacheFile.absolutePath)
+                android.graphics.BitmapFactory.decodeFile(
+                    cacheFile.absolutePath,
+                    android.graphics.BitmapFactory.Options().apply {
+                        inPreferredConfig = Bitmap.Config.RGB_565
+                    }
+                )
             } catch (_: Throwable) {
                 avatarMemoryCache.evictAll()
                 null
@@ -86,7 +91,7 @@ class FaceThumbnailFetcher(
 
         val box = runCatching { request.bounds ?: resolveBounds(context, request) }.getOrNull() ?: return null
         val decoded = try {
-            FaceImageDecoder.decodeOrientedImage(context, Uri.parse(request.mediaUri), maxDimension = 1024)
+            FaceImageDecoder.decodeOrientedImage(context, Uri.parse(request.mediaUri), maxDimension = 512)
         } catch (_: Throwable) {
             avatarMemoryCache.evictAll()
             null
@@ -128,7 +133,7 @@ class FaceThumbnailFetcher(
         private const val CACHE_DIR_NAME = "face_thumbs"
 
         private val boundsCache = LruCache<String, RectF>(512)
-        private val avatarMemoryCache = object : LruCache<String, Bitmap>(4 * 1024 * 1024) {
+        private val avatarMemoryCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
         }
 
@@ -163,6 +168,7 @@ class FaceThumbnailFetcher(
         fun clearAll(context: Context) {
             boundsCache.evictAll()
             avatarMemoryCache.evictAll()
+            File(context.noBackupFilesDir, CACHE_DIR_NAME).deleteRecursively()
             File(context.cacheDir, CACHE_DIR_NAME).deleteRecursively()
         }
 
@@ -178,7 +184,11 @@ class FaceThumbnailFetcher(
         private fun diskCacheFile(context: Context, key: String): File {
             val hash = MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
                 .take(12).joinToString("") { "%02x".format(it) }
-            return File(File(context.cacheDir, CACHE_DIR_NAME), "$hash.jpg")
+            val persistentFile = File(File(context.noBackupFilesDir, CACHE_DIR_NAME), "$hash.jpg")
+            if (persistentFile.exists()) return persistentFile
+            val legacyFile = File(File(context.cacheDir, CACHE_DIR_NAME), "$hash.jpg")
+            if (legacyFile.exists()) return legacyFile
+            return persistentFile
         }
 
         internal fun cropSquareFace(source: Bitmap, normBox: RectF, expansion: Float, targetSize: Int): Bitmap? {

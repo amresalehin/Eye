@@ -174,6 +174,18 @@ class FaceIndexingRepository(
                                     modelVersion = engine.modelVersion
                                 )
                                 if (detections.isNotEmpty()) {
+                                    detections.forEachIndexed { faceIdx, det ->
+                                        FaceThumbnailFetcher.warmFaceCropFromBitmap(
+                                            context = appContext,
+                                            mediaUri = item.uri,
+                                            faceIndex = faceIdx,
+                                            engineId = engineId,
+                                            bitmap = decoded.bitmap,
+                                            originalWidth = decoded.originalWidth,
+                                            originalHeight = decoded.originalHeight,
+                                            box = android.graphics.RectF(det.left, det.top, det.right, det.bottom)
+                                        )
+                                    }
                                     facesFound += detections.size
                                     photosWithFaces++
                                     newlyDetectedSinceCluster += detections.size

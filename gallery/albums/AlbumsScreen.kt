@@ -144,24 +144,11 @@ fun AlbumsScreen(
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
         fun prewarmPeopleAvatars(people: List<PersonSummary>) {
-            val appCtx = context.applicationContext
-            val imageLoader = Coil.imageLoader(appCtx)
-            people.take(10).forEach { person ->
-                val uri = (person.portraitUri ?: person.sampleUri)?.takeIf { it.isNotBlank() } ?: return@forEach
-                val faceIndex = person.portraitFaceIndex ?: return@forEach
-                val engine = person.engineId.ifBlank { selectedEngineId }
-                if (!ThumbnailUtils.isFaceThumbnailInMemoryCache(appCtx, uri, faceIndex, engine)) {
-                    imageLoader.enqueue(
-                        ThumbnailUtils.buildFaceThumbnailRequest(
-                            context = appCtx,
-                            mediaUri = uri,
-                            faceIndex = faceIndex,
-                            engineId = engine,
-                            bounds = person.portraitBounds
-                        )
-                    )
-                }
-            }
+            com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatars(
+                context = context,
+                people = people,
+                fallbackEngineId = selectedEngineId
+            )
         }
         suspend fun refreshPeople() {
             val v = FaceStoreEvents.currentVersion()

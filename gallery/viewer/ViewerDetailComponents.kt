@@ -1533,7 +1533,8 @@ fun FaceCropThumbnail(
                 context = context,
                 mediaUri = validUri,
                 faceIndex = faceIndex,
-                engineId = engineId
+                engineId = engineId,
+                bounds = bounds
             )
         )
     }

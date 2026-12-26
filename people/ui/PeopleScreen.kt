@@ -315,11 +315,19 @@ fun PeopleScreen(
 
     LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId) {
         if (!isVisible) return@LaunchedEffect
-        // Stage 1: render visible people immediately (from cache or fast cover-first query)
-        val vis = withContext(Dispatchers.IO) {
+        // Stage 1: render visible people immediately (0ms from RAM cache or 1-row SQLite snapshot)
+        val vis = if (store.isVisiblePeopleCacheFresh(activeEngineId)) {
+            store.getCachedVisiblePeople(activeEngineId)
+        } else {
+            null
+        } ?: withContext(Dispatchers.IO) {
             runCatching { store.loadVisiblePeopleCached(activeEngineId) }.getOrDefault(emptyList())
         }
-        visiblePeople = vis
+        if (visiblePeople != vis) {
+            visiblePeople = vis
+        }
+        // Warm all visible people avatars without any artificial count cap
+        com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatars(context, vis, activeEngineId)
         // Stage 2: lightweight hidden people + recent corrections (fast indexed queries)
         val (hid, history) = withContext(Dispatchers.IO) {
             val h = runCatching { store.loadHiddenPeople(activeEngineId) }.getOrDefault(emptyList())
@@ -328,8 +336,14 @@ fun PeopleScreen(
         }
         hiddenPeople = hid
         recentCorrections = history
-        // Stage 3: defer heavy pairwise merge-suggestion computation until UI is settled
-        delay(350L)
+    }
+
+    LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
+        if (!isVisible) return@LaunchedEffect
+        if (activeTab != PeopleTab.MERGE) {
+            com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+            delay(350L)
+        }
         mergeSuggestions = withContext(Dispatchers.IO) {
             runCatching { store.findMergeSuggestions(activeEngineId) }.getOrDefault(emptyList())
         }
@@ -1265,6 +1279,23 @@ private fun PeopleGridView(
                         }
                     }
                     out
+                }
+                val appCtx = LocalContext.current.applicationContext
+                LaunchedEffect(filtered, gridState) {
+                    if (filtered.isEmpty()) return@LaunchedEffect
+                    snapshotFlow {
+                        gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    }
+                        .distinctUntilChanged()
+                        .collect { lastVisible ->
+                            val start = (lastVisible + 1).coerceAtLeast(0)
+                            if (start < filtered.size) {
+                                com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatars(
+                                    context = appCtx,
+                                    people = filtered.subList(start, filtered.size)
+                                )
+                            }
+                        }
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(

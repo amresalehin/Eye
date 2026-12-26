@@ -45,12 +45,14 @@ object ThumbnailUtils {
         mediaUri: String,
         faceIndex: Int,
         engineId: String = YoloFaceConstants.ENGINE_ID,
+        bounds: RectF? = null,
         cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = true
     ): String = FaceThumbnailFetcher.buildCacheKey(
         uriString = mediaUri,
         faceIndex = faceIndex,
         engineId = engineId,
+        bounds = bounds,
         cropExpansion = cropExpansion,
         squareCrop = squareCrop
     )
@@ -66,6 +68,7 @@ object ThumbnailUtils {
         mediaUri: String,
         faceIndex: Int,
         engineId: String = YoloFaceConstants.ENGINE_ID,
+        bounds: RectF? = null,
         cropExpansion: Float = FaceThumbnailFetcher.DEFAULT_AVATAR_CROP_EXPANSION,
         squareCrop: Boolean = true
     ): Boolean {
@@ -75,6 +78,7 @@ object ThumbnailUtils {
             mediaUri = mediaUri,
             faceIndex = faceIndex,
             engineId = engineId,
+            bounds = bounds,
             cropExpansion = cropExpansion,
             squareCrop = squareCrop
         )
@@ -95,10 +99,15 @@ object ThumbnailUtils {
         squareCrop: Boolean = true,
         sizePx: Int = FACE_THUMBNAIL_DIMENSION
     ): ImageRequest {
+        val validBounds = bounds?.takeIf {
+            it.left.isFinite() && it.top.isFinite() && it.right.isFinite() && it.bottom.isFinite() &&
+                it.right > it.left && it.bottom > it.top
+        }
         val requestCacheKey = faceThumbnailKey(
             mediaUri = mediaUri,
             faceIndex = faceIndex,
             engineId = engineId,
+            bounds = validBounds,
             cropExpansion = cropExpansion,
             squareCrop = squareCrop
         )
@@ -106,7 +115,7 @@ object ThumbnailUtils {
             mediaUri = mediaUri,
             faceIndex = faceIndex,
             engineId = engineId,
-            bounds = bounds,
+            bounds = validBounds,
             cropExpansion = cropExpansion,
             squareCrop = squareCrop
         )
@@ -116,8 +125,6 @@ object ThumbnailUtils {
             .precision(Precision.INEXACT)
             .crossfade(false)
             .placeholderMemoryCacheKey(requestCacheKey)
-            .diskCacheKey(requestCacheKey)
-            .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCacheKey(requestCacheKey)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .allowHardware(true)

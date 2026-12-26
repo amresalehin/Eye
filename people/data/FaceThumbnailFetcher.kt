@@ -43,7 +43,14 @@ data class FaceThumbnailRequest(
 
 class FaceThumbnailKeyer : Keyer<FaceThumbnailRequest> {
     override fun key(data: FaceThumbnailRequest, options: Options): String =
-        FaceThumbnailFetcher.buildCacheKey(data.mediaUri, data.faceIndex, data.engineId, data.bounds, data.cropExpansion)
+        FaceThumbnailFetcher.buildCacheKey(
+            uriString = data.mediaUri,
+            faceIndex = data.faceIndex,
+            engineId = data.engineId,
+            bounds = data.bounds,
+            cropExpansion = data.cropExpansion,
+            squareCrop = data.squareCrop
+        )
 }
 
 /**
@@ -89,15 +96,26 @@ class FaceThumbnailFetcher(
             }
         }
 
-        val box = runCatching { request.bounds ?: resolveBounds(context, request) }.getOrNull() ?: return null
+        val rawBox = request.bounds?.takeIf { isValidBox(it) }
+            ?: runCatching { resolveBounds(context, request) }.getOrNull()?.takeIf { isValidBox(it) }
+            ?: return null
+        val uri = Uri.parse(request.mediaUri)
         val decoded = try {
-            FaceImageDecoder.decodeOrientedImage(context, Uri.parse(request.mediaUri), maxDimension = 512)
+            if (FaceImageDecoder.isVideoUri(context, uri)) {
+                decodeVideoFrame(context, uri)
+            } else {
+                FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 1024)
+            }
         } catch (_: Throwable) {
             avatarMemoryCache.evictAll()
             null
         } ?: return null
+        val normBox = normalizeBox(rawBox, decoded.originalWidth, decoded.originalHeight) ?: run {
+            if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
+            return null
+        }
         val cropped = try {
-            cropSquareFace(decoded.bitmap, box, request.cropExpansion, CROP_SIZE)
+            cropSquareFace(decoded.bitmap, normBox, request.cropExpansion, CROP_SIZE)
         } catch (_: Throwable) {
             avatarMemoryCache.evictAll()
             null
@@ -150,7 +168,7 @@ class FaceThumbnailFetcher(
             } else {
                 "db"
             }
-            return "face:$engineId:$uriString#$faceIndex:$bKey:${(cropExpansion * 100).roundToInt()}:${if (squareCrop) 1 else 0}"
+            return "face_v2:$engineId:$uriString#$faceIndex:$bKey:${(cropExpansion * 100).roundToInt()}:${if (squareCrop) 1 else 0}"
         }
 
         fun clearMetadataCache() {
@@ -172,6 +190,87 @@ class FaceThumbnailFetcher(
             File(context.cacheDir, CACHE_DIR_NAME).deleteRecursively()
         }
 
+        /**
+         * Pre-generates and persists the 256x256 JPEG avatar crop directly from an already-decoded
+         * bitmap during face indexing, avoiding a second MediaStore open/decode when People opens.
+         */
+        fun warmFaceCropFromBitmap(
+            context: Context,
+            mediaUri: String,
+            faceIndex: Int,
+            engineId: String,
+            bitmap: Bitmap,
+            originalWidth: Int,
+            originalHeight: Int,
+            box: RectF,
+            cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
+            squareCrop: Boolean = true
+        ) {
+            if (mediaUri.isBlank() || bitmap.isRecycled) return
+            val normBox = normalizeBox(box, originalWidth, originalHeight) ?: return
+            val cacheKey = buildCacheKey(
+                uriString = mediaUri,
+                faceIndex = faceIndex,
+                engineId = engineId,
+                bounds = box,
+                cropExpansion = cropExpansion,
+                squareCrop = squareCrop
+            )
+            val cacheFile = diskCacheFile(context.applicationContext, cacheKey)
+            if (cacheFile.exists() && cacheFile.length() > 0L) return
+            val cropped = runCatching {
+                cropSquareFace(bitmap, normBox, cropExpansion, CROP_SIZE)
+            }.getOrNull() ?: return
+            try {
+                runCatching {
+                    cacheFile.parentFile?.mkdirs()
+                    val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+                    tmp.outputStream().use { out -> cropped.compress(Bitmap.CompressFormat.JPEG, 88, out) }
+                    if (!tmp.renameTo(cacheFile)) tmp.delete()
+                }
+            } finally {
+                if (!cropped.isRecycled) cropped.recycle()
+            }
+        }
+
+        /**
+         * Enqueues Coil face-avatar requests for all supplied people without an artificial count cap.
+         * Concurrency and RAM usage are bounded naturally by Coil's fetcherDispatcher and MemoryCache.
+         */
+        fun prewarmPeopleAvatars(
+            context: Context,
+            people: List<PersonSummary>,
+            fallbackEngineId: String = YoloFaceConstants.ENGINE_ID
+        ) {
+            if (people.isEmpty()) return
+            val appCtx = context.applicationContext
+            val imageLoader = coil.Coil.imageLoader(appCtx)
+            for (person in people) {
+                val uri = (person.portraitUri ?: person.sampleUri)?.takeIf { it.isNotBlank() } ?: continue
+                val faceIndex = person.portraitFaceIndex ?: continue
+                val engine = person.engineId.ifBlank { fallbackEngineId }
+                val bounds = person.portraitBounds
+                if (!com.amresalehin.emregallery.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                        context = appCtx,
+                        mediaUri = uri,
+                        faceIndex = faceIndex,
+                        engineId = engine,
+                        bounds = bounds
+                    )
+                ) {
+                    imageLoader.enqueue(
+                        com.amresalehin.emregallery.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
+                            context = appCtx,
+                            mediaUri = uri,
+                            faceIndex = faceIndex,
+                            engineId = engine,
+                            bounds = bounds
+                        )
+                    )
+                }
+            }
+        }
+
         private fun resolveBounds(context: Context, req: FaceThumbnailRequest): RectF? {
             val key = "${req.engineId}:${req.mediaUri}#${req.faceIndex}"
             boundsCache.get(key)?.let { return it }
@@ -191,14 +290,65 @@ class FaceThumbnailFetcher(
             return persistentFile
         }
 
+        private fun isValidBox(box: RectF): Boolean =
+            box.left.isFinite() && box.top.isFinite() && box.right.isFinite() && box.bottom.isFinite() &&
+                box.right > box.left && box.bottom > box.top
+
+        internal fun normalizeBox(box: RectF, originalWidth: Int, originalHeight: Int): RectF? {
+            if (!isValidBox(box)) return null
+            val isPixelCoords = box.right > 1.05f || box.bottom > 1.05f || box.left > 1.05f || box.top > 1.05f
+            val left: Float
+            val top: Float
+            val right: Float
+            val bottom: Float
+            if (isPixelCoords) {
+                if (originalWidth <= 0 || originalHeight <= 0) return null
+                left = (box.left / originalWidth.toFloat()).coerceIn(0f, 1f)
+                top = (box.top / originalHeight.toFloat()).coerceIn(0f, 1f)
+                right = (box.right / originalWidth.toFloat()).coerceIn(0f, 1f)
+                bottom = (box.bottom / originalHeight.toFloat()).coerceIn(0f, 1f)
+            } else {
+                left = box.left.coerceIn(0f, 1f)
+                top = box.top.coerceIn(0f, 1f)
+                right = box.right.coerceIn(0f, 1f)
+                bottom = box.bottom.coerceIn(0f, 1f)
+            }
+            if (right - left <= 0.002f || bottom - top <= 0.002f) return null
+            return RectF(left, top, right, bottom)
+        }
+
+        private fun decodeVideoFrame(context: Context, uri: Uri): com.amresalehin.emregallery.people.engine.DecodedOrientedImage? {
+            val retriever = android.media.MediaMetadataRetriever()
+            return try {
+                retriever.setDataSource(context, uri)
+                val frame = retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.frameAtTime
+                    ?: return null
+                com.amresalehin.emregallery.people.engine.DecodedOrientedImage(
+                    bitmap = frame,
+                    originalWidth = frame.width,
+                    originalHeight = frame.height
+                )
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
         internal fun cropSquareFace(source: Bitmap, normBox: RectF, expansion: Float, targetSize: Int): Bitmap? {
             val w = source.width.toFloat()
             val h = source.height.toFloat()
             if (w <= 0f || h <= 0f) return null
-            val cx = ((normBox.left + normBox.right) * 0.5f) * w
-            val cy = ((normBox.top + normBox.bottom) * 0.5f) * h
-            val boxW = max(1f, (normBox.right - normBox.left) * w)
-            val boxH = max(1f, (normBox.bottom - normBox.top) * h)
+            val nLeft = normBox.left.coerceIn(0f, 1f)
+            val nTop = normBox.top.coerceIn(0f, 1f)
+            val nRight = normBox.right.coerceIn(0f, 1f)
+            val nBottom = normBox.bottom.coerceIn(0f, 1f)
+            if (nRight <= nLeft || nBottom <= nTop) return null
+            val cx = ((nLeft + nRight) * 0.5f) * w
+            val cy = ((nTop + nBottom) * 0.5f) * h
+            val boxW = max(1f, (nRight - nLeft) * w)
+            val boxH = max(1f, (nBottom - nTop) * h)
             val side = min(min(w, h), max(boxW, boxH) * expansion.coerceIn(1.0f, 3.0f))
             val left = (cx - side / 2f).coerceIn(0f, max(0f, w - side)).roundToInt()
             val top = (cy - side / 2f).coerceIn(0f, max(0f, h - side)).roundToInt()

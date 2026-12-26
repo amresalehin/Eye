@@ -273,6 +273,13 @@ internal fun EmreResearchHubContent(
 
     LaunchedEffect(Unit) { reloadAll() }
 
+    fun stopResearch() {
+        activeResearchJob?.cancel()
+        activeResearchJob = null
+        isResearching = false
+        statusLabel = ""
+    }
+
     LaunchedEffect(newActionNonce) {
         if (newActionNonce > 0) {
             when (activeTab) {
@@ -298,13 +305,6 @@ internal fun EmreResearchHubContent(
         agents.firstOrNull { it.id == selectedAgentId }
             ?: agents.firstOrNull()
             ?: EmreKhojStore.builtInAgents().first()
-    }
-
-    fun stopResearch() {
-        activeResearchJob?.cancel()
-        activeResearchJob = null
-        isResearching = false
-        statusLabel = ""
     }
 
     fun launchResearch(prompt: String) {

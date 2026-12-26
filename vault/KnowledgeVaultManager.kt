@@ -35,6 +35,7 @@ data class VaultNoteMetadata(
     val clipType: String? = null,
     val tags: List<String> = emptyList(),
     val aiTags: List<String> = emptyList(),
+    val aiEnriched: Boolean = false,
     val listIds: List<String> = emptyList()
 )
 
@@ -258,6 +259,7 @@ object KnowledgeVaultManager {
         readingMinutes: Int? = null,
         clipType: String? = null,
         aiTags: List<String>? = null,
+        aiEnriched: Boolean? = null,
         listIds: List<String>? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null
@@ -297,6 +299,7 @@ object KnowledgeVaultManager {
             aiTags = (aiTags ?: existingMeta?.aiTags ?: emptyList())
                 .mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
                 .distinct(),
+            aiEnriched = aiEnriched ?: existingMeta?.aiEnriched ?: false,
             listIds = (listIds ?: existingMeta?.listIds ?: emptyList())
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
@@ -537,6 +540,7 @@ object KnowledgeVaultManager {
         readingMinutes: Int? = null,
         clipType: String? = null,
         aiTags: List<String>? = null,
+        aiEnriched: Boolean? = null,
         listIds: List<String>? = null,
         createdIsoOverride: String? = null,
         existingFileOverride: File? = null
@@ -585,6 +589,7 @@ object KnowledgeVaultManager {
             readingMinutes = readingMinutes,
             clipType = clipType,
             aiTags = aiTags,
+            aiEnriched = aiEnriched,
             listIds = listIds,
             createdIsoOverride = createdIsoOverride,
             existingFileOverride = existingFileOverride
@@ -681,6 +686,9 @@ object KnowledgeVaultManager {
                     append("  - \"").append(escapeYamlString(tag)).append("\"\n")
                 }
             }
+            if (meta.aiEnriched) {
+                append("ai_enriched: true\n")
+            }
             if (meta.listIds.isNotEmpty()) {
                 append("lists:\n")
                 for (listId in meta.listIds) {
@@ -732,6 +740,7 @@ object KnowledgeVaultManager {
         var clipType: String? = null
         val tags = ArrayList<String>()
         val aiTags = ArrayList<String>()
+        var aiEnriched = false
         val listIds = ArrayList<String>()
         var activeListTarget: MutableList<String>? = null
 
@@ -763,6 +772,7 @@ object KnowledgeVaultManager {
                 "pinned" -> isPinned = value.equals("true", ignoreCase = true)
                 "archived" -> isArchived = value.equals("true", ignoreCase = true)
                 "read" -> isRead = value.equals("true", ignoreCase = true)
+                "ai_enriched" -> aiEnriched = value.equals("true", ignoreCase = true)
                 "reading_progress" -> readingProgress = (value.toFloatOrNull() ?: 0f).coerceIn(0f, 1f)
                 "published" -> if (value.isNotEmpty()) publishedIso = value
                 "clip_status" -> if (value.isNotEmpty()) clipStatus = value
@@ -830,6 +840,7 @@ object KnowledgeVaultManager {
                 clipType = clipType,
                 tags = tags.distinct(),
                 aiTags = aiTags.distinct(),
+                aiEnriched = aiEnriched,
                 listIds = listIds.distinct()
             ),
             body = body

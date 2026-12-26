@@ -1156,16 +1156,24 @@ class IndexingForegroundService : Service() {
     }
 
     private suspend fun runBookmarks(rescanAll: Boolean): String? {
+        if (!com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.isAiEnrichmentReady(applicationContext)) {
+            throw IllegalStateException("No AI provider or local text model configured for Bookmarks.")
+        }
         val allClips = runCatching {
             com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.listClips(applicationContext)
         }.getOrDefault(emptyList())
+        val eligibleClips = allClips.filter {
+            com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.isClipEligibleForAiEnrichment(it)
+        }
         val targets = if (rescanAll) {
-            allClips
+            eligibleClips
         } else {
-            allClips.filter { it.summary.isNullOrBlank() && it.aiTags.isEmpty() }
+            eligibleClips.filterNot {
+                com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.isClipAiEnriched(it)
+            }
         }
         val totalTargets = targets.size
-        val totalClips = allClips.size
+        val totalClips = eligibleClips.size
         val alreadyEnriched = if (rescanAll) 0 else (totalClips - totalTargets).coerceAtLeast(0)
         if (totalTargets == 0) {
             updateState(
@@ -1176,7 +1184,7 @@ class IndexingForegroundService : Service() {
                 total = totalClips,
                 failed = 0,
                 currentItemName = "",
-                currentItemStatus = if (allClips.isEmpty()) "No bookmarks" else "All bookmarks enriched",
+                currentItemStatus = if (totalClips == 0) "No bookmarks" else "All bookmarks enriched",
                 error = null
             )
             return null
@@ -1216,11 +1224,13 @@ class IndexingForegroundService : Service() {
                 applicationContext,
                 clip
             )
-            processed++
             if (outcome is com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.AiEnrichmentOutcome.Failure) {
                 failed++
                 lastFailureReason = outcome.reason
+            } else {
+                processed++
             }
+            val attempted = (processed + failed).coerceAtMost(totalClips)
             updateState(
                 task = TASK_BOOKMARKS,
                 running = true,
@@ -1229,12 +1239,16 @@ class IndexingForegroundService : Service() {
                 total = totalClips,
                 failed = failed,
                 currentItemName = clip.title,
-                currentItemStatus = "$processed / $totalClips",
+                currentItemStatus = "$attempted / $totalClips",
                 error = null
             )
-            postProgress(TASK_BOOKMARKS, "Bookmarks", "$processed / $totalClips", processed, totalClips)
+            postProgress(TASK_BOOKMARKS, "Bookmarks", "$attempted / $totalClips", attempted, totalClips)
         }
-        return if (failed > 0 && failed == totalTargets) lastFailureReason else null
+        return when {
+            failed == 0 -> null
+            failed == totalTargets -> lastFailureReason ?: "Bookmark enrichment failed"
+            else -> "$failed failed: ${lastFailureReason ?: "AI enrichment failed"}"
+        }
     }
 
     private suspend fun runAi(
@@ -2997,10 +3011,7 @@ class IndexingForegroundService : Service() {
                 TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
                 TASK_KNOWLEDGE -> SemanticModelManager.isKnowledgeModelInstalled(appCtx)
                 TASK_BOOKMARKS -> {
-                    val cfg = AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.BOOKMARKS)
-                    (cfg.isConfigured && cfg.enabled) ||
-                        com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
-                            .installedVisionProviderProfiles(appCtx).isNotEmpty()
+                    com.amresalehin.emregallery.pkm.webclipper.WebClipperEngine.isAiEnrichmentReady(appCtx)
                 }
                 TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                     ?.isInstalled(appCtx) == true

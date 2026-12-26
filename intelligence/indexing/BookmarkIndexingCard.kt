@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
@@ -123,13 +124,16 @@ fun BookmarkIndexingCard(
     val isRunning = isTaskActive && !isPaused
 
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
     var counts by remember { mutableStateOf(BookmarkIndexingCounts()) }
-    var localProfiles by remember { mutableStateOf<List<AiProviderProfile>>(emptyList()) }
+    var isAiReady by remember { mutableStateOf(false) }
 
     LaunchedEffect(context, clipsVersion, restoreVersion, refreshTrigger, bookmarkTask?.running, bookmarkTask?.processed) {
         counts = withContext(Dispatchers.IO) {
-            val clips = runCatching { WebClipperEngine.listClips(context) }.getOrDefault(emptyList())
-            val enriched = clips.count { !it.summary.isNullOrBlank() || it.aiTags.isNotEmpty() }
+            val clips = runCatching { WebClipperEngine.listClips(context) }
+                .getOrDefault(emptyList())
+                .filter { WebClipperEngine.isClipEligibleForAiEnrichment(it) }
+            val enriched = clips.count { WebClipperEngine.isClipAiEnriched(it) }
             BookmarkIndexingCounts(
                 totalBookmarks = clips.size,
                 enrichedBookmarks = enriched
@@ -137,22 +141,18 @@ fun BookmarkIndexingCard(
         }
     }
 
-    LaunchedEffect(context, aiConfig, restoreVersion, refreshTrigger) {
-        localProfiles = withContext(Dispatchers.IO) {
-            runCatching { LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context) }
-                .getOrDefault(emptyList())
+    LaunchedEffect(context, aiConfig, allProviders, featureAssignments, restoreVersion, refreshTrigger) {
+        isAiReady = withContext(Dispatchers.IO) {
+            WebClipperEngine.isAiEnrichmentReady(context)
         }
     }
 
-    val configuredProviders = remember(allProviders, localProfiles) {
-        val remoteConfigured = allProviders.filter {
+    val configuredProviders = remember(allProviders) {
+        allProviders.filter {
             it.isConfigured && !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
-        }
-        (localProfiles + remoteConfigured).distinctBy { it.id }
+        }.distinctBy { it.id }
     }
     val selectedProviderId = featureAssignments[AiFeatureSlot.BOOKMARKS] ?: aiConfig.providerId
-
-    val isAiReady = (aiConfig.isConfigured && aiConfig.enabled) || localProfiles.isNotEmpty()
     val liveTotal = if (isTaskActive && bookmarkTask.total > 0) {
         bookmarkTask.total
     } else {
@@ -555,6 +555,18 @@ fun BookmarkIndexingCard(
                                     testTag = "bookmark_action_reenrich"
                                 )
                             )
+                            if (counts.enrichedBookmarks > 0) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Reset",
+                                        leadingIcon = Icons.Outlined.DeleteOutline,
+                                        isDestructive = true,
+                                        enabled = !isTaskActive,
+                                        onClick = { showResetDialog = true },
+                                        testTag = "bookmark_action_reset"
+                                    )
+                                )
+                            }
                             if (onOpenAiSettings != null) {
                                 add(
                                     IndexingCardAction(
@@ -570,5 +582,33 @@ fun BookmarkIndexingCard(
                 }
             }
         }
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            title = { Text("Reset Bookmark AI") },
+            text = {
+                Text("Clear AI-generated tags and enrichment status from saved bookmarks? Your bookmarks, notes, highlights, and manual tags will be preserved.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetDialog = false
+                        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_BOOKMARKS)
+                        scope.launch {
+                            WebClipperEngine.clearAiEnrichment(context)
+                        }
+                    }
+                ) {
+                    Text("Reset", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

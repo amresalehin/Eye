@@ -6,7 +6,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
+import com.amresalehin.emregallery.pkm.vault.VaultNoteMetadata
 import org.junit.Test
+import java.io.File
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -189,5 +192,62 @@ class WebClipperSecurityAndCoreTest {
         assertFalse(HeadlessWebViewClipper.isJsShellOrBlockedPage(realArticle))
         assertFalse(HeadlessWebViewClipper.containsJsShellMarker(realArticle.title))
         assertFalse(HeadlessWebViewClipper.containsJsShellMarker(realArticle.description))
+    }
+
+    @Test
+    fun bookmarkAiEnrichmentFlagDistinguishesScrapedMetaDescriptionAndRoundTripsFrontmatter() {
+        val scrapedMeta = VaultNoteMetadata(
+            id = "clip_meta_only",
+            title = "Scraped Article",
+            summary = "HTML meta description from webpage",
+            clipStatus = "ready",
+            aiTags = emptyList(),
+            aiEnriched = false
+        )
+        val renderedScraped = KnowledgeVaultManager.renderMarkdownWithFrontmatter(scrapedMeta, "Body text")
+        val parsedScraped = KnowledgeVaultManager.parseMarkdownWithFrontmatter(renderedScraped)
+        assertFalse(parsedScraped.metadata.aiEnriched)
+
+        val dummyFile = File("/tmp/dummy_clip.md")
+        val scrapedRecord = WebClipRecord(
+            file = dummyFile,
+            id = "clip_meta_only",
+            title = "Scraped Article",
+            url = "https://example.com/a",
+            canonicalUrl = "https://example.com/a",
+            domain = "example.com",
+            summary = "HTML meta description from webpage",
+            author = null,
+            siteName = "example.com",
+            thumbnailUrl = null,
+            archivePath = null,
+            isPinned = false,
+            isArchived = false,
+            isVideo = false,
+            readingMinutes = 3,
+            tags = listOf("manual"),
+            createdMillis = 1L,
+            sizeBytes = 100L,
+            clipStatus = "ready",
+            aiTags = emptyList(),
+            aiEnriched = false
+        )
+        assertFalse(
+            "Scraped HTML meta description must NOT count as AI-enriched",
+            WebClipperEngine.isClipAiEnriched(scrapedRecord)
+        )
+        assertTrue(WebClipperEngine.isClipEligibleForAiEnrichment(scrapedRecord))
+        assertFalse(
+            "Pending clips must not be eligible for AI enrichment",
+            WebClipperEngine.isClipEligibleForAiEnrichment(scrapedRecord.copy(clipStatus = "pending"))
+        )
+
+        val enrichedMeta = scrapedMeta.copy(aiEnriched = true, aiTags = listOf("engineering"))
+        val renderedEnriched = KnowledgeVaultManager.renderMarkdownWithFrontmatter(enrichedMeta, "Body text")
+        val parsedEnriched = KnowledgeVaultManager.parseMarkdownWithFrontmatter(renderedEnriched)
+        assertTrue(parsedEnriched.metadata.aiEnriched)
+        assertEquals(listOf("engineering"), parsedEnriched.metadata.aiTags)
+        assertTrue(WebClipperEngine.isClipAiEnriched(scrapedRecord.copy(aiEnriched = true)))
+        assertTrue(WebClipperEngine.isClipAiEnriched(scrapedRecord.copy(aiTags = listOf("legacy-ai-tag"))))
     }
 }

@@ -289,6 +289,7 @@ data class WebClipRecord(
     val highlightsCount: Int = 0,
     val clipType: String = "link",
     val aiTags: List<String> = emptyList(),
+    val aiEnriched: Boolean = false,
     val listIds: List<String> = emptyList()
 )
 
@@ -2125,7 +2126,8 @@ object WebClipperEngine {
                     meta.copy(
                         summary = aiEnrichment.summary ?: meta.summary,
                         tags = merged.first,
-                        aiTags = merged.second
+                        aiTags = merged.second,
+                        aiEnriched = true
                     )
                 }
                 if (aiUpdated != null) notifyClipsChanged()
@@ -3549,6 +3551,7 @@ object WebClipperEngine {
                 clipType = meta.clipType?.takeIf { it.isNotBlank() }
                     ?: if (meta.sourceUrl.isNullOrBlank()) "note" else "link",
                 aiTags = normalizeBookmarkTags(meta.aiTags),
+                aiEnriched = meta.aiEnriched,
                 listIds = meta.listIds
             )
             clipCache[file.absolutePath] = fp to record
@@ -4025,6 +4028,75 @@ object WebClipperEngine {
     }
 
     /**
+     * Single source of truth for whether a bookmark has been AI-enriched.
+     * Never treats scraped HTML `<meta description>` or placeholder summaries as AI-enriched.
+     */
+    fun isClipAiEnriched(clip: WebClipRecord): Boolean =
+        clip.aiEnriched || clip.aiTags.isNotEmpty()
+
+    /**
+     * Only bookmarks that have finished initial fetching are eligible for AI enrichment.
+     */
+    fun isClipEligibleForAiEnrichment(clip: WebClipRecord): Boolean =
+        !clip.clipStatus.equals("pending", ignoreCase = true)
+
+    /**
+     * Single source of truth for whether Bookmarks AI enrichment can run, matching
+     * [generateAiEnrichmentDetailed]: either a valid configured non-vision LLM provider
+     * for [AiFeatureSlot.BOOKMARKS] or an installed local GGUF text model.
+     */
+    suspend fun isAiEnrichmentReady(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val providerConfig = runCatching {
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.BOOKMARKS)
+        }.getOrNull()
+        val remoteOrLocalProviderReady = providerConfig != null &&
+            providerConfig.isConfigured &&
+            providerConfig.enabled &&
+            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(providerConfig.baseUrl) &&
+            !(providerConfig.strictLocalOnly && !providerConfig.isLocalEndpoint)
+        if (remoteOrLocalProviderReady) return true
+        return runCatching {
+            VaultGroundedQaEngine.resolveActiveEngineSummary(
+                context = appCtx,
+                mode = AskLlmEngineMode.LOCAL,
+                featureSlot = AiFeatureSlot.BOOKMARKS
+            ).hasAnyLlm
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Clears AI enrichment state (`aiEnriched` flag and AI-generated tags) across all saved
+     * bookmarks while preserving user-added tags, highlights, notes, and bookmark files.
+     */
+    suspend fun clearAiEnrichment(context: Context): Int = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val clips = runCatching { listClips(appCtx) }.getOrDefault(emptyList())
+        var cleared = 0
+        for (clip in clips) {
+            if (!isClipAiEnriched(clip) || !clip.file.exists()) continue
+            val aiTagKeys = clip.aiTags.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+            val updated = updateClipMetadata(appCtx, clip.file, notifyListeners = false) { meta ->
+                val remainingTags = if (aiTagKeys.isEmpty()) {
+                    meta.tags
+                } else {
+                    meta.tags.filterNot { it.trim().lowercase(Locale.ROOT) in aiTagKeys }
+                }
+                meta.copy(
+                    tags = remainingTags,
+                    aiTags = emptyList(),
+                    aiEnriched = false
+                )
+            }
+            if (updated != null) cleared++
+        }
+        if (cleared > 0) {
+            notifyClipsChanged()
+        }
+        cleared
+    }
+
+    /**
      * On-demand AI enrichment for an already-saved bookmark without re-downloading the page.
      * Preserves all user highlights, personal notes, read state, and archive metadata.
      */
@@ -4066,7 +4138,8 @@ object WebClipperEngine {
                 summary = enrichment.summary ?: parsed.metadata.summary,
                 category = null,
                 tags = mergedTags.first,
-                aiTags = mergedTags.second
+                aiTags = mergedTags.second,
+                aiEnriched = true
             )
             clip.file.writeText(KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body))
             UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)

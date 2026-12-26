@@ -851,9 +851,9 @@ fun AskEmreScreen(
                                     runCatching {
                                         CustomAiClient.shared.streamChat(
                                             config = cfg,
+                                            messages = listOf(AiChatMessage(role = "user", content = compactionPrompt)),
                                             systemPrompt = "You are a concise session state compactor. Output strict JSON only.",
-                                            userMessage = compactionPrompt,
-                                            temperature = 0.1f,
+                                            temperature = 0.1,
                                             maxTokens = 600,
                                             onDelta = { sb.append(it) }
                                         )
@@ -2434,6 +2434,7 @@ private fun AskEmreChatTurnItem(
     onOpenAiSettings: () -> Unit,
     onRunAction: (String, VaultQaTurn, VaultAssistantAction) -> Unit
 ) {
+    val context = LocalContext.current
     var sourcesExpanded by remember(turnIndex, turn.answer.citations) { mutableStateOf(false) }
     var actionsMenuExpanded by remember(turnIndex) { mutableStateOf(false) }
 

@@ -124,7 +124,7 @@ object EmreKhojDiagramAndImageEngine {
             aiConfig.baseUrl.isNotBlank() &&
             !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl)
 
-        val rawLlmOutput = if (canUseLlm && aiConfig != null) {
+        val rawLlmOutput = if (canUseLlm) {
             val prompt = buildString {
                 appendLine("Generate a clean, valid Mermaid.js diagram ($diagramType) for the following description.")
                 appendLine("Rules: Quote node labels containing parentheses, brackets, or colons. Return ONLY the Mermaid code inside a ```mermaid fence.")
@@ -209,7 +209,7 @@ object EmreKhojDiagramAndImageEngine {
             aiConfig.baseUrl.isNotBlank() &&
             !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl)
 
-        val nodesAndEdges = if (canUseLlm && aiConfig != null) {
+        val nodesAndEdges = if (canUseLlm) {
             val prompt = buildString {
                 appendLine("Decompose this diagram into nodes and directed edges for an Excalidraw canvas.")
                 appendLine("Return ONLY JSON: {\"nodes\":[{\"id\":\"n1\",\"label\":\"...\"}],\"edges\":[{\"from\":\"n1\",\"to\":\"n2\"}]}")

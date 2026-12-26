@@ -188,7 +188,7 @@ object EmreDeepResearchEngine {
         }
 
         onStatus("Synthesizing report…")
-        val answerMarkdown = if (canUseCloudLlm && aiConfig != null) {
+        val answerMarkdown = if (canUseCloudLlm) {
             synthesizeWithCloudLlm(
                 context = appCtx,
                 config = aiConfig,

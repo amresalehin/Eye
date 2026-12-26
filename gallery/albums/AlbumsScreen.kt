@@ -143,7 +143,7 @@ fun AlbumsScreen(
     // visible people summary list off-thread without scanning the full media library or personMediaIndex.
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
-        fun prewarmPeopleAvatarsAsync(people: List<PersonSummary>) {
+        suspend fun prewarmPeopleAvatarsAsync(people: List<PersonSummary>) {
             com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
                 context = context,
                 people = people,

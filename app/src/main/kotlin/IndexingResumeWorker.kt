@@ -80,6 +80,9 @@ class IndexingResumeWorker(
                     IndexingForegroundService.TASK_VISUAL_GRAPH -> {
                         IndexingForegroundService.startVisualGraph(applicationContext)
                     }
+                    IndexingForegroundService.TASK_BOOKMARKS -> {
+                        IndexingForegroundService.startBookmarks(applicationContext, rescanAll = false)
+                    }
                 }
                 remaining.remove(task)
             }

@@ -49,7 +49,11 @@ class FaceClusterStore private constructor(context: Context) :
     )
 
     private val appContext = context.applicationContext
+<<<<<<< Updated upstream
     private val visibleCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<PersonSummary>>>()
+=======
+    private val visibleCacheByEngine = ConcurrentHashMap<String, Triple<Long, Int, List<PersonSummary>>>()
+>>>>>>> Stashed changes
     private val mergeSuggestionsCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<MergeSuggestion>>>()
     private val personFacesCache = ConcurrentHashMap<String, List<StoredFace>>()
     @Volatile
@@ -872,6 +876,14 @@ class FaceClusterStore private constructor(context: Context) :
                     )
                 }
             }
+            if (clearExisting) {
+                db.execSQL(
+                    "DELETE FROM people WHERE engine_id = ? AND COALESCE(auto_detected_pet, 0) = 0 " +
+                        "AND person_id NOT IN (SELECT person_id FROM cluster_person WHERE engine_id = ?) " +
+                        "AND person_id NOT IN (SELECT person_id FROM pet_detections WHERE engine_id = ?)",
+                    arrayOf(engineId, engineId, engineId)
+                )
+            }
             setMeta(db, metaKey(engineId, KEY_GROUPING_DIRTY), "0")
             setMeta(db, metaKey(engineId, KEY_GROUPING_ERROR), "")
             db.setTransactionSuccessful()
@@ -1508,11 +1520,105 @@ class FaceClusterStore private constructor(context: Context) :
     }
 
     fun getCachedVisiblePeople(engineId: String = YoloFaceConstants.ENGINE_ID): List<PersonSummary>? =
-        visibleCacheByEngine[engineId]?.second
+        visibleCacheByEngine[engineId]?.third
 
     fun isVisiblePeopleCacheFresh(engineId: String = YoloFaceConstants.ENGINE_ID): Boolean {
         val entry = visibleCacheByEngine[engineId] ?: return false
-        return entry.first == FaceStoreEvents.currentVersion()
+        val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId).coerceAtLeast(1)
+        return entry.first == FaceStoreEvents.currentVersion() && entry.second == minFaces
+    }
+
+    private fun readVisiblePeopleSnapshot(engineId: String, minFaces: Int): List<PersonSummary>? {
+        return runCatching {
+            readableDatabase.rawQuery(
+                "SELECT min_faces, payload FROM people_summary_snapshot WHERE engine_id = ? LIMIT 1",
+                arrayOf(engineId)
+            ).use { c ->
+                if (!c.moveToFirst()) return null
+                if (c.getInt(0) != minFaces) return null
+                val arr = JSONArray(c.getString(1))
+                val out = ArrayList<PersonSummary>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val hasBounds = o.optBoolean("hb", false)
+                    val bounds = if (hasBounds) {
+                        RectF(
+                            o.optDouble("bl", 0.0).toFloat(),
+                            o.optDouble("bt", 0.0).toFloat(),
+                            o.optDouble("br", 0.0).toFloat(),
+                            o.optDouble("bb", 0.0).toFloat()
+                        )
+                    } else null
+                    out.add(
+                        PersonSummary(
+                            id = o.getString("id"),
+                            displayName = o.optString("n", ""),
+                            faceCount = o.optInt("fc", 0),
+                            sampleUri = o.optString("su", "").takeIf { it.isNotEmpty() },
+                            isHidden = o.optBoolean("h", false),
+                            isNamed = o.optBoolean("in", false),
+                            clusterCount = o.optInt("cc", 0),
+                            updatedAt = o.optLong("ua", 0L),
+                            engineId = o.optString("e", engineId),
+                            portraitUri = o.optString("pu", "").takeIf { it.isNotEmpty() },
+                            portraitFaceIndex = if (o.has("pi") && !o.isNull("pi")) o.getInt("pi") else null,
+                            portraitBounds = bounds,
+                            isPinned = o.optBoolean("ip", false),
+                            isMe = o.optBoolean("im", false),
+                            isPet = o.optBoolean("pet", false),
+                            entityType = o.optString("et", "human"),
+                            petSpecies = o.optString("ps", ""),
+                            autoDetectedPet = o.optBoolean("adp", false),
+                            petConfidence = o.optDouble("pc", 0.0).toFloat()
+                        )
+                    )
+                }
+                out
+            }
+        }.getOrNull()
+    }
+
+    private fun writeVisiblePeopleSnapshot(engineId: String, minFaces: Int, people: List<PersonSummary>) {
+        runCatching {
+            val arr = JSONArray()
+            for (p in people) {
+                val o = JSONObject()
+                o.put("id", p.id)
+                o.put("n", p.displayName)
+                o.put("fc", p.faceCount)
+                if (!p.sampleUri.isNullOrEmpty()) o.put("su", p.sampleUri)
+                o.put("h", p.isHidden)
+                o.put("in", p.isNamed)
+                o.put("cc", p.clusterCount)
+                o.put("ua", p.updatedAt)
+                o.put("e", p.engineId)
+                if (!p.portraitUri.isNullOrEmpty()) o.put("pu", p.portraitUri)
+                if (p.portraitFaceIndex != null) o.put("pi", p.portraitFaceIndex)
+                val b = p.portraitBounds
+                if (b != null) {
+                    o.put("hb", true)
+                    o.put("bl", b.left.toDouble())
+                    o.put("bt", b.top.toDouble())
+                    o.put("br", b.right.toDouble())
+                    o.put("bb", b.bottom.toDouble())
+                }
+                o.put("ip", p.isPinned)
+                o.put("im", p.isMe)
+                o.put("pet", p.isPet)
+                o.put("et", p.entityType)
+                o.put("ps", p.petSpecies)
+                o.put("adp", p.autoDetectedPet)
+                o.put("pc", p.petConfidence.toDouble())
+                arr.put(o)
+            }
+            val cv = ContentValues().apply {
+                put("engine_id", engineId)
+                put("min_faces", minFaces)
+                put("payload", arr.toString())
+                put("updated_at", System.currentTimeMillis())
+            }
+            writableDatabase.insertWithOnConflict("people_summary_snapshot", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
     }
 
     private fun readVisiblePeopleSnapshot(engineId: String, minFaces: Int): List<PersonSummary>? {
@@ -1610,9 +1716,8 @@ class FaceClusterStore private constructor(context: Context) :
 
     fun loadVisiblePeopleCached(engineId: String = YoloFaceConstants.ENGINE_ID): List<PersonSummary> {
         val v = FaceStoreEvents.currentVersion()
-        val cached = visibleCacheByEngine[engineId]
-        if (cached != null && cached.first == v) return cached.second
         val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId)
+<<<<<<< Updated upstream
         val snapshot = readVisiblePeopleSnapshot(engineId, minFaces)
         if (snapshot != null) {
             visibleCacheByEngine[engineId] = v to snapshot
@@ -1620,6 +1725,17 @@ class FaceClusterStore private constructor(context: Context) :
         }
         val loaded = loadPeople(engineId = engineId, includeHidden = false, minFacesForUnnamed = minFaces)
         visibleCacheByEngine[engineId] = v to loaded
+=======
+        val cached = visibleCacheByEngine[engineId]
+        if (cached != null && cached.first == v && cached.second == minFaces) return cached.third
+        val snapshot = readVisiblePeopleSnapshot(engineId, minFaces)
+        if (snapshot != null) {
+            visibleCacheByEngine[engineId] = Triple(v, minFaces, snapshot)
+            return snapshot
+        }
+        val loaded = loadPeople(engineId = engineId, includeHidden = false, minFacesForUnnamed = minFaces)
+        visibleCacheByEngine[engineId] = Triple(v, minFaces, loaded)
+>>>>>>> Stashed changes
         writeVisiblePeopleSnapshot(engineId, minFaces, loaded)
         return loaded
     }

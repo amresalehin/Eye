@@ -155,15 +155,48 @@ fun AiIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "Vision",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
+                val aiSubtitle = when {
+                    !countsReady && !aiState.isRunning && aiTotalPhotos <= 0 -> "Loading…"
+                    aiTotalPhotos <= 0 -> "No photos in scope"
+                    else -> buildString {
+                        append(numberFormat.format(aiState.processed.coerceAtMost(aiTotalPhotos)))
+                        append(" / ")
+                        append(numberFormat.format(aiTotalPhotos))
+                        append(" photos")
+                        if (aiState.failedCount > 0) {
+                            append(" · ")
+                            append(numberFormat.format(aiState.failedCount))
+                            append(" failed")
+                        }
+                        if (isRunning && aiState.itemsPerMinute > 0) {
+                            append(" · ")
+                            append(numberFormat.format(aiState.itemsPerMinute))
+                            append("/min")
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Vision",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = aiSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("ai_status_subtitle")
+                    )
+                }
 
                 if (aiState.isRunning) {
                     IconButton(
@@ -616,7 +649,7 @@ fun AiIndexingCard(
                             ?.let { " · $it" }.orEmpty()
                         "${numberFormat.format(aiState.failedCount)} failed$suffix"
                     }
-                    !aiState.isRunning && aiState.processed <= 0 -> {
+                    !aiState.isRunning -> {
                         aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
                     }
                     else -> null

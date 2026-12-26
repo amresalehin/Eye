@@ -124,6 +124,8 @@ fun IndexingStatusScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 indexingNotificationsEnabled = isNotificationChannelEnabled(context, AppNotifications.CHANNEL_INDEXING)
+                manualRefreshTick++
+                viewModel.refreshCounts()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -312,14 +314,7 @@ fun IndexingStatusScreen(
                 onSelectAllFolders = {
                     viewModel.setOcrIndexingFolders(allFolders = true, folders = emptySet())
                 },
-                onClearCache = {
-                    scope.launch(Dispatchers.IO) {
-                        TesseractOcr.clearCachedResults(context)
-                        withContext(Dispatchers.Main) {
-                            viewModel.refreshOcrCountsOnly()
-                        }
-                    }
-                }
+                onClearCache = viewModel::clearOcrCache
             )
 
             // 1b. AI Vision Batch Indexing Card
@@ -483,7 +478,8 @@ fun IndexingStatusScreen(
                 downloadTotalBytes = uiState.semantic.downloadTotalBytes,
                 downloadError = uiState.semantic.error,
                 onDownloadModel = viewModel::downloadSemanticModel,
-                onStopDownload = viewModel::stopSemanticIndexing
+                onStopDownload = viewModel::stopSemanticIndexing,
+                refreshTrigger = manualRefreshTick
             )
 
             // 4. Visual Knowledge Graph Indexing Card
@@ -603,6 +599,7 @@ fun IndexingStatusScreen(
 
     if (showModelRequiredDialog) {
         ModelDownloadRequiredDialog(
+            engineId = activeTargetEngineId,
             onDismiss = { showModelRequiredDialog = false },
             onDownloadModel = {
                 showModelRequiredDialog = false

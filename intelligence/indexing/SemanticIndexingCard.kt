@@ -159,17 +159,45 @@ fun SemanticIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "Search",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val semanticSubtitle = when {
+                    isDownloading -> if (semanticState.downloadTotalBytes > 0L) "Downloading model · $percent%" else "Downloading model…"
+                    !semanticState.isModelInstalled -> "Model not downloaded"
+                    !countsReady && !semanticState.isRunning && scopedTotal <= 0 -> "Loading…"
+                    scopedTotal <= 0 -> "No items in scope"
+                    else -> buildString {
+                        append(numberFormat.format(semanticState.processed.coerceAtMost(scopedTotal)))
+                        append(" / ")
+                        append(numberFormat.format(scopedTotal))
+                        append(" items")
+                        if (semanticState.failedCount > 0) {
+                            append(" · ")
+                            append(numberFormat.format(semanticState.failedCount))
+                            append(" skipped")
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Search",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = semanticSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("semantic_status_subtitle")
+                    )
+                }
 
                 if (semanticState.isRunning || isDownloading) {
                     IconButton(

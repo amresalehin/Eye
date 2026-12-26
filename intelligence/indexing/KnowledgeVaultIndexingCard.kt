@@ -144,7 +144,8 @@ fun KnowledgeVaultIndexingCard(
     downloadTotalBytes: Long = 0L,
     downloadError: String? = null,
     onDownloadModel: (() -> Unit)? = null,
-    onStopDownload: (() -> Unit)? = null
+    onStopDownload: (() -> Unit)? = null,
+    refreshTrigger: Int = 0
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -176,7 +177,7 @@ fun KnowledgeVaultIndexingCard(
     }
 
     // Stage 1 (Instant): discover top-level folders + indexed SQLite count without blocking on recursive storage walk.
-    LaunchedEffect(refreshTick, isModelInstalled) {
+    LaunchedEffect(refreshTick, refreshTrigger, isModelInstalled) {
         val fastSnapshot = withContext(Dispatchers.IO) {
             runCatching {
                 val appCtx = context.applicationContext
@@ -355,17 +356,35 @@ fun KnowledgeVaultIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "Knowledge",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val knowledgeSubtitle = when {
+                    isDownloadingModel -> if (downloadTotalBytes > 0L) "Downloading model · $downloadPercent%" else "Downloading model…"
+                    !effectiveModelInstalled -> "Model not downloaded"
+                    liveTotal > 0 -> "${numberFormat.format(liveProcessed.coerceAtMost(liveTotal))} / ${numberFormat.format(liveTotal)} files"
+                    liveProcessed > 0 -> "${numberFormat.format(liveProcessed)} files indexed"
+                    else -> "No files indexed"
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Knowledge",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = knowledgeSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("knowledge_status_subtitle")
+                    )
+                }
 
                 if (isDownloadingModel || isTaskActive) {
                     IconButton(

@@ -501,17 +501,47 @@ fun SpeechIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "Speech",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val speechNumberFormat = remember { java.text.NumberFormat.getIntegerInstance() }
+                val speechSubtitle = when {
+                    isDownloadingModel -> "Downloading model · $progressPercent%"
+                    isDeletingModel -> "Removing model…"
+                    needsCloudConfiguration -> "Cloud STT not configured"
+                    needsModelDownload -> "Whisper model not downloaded"
+                    liveTotal > 0 -> buildString {
+                        append(speechNumberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
+                        append(" / ")
+                        append(speechNumberFormat.format(liveTotal))
+                        append(" audio files")
+                        if (failedAudioFiles.isNotEmpty()) {
+                            append(" · ")
+                            append(speechNumberFormat.format(failedAudioFiles.size))
+                            append(" failed")
+                        }
+                    }
+                    else -> "No audio files found"
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Speech",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = speechSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("speech_status_subtitle")
+                    )
+                }
 
                 if (isTaskActive) {
                     IconButton(

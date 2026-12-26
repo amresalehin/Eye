@@ -40,13 +40,21 @@ fun FaceScanOptionsDialog(
 
 @Composable
 fun ModelDownloadRequiredDialog(
+    engineId: String = com.amresalehin.emregallery.people.engine.YoloFaceConstants.ENGINE_ID,
     onDismiss: () -> Unit,
     onDownloadModel: () -> Unit
 ) {
+    val isYolo = engineId == com.amresalehin.emregallery.people.engine.YoloFaceConstants.ENGINE_ID
+    val title = if (isYolo) "YOLO v5 Face Model Required" else "Buffalo_L Model Required"
+    val body = if (isYolo) {
+        "Face recognition uses the on-device YOLO v5 face model (YOLOv5n-Face + ArcFace embeddings). Please download the model pack to enable face detection and identity clustering."
+    } else {
+        "Face recognition uses the on-device Buffalo_L model (InsightFace SCRFD + ArcFace 512-d). Please download the model pack to enable face detection and identity clustering."
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Buffalo_L Model Required") },
-        text = { Text("Face recognition uses the on-device Buffalo_L model (InsightFace SCRFD + ArcFace 512-d). Please download the model pack to enable face detection and identity clustering.") },
+        title = { Text(title) },
+        text = { Text(body) },
         confirmButton = {
             Button(onClick = onDownloadModel) { Text("Download model") }
         },

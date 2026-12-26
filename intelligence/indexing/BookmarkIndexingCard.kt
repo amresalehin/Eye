@@ -100,7 +100,7 @@ private data class BookmarkIndexingCounts(
 fun BookmarkIndexingCard(
     cardBackground: Color,
     cardBorder: BorderStroke,
-    @Suppress("UNUSED_PARAMETER") numberFormat: NumberFormat,
+    numberFormat: NumberFormat,
     onOpenAiSettings: (() -> Unit)? = null,
     refreshTrigger: Int = 0,
     modifier: Modifier = Modifier
@@ -216,17 +216,43 @@ fun BookmarkIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "Bookmarks",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val bookmarkSubtitle = when {
+                    !isAiReady -> "AI not configured"
+                    liveTotal > 0 -> buildString {
+                        append(numberFormat.format(liveProcessed.coerceAtMost(liveTotal)))
+                        append(" / ")
+                        append(numberFormat.format(liveTotal))
+                        append(" bookmarks")
+                        if (failedCount > 0) {
+                            append(" · ")
+                            append(numberFormat.format(failedCount))
+                            append(" failed")
+                        }
+                    }
+                    else -> "No bookmarks saved"
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Bookmarks",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = bookmarkSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("bookmark_status_subtitle")
+                    )
+                }
 
                 if (isTaskActive) {
                     IconButton(

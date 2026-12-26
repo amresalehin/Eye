@@ -240,6 +240,22 @@ class IndexingForegroundService : Service() {
             val activeTargets = (if (requestedTask != null) listOf(requestedTask) else taskJobs.keys.toList())
                 .filter { taskJobs[it]?.isActive == true }
             if (activeTargets.isEmpty()) {
+                val restartTargets = if (requestedTask != null && requestedTask in RESUMABLE_TASKS) {
+                    listOf(requestedTask)
+                } else {
+                    getUnfinishedAndPendingTasks(applicationContext)
+                }
+                if (requestedTask != null) {
+                    pauseSignalFor(requestedTask).value = false
+                    updateState(task = requestedTask, running = false, paused = false)
+                }
+                if (restartTargets.isNotEmpty()) {
+                    savePendingResumeTasks(applicationContext, restartTargets)
+                    serviceScope.launch {
+                        resumePendingTimeoutTasksIfAny(applicationContext)
+                    }
+                    return START_STICKY
+                }
                 stopServiceIfIdle()
                 return START_NOT_STICKY
             }
@@ -254,8 +270,8 @@ class IndexingForegroundService : Service() {
         if (action == ACTION_STATUS) {
             val activeKeys = taskJobs.filterValues { it.isActive }.keys
             if (activeKeys.isEmpty()) {
-                listOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_MODEL, TASK_AI, TASK_SEMANTIC, TASK_SEMANTIC_MODEL, TASK_KNOWLEDGE, TASK_SPEECH, TASK_VISUAL_GRAPH, TASK_BOOKMARKS).forEach { t ->
-                    updateState(task = t, running = false, paused = false, error = null)
+                _taskStates.value.values.filter { it.running || it.paused }.forEach { snap ->
+                    updateState(task = snap.task, running = false, paused = false, error = null)
                 }
                 stopServiceIfIdle()
             } else {
@@ -729,7 +745,7 @@ class IndexingForegroundService : Service() {
             targetUrisOnly = targetUris,
             awaitIfResumed = { awaitResume(TASK_FACE); currentCoroutineContext().ensureActive() },
             onProgress = { p ->
-                val done = (alreadyDone + p.processed).coerceAtMost(relevantPhotos.size)
+                val done = p.processed.coerceAtMost(relevantPhotos.size)
                 val cluStateName = p.clusteringStage.state.name
                 val clusteringChanged = cluStateName != lastReportedClusteringState || cluStateName == "RUNNING"
                 if (done == 1 || done % 3 == 0 || done == relevantPhotos.size || clusteringChanged) {
@@ -1125,14 +1141,16 @@ class IndexingForegroundService : Service() {
         } else {
             allClips.filter { it.summary.isNullOrBlank() && it.aiTags.isEmpty() }
         }
-        val total = targets.size
-        if (total == 0) {
+        val totalTargets = targets.size
+        val totalClips = allClips.size
+        val alreadyEnriched = if (rescanAll) 0 else (totalClips - totalTargets).coerceAtLeast(0)
+        if (totalTargets == 0) {
             updateState(
                 task = TASK_BOOKMARKS,
                 running = false,
                 paused = false,
-                processed = allClips.size,
-                total = allClips.size,
+                processed = totalClips,
+                total = totalClips,
                 failed = 0,
                 currentItemName = "",
                 currentItemStatus = if (allClips.isEmpty()) "No bookmarks" else "All bookmarks enriched",
@@ -1141,21 +1159,21 @@ class IndexingForegroundService : Service() {
             return null
         }
 
-        var processed = 0
+        var processed = alreadyEnriched
         var failed = 0
         var lastFailureReason: String? = null
         updateState(
             task = TASK_BOOKMARKS,
             running = true,
             paused = pauseSignalFor(TASK_BOOKMARKS).value,
-            processed = 0,
-            total = total,
+            processed = processed,
+            total = totalClips,
             failed = 0,
             currentItemName = targets.first().title,
             currentItemStatus = "Starting…",
             error = null
         )
-        postProgress(TASK_BOOKMARKS, "Bookmarks", "0 / $total", 0, total, force = true)
+        postProgress(TASK_BOOKMARKS, "Bookmarks", "$processed / $totalClips", processed, totalClips, force = true)
 
         for (clip in targets) {
             awaitResume(TASK_BOOKMARKS)
@@ -1165,7 +1183,7 @@ class IndexingForegroundService : Service() {
                 running = true,
                 paused = pauseSignalFor(TASK_BOOKMARKS).value,
                 processed = processed,
-                total = total,
+                total = totalClips,
                 failed = failed,
                 currentItemName = clip.title,
                 currentItemStatus = "Enriching…",
@@ -1185,15 +1203,15 @@ class IndexingForegroundService : Service() {
                 running = true,
                 paused = pauseSignalFor(TASK_BOOKMARKS).value,
                 processed = processed,
-                total = total,
+                total = totalClips,
                 failed = failed,
                 currentItemName = clip.title,
-                currentItemStatus = "$processed / $total",
+                currentItemStatus = "$processed / $totalClips",
                 error = null
             )
-            postProgress(TASK_BOOKMARKS, "Bookmarks", "$processed / $total", processed, total)
+            postProgress(TASK_BOOKMARKS, "Bookmarks", "$processed / $totalClips", processed, totalClips)
         }
-        return if (failed > 0 && failed == total) lastFailureReason else null
+        return if (failed > 0 && failed == totalTargets) lastFailureReason else null
     }
 
     private suspend fun runAi(
@@ -2696,7 +2714,7 @@ class IndexingForegroundService : Service() {
         private const val TIMEOUT_CANCEL_REASON = "Foreground service time limit reached"
         private const val KEY_PENDING_RESUME_TASKS = "pending_timeout_resume_tasks"
         private const val KEY_UNFINISHED_TASKS = "unfinished_active_tasks"
-        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC, TASK_SPEECH, TASK_VISUAL_GRAPH)
+        private val RESUMABLE_TASKS = setOf(TASK_OCR, TASK_FACE, TASK_LOCATION, TASK_AI, TASK_SEMANTIC, TASK_KNOWLEDGE, TASK_SPEECH, TASK_VISUAL_GRAPH, TASK_BOOKMARKS)
         private val taskPrefsLock = Any()
 
         fun markTaskUnfinished(context: Context, task: String, unfinished: Boolean) {
@@ -2770,7 +2788,13 @@ class IndexingForegroundService : Service() {
         private suspend fun canAutoRun(appCtx: Context, task: String): Boolean = runCatching {
             when (task) {
                 TASK_AI -> AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS).isConfigured
-                TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
+                TASK_SEMANTIC, TASK_KNOWLEDGE -> SemanticModelManager.isInstalled(appCtx)
+                TASK_BOOKMARKS -> {
+                    val cfg = AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.BOOKMARKS)
+                    (cfg.isConfigured && cfg.enabled) ||
+                        com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
+                            .installedVisionProviderProfiles(appCtx).isNotEmpty()
+                }
                 TASK_FACE -> FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                     ?.isInstalled(appCtx) == true
                 TASK_SPEECH -> {
@@ -2838,8 +2862,10 @@ class IndexingForegroundService : Service() {
                         TASK_LOCATION -> startLocation(appCtx, rescanAll = false)
                         TASK_AI -> startAi(appCtx, rescanAll = false)
                         TASK_SEMANTIC -> startSemantic(appCtx, rescanAll = false)
+                        TASK_KNOWLEDGE -> startKnowledge(appCtx, rescanAll = false)
                         TASK_SPEECH -> startSpeechTranscription(appCtx, rescanAll = false)
                         TASK_VISUAL_GRAPH -> startVisualGraph(appCtx)
+                        TASK_BOOKMARKS -> startBookmarks(appCtx, rescanAll = false)
                     }
                 } catch (cancelled: CancellationException) {
                     failed.add(task)
@@ -2867,6 +2893,24 @@ class IndexingForegroundService : Service() {
                     .putBoolean(KEY_PAUSED, false)
                     .apply()
             }
+        }
+
+        fun clearIdleTaskSnapshot(context: Context, task: String) {
+            if (isTaskActiveInProcess(task)) return
+            _taskStates.update { current ->
+                if (current[task]?.running == true) current else current - task
+            }
+            runCatching {
+                context.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove("running_$task")
+                    .remove("paused_$task")
+                    .remove("processed_$task")
+                    .remove("total_$task")
+                    .remove("error_$task")
+                    .apply()
+            }
+            _stateVersion.update { it + 1L }
         }
 
         fun status(context: Context) = command(context, ACTION_STATUS)

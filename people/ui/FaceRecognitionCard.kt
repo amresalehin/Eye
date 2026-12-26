@@ -139,6 +139,9 @@ fun FaceRecognitionCard(
     val animatedScanProgress by animateFloatAsState(targetValue = scanProgress, label = "face_scan_progress")
 
     val isCompleted = isModelInstalled && !currentFindingState.isRunning && !isClusteringActive && effectiveTotalPhotos > 0 && currentFindingState.processed >= effectiveTotalPhotos && currentFindingState.failedCount == 0
+    val hasOnlyFailuresLeft = effectiveTotalPhotos > 0 &&
+        currentFindingState.processed >= effectiveTotalPhotos &&
+        currentFindingState.failedCount > 0
 
     var showTuningDialog by remember { mutableStateOf(false) }
 
@@ -204,15 +207,58 @@ fun FaceRecognitionCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "Face",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
+                val faceSubtitle = when {
+                    selectedOption == "disable" -> "Disabled"
+                    isDownloading -> "Downloading model · $downloadPercent%"
+                    !isModelInstalled -> "Model not downloaded"
+                    isClusteringActive -> currentFindingState.groupingStatus.ifBlank {
+                        currentClusteringState.statusMessage ?: "Clustering faces…"
+                    }
+                    !countsReady && !currentFindingState.isRunning && effectiveTotalPhotos <= 0 -> "Loading…"
+                    effectiveTotalPhotos <= 0 -> "No photos in scope"
+                    else -> buildString {
+                        append(numberFormat.format(currentFindingState.processed.coerceAtMost(effectiveTotalPhotos)))
+                        append(" / ")
+                        append(numberFormat.format(effectiveTotalPhotos))
+                        if (currentFindingState.totalDetected > 0) {
+                            append(" · ")
+                            append(numberFormat.format(currentFindingState.totalDetected))
+                            append(" faces")
+                        }
+                        if (currentClusteringState.summaries.isNotEmpty()) {
+                            append(" · ")
+                            append(numberFormat.format(currentClusteringState.summaries.size))
+                            append(" people")
+                        }
+                        if (currentFindingState.failedCount > 0) {
+                            append(" · ")
+                            append(numberFormat.format(currentFindingState.failedCount))
+                            append(" failed")
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Face",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = faceSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("face_status_subtitle")
+                    )
+                }
 
                 // Cancel/Stop action button when scanning or paused
                 if (isScanningRunning || isScanningPaused) {
@@ -242,6 +288,7 @@ fun FaceRecognitionCard(
                                 isCompleted -> onRescanRequested(selectedEngineId)
                                 isClusteringActive -> { /* clustering active */ }
                                 isScanningRunning || isScanningPaused -> onToggleFaceFinding(selectedEngineId)
+                                hasOnlyFailuresLeft && onRetryFailedFaces != null -> onRetryFailedFaces(selectedEngineId)
                                 selectedOption != "disable" -> onToggleFaceFinding(selectedEngineId)
                             }
                         },
@@ -395,9 +442,6 @@ fun FaceRecognitionCard(
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
-                                    val hasOnlyFailuresLeft = effectiveTotalPhotos > 0 &&
-                                        currentFindingState.processed >= effectiveTotalPhotos &&
-                                        currentFindingState.failedCount > 0
                                     Text(
                                         text = when {
                                             hasOnlyFailuresLeft -> "Retry (${currentFindingState.failedCount} failed)"
@@ -593,6 +637,31 @@ fun FaceRecognitionCard(
                     }
                 }
 
+                val faceVisibleError = currentFindingState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
+                val faceVisibleStatus = currentClusteringState.statusMessage?.takeIf { it.isNotBlank() }
+                    ?: currentFindingState.groupingStatus.takeIf { it.isNotBlank() }
+                if (faceVisibleError != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = faceVisibleError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("face_error_text")
+                    )
+                } else if (faceVisibleStatus != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = faceVisibleStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("face_status_message")
+                    )
+                }
+
                 Spacer(Modifier.height(14.dp))
 
                 IndexingCardActionButtonGrid(
@@ -652,7 +721,7 @@ fun FaceRecognitionCard(
                         }
                         add(
                             IndexingCardAction(
-                                label = "Re-cluster",
+                                label = if (currentClusteringState.summaries.isNotEmpty()) "Re-cluster" else "Cluster",
                                 leadingIcon = Icons.Outlined.Face,
                                 enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
                                     !isClusteringActive && !currentFindingState.isRunning,

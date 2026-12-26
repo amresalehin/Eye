@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel
@@ -241,15 +242,43 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "OCR",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
+                val ocrSubtitle = when {
+                    !countsReady && !ocrState.isRunning && indexingPhotoCount <= 0 -> "Loading…"
+                    indexingPhotoCount <= 0 -> "No photos in scope"
+                    else -> buildString {
+                        append(numberFormat.format(ocrState.processed.coerceAtMost(indexingPhotoCount)))
+                        append(" / ")
+                        append(numberFormat.format(indexingPhotoCount))
+                        append(" photos")
+                        if (isRunning && ocrState.itemsPerMinute > 0) {
+                            append(" · ")
+                            append(numberFormat.format(ocrState.itemsPerMinute))
+                            append("/min")
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "OCR",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = ocrSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("ocr_status_subtitle")
+                    )
+                }
 
                 // Optional Stop button when running/paused
                 if (ocrState.isRunning) {

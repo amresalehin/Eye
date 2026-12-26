@@ -252,6 +252,10 @@ fun KnowledgeGraphIndexingCard(
         scope.launch {
             withContext(Dispatchers.IO) {
                 kgStore.clearAll()
+                IndexingForegroundService.clearIdleTaskSnapshot(
+                    context.applicationContext,
+                    IndexingForegroundService.TASK_VISUAL_GRAPH
+                )
             }
             stats = KnowledgeGraphStats(0, 0, emptyMap())
             statusMessage = "Graph data cleared"
@@ -288,17 +292,39 @@ fun KnowledgeGraphIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
-                Text(
-                    text = "Graph",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val graphSubtitle = when {
+                    isDownloadingGliner -> "Downloading GLiNER · $progressPercent%"
+                    isTaskActive -> if (progressTotal > 0) {
+                        "${runModeLabel.ifBlank { "Building" }} · ${numberFormat.format(progressCurrent)} / ${numberFormat.format(progressTotal)}"
+                    } else {
+                        runModeLabel.ifBlank { "Working…" }
+                    }
+                    stats.totalEntities > 0 || stats.totalRelations > 0 ->
+                        "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
+                    else -> "Not built yet"
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Graph",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = graphSubtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("knowledge_graph_status_subtitle")
+                    )
+                }
 
                 if (isTaskActive) {
                     IconButton(

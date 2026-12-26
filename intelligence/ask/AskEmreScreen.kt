@@ -70,6 +70,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -104,6 +105,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
@@ -163,7 +165,14 @@ import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRo
 import com.amresalehin.emregallery.pkm.vault.VaultChatHistoryDialog
 import com.amresalehin.emregallery.pkm.vault.VaultTagCitedFilesDialog
 import com.amresalehin.emregallery.pkm.vault.VaultWorkspaceEditorDialog
+import com.amresalehin.emregallery.intelligence.research.EmreResearchHubContent
+import com.amresalehin.emregallery.intelligence.research.EmreResearchTab
 import com.amresalehin.emregallery.pkm.vault.isInAppEditableTextFile
+
+private enum class AskEmreTopTab(val label: String) {
+    CHAT("Chat"),
+    RESEARCH("Research")
+}
 
 private val CHAT_STARTER_PROMPTS = listOf(
     "Summarize my recent notes",
@@ -293,6 +302,10 @@ fun AskEmreScreen(
     val listState = rememberLazyListState()
     val workspaceStore = remember(context) { VaultWorkspaceStore.getInstance(context) }
 
+    var activeTopTab by rememberSaveable { mutableStateOf(AskEmreTopTab.CHAT) }
+    var researchSubTab by rememberSaveable { mutableStateOf(EmreResearchTab.RESEARCH) }
+    var showResearchProviderSettings by remember { mutableStateOf(false) }
+    var researchNewActionNonce by remember { mutableStateOf(0) }
     var composerText by rememberSaveable { mutableStateOf("") }
     var useVaultContext by rememberSaveable {
         mutableStateOf(askEmreUiPrefs.getBoolean(ASK_EMRE_USE_VAULT_CONTEXT_KEY, false))
@@ -418,6 +431,7 @@ fun AskEmreScreen(
 
     LaunchedEffect(externalAskEmreRequest?.requestId) {
         val req = externalAskEmreRequest ?: return@LaunchedEffect
+        activeTopTab = AskEmreTopTab.CHAT
         req.threadId?.let { tid ->
             activeThreadId = tid
         }
@@ -850,9 +864,10 @@ fun AskEmreScreen(
         // controls live in the Chat Options sheet instead of occupying permanent rows.
         AskEmreChatTopBar(
             engineSummary = engineSummary,
+            activeTopTab = activeTopTab,
+            researchSubTab = researchSubTab,
             onOpenMenu = onOpenMenu,
             onOpenAiSettings = onOpenAiSettings,
-            onOpenResearch = onOpenResearch,
             onOpenChatOptions = { showChatOptionsSheet = true },
             onOpenHistory = { showHistoryDialog = true },
             onNewChat = {
@@ -860,11 +875,47 @@ fun AskEmreScreen(
                 activeThreadId = null
                 chatTurns = emptyList()
                 composerText = ""
-            }
+            },
+            onOpenResearchProviders = { showResearchProviderSettings = true },
+            onTriggerResearchNewAction = { researchNewActionNonce++ }
         )
 
-        Spacer(Modifier.height(4.dp))
+        AskFloatingTabPillBar(
+            tabs = AskEmreTopTab.entries.map { it.label },
+            selectedIndex = AskEmreTopTab.entries.indexOf(activeTopTab),
+            onSelect = { idx ->
+                AskEmreTopTab.entries.getOrNull(idx)?.let { activeTopTab = it }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 8.dp)
+                .testTag("ask_emre_top_tab_switcher")
+        )
 
+        if (activeTopTab == AskEmreTopTab.RESEARCH) {
+            val researchBottomPadding by animateDpAsState(
+                targetValue = if (showBottomNavBar && !isImeVisible) 92.dp else 16.dp,
+                animationSpec = tween(160),
+                label = "ask_emre_research_bottom_padding"
+            )
+            EmreResearchHubContent(
+                activeTab = researchSubTab,
+                onSelectTab = { researchSubTab = it },
+                onOpenAiSettings = onOpenAiSettings,
+                onOpenLocalFile = ::openLocalDocument,
+                showProviderSettingsDialog = showResearchProviderSettings,
+                onOpenProviderSettings = { showResearchProviderSettings = true },
+                onDismissProviderSettingsDialog = { showResearchProviderSettings = false },
+                newActionNonce = researchNewActionNonce,
+                onTriggerNewAction = { researchNewActionNonce++ },
+                onBack = null,
+                bottomContentPadding = researchBottomPadding,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        } else {
         // 4. Full-Height Chat Message Stream
         if (isLoadingThread && chatTurns.isEmpty() && pendingUserPrompt == null) {
             Box(
@@ -1099,6 +1150,7 @@ fun AskEmreScreen(
             },
             onStop = { stopStreaming() }
         )
+        }
     }
 
     if (showChatOptionsSheet) {
@@ -1833,12 +1885,15 @@ fun AskEmreScreen(
 @Composable
 private fun AskEmreChatTopBar(
     engineSummary: AskLlmEngineSummary,
+    activeTopTab: AskEmreTopTab,
+    researchSubTab: EmreResearchTab,
     onOpenMenu: () -> Unit,
     onOpenAiSettings: () -> Unit,
-    onOpenResearch: () -> Unit = {},
     onOpenChatOptions: () -> Unit,
     onOpenHistory: () -> Unit,
-    onNewChat: () -> Unit
+    onNewChat: () -> Unit,
+    onOpenResearchProviders: () -> Unit,
+    onTriggerResearchNewAction: () -> Unit
 ) {
     Surface(
         shape = CircleShape,
@@ -1904,52 +1959,137 @@ private fun AskEmreChatTopBar(
                 )
             }
 
-            IconButton(
-                onClick = onOpenChatOptions,
-                modifier = Modifier.size(38.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Settings,
-                    contentDescription = "Chat options",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+            if (activeTopTab == AskEmreTopTab.CHAT) {
+                IconButton(
+                    onClick = onOpenChatOptions,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = "Chat options",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
 
-            IconButton(
-                onClick = onOpenResearch,
-                modifier = Modifier.size(38.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AutoAwesome,
-                    contentDescription = "Emre Research",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+                IconButton(
+                    onClick = onOpenHistory,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.History,
+                        contentDescription = "Chat history",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
-            IconButton(
-                onClick = onOpenHistory,
-                modifier = Modifier.size(38.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.History,
-                    contentDescription = "Chat history",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+                IconButton(
+                    onClick = onNewChat,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "New chat",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else {
+                if (researchSubTab == EmreResearchTab.RESEARCH) {
+                    IconButton(
+                        onClick = onOpenResearchProviders,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Search & Image Providers",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = onTriggerResearchNewAction,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = when (researchSubTab) {
+                                EmreResearchTab.AGENTS -> "New agent"
+                                EmreResearchTab.MEMORIES -> "Add memory"
+                                EmreResearchTab.AUTOMATIONS -> "New automation"
+                                EmreResearchTab.RESEARCH -> "Add"
+                            },
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
 
-            IconButton(
-                onClick = onNewChat,
-                modifier = Modifier.size(38.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = "New chat",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
+                IconButton(
+                    onClick = onOpenAiSettings,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = "AI Settings",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AskFloatingTabPillBar(
+    tabs: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier.height(44.dp)
+    ) {
+        CenteredScrollablePillRow(
+            modifier = Modifier.fillMaxSize(),
+            rowModifier = Modifier.fillMaxHeight(),
+            spacing = 4.dp,
+            contentPadding = PaddingValues(3.dp),
+            outlinedRow = false
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                val selected = selectedIndex == idx
+                Surface(
+                    onClick = { onSelect(idx) },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.inverseOnSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }

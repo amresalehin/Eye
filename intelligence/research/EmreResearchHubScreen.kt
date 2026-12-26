@@ -2,19 +2,18 @@ package com.amresalehin.emregallery.intelligence.research
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -24,15 +23,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Send
@@ -43,7 +45,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -58,12 +59,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.amresalehin.emregallery.core.ui.EmreMicIcon
 import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
+import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,12 +83,18 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class EmreResearchTab(val label: String) {
+internal enum class EmreResearchTab(val label: String) {
     RESEARCH("Research"),
     AGENTS("Agents"),
     MEMORIES("Memories"),
     AUTOMATIONS("Automations")
 }
+
+private val RESEARCH_CARD_SHAPE = RoundedCornerShape(18.dp)
+
+@Composable
+private fun researchCardBorder(): BorderStroke =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
 @Composable
 fun EmreResearchHubScreen(
@@ -85,11 +102,53 @@ fun EmreResearchHubScreen(
     onOpenAiSettings: () -> Unit = {},
     onOpenLocalFile: (File) -> Unit = {}
 ) {
+    var activeTab by rememberSaveable { mutableStateOf(EmreResearchTab.RESEARCH) }
+    var showProviderSettingsDialog by remember { mutableStateOf(false) }
+    var newActionNonce by remember { mutableStateOf(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        EmreResearchHubContent(
+            activeTab = activeTab,
+            onSelectTab = { activeTab = it },
+            onOpenAiSettings = onOpenAiSettings,
+            onOpenLocalFile = onOpenLocalFile,
+            showProviderSettingsDialog = showProviderSettingsDialog,
+            onOpenProviderSettings = { showProviderSettingsDialog = true },
+            onDismissProviderSettingsDialog = { showProviderSettingsDialog = false },
+            newActionNonce = newActionNonce,
+            onTriggerNewAction = { newActionNonce++ },
+            onBack = onBack,
+            bottomContentPadding = 20.dp,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+internal fun EmreResearchHubContent(
+    activeTab: EmreResearchTab,
+    onSelectTab: (EmreResearchTab) -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onOpenLocalFile: (File) -> Unit,
+    showProviderSettingsDialog: Boolean,
+    onOpenProviderSettings: () -> Unit,
+    onDismissProviderSettingsDialog: () -> Unit,
+    newActionNonce: Int = 0,
+    onTriggerNewAction: () -> Unit = {},
+    onBack: (() -> Unit)? = null,
+    bottomContentPadding: Dp = 16.dp,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember(context) { EmreKhojStore.getInstance(context) }
 
-    var activeTab by rememberSaveable { mutableStateOf(EmreResearchTab.RESEARCH) }
     var agents by remember { mutableStateOf<List<EmreAgentProfile>>(emptyList()) }
     var selectedAgentId by rememberSaveable { mutableStateOf(EmreKhojStore.AGENT_ID_RESEARCHER) }
     var memories by remember { mutableStateOf<List<EmreMemoryItem>>(emptyList()) }
@@ -97,6 +156,7 @@ fun EmreResearchHubScreen(
     var starterPrompts by remember { mutableStateOf<List<String>>(emptyList()) }
 
     var queryText by rememberSaveable { mutableStateOf("") }
+    var filterText by rememberSaveable { mutableStateOf("") }
     var isResearching by remember { mutableStateOf(false) }
     var statusLabel by remember { mutableStateOf("") }
     var streamingText by remember { mutableStateOf("") }
@@ -109,7 +169,6 @@ fun EmreResearchHubScreen(
     var showNewAutomationDialog by remember { mutableStateOf(false) }
     var editingAutomation by remember { mutableStateOf<EmreScheduledAutomation?>(null) }
     var runningAutomationId by remember { mutableStateOf<String?>(null) }
-    var showProviderSettingsDialog by remember { mutableStateOf(false) }
     var generatedAssetTitle by remember { mutableStateOf("") }
     var generatedAssetPreview by remember { mutableStateOf("") }
     var generatedAssetFile by remember { mutableStateOf<File?>(null) }
@@ -130,6 +189,17 @@ fun EmreResearchHubScreen(
     }
 
     LaunchedEffect(Unit) { reloadAll() }
+
+    LaunchedEffect(newActionNonce) {
+        if (newActionNonce > 0) {
+            when (activeTab) {
+                EmreResearchTab.AGENTS -> showNewAgentDialog = true
+                EmreResearchTab.MEMORIES -> showNewMemoryDialog = true
+                EmreResearchTab.AUTOMATIONS -> showNewAutomationDialog = true
+                EmreResearchTab.RESEARCH -> Unit
+            }
+        }
+    }
 
     val activeAgent = remember(agents, selectedAgentId) {
         agents.firstOrNull { it.id == selectedAgentId }
@@ -237,73 +307,75 @@ fun EmreResearchHubScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                    }
-                    Text(
-                        text = "Emre Research",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    when (activeTab) {
-                        EmreResearchTab.AGENTS -> IconButton(onClick = { showNewAgentDialog = true }) {
-                            Icon(Icons.Outlined.Add, contentDescription = "New agent")
-                        }
-                        EmreResearchTab.MEMORIES -> IconButton(onClick = { showNewMemoryDialog = true }) {
-                            Icon(Icons.Outlined.Add, contentDescription = "Add memory")
-                        }
-                        EmreResearchTab.AUTOMATIONS -> IconButton(onClick = { showNewAutomationDialog = true }) {
-                            Icon(Icons.Outlined.Add, contentDescription = "New automation")
-                        }
-                        EmreResearchTab.RESEARCH -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { showProviderSettingsDialog = true }) {
-                                Icon(Icons.Outlined.Tune, contentDescription = "Search & Image Providers")
-                            }
-                            IconButton(onClick = onOpenAiSettings) {
-                                Icon(Icons.Outlined.Settings, contentDescription = "AI Settings")
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                // Centered monochrome pill tabs
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                ) {
-                    EmreResearchTab.entries.forEach { tab ->
-                        ResearchChoicePill(
-                            label = tab.label,
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab }
-                        )
-                    }
-                }
+    val isResearchTab = activeTab == EmreResearchTab.RESEARCH
+    val activeInputValue = if (isResearchTab) queryText else filterText
+    val voiceInput = rememberVoiceInputController(
+        onPartialResult = { partial ->
+            if (isResearchTab) queryText = partial else filterText = partial
+        },
+        onFinalResult = { finalText ->
+            if (isResearchTab) {
+                queryText = finalText
+                if (finalText.isNotBlank()) launchResearch(finalText)
+            } else {
+                filterText = finalText
             }
-        }
-    ) { innerPadding ->
+        },
+        onError = {}
+    )
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Single unified search capsule bar (no redundant title header)
+        ResearchSearchBarCapsule(
+            value = activeInputValue,
+            onValueChange = { updated ->
+                if (isResearchTab) queryText = updated else filterText = updated
+            },
+            placeholder = when {
+                voiceInput.isListening -> "Listening…"
+                voiceInput.isTranscribing -> "Transcribing…"
+                activeTab == EmreResearchTab.RESEARCH -> "Ask or research anything…"
+                activeTab == EmreResearchTab.AGENTS -> "Search agents…"
+                activeTab == EmreResearchTab.MEMORIES -> "Search memories…"
+                else -> "Search automations…"
+            },
+            isResearchTab = isResearchTab,
+            isResearching = isResearching,
+            isListening = voiceInput.isListening,
+            isTranscribing = voiceInput.isTranscribing,
+            onBack = onBack,
+            onClear = {
+                if (isResearchTab) queryText = "" else filterText = ""
+            },
+            onToggleVoice = voiceInput.toggleListening,
+            onSubmit = {
+                voiceInput.stopListening()
+                if (isResearchTab) launchResearch(queryText)
+            },
+            onOpenProviderSettings = if (onBack != null && isResearchTab) onOpenProviderSettings else null,
+            onOpenAiSettings = if (onBack != null && isResearchTab) onOpenAiSettings else null,
+            onAddItem = if (onBack != null && !isResearchTab) onTriggerNewAction else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+
+        // Centered choice pill row for Research sections
+        FileToolScrollableChoicePillRow(
+            options = EmreResearchTab.entries,
+            selectedOption = activeTab,
+            labelFor = { it.label },
+            onSelect = onSelectTab,
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 8.dp)
+                .testTag("emre_research_section_pills")
+        )
+
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+                .fillMaxWidth()
+                .weight(1f)
         ) {
             when (activeTab) {
                 EmreResearchTab.RESEARCH -> ResearchTabContent(
@@ -334,15 +406,17 @@ fun EmreResearchHubScreen(
                             }
                         }
                     },
-                    onOpenLocalFile = onOpenLocalFile
+                    onOpenLocalFile = onOpenLocalFile,
+                    bottomContentPadding = bottomContentPadding
                 )
 
                 EmreResearchTab.AGENTS -> AgentsTabContent(
                     agents = agents,
+                    filterQuery = filterText,
                     selectedAgentId = selectedAgentId,
                     onSelectAgent = {
                         selectedAgentId = it.id
-                        activeTab = EmreResearchTab.RESEARCH
+                        onSelectTab(EmreResearchTab.RESEARCH)
                     },
                     onEditAgent = { editingAgent = it },
                     onDeleteAgent = { agent ->
@@ -350,11 +424,13 @@ fun EmreResearchHubScreen(
                             store.deleteAgent(agent.id)
                             reloadAll()
                         }
-                    }
+                    },
+                    bottomContentPadding = bottomContentPadding
                 )
 
                 EmreResearchTab.MEMORIES -> MemoriesTabContent(
                     memories = memories,
+                    filterQuery = filterText,
                     onTogglePin = { item ->
                         scope.launch(Dispatchers.IO) {
                             store.updateMemory(item.copy(pinned = !item.pinned))
@@ -367,11 +443,13 @@ fun EmreResearchHubScreen(
                             store.deleteMemory(item.id)
                             reloadAll()
                         }
-                    }
+                    },
+                    bottomContentPadding = bottomContentPadding
                 )
 
                 EmreResearchTab.AUTOMATIONS -> AutomationsTabContent(
                     automations = automations,
+                    filterQuery = filterText,
                     runningAutomationId = runningAutomationId,
                     onToggleEnabled = { auto, enabled ->
                         scope.launch(Dispatchers.IO) {
@@ -400,7 +478,8 @@ fun EmreResearchHubScreen(
                             reloadAll()
                         }
                     },
-                    onOpenFile = onOpenLocalFile
+                    onOpenFile = onOpenLocalFile,
+                    bottomContentPadding = bottomContentPadding
                 )
             }
         }
@@ -477,11 +556,11 @@ fun EmreResearchHubScreen(
         ProviderSettingsDialog(
             initialSearch = remember { EmreWebSearchSettings.load(context) },
             initialImage = remember { EmreImageGenSettings.load(context) },
-            onDismiss = { showProviderSettingsDialog = false },
+            onDismiss = onDismissProviderSettingsDialog,
             onSave = { searchCfg, imageCfg ->
                 EmreWebSearchSettings.save(context, searchCfg)
                 EmreImageGenSettings.save(context, imageCfg)
-                showProviderSettingsDialog = false
+                onDismissProviderSettingsDialog()
                 Toast.makeText(
                     context,
                     "Search: ${searchCfg.provider.label} · Image: ${imageCfg.provider.label}",
@@ -489,6 +568,222 @@ fun EmreResearchHubScreen(
                 ).show()
             }
         )
+    }
+}
+
+@Composable
+private fun ResearchSearchBarCapsule(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    isResearchTab: Boolean,
+    isResearching: Boolean,
+    isListening: Boolean,
+    isTranscribing: Boolean,
+    onBack: (() -> Unit)?,
+    onClear: () -> Unit,
+    onToggleVoice: () -> Unit,
+    onSubmit: () -> Unit,
+    onOpenProviderSettings: (() -> Unit)?,
+    onOpenAiSettings: (() -> Unit)?,
+    onAddItem: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = modifier
+            .height(52.dp)
+            .testTag("emre_research_search_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = if (isResearchTab) ImeAction.Send else ImeAction.Search
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (isResearchTab && value.isNotBlank() && !isResearching) onSubmit()
+                        },
+                        onSearch = {
+                            if (isResearchTab && value.isNotBlank() && !isResearching) onSubmit()
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (value.isNotEmpty() && !isResearching) {
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Clear",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onToggleVoice,
+                enabled = !isResearching && !isTranscribing,
+                modifier = Modifier.size(36.dp)
+            ) {
+                if (isTranscribing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                } else {
+                    Icon(
+                        imageVector = EmreMicIcon,
+                        contentDescription = if (isListening) "Stop voice input" else "Voice input",
+                        tint = if (isListening) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            if (onOpenProviderSettings != null) {
+                IconButton(
+                    onClick = onOpenProviderSettings,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tune,
+                        contentDescription = "Search & Image Providers",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            if (onOpenAiSettings != null) {
+                IconButton(
+                    onClick = onOpenAiSettings,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = "AI Settings",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+
+            if (onAddItem != null) {
+                IconButton(
+                    onClick = onAddItem,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Add",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (isResearchTab) {
+                Spacer(Modifier.width(2.dp))
+                val canRun = value.isNotBlank() && !isResearching
+                Surface(
+                    shape = CircleShape,
+                    color = if (canRun || isResearching) {
+                        MaterialTheme.colorScheme.inverseSurface
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = canRun) { onSubmit() }
+                        .testTag("emre_research_submit_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isResearching) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.inverseOnSurface
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Send,
+                                contentDescription = "Run research",
+                                tint = if (canRun) {
+                                    MaterialTheme.colorScheme.inverseOnSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -524,7 +819,6 @@ private fun ResearchChoicePill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResearchTabContent(
     agents: List<EmreAgentProfile>,
@@ -543,125 +837,113 @@ private fun ResearchTabContent(
     generatedAssetPreview: String,
     generatedAssetFile: File?,
     onSaveToVault: (EmreResearchReport) -> Unit,
-    onOpenLocalFile: (File) -> Unit
+    onOpenLocalFile: (File) -> Unit,
+    bottomContentPadding: Dp
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 4.dp,
+            bottom = bottomContentPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                agents.forEach { agent ->
-                    ResearchChoicePill(
-                        label = agent.name,
-                        selected = agent.id == activeAgent.id,
-                        onClick = { onSelectAgent(agent) }
-                    )
-                }
-            }
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EmreTextField(
-                    value = queryText,
-                    onValueChange = onQueryChange,
-                    placeholder = { Text("Ask or filter: dt>=\"last week\" file:\"*.md\"") },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4
-                )
+        // Separated card: Agent picker
+        if (agents.isNotEmpty()) {
+            item {
                 Surface(
-                    onClick = { onRunResearch(queryText) },
-                    enabled = queryText.isNotBlank() && !isResearching,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    modifier = Modifier.size(48.dp)
+                    shape = RESEARCH_CARD_SHAPE,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = researchCardBorder(),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (isResearching) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.inverseOnSurface
-                            )
-                        } else {
-                            Icon(Icons.Outlined.Send, contentDescription = "Run research")
-                        }
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Agent",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FileToolScrollableChoicePillRow(
+                            options = agents,
+                            selectedOption = activeAgent,
+                            labelFor = { it.name },
+                            onSelect = onSelectAgent
+                        )
                     }
                 }
             }
         }
 
-        // Quick filter syntax inserts
+        // Separated card: Quick filters & generators
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RESEARCH_CARD_SHAPE,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = researchCardBorder(),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                listOf(
-                    "dt>=\"last week\"",
-                    "file:\"*.md\"",
-                    "file:\"*.org\"",
-                    "+\"exact\"",
-                    "-\"exclude\""
-                ).forEach { token ->
-                    ResearchChoicePill(
-                        label = token,
-                        selected = false,
-                        onClick = {
-                            val sep = if (queryText.isBlank() || queryText.endsWith(" ")) "" else " "
-                            onQueryChange("$queryText$sep$token ")
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CenteredScrollablePillRow(
+                        spacing = 8.dp,
+                        outlinedRow = false
+                    ) {
+                        listOf(
+                            "dt>=\"last week\"",
+                            "file:\"*.md\"",
+                            "file:\"*.org\"",
+                            "+\"exact\"",
+                            "-\"exclude\""
+                        ).forEach { token ->
+                            ResearchChoicePill(
+                                label = token,
+                                selected = false,
+                                onClick = {
+                                    val sep = if (queryText.isBlank() || queryText.endsWith(" ")) "" else " "
+                                    onQueryChange("$queryText$sep$token ")
+                                }
+                            )
                         }
-                    )
-                }
-            }
-        }
+                    }
 
-        // Quick diagram & image creation pills
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ResearchChoicePill(
-                    label = "Mermaid",
-                    selected = false,
-                    onClick = { onGenerateAsset("mermaid") }
-                )
-                ResearchChoicePill(
-                    label = "Excalidraw",
-                    selected = false,
-                    onClick = { onGenerateAsset("excalidraw") }
-                )
-                ResearchChoicePill(
-                    label = "Image",
-                    selected = false,
-                    onClick = { onGenerateAsset("image") }
-                )
+                    CenteredScrollablePillRow(
+                        spacing = 8.dp,
+                        outlinedRow = false
+                    ) {
+                        ResearchChoicePill(
+                            label = "Mermaid",
+                            selected = false,
+                            onClick = { onGenerateAsset("mermaid") }
+                        )
+                        ResearchChoicePill(
+                            label = "Excalidraw",
+                            selected = false,
+                            onClick = { onGenerateAsset("excalidraw") }
+                        )
+                        ResearchChoicePill(
+                            label = "Image",
+                            selected = false,
+                            onClick = { onGenerateAsset("image") }
+                        )
+                    }
+                }
             }
         }
 
         if (generatedAssetTitle.isNotBlank()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RESEARCH_CARD_SHAPE,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    border = researchCardBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -703,9 +985,9 @@ private fun ResearchTabContent(
         if (isResearching && statusLabel.isNotBlank()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RESEARCH_CARD_SHAPE,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    border = researchCardBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -723,9 +1005,9 @@ private fun ResearchTabContent(
         if (streamingText.isNotBlank()) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RESEARCH_CARD_SHAPE,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    border = researchCardBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -759,9 +1041,9 @@ private fun ResearchTabContent(
                         }
 
                         if (report != null && report.citations.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            CenteredScrollablePillRow(
+                                spacing = 8.dp,
+                                outlinedRow = false
                             ) {
                                 report.citations.forEach { citation ->
                                     ResearchChoicePill(
@@ -784,34 +1066,30 @@ private fun ResearchTabContent(
 
         val suggestions = report?.followUpQuestions?.takeIf { it.isNotEmpty() } ?: starterPrompts
         if (!isResearching && suggestions.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    suggestions.forEach { prompt ->
-                        Surface(
-                            onClick = { onRunResearch(prompt) },
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = prompt,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
+            items(suggestions) { prompt ->
+                Surface(
+                    onClick = { onRunResearch(prompt) },
+                    shape = RESEARCH_CARD_SHAPE,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = researchCardBorder(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
@@ -819,79 +1097,116 @@ private fun ResearchTabContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentsTabContent(
     agents: List<EmreAgentProfile>,
+    filterQuery: String,
     selectedAgentId: String,
     onSelectAgent: (EmreAgentProfile) -> Unit,
     onEditAgent: (EmreAgentProfile) -> Unit,
-    onDeleteAgent: (EmreAgentProfile) -> Unit
+    onDeleteAgent: (EmreAgentProfile) -> Unit,
+    bottomContentPadding: Dp
 ) {
+    val filtered = remember(agents, filterQuery) {
+        val q = filterQuery.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) agents else agents.filter {
+            it.name.lowercase(Locale.ROOT).contains(q) ||
+                it.description.lowercase(Locale.ROOT).contains(q)
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 4.dp,
+            bottom = bottomContentPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(agents, key = { it.id }) { agent ->
-            Surface(
-                onClick = { onSelectAgent(agent) },
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    width = if (agent.id == selectedAgentId) 1.5.dp else 1.dp,
-                    color = if (agent.id == selectedAgentId) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                    }
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (filtered.isEmpty()) {
+            item {
+                Surface(
+                    shape = RESEARCH_CARD_SHAPE,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = researchCardBorder(),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = agent.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = { onEditAgent(agent) }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "Edit agent", modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (filterQuery.isBlank()) "No agents yet" else "No matching agents",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp, horizontal = 16.dp)
+                    )
+                }
+            }
+        } else {
+            items(filtered, key = { it.id }) { agent ->
+                Surface(
+                    onClick = { onSelectAgent(agent) },
+                    shape = RESEARCH_CARD_SHAPE,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = if (agent.id == selectedAgentId) 1.5.dp else 1.dp,
+                        color = if (agent.id == selectedAgentId) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                         }
-                        if (!agent.isBuiltIn) {
-                            IconButton(onClick = { onDeleteAgent(agent) }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete agent", modifier = Modifier.size(18.dp))
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = agent.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { onEditAgent(agent) }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit agent", modifier = Modifier.size(18.dp))
+                            }
+                            if (!agent.isBuiltIn) {
+                                IconButton(onClick = { onDeleteAgent(agent) }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete agent", modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
-                    }
-                    if (agent.description.isNotBlank()) {
-                        Text(
-                            text = agent.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        agent.enabledCapabilities.forEach { cap ->
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        if (agent.description.isNotBlank()) {
+                            Text(
+                                text = agent.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (agent.enabledCapabilities.isNotEmpty()) {
+                            CenteredScrollablePillRow(
+                                spacing = 6.dp,
+                                outlinedRow = false
                             ) {
-                                Text(
-                                    text = cap.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                agent.enabledCapabilities.forEach { cap ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            text = cap.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -904,13 +1219,14 @@ private fun AgentsTabContent(
 @Composable
 private fun MemoriesTabContent(
     memories: List<EmreMemoryItem>,
+    filterQuery: String,
     onTogglePin: (EmreMemoryItem) -> Unit,
     onEdit: (EmreMemoryItem) -> Unit,
-    onDelete: (EmreMemoryItem) -> Unit
+    onDelete: (EmreMemoryItem) -> Unit,
+    bottomContentPadding: Dp
 ) {
-    var search by rememberSaveable { mutableStateOf("") }
-    val filtered = remember(memories, search) {
-        val q = search.trim().lowercase(Locale.ROOT)
+    val filtered = remember(memories, filterQuery) {
+        val q = filterQuery.trim().lowercase(Locale.ROOT)
         if (q.isEmpty()) memories else memories.filter {
             it.content.lowercase(Locale.ROOT).contains(q) || it.category.lowercase(Locale.ROOT).contains(q)
         }
@@ -918,37 +1234,39 @@ private fun MemoriesTabContent(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 4.dp,
+            bottom = bottomContentPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            EmreTextField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = { Text("Search memories") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
         if (filtered.isEmpty()) {
             item {
-                Text(
-                    text = "No saved memories yet",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp)
-                )
+                Surface(
+                    shape = RESEARCH_CARD_SHAPE,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = researchCardBorder(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (filterQuery.isBlank()) "No saved memories yet" else "No matching memories",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp, horizontal = 16.dp)
+                    )
+                }
             }
         } else {
             items(filtered, key = { it.id }) { item ->
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RESEARCH_CARD_SHAPE,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    border = researchCardBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -984,38 +1302,58 @@ private fun MemoriesTabContent(
 @Composable
 private fun AutomationsTabContent(
     automations: List<EmreScheduledAutomation>,
+    filterQuery: String,
     runningAutomationId: String?,
     onToggleEnabled: (EmreScheduledAutomation, Boolean) -> Unit,
     onRunNow: (EmreScheduledAutomation) -> Unit,
     onEdit: (EmreScheduledAutomation) -> Unit,
     onDelete: (EmreScheduledAutomation) -> Unit,
-    onOpenFile: (File) -> Unit
+    onOpenFile: (File) -> Unit,
+    bottomContentPadding: Dp
 ) {
     val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+    val filtered = remember(automations, filterQuery) {
+        val q = filterQuery.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) automations else automations.filter {
+            it.title.lowercase(Locale.ROOT).contains(q) || it.prompt.lowercase(Locale.ROOT).contains(q)
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 4.dp,
+            bottom = bottomContentPadding
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (automations.isEmpty()) {
+        if (filtered.isEmpty()) {
             item {
-                Text(
-                    text = "No scheduled automations yet",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp)
-                )
+                Surface(
+                    shape = RESEARCH_CARD_SHAPE,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = researchCardBorder(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (filterQuery.isBlank()) "No scheduled automations yet" else "No matching automations",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp, horizontal = 16.dp)
+                    )
+                }
             }
         } else {
-            items(automations, key = { it.id }) { auto ->
+            items(filtered, key = { it.id }) { auto ->
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RESEARCH_CARD_SHAPE,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    border = researchCardBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1106,7 +1444,6 @@ private fun AutomationsTabContent(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentEditorDialog(
     initial: EmreAgentProfile?,
@@ -1153,9 +1490,9 @@ private fun AgentEditorDialog(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                CenteredScrollablePillRow(
+                    spacing = 6.dp,
+                    outlinedRow = false
                 ) {
                     EmreAgentToolCapability.entries.forEach { cap ->
                         val selected = cap in capabilities
@@ -1233,20 +1570,12 @@ private fun MemoryEditorDialog(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    EmreMemoryItem.ALL_CATEGORIES.forEach { cat ->
-                        ResearchChoicePill(
-                            label = cat,
-                            selected = category == cat,
-                            onClick = { category = cat }
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = EmreMemoryItem.ALL_CATEGORIES,
+                    selectedOption = category,
+                    labelFor = { it },
+                    onSelect = { category = it }
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1307,20 +1636,14 @@ private fun AutomationEditorDialog(
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AutomationSchedulePreset.entries.forEach { preset ->
-                        ResearchChoicePill(
-                            label = preset.label,
-                            selected = EmreCronEngine.normalize(cron) == preset.cron,
-                            onClick = { cron = preset.cron }
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = AutomationSchedulePreset.entries,
+                    selectedOption = AutomationSchedulePreset.entries.firstOrNull {
+                        EmreCronEngine.normalize(cron) == it.cron
+                    },
+                    labelFor = { it.label },
+                    onSelect = { cron = it.cron }
+                )
                 EmreTextField(
                     value = cron,
                     onValueChange = { cron = it },
@@ -1333,20 +1656,12 @@ private fun AutomationEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (agents.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        agents.forEach { ag ->
-                            ResearchChoicePill(
-                                label = ag.name,
-                                selected = agentId == ag.id,
-                                onClick = { agentId = ag.id }
-                            )
-                        }
-                    }
+                    FileToolScrollableChoicePillRow(
+                        options = agents,
+                        selectedOption = agents.firstOrNull { it.id == agentId },
+                        labelFor = { it.name },
+                        onSelect = { agentId = it.id }
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1379,7 +1694,7 @@ private fun AutomationEditorDialog(
         }
     )
 }
-@OptIn(ExperimentalLayoutApi::class)
+
 @Composable
 private fun ProviderSettingsDialog(
     initialSearch: EmreWebSearchConfig,
@@ -1400,6 +1715,7 @@ private fun ProviderSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         title = { Text("Search & Image Providers") },
         text = {
             Column(
@@ -1409,18 +1725,12 @@ private fun ProviderSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Web Search", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EmreWebSearchProvider.entries.forEach { p ->
-                        ResearchChoicePill(
-                            label = p.label,
-                            selected = searchProvider == p,
-                            onClick = { searchProvider = p }
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = EmreWebSearchProvider.entries,
+                    selectedOption = searchProvider,
+                    labelFor = { it.label },
+                    onSelect = { searchProvider = it }
+                )
                 if (searchProvider != EmreWebSearchProvider.DUCKDUCKGO) {
                     EmreTextField(
                         value = searchBaseUrl,
@@ -1461,18 +1771,12 @@ private fun ProviderSettingsDialog(
 
                 Spacer(Modifier.height(4.dp))
                 Text("Image Generation", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EmreImageGenProvider.entries.forEach { p ->
-                        ResearchChoicePill(
-                            label = p.label,
-                            selected = imageProvider == p,
-                            onClick = { imageProvider = p }
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = EmreImageGenProvider.entries,
+                    selectedOption = imageProvider,
+                    labelFor = { it.label },
+                    onSelect = { imageProvider = it }
+                )
                 EmreTextField(
                     value = imageBaseUrl,
                     onValueChange = { imageBaseUrl = it },

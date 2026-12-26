@@ -102,6 +102,8 @@ object KnowledgeVaultManager {
         prefs.edit().apply {
             if (path.isNullOrBlank()) remove(KEY_VAULT_ROOT) else putString(KEY_VAULT_ROOT, path.trim())
         }.apply()
+        UnifiedKnowledgeIndexer.invalidateCountCache()
+        KnowledgeLinkEvents.notifyChanged()
     }
 
     fun getIndexedFolders(context: Context): List<File> {
@@ -122,8 +124,25 @@ object KnowledgeVaultManager {
         val updated = LinkedHashSet(prefs.getStringSet(KEY_INDEXED_FOLDERS, emptySet()).orEmpty())
         updated.add(dir.absolutePath)
         prefs.edit().putStringSet(KEY_INDEXED_FOLDERS, updated).apply()
+        UnifiedKnowledgeIndexer.invalidateCountCache()
         KnowledgeLinkEvents.notifyChanged()
         return true
+    }
+
+    fun replaceIndexedFolders(context: Context, paths: Collection<String>) {
+        val cleaned = LinkedHashSet<String>()
+        for (raw in paths) {
+            val clean = raw.trim()
+            if (clean.isEmpty()) continue
+            val dir = File(clean)
+            if (dir.exists() && dir.isDirectory) {
+                cleaned.add(dir.absolutePath)
+            }
+        }
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putStringSet(KEY_INDEXED_FOLDERS, cleaned).apply()
+        UnifiedKnowledgeIndexer.invalidateCountCache()
+        KnowledgeLinkEvents.notifyChanged()
     }
 
     fun removeIndexedFolder(context: Context, path: String) {
@@ -134,6 +153,7 @@ object KnowledgeVaultManager {
         updated.remove(clean)
         updated.remove(File(clean).absolutePath)
         prefs.edit().putStringSet(KEY_INDEXED_FOLDERS, updated).apply()
+        UnifiedKnowledgeIndexer.invalidateCountCache()
         KnowledgeLinkEvents.notifyChanged()
     }
 
@@ -145,6 +165,7 @@ object KnowledgeVaultManager {
     fun setFullStorageIndexingEnabled(context: Context, enabled: Boolean) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_FULL_STORAGE_INDEXING, enabled).apply()
+        UnifiedKnowledgeIndexer.invalidateCountCache()
         KnowledgeLinkEvents.notifyChanged()
     }
 

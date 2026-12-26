@@ -1831,11 +1831,11 @@ class IndexingForegroundService : Service() {
     private suspend fun runKnowledge(rescanAll: Boolean): String? {
         val appCtx = applicationContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        if (!SemanticModelManager.isInstalled(appCtx, profile)) {
+        if (!SemanticModelManager.isKnowledgeModelInstalled(appCtx, profile)) {
             return "Embedding model (${profile.displayName}) is not installed."
         }
         val totalFiles = withContext(Dispatchers.IO) {
-            com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx)
+            com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx, forceRefresh = true)
         }
         updateState(
             task = TASK_KNOWLEDGE,
@@ -1843,6 +1843,7 @@ class IndexingForegroundService : Service() {
             paused = false,
             processed = 0,
             total = totalFiles,
+            failed = 0,
             currentItemName = "",
             error = null
         )
@@ -1856,13 +1857,14 @@ class IndexingForegroundService : Service() {
                     currentCoroutineContext().ensureActive()
                     awaitResume(TASK_KNOWLEDGE)
                 },
-                onProgress = { processed, total, currentName ->
+                onProgressWithFailures = { processed, total, failed, currentName ->
                     updateState(
                         task = TASK_KNOWLEDGE,
                         running = true,
                         paused = pauseSignalFor(TASK_KNOWLEDGE).value,
                         processed = processed,
                         total = total,
+                        failed = failed,
                         currentItemName = currentName,
                         error = null
                     )
@@ -2789,7 +2791,8 @@ class IndexingForegroundService : Service() {
         private suspend fun canAutoRun(appCtx: Context, task: String): Boolean = runCatching {
             when (task) {
                 TASK_AI -> AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS).isConfigured
-                TASK_SEMANTIC, TASK_KNOWLEDGE -> SemanticModelManager.isInstalled(appCtx)
+                TASK_SEMANTIC -> SemanticModelManager.isInstalled(appCtx)
+                TASK_KNOWLEDGE -> SemanticModelManager.isKnowledgeModelInstalled(appCtx)
                 TASK_BOOKMARKS -> {
                     val cfg = AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.BOOKMARKS)
                     (cfg.isConfigured && cfg.enabled) ||

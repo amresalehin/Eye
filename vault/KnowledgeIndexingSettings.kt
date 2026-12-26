@@ -214,6 +214,7 @@ object KnowledgeIndexingSettings {
                 putString(KEY_CUSTOM_EXTENSIONS, cleanedExts.sorted().joinToString(", "))
             }
         }.apply()
+        UnifiedKnowledgeIndexer.invalidateCountCache()
         KnowledgeLinkEvents.notifyChanged()
     }
 
@@ -228,6 +229,7 @@ object KnowledgeIndexingSettings {
             .remove(KEY_CHUNK_WORD_LIMIT)
             .remove(KEY_CHUNK_WORD_OVERLAP)
             .apply()
+        UnifiedKnowledgeIndexer.invalidateCountCache()
         KnowledgeLinkEvents.notifyChanged()
     }
 

@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.pkm.vault.KnowledgeLinkEvents
+import com.amresalehin.emregallery.pkm.vault.KnowledgeUri
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.TagSpacesSidecarCodec
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
@@ -123,6 +124,7 @@ private fun KnowledgeVaultIcon(
 private data class VaultIndexingSnapshot(
     val totalFiles: Int = 0,
     val indexedDocs: Int = 0,
+    val failedDocs: Int = 0,
     val vaultPathDisplay: String = "Device Storage",
     val vaultFullPath: String = "",
     val fullStorageEnabled: Boolean = true,
@@ -157,6 +159,7 @@ fun KnowledgeVaultIndexingCard(
     val isPaused = knowledgeTask?.running == true && knowledgeTask.paused == true
     val isTaskActive = knowledgeTask?.running == true
     var isCleaning by remember { mutableStateOf(false) }
+    var isClearingIndex by remember { mutableStateOf(false) }
     var lastError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(knowledgeTask?.running, knowledgeTask?.processed) {
@@ -177,7 +180,7 @@ fun KnowledgeVaultIndexingCard(
     }
 
     // Stage 1 (Instant): discover top-level folders + indexed SQLite count without blocking on recursive storage walk.
-    LaunchedEffect(refreshTick, refreshTrigger, isModelInstalled) {
+    LaunchedEffect(refreshTick, refreshTrigger, isModelInstalled, isDownloadingModel) {
         val fastSnapshot = withContext(Dispatchers.IO) {
             runCatching {
                 val appCtx = context.applicationContext
@@ -208,16 +211,28 @@ fun KnowledgeVaultIndexingCard(
                         .forEach { add(it) }
                 }.distinctBy { it.absolutePath }
                 val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-                val modelReady = SemanticModelManager.isInstalled(appCtx, profile)
-                val indexedKeys = MediaKnowledgeStore.getInstance(appCtx)
-                    .getIndexedHashes(profile.knowledgeModelId)
-                    .keys
-                val indexedVault = indexedKeys.count {
-                    it.startsWith("note://", ignoreCase = true) ||
-                        it.startsWith("file://", ignoreCase = true)
+                val modelReady = SemanticModelManager.isKnowledgeModelInstalled(appCtx, profile)
+                val activeRootPaths = KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)
+                    .map { it.first.absolutePath }
+                val store = MediaKnowledgeStore.getInstance(appCtx)
+                val indexedKeys = store.getIndexedHashes(profile.knowledgeModelId).keys
+                val failedKeys = store.getFailedHashes(profile.knowledgeModelId).keys
+                fun isScopedKnowledgeUri(uri: String): Boolean {
+                    if (!uri.startsWith("note://", ignoreCase = true) &&
+                        !uri.startsWith("file://", ignoreCase = true)
+                    ) {
+                        return false
+                    }
+                    val localPath = KnowledgeUri.extractLocalPath(uri) ?: return false
+                    return activeRootPaths.any { rootPath ->
+                        UnifiedKnowledgeIndexer.isPathInsideRoot(localPath, rootPath)
+                    }
                 }
+                val indexedVault = indexedKeys.count { isScopedKnowledgeUri(it) }
+                val failedVault = failedKeys.count { uri -> uri !in indexedKeys && isScopedKnowledgeUri(uri) }
                 snapshot.copy(
                     indexedDocs = indexedVault,
+                    failedDocs = failedVault,
                     vaultPathDisplay = root.name.ifBlank { "Device Storage" },
                     vaultFullPath = root.absolutePath,
                     fullStorageEnabled = fullStorageEnabled,
@@ -255,6 +270,11 @@ fun KnowledgeVaultIndexingCard(
     } else {
         snapshot.indexedDocs
     }
+    val liveFailed = if (isTaskActive) {
+        knowledgeTask?.failed ?: 0
+    } else {
+        snapshot.failedDocs
+    }
     val rawProgress = if (liveTotal > 0) {
         (liveProcessed.toFloat() / liveTotal.toFloat()).coerceIn(0f, 1f)
     } else {
@@ -270,6 +290,10 @@ fun KnowledgeVaultIndexingCard(
     val animatedProgress by animateFloatAsState(targetValue = effectiveProgress, label = "knowledge_index_progress")
     val isActive = isIndexing || isDownloadingModel
     val isCompleted = effectiveModelInstalled && !isTaskActive && !isDownloadingModel && snapshot.totalFiles > 0 && snapshot.indexedDocs >= snapshot.totalFiles
+    val hasOnlyFailuresLeft = effectiveModelInstalled && !isTaskActive && !isDownloadingModel &&
+        snapshot.totalFiles > 0 && snapshot.failedDocs > 0 &&
+        snapshot.indexedDocs < snapshot.totalFiles &&
+        (snapshot.indexedDocs + snapshot.failedDocs) >= snapshot.totalFiles
 
     fun requestModelDownload() {
         lastError = null
@@ -327,6 +351,26 @@ fun KnowledgeVaultIndexingCard(
         }
     }
 
+    fun triggerClearIndex() {
+        if (isClearingIndex || isTaskActive) return
+        isClearingIndex = true
+        lastError = null
+        scope.launch {
+            val cleared = withContext(Dispatchers.IO) {
+                runCatching {
+                    UnifiedKnowledgeIndexer.clearKnowledgeIndex(context.applicationContext)
+                }.getOrDefault(0)
+            }
+            isClearingIndex = false
+            refreshTick++
+            Toast.makeText(
+                context,
+                if (cleared > 0) "Cleared $cleared indexed files" else "Knowledge index already empty",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     Card(
         shape = RoundedCornerShape(26.dp),
         colors = CardDefaults.cardColors(containerColor = cardBackground),
@@ -356,12 +400,13 @@ fun KnowledgeVaultIndexingCard(
 
                 Spacer(Modifier.width(16.dp))
 
+                val failedSuffix = if (liveFailed > 0) " · ${numberFormat.format(liveFailed)} failed" else ""
                 val knowledgeSubtitle = when {
                     isDownloadingModel -> if (downloadTotalBytes > 0L) "Downloading model · $downloadPercent%" else "Downloading model…"
                     !effectiveModelInstalled -> "Model not downloaded"
-                    liveTotal > 0 -> "${numberFormat.format(liveProcessed.coerceAtMost(liveTotal))} / ${numberFormat.format(liveTotal)} files"
-                    liveProcessed > 0 -> "${numberFormat.format(liveProcessed)} files indexed"
-                    else -> "No files indexed"
+                    liveTotal > 0 -> "${numberFormat.format(liveProcessed.coerceAtMost(liveTotal))} / ${numberFormat.format(liveTotal)} files$failedSuffix"
+                    liveProcessed > 0 -> "${numberFormat.format(liveProcessed)} files indexed$failedSuffix"
+                    else -> "No files indexed$failedSuffix"
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -418,7 +463,7 @@ fun KnowledgeVaultIndexingCard(
                         when {
                             isDownloadingModel -> requestStopDownload()
                             !effectiveModelInstalled -> requestModelDownload()
-                            isCompleted -> triggerIndexing(rescanAll = true)
+                            isCompleted || hasOnlyFailuresLeft -> triggerIndexing(rescanAll = true)
                             else -> triggerIndexing(rescanAll = false)
                         }
                     },
@@ -527,6 +572,22 @@ fun KnowledgeVaultIndexingCard(
                                 Spacer(Modifier.width(5.dp))
                                 Text(
                                     text = "Rerun",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                )
+                            }
+                            hasOnlyFailuresLeft -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Retry",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Retry ($indexPercent%)",
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
@@ -716,9 +777,9 @@ fun KnowledgeVaultIndexingCard(
                                                             context.applicationContext,
                                                             false
                                                         )
-                                                        KnowledgeVaultManager.addIndexedFolder(
+                                                        KnowledgeVaultManager.replaceIndexedFolders(
                                                             context.applicationContext,
-                                                            folder.absolutePath
+                                                            listOf(folder.absolutePath)
                                                         )
                                                     } else if (isSelected) {
                                                         KnowledgeVaultManager.removeIndexedFolder(
@@ -773,6 +834,31 @@ fun KnowledgeVaultIndexingCard(
 
                     IndexingCardActionButtonGrid(
                         actions = buildList {
+                            if (isTaskActive) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Stop",
+                                        leadingIcon = Icons.Outlined.Close,
+                                        isDestructive = true,
+                                        onClick = {
+                                            IndexingForegroundService.cancel(
+                                                context.applicationContext,
+                                                IndexingForegroundService.TASK_KNOWLEDGE
+                                            )
+                                        },
+                                        testTag = "knowledge_action_stop"
+                                    )
+                                )
+                            } else if (effectiveModelInstalled && snapshot.totalFiles > 0) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Re-index",
+                                        leadingIcon = Icons.Outlined.Refresh,
+                                        onClick = { triggerIndexing(rescanAll = true) },
+                                        testTag = "knowledge_action_reindex"
+                                    )
+                                )
+                            }
                             if (!snapshot.fullStorageEnabled) {
                                 add(
                                     IndexingCardAction(
@@ -801,6 +887,18 @@ fun KnowledgeVaultIndexingCard(
                                     testTag = "knowledge_action_clean_sidecars"
                                 )
                             )
+                            if (!isTaskActive && (snapshot.indexedDocs > 0 || snapshot.failedDocs > 0)) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Clear Index",
+                                        leadingIcon = Icons.Outlined.DeleteOutline,
+                                        enabled = !isClearingIndex,
+                                        isDestructive = true,
+                                        onClick = { triggerClearIndex() },
+                                        testTag = "knowledge_action_clear_index"
+                                    )
+                                )
+                            }
                         }
                     )
                 }

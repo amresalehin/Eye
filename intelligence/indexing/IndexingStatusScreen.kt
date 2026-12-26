@@ -487,7 +487,7 @@ fun IndexingStatusScreen(
                 cardBackground = cardBackground,
                 cardBorder = cardBorder,
                 numberFormat = numberFormat,
-                isModelInstalled = uiState.semantic.isModelInstalled,
+                isModelInstalled = null,
                 isDownloadingModel = uiState.semantic.isDownloadingModel,
                 downloadBytes = uiState.semantic.downloadBytes,
                 downloadTotalBytes = uiState.semantic.downloadTotalBytes,

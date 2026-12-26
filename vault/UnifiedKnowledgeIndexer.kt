@@ -154,7 +154,17 @@ object UnifiedKnowledgeIndexer {
         return FileIndexSkipDecision(true, "ready")
     }
 
+    private enum class FileIndexOutcome {
+        INDEXED,
+        SKIPPED_UNCHANGED,
+        FAILED
+    }
+
     fun fastFingerprint(file: File): String = "${file.length()}:${file.lastModified()}"
+
+    fun clearFastFingerprintCache() {
+        fastFingerprintCache.clear()
+    }
 
     /**
      * Walks [rootDir] incrementally (pruning noisy/hidden folders) and indexes text/documents
@@ -168,6 +178,7 @@ object UnifiedKnowledgeIndexer {
         rescanAll: Boolean = false,
         beforeEachFile: (suspend () -> Unit)? = null,
         onFileEvaluated: (suspend (fileName: String, indexedSoFar: Int) -> Unit)? = null,
+        onFileOutcome: (suspend (fileName: String, indexedSoFar: Int, failed: Boolean) -> Unit)? = null,
         seenPaths: MutableSet<String>? = null
     ): Int {
         if (!rootDir.exists() || !rootDir.isDirectory) return 0
@@ -221,7 +232,7 @@ object UnifiedKnowledgeIndexer {
                 }
                 currentCoroutineContext().ensureActive()
                 beforeEachFile?.invoke()
-                val didIndex = indexFileInternal(
+                val outcome = indexFileInternal(
                     appCtx = appCtx,
                     file = child,
                     isVaultRoot = isVaultRoot,
@@ -238,8 +249,9 @@ object UnifiedKnowledgeIndexer {
                     chunkWordOverlapOverride = tuning.chunkWordOverlap,
                     rescanAll = rescanAll
                 )
-                if (didIndex) indexed++
+                if (outcome == FileIndexOutcome.INDEXED) indexed++
                 onFileEvaluated?.invoke(child.name, indexed)
+                onFileOutcome?.invoke(child.name, indexed, outcome == FileIndexOutcome.FAILED)
             }
         }
         return indexed
@@ -283,7 +295,7 @@ object UnifiedKnowledgeIndexer {
             chunkWordOverlapOverride = tuning.chunkWordOverlap,
             forceAudioTranscription = forceAudioTranscription,
             rescanAll = rescanAll
-        )
+        ) == FileIndexOutcome.INDEXED
     }
 
     private suspend fun indexFileInternal(
@@ -303,7 +315,7 @@ object UnifiedKnowledgeIndexer {
         chunkWordOverlapOverride: Int = KnowledgeIndexingSettings.DEFAULT_CHUNK_WORD_OVERLAP,
         rescanAll: Boolean = false,
         forceAudioTranscription: Boolean = false
-    ): Boolean {
+    ): FileIndexOutcome {
         val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
         val canonicalUri = if (isVaultRoot && (ext == "md" || ext == "markdown" || ext == "org")) {
             KnowledgeUri.forNote(file.absolutePath)
@@ -323,7 +335,7 @@ object UnifiedKnowledgeIndexer {
             allowedExtensions = effectiveExtensions,
             maxFileSizeBytes = maxFileSizeBytes
         )
-        if (!decision.shouldIndex) return false
+        if (!decision.shouldIndex) return FileIndexOutcome.SKIPPED_UNCHANGED
         val currentFp = fastFingerprint(file)
 
         var extractedText = if (ext in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS) {
@@ -385,7 +397,7 @@ object UnifiedKnowledgeIndexer {
         val tags = (sidecarTags + filenameTags + parentFolderTags).distinct()
         if (extractedText.isBlank() && sidecar?.description.isNullOrBlank() && tags.isEmpty()) {
             fastFingerprintCache[fpKey] = currentFp
-            return false
+            return FileIndexOutcome.SKIPPED_UNCHANGED
         }
 
         val doc = MediaKnowledgeDocumentBuilder.buildForFile(
@@ -404,12 +416,11 @@ object UnifiedKnowledgeIndexer {
         if (!rescanAll) {
             if (existingHashLookup(canonicalUri) == doc.contentHash) {
                 fastFingerprintCache[fpKey] = currentFp
-                return false
+                return FileIndexOutcome.SKIPPED_UNCHANGED
             }
             val failedHash = runCatching { failedHashLookup(canonicalUri) }.getOrNull()
             if (failedHash == doc.contentHash) {
-                fastFingerprintCache[fpKey] = currentFp
-                return false
+                return FileIndexOutcome.FAILED
             }
         }
 
@@ -469,9 +480,9 @@ object UnifiedKnowledgeIndexer {
                     reason = batchResult.exceptionOrNull()?.message ?: "Embedding failed"
                 )
             }
-            return false
+            return FileIndexOutcome.FAILED
         }
-        if (vectors.size != doc.chunks.size) return false
+        if (vectors.size != doc.chunks.size) return FileIndexOutcome.FAILED
         if (doc.isTruncated) {
             android.util.Log.w(
                 "UnifiedKnowledgeIndexer",
@@ -507,7 +518,7 @@ object UnifiedKnowledgeIndexer {
             )
         }
         fastFingerprintCache[fpKey] = currentFp
-        return true
+        return FileIndexOutcome.INDEXED
     }
 
     /**
@@ -565,12 +576,28 @@ object UnifiedKnowledgeIndexer {
         maxFilesPerRoot: Int? = null,
         rescanAll: Boolean = false,
         beforeEachFile: (suspend () -> Unit)? = null,
-        onProgress: (suspend (processed: Int, total: Int, currentName: String) -> Unit)? = null
+        onProgress: (suspend (processed: Int, total: Int, currentName: String) -> Unit)? = null,
+        onProgressWithFailures: (suspend (processed: Int, total: Int, failed: Int, currentName: String) -> Unit)? = null
     ): Int {
         val appCtx = context.applicationContext
         val effectiveLimit = maxFilesPerRoot ?: KnowledgeIndexingSettings.load(appCtx).maxFilesPerPass
-        val totalFiles = if (onProgress != null) countAllKnowledgeFiles(appCtx) else 0
-        var scanned = 0
+        if (rescanAll) {
+            fastFingerprintCache.clear()
+            runCatching {
+                val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+                val store = MediaKnowledgeStore.getInstance(appCtx)
+                val failedKnowledgeUris = store.getFailedHashes(profile.knowledgeModelId).keys.filter {
+                    it.startsWith("file://", ignoreCase = true) || it.startsWith("note://", ignoreCase = true)
+                }
+                if (failedKnowledgeUris.isNotEmpty()) {
+                    store.deleteBatch(failedKnowledgeUris, modelId = profile.knowledgeModelId)
+                }
+            }
+        }
+        val trackProgress = onProgress != null || onProgressWithFailures != null
+        val totalFiles = if (trackProgress) countAllKnowledgeFiles(appCtx, forceRefresh = true) else 0
+        var completedOrSkipped = 0
+        var failedCount = 0
         var totalIndexed = 0
         val seenPaths = HashSet<String>()
         for ((rootDir, isVault) in KnowledgeVaultManager.getAllKnowledgeRoots(appCtx)) {
@@ -581,11 +608,18 @@ object UnifiedKnowledgeIndexer {
                 maxFilesPerPass = effectiveLimit,
                 rescanAll = rescanAll,
                 beforeEachFile = beforeEachFile,
-                onFileEvaluated = if (onProgress != null) {
-                    { fileName, _ ->
-                        scanned++
-                        val boundedTotal = maxOf(totalFiles, scanned)
-                        onProgress(scanned.coerceAtMost(boundedTotal), boundedTotal, fileName)
+                onFileOutcome = if (trackProgress) {
+                    { fileName, _, failed ->
+                        if (failed) {
+                            failedCount++
+                        } else {
+                            completedOrSkipped++
+                        }
+                        val evaluated = completedOrSkipped + failedCount
+                        val boundedTotal = maxOf(totalFiles, evaluated)
+                        val boundedProcessed = completedOrSkipped.coerceAtMost(boundedTotal)
+                        onProgress?.invoke(boundedProcessed, boundedTotal, fileName)
+                        onProgressWithFailures?.invoke(boundedProcessed, boundedTotal, failedCount, fileName)
                     }
                 } else {
                     null
@@ -594,7 +628,46 @@ object UnifiedKnowledgeIndexer {
             )
         }
         runCatching { pruneStaleDocuments(appCtx) }
+        invalidateCountCache()
         return totalIndexed
+    }
+
+    /**
+     * Clears only Knowledge (`file://` and `note://`) documents, chunks, FTS rows, failure markers,
+     * and backlink sources for the active embedding model without touching photo (`content://`) embeddings.
+     */
+    fun clearKnowledgeIndex(
+        context: Context,
+        modelId: String? = null
+    ): Int {
+        val appCtx = context.applicationContext
+        val resolvedModelId = modelId ?: SemanticIndexingSettings.getSelectedProfile(appCtx).knowledgeModelId
+        val store = MediaKnowledgeStore.getInstance(appCtx)
+        val knowledgeUris = LinkedHashSet<String>()
+        store.getIndexedHashes(resolvedModelId).keys.forEach { uri ->
+            if (uri.startsWith("file://", ignoreCase = true) || uri.startsWith("note://", ignoreCase = true)) {
+                knowledgeUris.add(uri)
+            }
+        }
+        store.getFailedHashes(resolvedModelId).keys.forEach { uri ->
+            if (uri.startsWith("file://", ignoreCase = true) || uri.startsWith("note://", ignoreCase = true)) {
+                knowledgeUris.add(uri)
+            }
+        }
+        if (knowledgeUris.isNotEmpty()) {
+            store.deleteBatch(knowledgeUris, modelId = resolvedModelId)
+            runCatching {
+                KnowledgeLinkStore.getInstance(appCtx).deleteSources(knowledgeUris)
+            }
+        }
+        fastFingerprintCache.clear()
+        invalidateCountCache()
+        com.amresalehin.emregallery.IndexingForegroundService.clearIdleTaskSnapshot(
+            appCtx,
+            com.amresalehin.emregallery.IndexingForegroundService.TASK_KNOWLEDGE
+        )
+        KnowledgeLinkEvents.notifyChanged()
+        return knowledgeUris.size
     }
 
     /**

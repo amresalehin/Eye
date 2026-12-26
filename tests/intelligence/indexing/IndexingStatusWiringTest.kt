@@ -357,4 +357,90 @@ class IndexingStatusWiringTest {
             o.processed == 0 && o.failedCount == 0 && o.cachedCount == 0
         }
     }
+
+    @Test
+    fun knowledgeWiring_folderAndTuningChangesInvalidateCountCacheAndReplaceFolders() {
+        val baseDir = java.io.File(context.cacheDir, "kb_wiring_test_${System.nanoTime()}").apply { mkdirs() }
+        val vaultDir = java.io.File(baseDir, "vault").apply { mkdirs() }
+        val folderA = java.io.File(baseDir, "folderA").apply { mkdirs() }
+        val folderB = java.io.File(baseDir, "folderB").apply { mkdirs() }
+        java.io.File(folderA, "alpha.md").writeText("# Alpha\nKnowledge note")
+        java.io.File(folderA, "beta.md").writeText("# Beta\nSecond note")
+        java.io.File(folderB, "gamma.txt").writeText("Gamma text file")
+
+        try {
+            com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.setCustomVaultRoot(context, vaultDir.absolutePath)
+            com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.setFullStorageIndexingEnabled(context, false)
+            com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderA.absolutePath))
+
+            // Populate 15s count cache with folderA (2 files)
+            assertEquals(2, com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+
+            // Switching to folderB via replaceIndexedFolders must drop folderA and invalidate cache immediately
+            com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderB.absolutePath))
+            val activeFolders = com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.getIndexedFolders(context)
+            assertEquals(listOf(folderB.absolutePath), activeFolders.map { it.absolutePath })
+            assertEquals(1, com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+
+            // Narrowing extensions to .md must immediately invalidate count cache to 0
+            com.amresalehin.emregallery.pkm.vault.KnowledgeIndexingSettings.saveIndexingTuning(
+                context = context,
+                maxFileSizeMb = 8,
+                maxChunksPerFile = 24,
+                maxFilesPerPass = 100,
+                extraExcludedFoldersRaw = "",
+                extensionsRaw = "md"
+            )
+            assertEquals(0, com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+
+            // Resetting tuning must immediately restore .txt count to 1
+            com.amresalehin.emregallery.pkm.vault.KnowledgeIndexingSettings.resetIndexingTuning(context)
+            assertEquals(1, com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+        } finally {
+            com.amresalehin.emregallery.pkm.vault.KnowledgeIndexingSettings.resetIndexingTuning(context)
+            com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.setCustomVaultRoot(context, null)
+            com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager.setFullStorageIndexingEnabled(context, true)
+            baseDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun knowledgeWiring_clearKnowledgeIndexRemovesOnlyKnowledgeDocsAndClearsSnapshot() {
+        val profile = SemanticIndexingSettings.getSelectedProfile(context)
+        val modelId = profile.knowledgeModelId
+        val store = com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore.getInstance(context)
+        store.clearForModel(modelId)
+
+        val photoUri = "content://media/external/images/media/901"
+        val fileUri = "file:///storage/emulated/0/Documents/spec.md"
+        val noteUri = "note:///data/user/0/vault/daily.md"
+        val failedFileUri = "file:///storage/emulated/0/Documents/broken.pdf"
+        val vec = listOf(floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f))
+
+        fun fakeDoc(uri: String, text: String) = com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeDocument(
+            mediaUri = uri,
+            fullText = text,
+            chunks = listOf(text),
+            contentHash = "hash_$uri"
+        )
+
+        store.saveDocumentWithEmbeddings(fakeDoc(photoUri, "Sunset photo caption"), vec, modelId)
+        store.saveDocumentWithEmbeddings(fakeDoc(fileUri, "Architecture spec"), vec, modelId)
+        store.saveDocumentWithEmbeddings(fakeDoc(noteUri, "Daily study notes"), vec, modelId)
+        store.recordFailure(failedFileUri, modelId, contentHash = "fail_hash", reason = "Embedding failed")
+
+        val prefs = context.getSharedPreferences("indexing_service_state", Context.MODE_PRIVATE)
+        prefs.edit().putInt("processed_${IndexingForegroundService.TASK_KNOWLEDGE}", 2).apply()
+
+        val cleared = com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.clearKnowledgeIndex(context, modelId)
+
+        assertEquals(3, cleared)
+        val remainingIndexed = store.getIndexedHashes(modelId)
+        val remainingFailed = store.getFailedHashes(modelId)
+        assertTrue(photoUri in remainingIndexed)
+        assertFalse(fileUri in remainingIndexed)
+        assertFalse(noteUri in remainingIndexed)
+        assertFalse(failedFileUri in remainingFailed)
+        assertFalse(prefs.contains("processed_${IndexingForegroundService.TASK_KNOWLEDGE}"))
+    }
 }

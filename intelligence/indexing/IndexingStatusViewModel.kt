@@ -1940,6 +1940,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         .getInstance(context)
                         .clearAll()
                 }
+                com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.clearFastFingerprintCache()
+                com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer.invalidateCountCache()
                 IndexingStatusCountsCache.clear(context)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_KNOWLEDGE)
@@ -1952,12 +1954,15 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun deleteSemanticModel() {
         val profile = SemanticIndexingSettings.getSelectedProfile(context)
         stopSemanticIndexing()
+        IndexingForegroundService.cancel(context, IndexingForegroundService.TASK_KNOWLEDGE)
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 SemanticModelManager.deleteModel(context, profile)
                 IndexingStatusCountsCache.clear(context)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC_MODEL)
+                IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_KNOWLEDGE)
             }
+            com.amresalehin.emregallery.pkm.vault.KnowledgeLinkEvents.notifyChanged()
             refreshCounts()
         }
     }

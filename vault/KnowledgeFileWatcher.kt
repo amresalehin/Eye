@@ -247,6 +247,7 @@ object KnowledgeFileWatcher {
                         isVaultRoot = isVault
                     )
                     UnifiedKnowledgeIndexer.invalidateCountCache()
+                    KnowledgeLinkEvents.notifyChanged()
                 }
             } finally {
                 pendingJobs.remove(key)

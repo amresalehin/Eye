@@ -10,7 +10,10 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.JsonReader
 import android.util.JsonToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -154,6 +157,7 @@ object WhisperOnnxEngine {
             val estimatedTotal = tier.minEncoderBytes + tier.minDecoderBytes + tier.minExtraBytes + tier.minTokenizerBytes
 
             for ((name, urlStr, minBytes) in artifacts) {
+                currentCoroutineContext().ensureActive()
                 val target = File(dir, name)
                 if (target.exists() && target.length() >= minBytes) {
                     downloadedBefore += target.length()
@@ -161,12 +165,19 @@ object WhisperOnnxEngine {
                     continue
                 }
                 val tmp = File(dir, "$name.part")
-                downloadArtifact(urlStr, tmp) { fileDl, _ ->
-                    onProgress(downloadedBefore + fileDl, max(estimatedTotal, downloadedBefore + fileDl))
+                if (tmp.exists()) tmp.delete()
+                try {
+                    downloadArtifact(urlStr, tmp) { fileDl, _ ->
+                        onProgress(downloadedBefore + fileDl, max(estimatedTotal, downloadedBefore + fileDl))
+                    }
+                } catch (t: Throwable) {
+                    runCatching { tmp.delete() }
+                    throw t
                 }
-                if (tmp.length() < minBytes) {
+                val actualBytes = tmp.length()
+                if (actualBytes < minBytes) {
                     tmp.delete()
-                    error("Downloaded $name is incomplete (${tmp.length()} bytes)")
+                    error("Downloaded $name is incomplete ($actualBytes bytes)")
                 }
                 if (target.exists()) target.delete()
                 if (!tmp.renameTo(target)) {
@@ -176,10 +187,12 @@ object WhisperOnnxEngine {
                 downloadedBefore += target.length()
             }
             onProgress(downloadedBefore, downloadedBefore)
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
         }
     }
 
-    private fun downloadArtifact(
+    private suspend fun downloadArtifact(
         urlStr: String,
         dest: File,
         onBytes: (Long, Long) -> Unit
@@ -187,17 +200,18 @@ object WhisperOnnxEngine {
         var currentUrl = urlStr
         var redirects = 0
         while (redirects < 6) {
+            currentCoroutineContext().ensureActive()
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20_000
                 readTimeout = 60_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "EmreGallery-Android")
             }
             try {
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val loc = conn.getHeaderField("Location") ?: error("Redirect missing Location")
-                    currentUrl = loc
+                    currentUrl = URL(URL(currentUrl), loc).toString()
                     redirects++
                     continue
                 }
@@ -208,6 +222,7 @@ object WhisperOnnxEngine {
                     FileOutputStream(dest).use { output ->
                         val buf = ByteArray(65_536)
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val n = input.read(buf)
                             if (n <= 0) break
                             output.write(buf, 0, n)

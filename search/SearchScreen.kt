@@ -294,7 +294,7 @@ fun SearchScreen(
     var semanticUpdateTick by remember { mutableIntStateOf(0) }
     var ocrIndexTick by remember { mutableIntStateOf(0) }
     val noteDataVersion by MediaNoteEvents.dataVersion.collectAsState()
-    val colorDataVersion by MediaColorEvents.dataVersion.collectAsState()
+    var colorUpdateTick by remember { mutableIntStateOf(0) }
     val customPlaces by remember(context) { CustomPlaceStore.getInstance(context).places }.collectAsState()
     val searchSettings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
     val randomSortSeed by RandomSortOrder.seed.collectAsState()
@@ -323,7 +323,7 @@ fun SearchScreen(
         semanticUpdateTick,
         ocrIndexTick,
         noteDataVersion,
-        colorDataVersion,
+        colorUpdateTick,
         customPlaces,
         faceStoreUpdateTick
     ) { Any() }
@@ -387,6 +387,21 @@ fun SearchScreen(
                     return@collectLatest
                 }
                 ocrIndexTick++
+            }
+    }
+
+    // React (debounced) to MediaColorPaletteStore batch updates so progressive color
+    // extraction refreshes results cleanly without cancelling in-flight passes.
+    LaunchedEffect(context) {
+        var first = true
+        MediaColorEvents.dataVersion
+            .debounce(250L)
+            .collectLatest {
+                if (first) {
+                    first = false
+                    return@collectLatest
+                }
+                colorUpdateTick++
             }
     }
 
@@ -480,7 +495,8 @@ fun SearchScreen(
     LaunchedEffect(searchRefreshKey, stage) {
         if (shouldComputeSearchResults) {
             val isNewUserInput = completedUserSearchKey !== userSearchInputKey
-            if (isNewUserInput || query.isBlank()) {
+            val needsPhase2Enrichment = query.isNotBlank() || filterState.selectedColor != null
+            if (isNewUserInput || !needsPhase2Enrichment) {
                 // Phase 1: Instant indexed/lexical results matching live-suggestion speed.
                 val fastResults = searchEngine.searchMedia(
                     query = query,
@@ -504,13 +520,13 @@ fun SearchScreen(
                 completedUserSearchKey = userSearchInputKey
             }
 
-            // Phase 2: Background fuzzy and semantic/knowledge vector enrichment.
-            // On background index ticks for an already-displayed query, run Phase 2 directly so
+            // Phase 2: Background fuzzy, semantic/knowledge vector, and color palette enrichment.
+            // On background index ticks for an already-displayed query/color filter, run Phase 2 directly so
             // existing enriched hits don't briefly disappear during Phase 1 and pop back in Phase 2.
-            if (query.isNotBlank()) {
+            if (needsPhase2Enrichment) {
                 isSemanticEnrichmentRunning = true
                 try {
-                    if (isNewUserInput) {
+                    if (isNewUserInput && query.isNotBlank()) {
                         delay(180L)
                     }
                     val enrichedResults = searchEngine.searchMedia(

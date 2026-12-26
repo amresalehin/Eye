@@ -84,4 +84,19 @@ class MediaColorPaletteStoreTest {
         assertEquals(listOf("content://media/strong_red", "content://media/medium_red"), orderedUris)
         assertTrue(ranked["content://media/strong_red"]!! > ranked["content://media/medium_red"]!!)
     }
+
+    @Test
+    fun savePalettesBatchRespectsNotifyFlag() {
+        val redBmp = solidBitmap(32, 32, Color.rgb(220, 35, 35))
+        val pal = MediaColorPaletteStore.extractPaletteFromBitmap("content://media/red_silent", redBmp)
+        redBmp.recycle()
+
+        val beforeSilent = MediaColorEvents.dataVersion.value
+        store.savePalettesBatch(listOf(pal), notify = false)
+        assertEquals(beforeSilent, MediaColorEvents.dataVersion.value)
+        assertTrue(store.getUrisForColor("red").contains("content://media/red_silent"))
+
+        store.savePalettesBatch(listOf(pal), notify = true)
+        assertEquals(beforeSilent + 1L, MediaColorEvents.dataVersion.value)
+    }
 }

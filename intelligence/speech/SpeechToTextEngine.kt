@@ -12,6 +12,8 @@ import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
@@ -198,11 +200,13 @@ object SpeechToTextEngine {
         if (mode == SpeechEngineMode.LOCAL || (mode == SpeechEngineMode.AUTO && WhisperOnnxEngine.anyTierInstalled(appCtx) != null)) {
             if (WhisperOnnxEngine.anyTierInstalled(appCtx) != null) {
                 val out = StringBuilder()
+                val callerJob = coroutineContext[Job]
                 WhisperOnnxEngine.decodeMediaInWindows(
                     file = file,
                     windowSeconds = 240,
                     maxDurationSeconds = 10_800
                 ) { offsetSec, pcm ->
+                    if (callerJob?.isActive == false) return@decodeMediaInWindows false
                     val piece = WhisperOnnxEngine.transcribePcm16k(
                         context = appCtx,
                         pcm16k = pcm,
@@ -211,12 +215,14 @@ object SpeechToTextEngine {
                         includeTimestamps = cfg.includeTimestamps,
                         baseOffsetSeconds = offsetSec
                     )
+                    if (callerJob?.isActive == false) return@decodeMediaInWindows false
                     if (piece.isNotBlank()) {
                         if (out.isNotEmpty()) out.append(if (cfg.includeTimestamps) "\n" else " ")
                         out.append(piece.trim())
                     }
                     true
                 }
+                currentCoroutineContext().ensureActive()
                 val text = out.toString().trim()
                 if (text.isNotBlank()) {
                     val activeTier = if (WhisperOnnxEngine.isInstalled(appCtx, cfg.whisperTier)) {
@@ -239,7 +245,8 @@ object SpeechToTextEngine {
             if (ext in setOf("mp3", "m4a", "wav", "ogg", "flac", "webm") && file.length() <= 20L * 1024L * 1024L &&
                 !cloudCfg.baseUrl.contains("generativelanguage.googleapis.com", ignoreCase = true)
             ) {
-                return@withContext transcribeFileWithCloud(
+                currentCoroutineContext().ensureActive()
+                val directRes = transcribeFileWithCloud(
                     audioFile = file,
                     config = cloudCfg,
                     language = lang,
@@ -247,15 +254,20 @@ object SpeechToTextEngine {
                     includeTimestamps = cfg.includeTimestamps,
                     offsetSeconds = 0
                 )
+                if (directRes.text.isNotBlank() || mode == SpeechEngineMode.CLOUD) {
+                    return@withContext directRes
+                }
             }
             val out = StringBuilder()
             var lastEngine = "Cloud STT"
             var lastErr: String? = null
+            val callerJob = coroutineContext[Job]
             val streamed = WhisperOnnxEngine.decodeMediaInWindows(
                 file = file,
                 windowSeconds = 240,
                 maxDurationSeconds = 10_800
             ) { offsetSec, slice ->
+                if (callerJob?.isActive == false) return@decodeMediaInWindows false
                 val tmpWav = File(appCtx.cacheDir, "stt_file_${System.nanoTime()}.wav")
                 try {
                     writePcm16kToWav(slice, tmpWav)
@@ -283,7 +295,8 @@ object SpeechToTextEngine {
                 }
                 true
             }
-            if (streamed) {
+            currentCoroutineContext().ensureActive()
+            if (streamed && (out.isNotEmpty() || mode == SpeechEngineMode.CLOUD)) {
                 return@withContext SpeechTranscriptResult(out.toString().trim(), lastEngine, if (out.isEmpty()) lastErr else null)
             }
         }

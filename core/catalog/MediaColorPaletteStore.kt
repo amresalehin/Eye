@@ -136,7 +136,7 @@ class MediaColorPaletteStore private constructor(context: Context) :
         savePalettesBatch(listOf(palette))
     }
 
-    fun savePalettesBatch(palettes: List<MediaColorPalette>) {
+    fun savePalettesBatch(palettes: List<MediaColorPalette>, notify: Boolean = true) {
         if (palettes.isEmpty()) return
         val now = System.currentTimeMillis()
         runCatching {
@@ -162,7 +162,9 @@ class MediaColorPaletteStore private constructor(context: Context) :
                 db.endTransaction()
             }
         }
-        MediaColorEvents.notifyChanged()
+        if (notify) {
+            MediaColorEvents.notifyChanged()
+        }
     }
 
     /**
@@ -178,27 +180,34 @@ class MediaColorPaletteStore private constructor(context: Context) :
         val cachedUris = getAllCachedUris()
         val batch = ArrayList<MediaColorPalette>(40)
         var extracted = 0
-        for (item in items) {
-            currentCoroutineContext().ensureActive()
-            if (item.isTrashed || item.uri in cachedUris) continue
-            val bitmap = decodeSmallBitmap(context, item) ?: continue
-            val palette = try {
-                extractPaletteFromBitmap(item.uri, bitmap)
-            } finally {
-                if (!bitmap.isRecycled) bitmap.recycle()
-            }
-            if (palette.swatches.isNotEmpty()) {
-                batch.add(palette)
-                extracted++
-                if (batch.size >= 40) {
-                    savePalettesBatch(batch)
-                    batch.clear()
+        try {
+            for (item in items) {
+                currentCoroutineContext().ensureActive()
+                if (item.isTrashed || item.uri in cachedUris) continue
+                val bitmap = decodeSmallBitmap(context, item) ?: continue
+                val palette = try {
+                    extractPaletteFromBitmap(item.uri, bitmap)
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
                 }
-                if (extracted >= maxNewPerPass) break
+                if (palette.swatches.isNotEmpty()) {
+                    batch.add(palette)
+                    extracted++
+                    if (batch.size >= 40) {
+                        savePalettesBatch(batch, notify = false)
+                        batch.clear()
+                    }
+                    if (extracted >= maxNewPerPass) break
+                }
             }
-        }
-        if (batch.isNotEmpty()) {
-            savePalettesBatch(batch)
+        } finally {
+            if (batch.isNotEmpty()) {
+                savePalettesBatch(batch, notify = false)
+                batch.clear()
+            }
+            if (extracted > 0) {
+                MediaColorEvents.notifyChanged()
+            }
         }
         return extracted
     }

@@ -154,7 +154,7 @@ object UnifiedKnowledgeIndexer {
         return FileIndexSkipDecision(true, "ready")
     }
 
-    private enum class FileIndexOutcome {
+    enum class FileIndexOutcome {
         INDEXED,
         SKIPPED_UNCHANGED,
         FAILED
@@ -268,8 +268,22 @@ object UnifiedKnowledgeIndexer {
         isVaultRoot: Boolean? = null,
         forceAudioTranscription: Boolean = false,
         rescanAll: Boolean = false
-    ): Boolean {
-        if (!file.exists() || !file.isFile) return false
+    ): Boolean = indexSingleFileOutcome(
+        context = context,
+        file = file,
+        isVaultRoot = isVaultRoot,
+        forceAudioTranscription = forceAudioTranscription,
+        rescanAll = rescanAll
+    ) == FileIndexOutcome.INDEXED
+
+    suspend fun indexSingleFileOutcome(
+        context: Context,
+        file: File,
+        isVaultRoot: Boolean? = null,
+        forceAudioTranscription: Boolean = false,
+        rescanAll: Boolean = false
+    ): FileIndexOutcome {
+        if (!file.exists() || !file.isFile) return FileIndexOutcome.SKIPPED_UNCHANGED
         val appCtx = context.applicationContext
         val tuning = KnowledgeIndexingSettings.load(appCtx)
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
@@ -278,6 +292,16 @@ object UnifiedKnowledgeIndexer {
             file.absolutePath,
             KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
         )
+        val effectiveExts = if (forceAudioTranscription) {
+            tuning.effectiveExtensions + SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
+        } else {
+            tuning.effectiveExtensions
+        }
+        val effectiveMaxBytes = if (forceAudioTranscription) {
+            maxOf(tuning.maxFileSizeBytes, 512L * 1024L * 1024L)
+        } else {
+            tuning.maxFileSizeBytes
+        }
         return indexFileInternal(
             appCtx = appCtx,
             file = file,
@@ -288,14 +312,14 @@ object UnifiedKnowledgeIndexer {
             existingFingerprintLookup = { null },
             failedHashLookup = { uri -> knowledgeStore.getFailedHash(uri, profile.knowledgeModelId) },
             parentTagCache = null,
-            effectiveExtensions = tuning.effectiveExtensions,
-            maxFileSizeBytes = tuning.maxFileSizeBytes,
+            effectiveExtensions = effectiveExts,
+            maxFileSizeBytes = effectiveMaxBytes,
             maxChunksPerFile = tuning.maxChunksPerFile,
             chunkWordLimitOverride = tuning.chunkWordLimit,
             chunkWordOverlapOverride = tuning.chunkWordOverlap,
             forceAudioTranscription = forceAudioTranscription,
             rescanAll = rescanAll
-        ) == FileIndexOutcome.INDEXED
+        )
     }
 
     private suspend fun indexFileInternal(
@@ -338,6 +362,7 @@ object UnifiedKnowledgeIndexer {
         if (!decision.shouldIndex) return FileIndexOutcome.SKIPPED_UNCHANGED
         val currentFp = fastFingerprint(file)
 
+        var audioTranscriptionError: String? = null
         var extractedText = if (ext in SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS) {
             val speechConfig = SpeechToTextSettings.current(appCtx)
             val inSelectedAudioScope = speechConfig.audioTranscriptionFolders.isEmpty() ||
@@ -345,9 +370,18 @@ object UnifiedKnowledgeIndexer {
                     isPathInsideRoot(file.absolutePath, selectedRoot)
                 }
             if (inSelectedAudioScope || forceAudioTranscription) {
-                runCatching {
-                    SpeechToTextEngine.transcribeAudioFile(appCtx, file).text
-                }.getOrDefault("")
+                try {
+                    val transcript = SpeechToTextEngine.transcribeAudioFile(appCtx, file)
+                    if (transcript.text.isBlank() && !transcript.error.isNullOrBlank()) {
+                        audioTranscriptionError = transcript.error
+                    }
+                    transcript.text
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (err: Throwable) {
+                    audioTranscriptionError = err.message?.takeIf { it.isNotBlank() } ?: "Audio transcription failed"
+                    ""
+                }
             } else {
                 ""
             }
@@ -395,6 +429,15 @@ object UnifiedKnowledgeIndexer {
             }
         }.orEmpty()
         val tags = (sidecarTags + filenameTags + parentFolderTags).distinct()
+        if (extractedText.isBlank() && audioTranscriptionError != null) {
+            knowledgeStore.recordFailure(
+                mediaUri = canonicalUri,
+                modelId = profile.knowledgeModelId,
+                contentHash = currentFp,
+                reason = audioTranscriptionError ?: "Audio transcription failed"
+            )
+            return FileIndexOutcome.FAILED
+        }
         if (extractedText.isBlank() && sidecar?.description.isNullOrBlank() && tags.isEmpty()) {
             fastFingerprintCache[fpKey] = currentFp
             return FileIndexOutcome.SKIPPED_UNCHANGED

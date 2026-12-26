@@ -55,6 +55,7 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
+import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
 import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.core.ui.EmreMicIcon
 import com.amresalehin.emregallery.core.ui.MiddleEllipsizedText
@@ -363,6 +364,52 @@ fun SearchFilterChipsRow(
         contentPadding = PaddingValues(vertical = 4.dp),
         scrollState = scrollState
     ) {
+        // 0. Active Color Pill (shown when filtering by a dominant color)
+        val activeColorKey = filterState.selectedColor
+        if (activeColorKey != null) {
+            val namedColor = MediaColorPaletteStore.NAMED_COLORS.firstOrNull {
+                it.key.equals(activeColorKey, ignoreCase = true)
+            }
+            val colorLabel = namedColor?.label ?: activeColorKey.replaceFirstChar { it.uppercaseChar() }
+            Surface(
+                onClick = { onFilterChange(filterState.copy(selectedColor = null)) },
+                shape = CircleShape,
+                color = selectedSurface,
+                border = BorderStroke(1.dp, textColor.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .height(34.dp)
+                    .testTag("filter_pill_color")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (namedColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(Color(namedColor.sampleArgb))
+                                .border(0.5.dp, dividerCol, CircleShape)
+                        )
+                    }
+                    Text(
+                        text = colorLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = textColor,
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Clear $colorLabel color filter",
+                        modifier = Modifier.size(14.dp),
+                        tint = textColor.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+
         // 1. VIDEOS Pill (Icon only)
         val isVideosSelected = filterState.mediaType == MediaTypeFilter.VIDEOS
         SearchFilterPill(

@@ -23,6 +23,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import com.amresalehin.emregallery.core.catalog.CustomAlbum
+import com.amresalehin.emregallery.core.catalog.DominantColorSwatch
+import com.amresalehin.emregallery.core.catalog.MediaColorPalette
+import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.core.media.ExifMetadataCache
 import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
@@ -117,6 +120,8 @@ class SearchEngineTest {
         context.deleteDatabase("emre_ai_metadata.db")
         context.deleteDatabase("ocr_search.db")
         context.deleteDatabase("photo_map_locations.db")
+        MediaColorPaletteStore.resetInstanceForTests()
+        context.deleteDatabase("emre_media_colors.db")
         context.deleteDatabase(ExifMetadataCache.DB_NAME)
         context.getSharedPreferences("photo_map_location_permission_state", Context.MODE_PRIVATE)
             .edit()
@@ -978,5 +983,100 @@ class SearchEngineTest {
             favourites = emptySet()
         )
         assertEquals(listOf(goldenSony.uri), sortedLimited.items.map { it.uri })
+    }
+
+    @Test
+    fun selectedColorFilterAndColorOperatorPreserveDominanceRankingOverDefaultDateSort() = runBlocking {
+        // Older photo has 0.90 red coverage; newer photo has 0.25 red coverage.
+        val olderStrongRed = sampleMedia[2] // dateTakenMillis = 1690000000000L
+        val newerWeakRed = sampleMedia[0]   // dateTakenMillis = 1700000000000L
+        val colorStore = MediaColorPaletteStore.getInstance(context)
+        colorStore.savePalettesBatch(
+            listOf(
+                MediaColorPalette(
+                    mediaUri = olderStrongRed.uri,
+                    swatches = listOf(DominantColorSwatch(0xFFE53935.toInt(), "red", 0.90f)),
+                    colorNames = setOf("red")
+                ),
+                MediaColorPalette(
+                    mediaUri = newerWeakRed.uri,
+                    swatches = listOf(DominantColorSwatch(0xFFE53935.toInt(), "red", 0.25f)),
+                    colorNames = setOf("red")
+                )
+            ),
+            notify = false
+        )
+
+        val chipResults = searchEngine.searchMedia(
+            query = "",
+            media = sampleMedia,
+            filter = SearchFilterState(selectedColor = "red"),
+            sortMode = null,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            sortOrder = "date_desc",
+            includeHeavyEnrichment = true
+        )
+        assertEquals(listOf(olderStrongRed.uri, newerWeakRed.uri), chipResults.items.map { it.uri })
+        assertTrue(chipResults.matchCategoriesByUri[olderStrongRed.uri]?.contains(SearchMatchCategory.COLOR) == true)
+
+        val operatorResults = searchEngine.searchMedia(
+            query = "color:red",
+            media = sampleMedia,
+            filter = SearchFilterState(),
+            sortMode = null,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            sortOrder = "date_desc",
+            includeHeavyEnrichment = true
+        )
+        assertEquals(listOf(olderStrongRed.uri, newerWeakRed.uri), operatorResults.items.map { it.uri })
+
+        // Unknown selectedColor key must return empty instead of silently returning the whole library.
+        val unknownColorResults = searchEngine.searchMedia(
+            query = "",
+            media = sampleMedia,
+            filter = SearchFilterState(selectedColor = "ultraviolet_nonexistent"),
+            sortMode = null,
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap(),
+            favourites = emptySet(),
+            sortOrder = "date_desc",
+            includeHeavyEnrichment = true
+        )
+        assertTrue(unknownColorResults.items.isEmpty())
+    }
+
+    @Test
+    fun colorOperatorSuggestionsExposeKeyAndNamedColors() = runBlocking {
+        val keySuggestions = searchEngine.getLiveSuggestions(
+            query = "col",
+            media = sampleMedia,
+            recentSearches = emptyList(),
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap()
+        )
+        assertTrue(
+            "Expected color: operator key suggestion",
+            keySuggestions.any { it.type == SuggestionType.OPERATOR && it.targetQuery == "color:" }
+        )
+
+        val valueSuggestions = searchEngine.getLiveSuggestions(
+            query = "color:bl",
+            media = sampleMedia,
+            recentSearches = emptyList(),
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap()
+        )
+        val targets = valueSuggestions.mapNotNull { it.targetQuery }
+        assertTrue("Expected color:blue suggestion", "color:blue" in targets)
+        assertTrue("Expected color:black suggestion", "color:black" in targets)
     }
 }

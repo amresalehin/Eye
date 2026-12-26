@@ -1456,11 +1456,7 @@ class SearchEngine(private val context: Context) {
                                     minSimilarity = activeSemanticProfile.visionMinSimilarity,
                                     limit = Int.MAX_VALUE,
                                     modelId = activeSemanticProfile.visionModelId
-                                ).filter { hit ->
-                                    val ext = hit.mediaUri.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                                    val isAudio = ext in com.amresalehin.emregallery.intelligence.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
-                                    if (isAudio) searchSettings.includeAudioTranscripts else searchSettings.includeKnowledgeSemantic
-                                }.associate { it.mediaUri to it.similarity }
+                                ).associate { it.mediaUri to it.similarity }
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -1488,7 +1484,14 @@ class SearchEngine(private val context: Context) {
                                     minSimilarity = activeSemanticProfile.knowledgeMinSimilarity,
                                     limit = Int.MAX_VALUE,
                                     modelId = activeSemanticProfile.knowledgeModelId
-                                ).associate { it.mediaUri to it.similarity }
+                                ).filter { hit ->
+                                    val item = mediaLookup[hit.mediaUri]
+                                    val nameOrUri = item?.name?.takeIf { it.isNotBlank() } ?: hit.mediaUri
+                                    val ext = nameOrUri.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                                    val isAudio = item?.mimeType?.startsWith("audio/", ignoreCase = true) == true ||
+                                        ext in com.amresalehin.emregallery.intelligence.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
+                                    if (isAudio) searchSettings.includeAudioTranscripts else searchSettings.includeKnowledgeSemantic
+                                }.associate { it.mediaUri to it.similarity }
                             } else emptyMap()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -1771,6 +1774,7 @@ class SearchEngine(private val context: Context) {
         }
 
         // Filter by Major Color and rank strongest matches first
+        var selectedColorScores: Map<String, Float> = emptyMap()
         if (filter.selectedColor != null) {
             val targetColorKey = MediaColorPaletteStore.normalizeColorKey(filter.selectedColor)
             if (targetColorKey != null) {
@@ -1783,9 +1787,12 @@ class SearchEngine(private val context: Context) {
                         store.getRankedUrisForColor(targetColorKey)
                     }.getOrDefault(emptyMap())
                 }
+                selectedColorScores = rankedColorScores
                 candidateList = candidateList
                     .filter { it.uri in rankedColorScores }
                     .sortedByDescending { rankedColorScores[it.uri] ?: 0f }
+            } else {
+                candidateList = emptyList()
             }
         }
 
@@ -1908,6 +1915,7 @@ class SearchEngine(private val context: Context) {
         }
 
         // Apply structured power-search operators (e.g. `year:2026, month: mar`, `tag: book`, `-type:video`)
+        val colorOperatorScores = HashMap<String, Float>()
         if (parsedQuery.hasStructuredOperators) {
             candidateList = applyStructuredQueryClauses(
                 candidates = candidateList,
@@ -1918,12 +1926,35 @@ class SearchEngine(private val context: Context) {
                 customPeopleMap = customPeopleMap,
                 favourites = favourites,
                 existingAiAnalyses = aiAnalysesForFilters,
-                faceEngineId = faceEngineId
+                faceEngineId = faceEngineId,
+                includeHeavyEnrichment = includeHeavyEnrichment,
+                outColorOperatorScores = colorOperatorScores
             )
         }
 
+        val effectiveColorScores: Map<String, Float> = buildMap {
+            putAll(colorMatchScores)
+            for ((uri, ratio) in selectedColorScores) {
+                val prev = this[uri]
+                if (prev == null || ratio > prev) put(uri, ratio)
+            }
+            for ((uri, ratio) in colorOperatorScores) {
+                val prev = this[uri]
+                if (prev == null || ratio > prev) put(uri, ratio)
+            }
+        }
+        val hasColorRanking = selectedColorScores.isNotEmpty() || colorOperatorScores.isNotEmpty()
+
         val matchedList = if (!hasRankingQuery) {
-            candidateList
+            if (hasColorRanking) {
+                candidateList.sortedWith(
+                    compareByDescending<MediaItem> { effectiveColorScores[it.uri] ?: 0f }
+                        .thenByDescending { getItemTimestamp(it) }
+                        .thenBy { it.id }
+                )
+            } else {
+                candidateList
+            }
         } else {
             val scoredItems = candidateList.mapNotNull { item ->
                 val coreScore = coreMatchScores[item.uri] ?: 0
@@ -1958,7 +1989,7 @@ class SearchEngine(private val context: Context) {
                     (25f + norm * 95f).toInt()
                 } else 0
                 val noteScore = if (item.uri in noteMatchUris) 85 else 0
-                val colorRatio = colorMatchScores[item.uri]
+                val colorRatio = effectiveColorScores[item.uri]
                 val colorScore = if (colorRatio != null) {
                     45 + (colorRatio.coerceIn(0f, 1f) * 65f).toInt()
                 } else 0
@@ -2033,15 +2064,17 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        // Preserve relevance ranking for text/semantic queries when no explicit sort override
+        // Preserve relevance/color dominance ranking when no explicit sort override
         // was set and `preferRelevanceSort` is enabled in Search Settings.
         val isDefaultSortOrder = sortOrder == "date_desc" || sortOrder == "date_taken_desc"
         val effectiveSortedList = if (
             inlineSort == null &&
             sortMode == null &&
             isDefaultSortOrder &&
-            hasRankingQuery &&
-            (searchSettings.preferRelevanceSort || semanticScoresByUri.isNotEmpty() || knowledgeScoresByUri.isNotEmpty())
+            (
+                (hasRankingQuery && (searchSettings.preferRelevanceSort || semanticScoresByUri.isNotEmpty() || knowledgeScoresByUri.isNotEmpty())) ||
+                    (hasColorRanking && searchSettings.preferRelevanceSort)
+            )
         ) {
             matchedList
         } else {
@@ -2396,7 +2429,9 @@ class SearchEngine(private val context: Context) {
         customPeopleMap: Map<String, Set<String>>,
         favourites: Set<String>,
         existingAiAnalyses: Map<String, AiMediaAnalysis>,
-        faceEngineId: String
+        faceEngineId: String,
+        includeHeavyEnrichment: Boolean = true,
+        outColorOperatorScores: MutableMap<String, Float>? = null
     ): List<MediaItem> {
         if (candidates.isEmpty()) return emptyList()
         val clauses = parsed.filterClauses
@@ -2584,19 +2619,36 @@ class SearchEngine(private val context: Context) {
 
         // Pre-resolve `color:` clauses in IO once.
         val colorQueryHitMap = HashMap<String, Set<String>>()
-        val colorTermsToQuery = clauses
-            .filter { it.key == SearchOperatorKey.COLOR }
+        val colorClauses = clauses.filter { it.key == SearchOperatorKey.COLOR }
+        val colorTermsToQuery = colorClauses
             .flatMap { it.alternatives }
             .distinct()
+        val positiveColorTerms = colorClauses
+            .filterNot { it.negated }
+            .flatMap { it.alternatives }
+            .toSet()
         if (colorTermsToQuery.isNotEmpty()) {
             withContext(Dispatchers.IO) {
                 val store = MediaColorPaletteStore.getInstance(context)
                 val normalizedTerms = colorTermsToQuery.associateWith { MediaColorPaletteStore.normalizeColorKey(it) }
-                if (normalizedTerms.values.any { it != null }) {
+                if (includeHeavyEnrichment && normalizedTerms.values.any { it != null }) {
                     store.ensurePalettesExtracted(context, candidates, maxNewPerPass = 400)
                 }
                 for ((term, key) in normalizedTerms) {
-                    colorQueryHitMap[term] = if (key != null) store.getUrisForColor(key) else emptySet()
+                    if (key != null) {
+                        val ranked = store.getRankedUrisForColor(key)
+                        colorQueryHitMap[term] = ranked.keys
+                        if (outColorOperatorScores != null && term in positiveColorTerms) {
+                            for ((uri, ratio) in ranked) {
+                                val prev = outColorOperatorScores[uri]
+                                if (prev == null || ratio > prev) {
+                                    outColorOperatorScores[uri] = ratio
+                                }
+                            }
+                        }
+                    } else {
+                        colorQueryHitMap[term] = emptySet()
+                    }
                 }
             }
         }
@@ -3453,6 +3505,7 @@ class SearchEngine(private val context: Context) {
             Triple(SearchOperatorKey.PERSON, "person:", "Filter by person name"),
             Triple(SearchOperatorKey.FACES, "faces:", "Face count (0, 1, >=2, solo, group)"),
             Triple(SearchOperatorKey.PLACE, "place:", "Filter by location / city"),
+            Triple(SearchOperatorKey.COLOR, "color:", "Dominant color (red, blue, green, black, white)"),
             Triple(SearchOperatorKey.EXT, "ext:", "File format (jpg, png, mp4, gif, raw)"),
             Triple(SearchOperatorKey.RATIO, "ratio:", "Aspect ratio (16:9, 4:3, 9:16, 1:1, cinema)"),
             Triple(SearchOperatorKey.CAMERA, "camera:", "EXIF camera make/model (e.g. camera:pixel)"),
@@ -3761,6 +3814,27 @@ class SearchEngine(private val context: Context) {
                                 title = "$keyPrefix$v",
                                 subtitle = "$count cached photos",
                                 targetQuery = makeQuery(v)
+                            )
+                        )
+                    }
+            }
+
+            SearchOperatorKey.COLOR -> {
+                MediaColorPaletteStore.NAMED_COLORS
+                    .filter {
+                        partialLower.isEmpty() ||
+                            it.key.startsWith(partialLower) ||
+                            it.label.lowercase(Locale.ROOT).startsWith(partialLower)
+                    }
+                    .take(6)
+                    .forEach { color ->
+                        results.add(
+                            SearchSuggestion(
+                                id = "op_color_${color.key}",
+                                type = SuggestionType.OPERATOR,
+                                title = "$keyPrefix${color.key}",
+                                subtitle = "${color.label} dominant color",
+                                targetQuery = makeQuery(color.key)
                             )
                         )
                     }

@@ -100,6 +100,14 @@ import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureMod
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
 import com.amresalehin.emregallery.gallery.home.trueMediaAspectRatio
 import com.amresalehin.emregallery.navigation.LocalViewerCoordinatedProgress
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.amresalehin.emregallery.gallery.home.FastScrollSection
+import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
+import com.amresalehin.emregallery.gallery.home.JustifiedMosaicRow
+import com.amresalehin.emregallery.gallery.home.TrueMosaicRow
+import com.amresalehin.emregallery.gallery.home.packTrueMosaicRows
 
 /**
  * Filters private Locked Folder media by filename, path, URI, MIME type, and media kind.
@@ -253,9 +261,9 @@ fun LockedFolderScreen(
     val visibleUris = remember(visibleItems) { visibleItems.map { it.uri }.toSet() }
     val allVisibleItemsSelected = visibleUris.isNotEmpty() && visibleUris.all { it in selectedUris }
     val gridState = rememberLazyGridState()
-    val staggeredGridState = rememberLazyStaggeredGridState()
+    val rowListState = rememberLazyListState()
     ObserveScrollBusy("locked_folder_scroll") {
-        gridState.isScrollInProgress || staggeredGridState.isScrollInProgress
+        gridState.isScrollInProgress || rowListState.isScrollInProgress
     }
     val slideSelectionController = remember { HomeSlideSelectionController() }
 
@@ -585,26 +593,42 @@ fun LockedFolderScreen(
                         )
                     }
                 ) {
-                Box(Modifier.fillMaxSize()) {
-                    if (!listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic") {
-                        LazyVerticalStaggeredGrid(
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val normalizedStyle = normalizeHomeGridStyle(gridStyle)
+                    val useHomeRows = !listViewSelected && (normalizedStyle == "mosaic" || normalizedStyle == "masonry")
+                    if (useHomeRows) {
+                        val cols = gridColumns.coerceIn(1, 6)
+                        val isTrueMosaic = normalizedStyle == "mosaic"
+                        val containerWidth = (maxWidth - 24.dp).coerceAtLeast(1.dp)
+                        val (sectionRows, rowFastScrollSections) = remember(sections, cols, isTrueMosaic) {
+                            val built = ArrayList<Pair<Int, List<List<MediaItem>>>>(sections.size)
+                            val fast = ArrayList<FastScrollSection>()
+                            var idx = 0
+                            sections.forEachIndexed { sIdx, section ->
+                                val rows = if (isTrueMosaic) packTrueMosaicRows(section.items, cols) else section.items.chunked(cols)
+                                section.title?.let { title ->
+                                    fast.add(FastScrollSection(label = title, itemIndex = idx))
+                                    idx += 1
+                                }
+                                idx += rows.size
+                                built.add(sIdx to rows)
+                            }
+                            built to fast
+                        }
+                        LazyColumn(
                             flingBehavior = rememberGalleryFlingBehavior(),
-                            state = staggeredGridState,
-                            columns = StaggeredGridCells.Fixed(gridColumns.coerceIn(1, 6)),
+                            state = rowListState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(rememberSlideSelectionGestureModifier(slideSelectionController, staggeredGridState))
+                                .then(rememberSlideSelectionGestureModifier(slideSelectionController, rowListState))
                                 .testTag("locked_folder_items_grid"),
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 32.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalItemSpacing = 12.dp
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            sections.forEachIndexed { sectionIndex, section ->
+                            sectionRows.forEach { (sectionIndex, rows) ->
+                                val section = sections[sectionIndex]
                                 section.title?.let { title ->
-                                    item(
-                                        key = "locked_folder_section_${section.key}_$sectionIndex",
-                                        span = StaggeredGridItemSpan.FullLine
-                                    ) {
+                                    item(key = "locked_folder_section_${section.key}_$sectionIndex") {
                                         val allSectionSelected = section.items.isNotEmpty() && section.items.all { it.uri in selectedUris }
                                         SectionSelectAllHeader(
                                             title = title,
@@ -624,34 +648,54 @@ fun LockedFolderScreen(
                                         )
                                     }
                                 }
-                        staggeredItems(section.items, key = { it.uri }) { item ->
-                            val isSelected = item.uri in selectedUris
-                            LockedMediaCard(
-                                item = item,
-                                isSelected = isSelected,
-                                selectionMode = selectedUris.isNotEmpty(),
-                                listViewSelected = listViewSelected,
-                                gridStyle = gridStyle,
-                                dragSelectionController = slideSelectionController,
-                                onOpen = {
-                                    if (selectedUris.isNotEmpty()) {
-                                        selectedUris = if (isSelected) selectedUris - item.uri else selectedUris + item.uri
-                                    } else {
-                                        onOpen(item)
+                                items(
+                                    count = rows.size,
+                                    key = { rIdx -> "locked_folder_row_${sectionIndex}_${rows[rIdx].first().uri}" },
+                                    contentType = { rIdx ->
+                                        val rowSize = rows[rIdx].size
+                                        if (isTrueMosaic) "locked_folder_mosaic_quilt_$rowSize" else "locked_folder_masonry_row_$rowSize"
                                     }
-                                },
-                                onLongPress = { selectedUris = selectedUris + item.uri },
-                                onUnlock = { onUnlockItem(item) }
-                            )
-                        }
+                                ) { rowIndex ->
+                                    val rowItems = rows[rowIndex]
+                                    if (isTrueMosaic) {
+                                        TrueMosaicRow(
+                                            items = rowItems,
+                                            containerWidth = containerWidth,
+                                            columns = cols,
+                                            blockIndex = rowIndex,
+                                            isLastRowInGroup = (rowIndex == rows.lastIndex),
+                                            selectedUris = selectedUris,
+                                            dragSelectionController = slideSelectionController,
+                                            onLongPress = { item -> selectedUris = selectedUris + item.uri },
+                                            onToggleSelection = { item ->
+                                                selectedUris = if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri
+                                            },
+                                            onOpen = { item -> onOpen(item) }
+                                        )
+                                    } else {
+                                        JustifiedMosaicRow(
+                                            items = rowItems,
+                                            containerWidth = containerWidth,
+                                            rowIndex = rowIndex,
+                                            isSquare = false,
+                                            selectedUris = selectedUris,
+                                            dragSelectionController = slideSelectionController,
+                                            onLongPress = { item -> selectedUris = selectedUris + item.uri },
+                                            onToggleSelection = { item ->
+                                                selectedUris = if (item.uri in selectedUris) selectedUris - item.uri else selectedUris + item.uri
+                                            },
+                                            onOpen = { item -> onOpen(item) }
+                                        )
+                                    }
+                                }
                             }
                         }
-                        HomeFastStaggeredGridScrollbar(
-                            staggeredGridState = staggeredGridState,
-                            columns = gridColumns.coerceIn(1, 6),
+                        HomeFastScrollbar(
+                            listState = rowListState,
+                            topContentPadding = 14.dp,
+                            bottomContentPadding = 32.dp,
                             thumbColor = MaterialTheme.colorScheme.primary,
-                            sections = scrollbarSections,
-                            previewSections = scrollbarPreviewSections
+                            sections = rowFastScrollSections
                         )
                     } else {
                     LazyVerticalGrid(
@@ -721,12 +765,11 @@ fun LockedFolderScreen(
                     )
                     }
                     val scrollScope = rememberCoroutineScope()
-                    val useStaggered = !listViewSelected && normalizeHomeGridStyle(gridStyle) == "mosaic"
-                    val showBackToTop by remember(useStaggered, gridState, staggeredGridState) {
+                    val showBackToTop by remember(useHomeRows, gridState, rowListState) {
                         derivedStateOf {
-                            if (useStaggered) {
-                                staggeredGridState.firstVisibleItemIndex > 4 ||
-                                    staggeredGridState.firstVisibleItemScrollOffset > 1200
+                            if (useHomeRows) {
+                                rowListState.firstVisibleItemIndex > 4 ||
+                                    rowListState.firstVisibleItemScrollOffset > 1200
                             } else {
                                 gridState.firstVisibleItemIndex > 4 ||
                                     gridState.firstVisibleItemScrollOffset > 1200
@@ -737,7 +780,7 @@ fun LockedFolderScreen(
                         visible = showBackToTop,
                         onClick = {
                             scrollScope.launch {
-                                if (useStaggered) staggeredGridState.scrollToItem(0)
+                                if (useHomeRows) rowListState.scrollToItem(0)
                                 else gridState.scrollToItem(0)
                             }
                         }

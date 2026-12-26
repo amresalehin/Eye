@@ -2290,115 +2290,189 @@ class FaceClusterStore private constructor(context: Context) :
         return list
     }
 
-    fun undoLastCorrection(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): String? {
-        val db = writableDatabase
-        var rowId = -1L
-        var actionType = ""
-        var description = ""
-        var payloadStr = ""
-        db.rawQuery(
-            "SELECT id, action_type, description, payload FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT 1",
-            arrayOf(engineId)
-        ).use { c ->
-            if (!c.moveToFirst()) return null
-            rowId = c.getLong(0)
-            actionType = c.getString(1)
-            description = c.getString(2)
-            payloadStr = c.getString(3)
-        }
+    private data class RawCorrectionRow(
+        val id: Long,
+        val actionType: String,
+        val description: String,
+        val payload: JSONObject
+    )
 
-        val payload = runCatching { JSONObject(payloadStr) }.getOrNull() ?: return null
-        db.beginTransaction()
-        try {
-            when (actionType) {
-                "rename" -> {
-                    val personId = payload.getString("personId")
-                    val oldName = payload.getString("oldName")
-                    db.update(
-                        "people",
-                        ContentValues().apply {
-                            put("display_name", oldName)
-                            put("updated_at", System.currentTimeMillis())
-                        },
-                        "person_id = ?",
-                        arrayOf(personId)
-                    )
-                }
-                "merge" -> {
-                    val sourcePersonId = payload.getString("sourcePersonId")
-                    val srcName = payload.optString("sourceName", "")
-                    val srcHidden = payload.optInt("sourceHidden", 0)
-                    val srcPinned = payload.optInt("sourcePinned", 0)
-                    val srcMe = payload.optInt("sourceMe", 0)
-                    val srcCover = if (payload.isNull("sourceCover")) null else payload.optString("sourceCover")
-                    val clusters = payload.optJSONArray("movedClusters") ?: JSONArray()
-                    db.insertWithOnConflict(
-                        "people",
-                        null,
-                        ContentValues().apply {
-                            put("person_id", sourcePersonId)
-                            put("engine_id", engineId)
-                            put("display_name", srcName)
-                            put("is_hidden", srcHidden)
-                            put("is_pinned", srcPinned)
-                            put("is_me", srcMe)
-                            if (srcCover != null) put("cover_face_id", srcCover)
-                            put("updated_at", System.currentTimeMillis())
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                    for (i in 0 until clusters.length()) {
-                        val cid = clusters.getString(i)
-                        db.update(
-                            "cluster_person",
-                            ContentValues().apply { put("person_id", sourcePersonId) },
-                            "cluster_id = ?",
-                            arrayOf(cid)
-                        )
+    private fun extractCorrectionEntities(actionType: String, payload: JSONObject): Set<String> {
+        val refs = HashSet<String>()
+        fun addIfPresent(prefix: String, key: String) {
+            val v = payload.optString(key, "")
+            if (v.isNotBlank()) refs.add("$prefix:$v")
+        }
+        when (actionType) {
+            "rename" -> addIfPresent("p", "personId")
+            "merge" -> {
+                addIfPresent("p", "sourcePersonId")
+                addIfPresent("p", "targetPersonId")
+                val arr = payload.optJSONArray("movedClusters")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val cid = arr.optString(i, "")
+                        if (cid.isNotBlank()) refs.add("c:$cid")
                     }
                 }
-                "remove_face" -> {
-                    val faceId = payload.getString("faceId")
-                    val oldCluster = payload.getString("oldCluster")
-                    val newCluster = payload.getString("newCluster")
-                    val newPersonId = payload.getString("newPersonId")
-                    db.insertWithOnConflict(
-                        "face_clusters",
-                        null,
-                        ContentValues().apply {
-                            put("face_id", faceId)
-                            put("cluster_id", oldCluster)
-                            put("engine_id", engineId)
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
-                    db.delete("not_person_feedback", "face_id = ? AND cluster_id = ?", arrayOf(faceId, oldCluster))
-                    db.delete("cluster_person", "cluster_id = ? AND person_id = ?", arrayOf(newCluster, newPersonId))
-                    db.delete("people", "person_id = ?", arrayOf(newPersonId))
-                }
-                "assign_face" -> {
-                    val faceId = payload.getString("faceId")
-                    val oldCluster = payload.getString("oldCluster")
-                    db.insertWithOnConflict(
-                        "face_clusters",
-                        null,
-                        ContentValues().apply {
-                            put("face_id", faceId)
-                            put("cluster_id", oldCluster)
-                            put("engine_id", engineId)
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
+            }
+            "remove_face" -> {
+                addIfPresent("f", "faceId")
+                addIfPresent("c", "oldCluster")
+                addIfPresent("c", "newCluster")
+                addIfPresent("p", "newPersonId")
+            }
+            "assign_face" -> {
+                addIfPresent("f", "faceId")
+                addIfPresent("c", "oldCluster")
+                addIfPresent("c", "newCluster")
+            }
+        }
+        return refs
+    }
+
+    private fun applyCorrectionUndoRow(db: SQLiteDatabase, engineId: String, row: RawCorrectionRow) {
+        val payload = row.payload
+        when (row.actionType) {
+            "rename" -> {
+                val personId = payload.getString("personId")
+                val oldName = payload.getString("oldName")
+                db.update(
+                    "people",
+                    ContentValues().apply {
+                        put("display_name", oldName)
+                        put("updated_at", System.currentTimeMillis())
+                    },
+                    "person_id = ?",
+                    arrayOf(personId)
+                )
+            }
+            "merge" -> {
+                val sourcePersonId = payload.getString("sourcePersonId")
+                val srcName = payload.optString("sourceName", "")
+                val srcHidden = payload.optInt("sourceHidden", 0)
+                val srcPinned = payload.optInt("sourcePinned", 0)
+                val srcMe = payload.optInt("sourceMe", 0)
+                val srcCover = if (payload.isNull("sourceCover")) null else payload.optString("sourceCover")
+                val clusters = payload.optJSONArray("movedClusters") ?: JSONArray()
+                db.insertWithOnConflict(
+                    "people",
+                    null,
+                    ContentValues().apply {
+                        put("person_id", sourcePersonId)
+                        put("engine_id", engineId)
+                        put("display_name", srcName)
+                        put("is_hidden", srcHidden)
+                        put("is_pinned", srcPinned)
+                        put("is_me", srcMe)
+                        if (srcCover != null) put("cover_face_id", srcCover)
+                        put("updated_at", System.currentTimeMillis())
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+                for (i in 0 until clusters.length()) {
+                    val cid = clusters.getString(i)
+                    db.update(
+                        "cluster_person",
+                        ContentValues().apply { put("person_id", sourcePersonId) },
+                        "cluster_id = ?",
+                        arrayOf(cid)
                     )
                 }
             }
-            db.delete("correction_history", "id = ?", arrayOf(rowId.toString()))
+            "remove_face" -> {
+                val faceId = payload.getString("faceId")
+                val oldCluster = payload.getString("oldCluster")
+                val newCluster = payload.getString("newCluster")
+                val newPersonId = payload.getString("newPersonId")
+                db.insertWithOnConflict(
+                    "face_clusters",
+                    null,
+                    ContentValues().apply {
+                        put("face_id", faceId)
+                        put("cluster_id", oldCluster)
+                        put("engine_id", engineId)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+                db.delete("not_person_feedback", "face_id = ? AND cluster_id = ?", arrayOf(faceId, oldCluster))
+                db.delete("cluster_person", "cluster_id = ? AND person_id = ?", arrayOf(newCluster, newPersonId))
+                db.delete("people", "person_id = ?", arrayOf(newPersonId))
+            }
+            "assign_face" -> {
+                val faceId = payload.getString("faceId")
+                val oldCluster = payload.getString("oldCluster")
+                db.insertWithOnConflict(
+                    "face_clusters",
+                    null,
+                    ContentValues().apply {
+                        put("face_id", faceId)
+                        put("cluster_id", oldCluster)
+                        put("engine_id", engineId)
+                    },
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+        }
+        db.delete("correction_history", "id = ?", arrayOf(row.id.toString()))
+    }
+
+    fun undoLastCorrection(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): String? {
+        val latestId = readableDatabase.rawQuery(
+            "SELECT id FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT 1",
+            arrayOf(engineId)
+        ).use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: return null
+        return undoCorrection(latestId, engineId)
+    }
+
+    fun undoCorrection(
+        correctionId: Long,
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ): String? {
+        val db = writableDatabase
+        val candidateRows = ArrayList<RawCorrectionRow>()
+        db.rawQuery(
+            "SELECT id, action_type, description, payload FROM correction_history WHERE engine_id = ? AND id >= ? ORDER BY id ASC",
+            arrayOf(engineId, correctionId.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                val payload = runCatching { JSONObject(c.getString(3)) }.getOrNull() ?: continue
+                candidateRows.add(RawCorrectionRow(c.getLong(0), c.getString(1), c.getString(2), payload))
+            }
+        }
+        val target = candidateRows.firstOrNull { it.id == correctionId } ?: return null
+
+        // Collect the target plus any newer edits that touch the same people, clusters, or faces
+        // (transitively) so reverting an older entry never leaves orphaned clusters or broken references.
+        val touched = HashSet<String>(extractCorrectionEntities(target.actionType, target.payload))
+        val toUndoAsc = ArrayList<RawCorrectionRow>()
+        toUndoAsc.add(target)
+        for (row in candidateRows) {
+            if (row.id <= target.id) continue
+            val rowEntities = extractCorrectionEntities(row.actionType, row.payload)
+            if (rowEntities.any { it in touched }) {
+                toUndoAsc.add(row)
+                touched.addAll(rowEntities)
+            }
+        }
+
+        db.beginTransaction()
+        try {
+            for (row in toUndoAsc.asReversed()) {
+                applyCorrectionUndoRow(db, engineId, row)
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
         invalidateCaches(engineId)
         FaceStoreEvents.notifyAllUpdated()
-        return "Undid: $description"
+        val extraCount = toUndoAsc.size - 1
+        return if (extraCount > 0) {
+            "Undid: ${target.description} (+$extraCount dependent)"
+        } else {
+            "Undid: ${target.description}"
+        }
     }
 
     // ---- "Me" Self-Identity Anchor, Relationship Graph & Fact Memory ----

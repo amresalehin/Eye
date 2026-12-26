@@ -198,7 +198,9 @@ class FaceThumbnailFetcher(
             return if (cropW == targetSize && cropH == targetSize) {
                 crop
             } else {
-                Bitmap.createScaledBitmap(crop, targetSize, targetSize, true).also { crop.recycle() }
+                Bitmap.createScaledBitmap(crop, targetSize, targetSize, true).also { scaled ->
+                    if (scaled !== crop && !crop.isRecycled) crop.recycle()
+                }
             }
         }
     }

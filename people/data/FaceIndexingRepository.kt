@@ -79,7 +79,7 @@ class FaceIndexingRepository(
                     try {
                         engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
                     } finally {
-                        decoded.bitmap.recycle()
+                        if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
                     }
                 }
                 store.replaceFacesForMedia(mediaUri, detections, creationTimeMs, engine.engineId, engine.modelVersion)
@@ -179,7 +179,7 @@ class FaceIndexingRepository(
                                     newlyDetectedSinceCluster += detections.size
                                 }
                             } finally {
-                                decoded.bitmap.recycle()
+                                if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
                             }
                         }
                     }
@@ -247,8 +247,8 @@ class FaceIndexingRepository(
                 try {
                     collected.addAll(engine.detectAndEmbed(working, detectionThreshold))
                 } finally {
-                    if (working !== frame) working.recycle()
-                    frame.recycle()
+                    if (working !== frame && !working.isRecycled) working.recycle()
+                    if (!frame.isRecycled) frame.recycle()
                 }
             }
         } finally {

@@ -123,7 +123,14 @@ data class CorrectionEntry(
     val id: Long,
     val actionType: String,
     val description: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val engineId: String = YoloFaceConstants.ENGINE_ID,
+    val previewMediaUri: String? = null,
+    val previewFaceIndex: Int? = null,
+    val previewBounds: RectF? = null,
+    val secondaryPreviewMediaUri: String? = null,
+    val secondaryPreviewFaceIndex: Int? = null,
+    val secondaryPreviewBounds: RectF? = null
 )
 
 data class StoredFace(

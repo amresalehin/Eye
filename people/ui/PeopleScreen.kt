@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -116,7 +117,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
+import com.amresalehin.emregallery.navigation.GalleryFloatingSnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -318,7 +319,7 @@ fun PeopleScreen(
         // Stage 2: load secondary tabs & merge suggestions without blocking first frame
         val secondary = withContext(Dispatchers.IO) {
             val hid = runCatching { store.loadHiddenPeople(activeEngineId) }.getOrDefault(emptyList())
-            val suggestions = runCatching { store.findMergeSuggestions(activeEngineId, limit = 10) }.getOrDefault(emptyList())
+            val suggestions = runCatching { store.findMergeSuggestions(activeEngineId) }.getOrDefault(emptyList())
             val history = runCatching { store.getRecentCorrections(activeEngineId, limit = 25) }.getOrDefault(emptyList())
             Triple(hid, suggestions, history)
         }
@@ -424,11 +425,9 @@ fun PeopleScreen(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
-            SnackbarHost(
+            GalleryFloatingSnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(bottom = PEOPLE_FLOATING_BAR_CLEARANCE)
+                modifier = Modifier.padding(bottom = PEOPLE_FLOATING_BAR_CLEARANCE)
             )
         },
         containerColor = MaterialTheme.colorScheme.background
@@ -1139,8 +1138,54 @@ private fun PeopleGridView(
                                         .fillMaxWidth()
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    if (entry.secondaryPreviewMediaUri != null && entry.secondaryPreviewFaceIndex != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(56.dp)
+                                                .height(40.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            PeopleFaceThumbnail(
+                                                mediaUri = entry.previewMediaUri,
+                                                faceIndex = entry.previewFaceIndex,
+                                                engineId = entry.engineId,
+                                                bounds = entry.previewBounds,
+                                                fallbackText = entry.description,
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                            )
+                                            PeopleFaceThumbnail(
+                                                mediaUri = entry.secondaryPreviewMediaUri,
+                                                faceIndex = entry.secondaryPreviewFaceIndex,
+                                                engineId = entry.engineId,
+                                                bounds = entry.secondaryPreviewBounds,
+                                                fallbackText = entry.description,
+                                                modifier = Modifier
+                                                    .offset(x = 20.dp)
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .border(
+                                                        width = 1.5.dp,
+                                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                        shape = CircleShape
+                                                    )
+                                            )
+                                        }
+                                    } else {
+                                        PeopleFaceThumbnail(
+                                            mediaUri = entry.previewMediaUri,
+                                            faceIndex = entry.previewFaceIndex,
+                                            engineId = entry.engineId,
+                                            bounds = entry.previewBounds,
+                                            fallbackText = entry.description,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = entry.description,

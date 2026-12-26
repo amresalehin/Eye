@@ -282,7 +282,11 @@ class IndexingForegroundService : Service() {
         val title = taskDisplayName(taskKey)
         val initialNotification = buildAggregateNotificationOrNull()
             ?: buildNotification(title, "Starting…", 0, 0, paused = false)
-        startForegroundCompat(initialNotification)
+        try {
+            startForegroundCompat(initialNotification)
+        } catch (e: Throwable) {
+            android.util.Log.w("IndexingService", "startForeground rejected for $action: ${e.message}", e)
+        }
         // Allow OCR, AI Vision, Face Scan, and Location to run concurrently;
         // only guard against duplicate launches of the exact same task slot.
         synchronized(notificationLock) {

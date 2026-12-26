@@ -39,15 +39,23 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
 
     init {
         val dir = getModelDir(context)
-        val opts = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(max(1, min(4, Runtime.getRuntime().availableProcessors() / 2)))
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        var det: OrtSession? = null
+        try {
+            OrtSession.SessionOptions().use { opts ->
+                opts.setIntraOpNumThreads(max(1, min(4, Runtime.getRuntime().availableProcessors() / 2)))
+                opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                det = env.createSession(File(dir, DETECTOR_FILE).absolutePath, opts)
+                recognitionSession = env.createSession(File(dir, RECOGNITION_FILE).absolutePath, opts)
+            }
+            detectorSession = requireNotNull(det)
+        } catch (t: Throwable) {
+            runCatching { det?.close() }
+            throw t
         }
-        detectorSession = env.createSession(File(dir, DETECTOR_FILE).absolutePath, opts)
-        recognitionSession = env.createSession(File(dir, RECOGNITION_FILE).absolutePath, opts)
     }
 
     override fun detectAndEmbed(bitmap: Bitmap, minScore: Float): List<RawFaceDetection> {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return emptyList()
         val detections = detectFaces(bitmap, minScore.coerceIn(0.15f, 0.95f))
         if (detections.isEmpty()) return emptyList()
         return detections.mapNotNull { det ->
@@ -62,23 +70,24 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
                     isSideways = direction != FaceDirection.STRAIGHT
                 )
             } finally {
-                aligned.recycle()
+                if (aligned !== bitmap && !aligned.isRecycled) aligned.recycle()
             }
         }
     }
 
     override fun embedManualCrop(bitmap: Bitmap, box: RectF): FloatArray? {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
         val left = (box.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
         val top = (box.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
         val right = (box.right * bitmap.width).toInt().coerceIn(left + 1, bitmap.width)
         val bottom = (box.bottom * bitmap.height).toInt().coerceIn(top + 1, bitmap.height)
         val crop = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
         val scaled = Bitmap.createScaledBitmap(crop, RECOGNITION_SIZE, RECOGNITION_SIZE, true)
-        crop.recycle()
+        if (scaled !== crop && crop !== bitmap && !crop.isRecycled) crop.recycle()
         return try {
             inferEmbedding(scaled)
         } finally {
-            scaled.recycle()
+            if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
         }
     }
 
@@ -111,7 +120,7 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
         canvas.drawColor(Color.BLACK)
         val resized = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
         canvas.drawBitmap(resized, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
-        resized.recycle()
+        if (resized !== bitmap && !resized.isRecycled) resized.recycle()
 
         val input = chwTensor(canvasBmp, DETECT_SIZE, mean = 127.5f, std = 128f)
         canvasBmp.recycle()

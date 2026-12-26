@@ -2001,7 +2001,7 @@ class FaceClusterStore private constructor(context: Context) :
     fun findMergeSuggestions(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
         maxDistance: Double = FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.18,
-        limit: Int = 10
+        limit: Int = Int.MAX_VALUE
     ): List<MergeSuggestion> {
         val visible = loadVisiblePeopleCached(engineId).filter { it.entityType != "pet" }
         if (visible.size < 2) return emptyList()
@@ -2079,7 +2079,8 @@ class FaceClusterStore private constructor(context: Context) :
                 }
             }
         }
-        return suggestions.sortedBy { it.distance }.take(limit)
+        val sorted = suggestions.sortedBy { it.distance }
+        return if (limit in 1 until Int.MAX_VALUE) sorted.take(limit) else sorted
     }
 
     fun dismissMergeSuggestion(
@@ -2133,17 +2134,157 @@ class FaceClusterStore private constructor(context: Context) :
         )
     }
 
+    private data class FacePreviewRef(
+        val mediaUri: String,
+        val faceIndex: Int,
+        val bounds: RectF?
+    )
+
+    private fun resolveFacePreview(db: SQLiteDatabase, engineId: String, faceId: String?): FacePreviewRef? {
+        if (faceId.isNullOrBlank()) return null
+        val splitIdx = faceId.lastIndexOf('#')
+        val parsedUri = if (splitIdx > 0) faceId.substring(0, splitIdx) else null
+        val parsedIndex = if (splitIdx > 0) faceId.substring(splitIdx + 1).toIntOrNull() else null
+        db.rawQuery(
+            "SELECT media_uri, face_index, box_left, box_top, box_right, box_bottom FROM faces WHERE face_id = ? AND engine_id = ? LIMIT 1",
+            arrayOf(faceId, engineId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val bounds = RectF(c.getFloat(2), c.getFloat(3), c.getFloat(4), c.getFloat(5))
+                    .takeIf { it.width() > 0f && it.height() > 0f }
+                return FacePreviewRef(c.getString(0), c.getInt(1), bounds)
+            }
+        }
+        return if (parsedUri != null && parsedIndex != null) FacePreviewRef(parsedUri, parsedIndex, null) else null
+    }
+
+    private fun resolvePersonPreview(db: SQLiteDatabase, engineId: String, personId: String?): FacePreviewRef? {
+        if (personId.isNullOrBlank()) return null
+        val coverFaceId = db.rawQuery(
+            "SELECT cover_face_id FROM people WHERE person_id = ? AND engine_id = ? LIMIT 1",
+            arrayOf(personId, engineId)
+        ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+        resolveFacePreview(db, engineId, coverFaceId)?.let { return it }
+        db.rawQuery(
+            """
+            SELECT f.media_uri, f.face_index, f.box_left, f.box_top, f.box_right, f.box_bottom
+            FROM faces f
+            JOIN face_clusters fc ON f.face_id = fc.face_id AND f.engine_id = fc.engine_id
+            JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id AND fc.engine_id = cp.engine_id
+            WHERE cp.person_id = ? AND f.engine_id = ?
+            ORDER BY f.quality DESC, f.confidence DESC
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(personId, engineId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val bounds = RectF(c.getFloat(2), c.getFloat(3), c.getFloat(4), c.getFloat(5))
+                    .takeIf { it.width() > 0f && it.height() > 0f }
+                return FacePreviewRef(c.getString(0), c.getInt(1), bounds)
+            }
+        }
+        return null
+    }
+
+    private fun resolveClusterPreview(db: SQLiteDatabase, engineId: String, clusterId: String?): FacePreviewRef? {
+        if (clusterId.isNullOrBlank()) return null
+        val personId = db.rawQuery(
+            "SELECT person_id FROM cluster_person WHERE cluster_id = ? AND engine_id = ? LIMIT 1",
+            arrayOf(clusterId, engineId)
+        ).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+        resolvePersonPreview(db, engineId, personId)?.let { return it }
+        db.rawQuery(
+            """
+            SELECT f.media_uri, f.face_index, f.box_left, f.box_top, f.box_right, f.box_bottom
+            FROM faces f
+            JOIN face_clusters fc ON f.face_id = fc.face_id AND f.engine_id = fc.engine_id
+            WHERE fc.cluster_id = ? AND f.engine_id = ?
+            ORDER BY f.quality DESC, f.confidence DESC
+            LIMIT 1
+            """.trimIndent(),
+            arrayOf(clusterId, engineId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                val bounds = RectF(c.getFloat(2), c.getFloat(3), c.getFloat(4), c.getFloat(5))
+                    .takeIf { it.width() > 0f && it.height() > 0f }
+                return FacePreviewRef(c.getString(0), c.getInt(1), bounds)
+            }
+        }
+        return null
+    }
+
     fun getRecentCorrections(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
         limit: Int = 10
     ): List<CorrectionEntry> {
+        val db = readableDatabase
         val list = ArrayList<CorrectionEntry>()
-        readableDatabase.rawQuery(
-            "SELECT id, action_type, description, created_at FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT ?",
+        db.rawQuery(
+            "SELECT id, action_type, description, created_at, payload FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT ?",
             arrayOf(engineId, limit.toString())
         ).use { c ->
             while (c.moveToNext()) {
-                list.add(CorrectionEntry(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3)))
+                val id = c.getLong(0)
+                val actionType = c.getString(1)
+                val description = c.getString(2)
+                val createdAt = c.getLong(3)
+                val payload = runCatching { JSONObject(c.getString(4)) }.getOrNull()
+                var primary: FacePreviewRef? = null
+                var secondary: FacePreviewRef? = null
+                if (payload != null) {
+                    when (actionType) {
+                        "rename" -> {
+                            primary = resolvePersonPreview(db, engineId, payload.optString("personId"))
+                        }
+                        "merge" -> {
+                            val srcCover = if (payload.isNull("sourceCover")) null else payload.optString("sourceCover")
+                            val movedArr = payload.optJSONArray("movedClusters")
+                            val firstMovedCluster = if (movedArr != null && movedArr.length() > 0) movedArr.optString(0) else null
+                            val srcPreview = resolveFacePreview(db, engineId, srcCover)
+                                ?: resolvePersonPreview(db, engineId, payload.optString("sourcePersonId"))
+                                ?: resolveClusterPreview(db, engineId, firstMovedCluster)
+                            val dstPreview = resolvePersonPreview(db, engineId, payload.optString("targetPersonId"))
+                            if (srcPreview != null && dstPreview != null &&
+                                (srcPreview.mediaUri != dstPreview.mediaUri || srcPreview.faceIndex != dstPreview.faceIndex)
+                            ) {
+                                primary = srcPreview
+                                secondary = dstPreview
+                            } else {
+                                primary = dstPreview ?: srcPreview
+                            }
+                        }
+                        "remove_face" -> {
+                            primary = resolveFacePreview(db, engineId, payload.optString("faceId"))
+                                ?: resolvePersonPreview(db, engineId, payload.optString("newPersonId"))
+                        }
+                        "assign_face" -> {
+                            primary = resolveFacePreview(db, engineId, payload.optString("faceId"))
+                            val targetPreview = resolveClusterPreview(db, engineId, payload.optString("newCluster"))
+                            if (primary == null) {
+                                primary = targetPreview
+                            } else if (targetPreview != null &&
+                                (targetPreview.mediaUri != primary.mediaUri || targetPreview.faceIndex != primary.faceIndex)
+                            ) {
+                                secondary = targetPreview
+                            }
+                        }
+                    }
+                }
+                list.add(
+                    CorrectionEntry(
+                        id = id,
+                        actionType = actionType,
+                        description = description,
+                        createdAt = createdAt,
+                        engineId = engineId,
+                        previewMediaUri = primary?.mediaUri,
+                        previewFaceIndex = primary?.faceIndex,
+                        previewBounds = primary?.bounds,
+                        secondaryPreviewMediaUri = secondary?.mediaUri,
+                        secondaryPreviewFaceIndex = secondary?.faceIndex,
+                        secondaryPreviewBounds = secondary?.bounds
+                    )
+                )
             }
         }
         return list

@@ -190,6 +190,7 @@ private data class PeopleNavBarItem(
     val icon: ImageVector,
     val selected: Boolean,
     val badgeCount: Int = 0,
+    val showDotBadge: Boolean = false,
     val testTag: String,
     val onClick: () -> Unit
 )
@@ -265,36 +266,53 @@ private fun PeopleCapsuleBottomNavigationBar(
                                 .width(if (item.selected) 52.dp else 36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                if (item.badgeCount > 0) {
-                                    BadgedBox(
-                                        badge = {
-                                            Badge {
-                                                Text(item.badgeCount.coerceAtMost(99).toString())
+                                val iconTint = if (item.selected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                when {
+                                    item.showDotBadge -> {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge(
+                                                    containerColor = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(7.dp)
+                                                )
                                             }
+                                        ) {
+                                            Icon(
+                                                imageVector = item.icon,
+                                                contentDescription = item.label,
+                                                tint = iconTint,
+                                                modifier = Modifier.size(22.dp)
+                                            )
                                         }
-                                    ) {
+                                    }
+                                    item.badgeCount > 0 -> {
+                                        BadgedBox(
+                                            badge = {
+                                                Badge {
+                                                    Text(item.badgeCount.coerceAtMost(99).toString())
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = item.icon,
+                                                contentDescription = item.label,
+                                                tint = iconTint,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    else -> {
                                         Icon(
                                             imageVector = item.icon,
                                             contentDescription = item.label,
-                                            tint = if (item.selected) {
-                                                MaterialTheme.colorScheme.onSecondaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
+                                            tint = iconTint,
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
-                                } else {
-                                    Icon(
-                                        imageVector = item.icon,
-                                        contentDescription = item.label,
-                                        tint = if (item.selected) {
-                                            MaterialTheme.colorScheme.onSecondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(22.dp)
-                                    )
                                 }
                             }
                         }
@@ -333,10 +351,10 @@ internal fun PeopleFloatingNavigationBar(
                 icon = tab.icon,
                 selected = current == tab,
                 badgeCount = when (tab) {
-                    PeopleTab.MERGE -> mergeBadgeCount
                     PeopleTab.HIDDEN -> hiddenBadgeCount
                     else -> 0
                 },
+                showDotBadge = tab == PeopleTab.MERGE && mergeBadgeCount > 0,
                 testTag = "people_nav_${tab.label.lowercase(Locale.ROOT)}",
                 onClick = { onSelect(tab) }
             )

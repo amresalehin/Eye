@@ -1,0 +1,487 @@
+package com.amresalehin.emregallery.people.data
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.amresalehin.emregallery.people.engine.RawFaceDetection
+import com.amresalehin.emregallery.intelligence.ask.AiMediaAnalysis
+import com.amresalehin.emregallery.people.engine.PetDetection
+import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
+import com.amresalehin.emregallery.people.engine.PetSpecies
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFacePipeline
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class FaceClusterStoreFeaturesTest {
+
+    private lateinit var context: Context
+    private lateinit var store: FaceClusterStore
+    private val engineId = YoloFaceConstants.ENGINE_ID
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        FaceClusterStore.resetInstanceForRestore()
+        context.deleteDatabase(FaceClusterStore.DB_NAME)
+        store = FaceClusterStore.getInstance(context)
+    }
+
+    @After
+    fun tearDown() {
+        FaceClusterStore.resetInstanceForRestore()
+        context.deleteDatabase(FaceClusterStore.DB_NAME)
+    }
+
+    private fun unitVec(x: Float, y: Float, z: Float = 0f): FloatArray =
+        YoloFacePipeline.l2Normalize(floatArrayOf(x, y, z, 0f))
+
+    @Test
+    fun mergeSuggestions_findsSimilarPeopleAndRespectsDismissal() {
+        val embA1 = unitVec(1f, 0.0f)
+        val embA2 = unitVec(0.999f, 0.04f)
+        val embB1 = unitVec(0.96f, 0.28f) // cosine distance ~0.04-0.06 from A
+        val embB2 = unitVec(0.955f, 0.295f)
+        val embC1 = unitVec(0.0f, 1.0f) // orthogonal person
+        val embC2 = unitVec(0.02f, 0.999f)
+
+        store.replaceFacesForMedia("content://p/1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA1)), 1000L, engineId)
+        store.replaceFacesForMedia("content://p/2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA2)), 2000L, engineId)
+        store.replaceFacesForMedia("content://p/3", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB1)), 3000L, engineId)
+        store.replaceFacesForMedia("content://p/4", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB2)), 4000L, engineId)
+        store.replaceFacesForMedia("content://p/5", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embC1)), 5000L, engineId)
+        store.replaceFacesForMedia("content://p/6", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embC2)), 6000L, engineId)
+
+        // Strict threshold keeps A, B, C as 3 distinct people
+        store.reclusterAll(distanceThreshold = 0.02, engineId = engineId)
+        val people = store.loadVisiblePeopleCached(engineId)
+        assertEquals(3, people.size)
+
+        // Merge suggestion threshold 0.10 should pair A and B, not C
+        val suggestions = store.findMergeSuggestions(engineId = engineId, maxDistance = 0.10)
+        assertEquals(1, suggestions.size)
+        val s = suggestions.first()
+
+        // Dismissing removes it permanently
+        store.dismissMergeSuggestion(s.source.id, s.target.id, engineId)
+        assertTrue(store.findMergeSuggestions(engineId = engineId, maxDistance = 0.10).isEmpty())
+    }
+
+    @Test
+    fun undoHistory_revertsRenameAndMerge() {
+        val embA = unitVec(1f, 0f)
+        val embB = unitVec(0f, 1f)
+        store.replaceFacesForMedia("content://u/1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)), 1000L, engineId)
+        store.replaceFacesForMedia("content://u/2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)), 2000L, engineId)
+        store.replaceFacesForMedia("content://u/3", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 3000L, engineId)
+        store.replaceFacesForMedia("content://u/4", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB)), 4000L, engineId)
+        store.reclusterAll(distanceThreshold = 0.20, engineId = engineId)
+
+        val initial = store.loadVisiblePeopleCached(engineId)
+        assertEquals(2, initial.size)
+        val p1 = initial[0]
+        val p2 = initial[1]
+
+        // Rename + undo
+        store.renamePerson(p1.id, "Alice")
+        assertEquals("Alice", store.loadVisiblePeopleCached(engineId).first { it.id == p1.id }.displayName)
+        assertNotNull(store.undoLastCorrection(engineId))
+        assertEquals("", store.loadVisiblePeopleCached(engineId).first { it.id == p1.id }.displayName)
+
+        // Merge + undo
+        store.mergePeople(p2.id, p1.id)
+        assertEquals(1, store.loadVisiblePeopleCached(engineId).size)
+        assertEquals(4, store.loadVisiblePeopleCached(engineId).first().faceCount)
+        assertNotNull(store.undoLastCorrection(engineId))
+        assertEquals(2, store.loadVisiblePeopleCached(engineId).size)
+    }
+
+    @Test
+    fun polangFeatures_meAnchorRelationsFactsCoAppearancesAndSoloGroupFilters() {
+        val embMe = unitVec(1f, 0f, 0f)
+        val embSis = unitVec(0f, 1f, 0f)
+        val embFriend = unitVec(0f, 0f, 1f)
+
+        // Photo 1: Me solo
+        store.replaceFacesForMedia(
+            "content://g/solo_me",
+            listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embMe)),
+            1000L,
+            engineId
+        )
+        // Photo 2: Group photo (Me + Sister)
+        store.replaceFacesForMedia(
+            "content://g/group_1",
+            listOf(
+                RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embMe),
+                RawFaceDetection(0.5f, 0.1f, 0.8f, 0.4f, 0.95f, embedding = embSis)
+            ),
+            2000L,
+            engineId
+        )
+        // Photo 3: Group photo (Me + Sister + Friend)
+        store.replaceFacesForMedia(
+            "content://g/group_2",
+            listOf(
+                RawFaceDetection(0.1f, 0.1f, 0.3f, 0.3f, 0.95f, embedding = embMe),
+                RawFaceDetection(0.4f, 0.1f, 0.6f, 0.3f, 0.95f, embedding = embSis),
+                RawFaceDetection(0.7f, 0.1f, 0.9f, 0.3f, 0.95f, embedding = embFriend)
+            ),
+            3000L,
+            engineId
+        )
+        // Photo 4: Friend solo (so Friend has >= 2 faces)
+        store.replaceFacesForMedia(
+            "content://g/solo_friend",
+            listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embFriend)),
+            4000L,
+            engineId
+        )
+
+        store.reclusterAll(distanceThreshold = 0.20, engineId = engineId)
+        val people = store.loadVisiblePeopleCached(engineId)
+        assertEquals(3, people.size)
+
+        val meId = store.facesForMedia("content://g/solo_me", engineId).first().personId!!
+        val sisId = store.facesForMedia("content://g/group_1", engineId).first { it.personId != meId }.personId!!
+        val friendId = store.facesForMedia("content://g/solo_friend", engineId).first().personId!!
+
+        store.renamePerson(meId, "Amre")
+        store.renamePerson(sisId, "Jui")
+        store.renamePerson(friendId, "Alex")
+
+        // Mark Me
+        store.setPersonAsMe(meId, true)
+        assertEquals(meId, store.getMePerson(engineId)?.id)
+        assertEquals(listOf(meId), store.findPeopleByRelationQuery("me", engineId).map { it.id })
+
+        // Relationship graph + natural language query
+        store.upsertPersonRelation(fromPersonId = sisId, toPersonId = meId, relationType = PersonRelationType.SIBLING.key, label = "Sister")
+        assertTrue(store.relationsForPerson(sisId).any { it.toPersonId == meId && it.label == "Sister" })
+        assertTrue(store.relationsForPerson(meId).any { it.toPersonId == sisId && it.relationType == "sibling" })
+        assertEquals(listOf(sisId), store.findPeopleByRelationQuery("my sister", engineId).map { it.id })
+
+        // Fact memory / aliases
+        store.addPersonFact(friendId, "Nickname", "Lex")
+        assertEquals(1, store.factsForPerson(friendId).size)
+        assertEquals(listOf(friendId), store.findPeopleByFactOrAlias("Lex", engineId).map { it.id })
+
+        // Co-appearances
+        val coApps = store.coAppearancesForPerson(meId)
+        assertEquals(2, coApps.size)
+        assertEquals(sisId, coApps[0].person.id)
+        assertEquals(2, coApps[0].sharedPhotoCount)
+        assertEquals(friendId, coApps[1].person.id)
+        assertEquals(1, coApps[1].sharedPhotoCount)
+
+        // Shared media & Solo/Group filters
+        assertEquals(setOf("content://g/group_1", "content://g/group_2"), store.sharedMediaUris(meId, sisId))
+        assertEquals(setOf("content://g/solo_me"), store.mediaUrisByFaceCount(meId, soloOnly = true))
+        assertEquals(setOf("content://g/group_1", "content://g/group_2"), store.mediaUrisByFaceCount(meId, soloOnly = false))
+    }
+
+    @Test
+    fun videoRecognitionSettingsAndKeyframeSampling_workCleanly() {
+        assertTrue(FaceRecognitionSettings.isVideoRecognitionEnabled(context))
+        FaceRecognitionSettings.setVideoRecognitionEnabled(context, false)
+        assertFalse(FaceRecognitionSettings.isVideoRecognitionEnabled(context))
+        FaceRecognitionSettings.setVideoRecognitionEnabled(context, true)
+        assertTrue(FaceRecognitionSettings.isVideoRecognitionEnabled(context))
+
+        val shortTimes = FaceIndexingRepository.computeVideoSampleTimesUs(1_000L)
+        assertEquals(listOf(0L), shortTimes)
+
+        val longTimes = FaceIndexingRepository.computeVideoSampleTimesUs(60_000L)
+        assertEquals(5, longTimes.size)
+        assertTrue(longTimes.zipWithNext().all { (a, b) -> b > a })
+
+        val emb = unitVec(1f, 0f)
+        val blurry = RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, score = 0.85f, embedding = emb, blurValue = 50f)
+        val sharp = RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, score = 0.92f, embedding = emb, blurValue = 400f)
+        val other = RawFaceDetection(0.5f, 0.1f, 0.8f, 0.4f, score = 0.90f, embedding = unitVec(0f, 1f), blurValue = 300f)
+        val deduped = FaceIndexingRepository.deduplicateVideoDetections(listOf(blurry, other, sharp), maxDistance = 0.25)
+        assertEquals(2, deduped.size)
+        assertTrue(deduped.any { it.blurValue == 400f })
+        assertTrue(deduped.any { it.blurValue == 300f })
+    }
+
+    @Test
+    fun polangExactGroupComboAndNaturalLanguageQueries_workCleanly() {
+        val embMe = unitVec(1f, 0f, 0f)
+        val embSis = unitVec(0f, 1f, 0f)
+        val embFriend = unitVec(0f, 0f, 1f)
+
+        // Photo 1: solo Me
+        store.replaceFacesForMedia("content://nl/solo_me", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embMe)), 1000L, engineId)
+        // Photo 2: EXACTLY Me + Sister
+        store.replaceFacesForMedia("content://nl/exact_two", listOf(
+            RawFaceDetection(0.1f, 0.1f, 0.3f, 0.3f, 0.95f, embedding = embMe),
+            RawFaceDetection(0.5f, 0.1f, 0.8f, 0.3f, 0.95f, embedding = embSis)
+        ), 2000L, engineId)
+        // Photo 3: Me + Sister + Friend (3 people)
+        store.replaceFacesForMedia("content://nl/group_three", listOf(
+            RawFaceDetection(0.1f, 0.1f, 0.3f, 0.3f, 0.95f, embedding = embMe),
+            RawFaceDetection(0.4f, 0.1f, 0.6f, 0.3f, 0.95f, embedding = embSis),
+            RawFaceDetection(0.7f, 0.1f, 0.9f, 0.3f, 0.95f, embedding = embFriend)
+        ), 3000L, engineId)
+
+        store.reclusterAll(distanceThreshold = 0.20, engineId = engineId)
+        val meId = store.facesForMedia("content://nl/solo_me", engineId).first().personId!!
+        val sisId = store.facesForMedia("content://nl/exact_two", engineId).first { it.personId != meId }.personId!!
+        val friendId = store.facesForMedia("content://nl/group_three", engineId).first { it.personId != meId && it.personId != sisId }.personId!!
+
+        store.renamePerson(meId, "Amre")
+        store.renamePerson(sisId, "Jui")
+        store.renamePerson(friendId, "Alex")
+        store.setPersonAsMe(meId, true)
+        store.upsertPersonRelation(sisId, meId, PersonRelationType.SIBLING.key, "Sister")
+        store.addPersonFact(friendId, "Nickname", "Lex")
+
+        // Inclusive shared vs exact N-people combo ("恰好这N人")
+        assertEquals(setOf("content://nl/exact_two", "content://nl/group_three"), store.sharedMediaUris(meId, sisId))
+        assertEquals(setOf("content://nl/exact_two"), store.exactSharedMediaUris(listOf(meId, sisId), engineId))
+
+        // Natural-language queries
+        assertEquals(setOf("content://nl/exact_two", "content://nl/group_three"), store.resolveNaturalLanguagePeopleQuery("me and my sister", engineId))
+        assertEquals(setOf("content://nl/exact_two"), store.resolveNaturalLanguagePeopleQuery("only me and Jui", engineId))
+        assertEquals(setOf("content://nl/solo_me"), store.resolveNaturalLanguagePeopleQuery("Amre solo", engineId))
+        assertEquals(setOf("content://nl/group_three"), store.resolveNaturalLanguagePeopleQuery("Lex", engineId))
+    }
+
+    @Test
+    fun petRecognitionAutomaticAndManualClustering_isSpeciesPartitionedAndIsolatedFromHumans() {
+        // 1. AI vision pet detection + idiom rejection
+        val hotDogAnalysis = AiMediaAnalysis(
+            mediaUri = "content://pet/hotdog",
+            title = "Street food hot dog",
+            description = "A tasty hot dog at the fair",
+            tags = listOf("hot dog", "food"),
+            suggestedCollection = ""
+        )
+        assertNull(PetRecognitionEngine.detectFromAiAnalysis(hotDogAnalysis))
+
+        val goldenAnalysis = AiMediaAnalysis(
+            mediaUri = "content://pet/dog_ai",
+            title = "Park walk",
+            description = "My golden retriever playing fetch",
+            tags = listOf("golden retriever", "park"),
+            suggestedCollection = ""
+        )
+        val aiPet = PetRecognitionEngine.detectFromAiAnalysis(goldenAnalysis)
+        assertNotNull(aiPet)
+        assertEquals(PetSpecies.DOG, aiPet!!.species)
+        assertEquals("golden retriever", aiPet.breedHint)
+
+        // 2. Semantic zero-shot pet detection
+        val dogProto = unitVec(1f, 0f, 0f)
+        val catProto = unitVec(0f, 1f, 0f)
+        val humanNeg = unitVec(0f, 0f, 1f)
+        val semDet = PetRecognitionEngine.detectFromSemanticEmbedding(
+            mediaUri = "content://pet/dog_sem",
+            imageEmbedding = unitVec(0.98f, 0.05f, 0.0f),
+            speciesPrototypes = mapOf(PetSpecies.DOG to dogProto, PetSpecies.CAT to catProto),
+            negativePrototypes = listOf(humanNeg)
+        )
+        assertNotNull(semDet)
+        assertEquals(PetSpecies.DOG, semDet!!.species)
+
+        // 3. Species-partitioned clustering in FaceClusterStore
+        val dogEmb1 = unitVec(1f, 0f, 0f)
+        val dogEmb2 = unitVec(0.99f, 0.05f, 0f)
+        val dogId1 = store.addOrClusterPetDetection(
+            PetDetection(mediaUri = "content://pet/d1", species = PetSpecies.DOG, confidence = 0.9f, detectionSource = PetRecognitionEngine.SOURCE_AI_VISION, visualEmbedding = dogEmb1),
+            engineId = engineId
+        )!!
+        val dogId2 = store.addOrClusterPetDetection(
+            PetDetection(mediaUri = "content://pet/d2", species = PetSpecies.DOG, confidence = 0.92f, detectionSource = PetRecognitionEngine.SOURCE_AI_VISION, visualEmbedding = dogEmb2),
+            engineId = engineId
+        )!!
+        // Same embedding vector but CAT species must NEVER merge into DOG cluster
+        val catId = store.addOrClusterPetDetection(
+            PetDetection(mediaUri = "content://pet/c1", species = PetSpecies.CAT, confidence = 0.88f, detectionSource = PetRecognitionEngine.SOURCE_SEMANTIC_VISION, visualEmbedding = dogEmb1),
+            engineId = engineId
+        )!!
+        assertEquals(dogId1, dogId2)
+        assertNotEquals(dogId1, catId)
+
+        // 4. Manual pet categorization is distinct from autoDetectedPet
+        store.replaceFacesForMedia("content://pet/human1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = unitVec(0f, 0f, 1f))), 1000L, engineId)
+        store.reclusterAll(distanceThreshold = 0.20, engineId = engineId)
+        val humanId = store.facesForMedia("content://pet/human1", engineId).first().personId!!
+        store.setPersonIsPet(humanId, true)
+
+        val allPeople = store.loadAllPeople(engineId).associateBy { it.id }
+        assertTrue(allPeople[humanId]!!.isPet)
+        assertFalse(allPeople[humanId]!!.autoDetectedPet)
+        assertTrue(allPeople[dogId1]!!.isPet)
+        assertTrue(allPeople[dogId1]!!.autoDetectedPet)
+        assertEquals("dog", allPeople[dogId1]!!.petSpecies)
+        assertEquals(setOf("content://pet/d1", "content://pet/d2"), store.mediaUrisForPerson(dogId1))
+
+        // 5. Natural-language pet query
+        assertEquals(setOf("content://pet/d1", "content://pet/d2"), store.resolveNaturalLanguagePeopleQuery("my dog", engineId))
+        assertEquals(setOf("content://pet/c1"), store.resolveNaturalLanguagePeopleQuery("cat", engineId))
+
+        // 6. Pet recognition setting toggle
+        assertTrue(FaceRecognitionSettings.isPetRecognitionEnabled(context))
+        FaceRecognitionSettings.setPetRecognitionEnabled(context, false)
+        assertFalse(FaceRecognitionSettings.isPetRecognitionEnabled(context))
+        FaceRecognitionSettings.setPetRecognitionEnabled(context, true)
+    }
+
+    @Test
+    fun legacyV6DatabaseMigratesCleanlyWithoutCrashAndPreservesData() {
+        FaceClusterStore.resetInstanceForRestore()
+        context.deleteDatabase(FaceClusterStore.DB_NAME)
+        val dbFile = context.getDatabasePath(FaceClusterStore.DB_NAME)
+        dbFile.parentFile?.mkdirs()
+
+        val legacyDb = android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        try {
+            legacyDb.execSQL(
+                """CREATE TABLE people (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
+                    cover_face_id TEXT,
+                    cover_media_uri TEXT,
+                    cover_face_index INTEGER,
+                    is_hidden INTEGER NOT NULL DEFAULT 0,
+                    is_pinned INTEGER NOT NULL DEFAULT 0,
+                    is_me INTEGER NOT NULL DEFAULT 0,
+                    is_pet INTEGER NOT NULL DEFAULT 0,
+                    entity_type TEXT NOT NULL DEFAULT 'human',
+                    pet_species TEXT NOT NULL DEFAULT '',
+                    auto_detected_pet INTEGER NOT NULL DEFAULT 0,
+                    pet_confidence REAL NOT NULL DEFAULT 0.0,
+                    aliases TEXT NOT NULL DEFAULT '',
+                    birthday TEXT NOT NULL DEFAULT '',
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )"""
+            )
+            legacyDb.execSQL(
+                """CREATE TABLE clusters (
+                    id TEXT PRIMARY KEY,
+                    person_id TEXT,
+                    display_name TEXT NOT NULL,
+                    centroid BLOB NOT NULL,
+                    embedding_dim INTEGER NOT NULL DEFAULT 512,
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    model_version TEXT NOT NULL DEFAULT 'w600k_r50',
+                    face_count INTEGER NOT NULL DEFAULT 0,
+                    representative_face_id TEXT,
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL
+                )"""
+            )
+            legacyDb.execSQL(
+                """CREATE TABLE faces (
+                    media_uri TEXT NOT NULL,
+                    face_index INTEGER NOT NULL,
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    face_id TEXT,
+                    cluster_id TEXT,
+                    person_id TEXT,
+                    embedding BLOB NOT NULL,
+                    model_version TEXT NOT NULL DEFAULT 'w600k_r50',
+                    embedding_dim INTEGER NOT NULL DEFAULT 512,
+                    format_version INTEGER NOT NULL DEFAULT 1,
+                    box_left REAL NOT NULL DEFAULT 0.0,
+                    box_top REAL NOT NULL DEFAULT 0.0,
+                    box_right REAL NOT NULL DEFAULT 0.0,
+                    box_bottom REAL NOT NULL DEFAULT 0.0,
+                    detection_confidence REAL NOT NULL DEFAULT 1.0,
+                    quality_score REAL NOT NULL DEFAULT 1.0,
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(media_uri, face_index, engine_id)
+                )"""
+            )
+            legacyDb.execSQL(
+                """CREATE TABLE indexed_media (
+                    media_uri TEXT NOT NULL,
+                    engine_id TEXT NOT NULL DEFAULT 'buffalo_l',
+                    indexed_at INTEGER NOT NULL,
+                    face_count INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    error_message TEXT,
+                    PRIMARY KEY(media_uri, engine_id)
+                )"""
+            )
+            legacyDb.execSQL(
+                """INSERT INTO people (id, name, is_me, aliases, engine_id, created_at, updated_at)
+                   VALUES ('p-legacy-1', 'Alice', 1, 'Ali', 'buffalo_l', 1000, 2000)"""
+            )
+            val emb = FaceClusterStore.encodeFloatArray(FloatArray(512) { if (it == 0) 1f else 0f })
+            val clusterCv = android.content.ContentValues().apply {
+                put("id", "c-legacy-1")
+                put("person_id", "p-legacy-1")
+                put("display_name", "Alice")
+                put("centroid", emb)
+                put("engine_id", "buffalo_l")
+                put("face_count", 1)
+                put("updated_at", 2000L)
+            }
+            legacyDb.insert("clusters", null, clusterCv)
+            val faceCv = android.content.ContentValues().apply {
+                put("media_uri", "content://media/100")
+                put("face_index", 0)
+                put("engine_id", "buffalo_l")
+                put("face_id", "buffalo_l|content://media/100#0")
+                put("cluster_id", "c-legacy-1")
+                put("person_id", "p-legacy-1")
+                put("embedding", emb)
+                put("box_left", 0.1)
+                put("box_top", 0.1)
+                put("box_right", 0.5)
+                put("box_bottom", 0.5)
+                put("detection_confidence", 0.95)
+                put("quality_score", 0.9)
+                put("created_at", 2000L)
+            }
+            legacyDb.insert("faces", null, faceCv)
+            legacyDb.execSQL(
+                """INSERT INTO indexed_media (media_uri, engine_id, indexed_at, face_count, status)
+                   VALUES ('content://media/100', 'buffalo_l', 2000, 1, 'DONE')"""
+            )
+            legacyDb.version = 6
+        } finally {
+            legacyDb.close()
+        }
+
+        val migratedStore = FaceClusterStore.getInstance(context)
+        val visible = migratedStore.loadVisiblePeopleCached("buffalo_l")
+        assertEquals(1, visible.size)
+        assertEquals("Alice", visible.first().displayName)
+        assertTrue(visible.first().isMe)
+        val faces = migratedStore.facesForMedia("content://media/100", "buffalo_l")
+        assertEquals(1, faces.size)
+        val snapshot = migratedStore.getEngineIndexingSnapshot(setOf("content://media/100"), "buffalo_l")
+        assertEquals(1, snapshot.indexedCount)
+    }
+
+    @Test
+    fun higherVersionDatabaseOpensSafelyViaOnDowngrade() {
+        FaceClusterStore.resetInstanceForRestore()
+        context.deleteDatabase(FaceClusterStore.DB_NAME)
+        val s1 = FaceClusterStore.getInstance(context)
+        s1.writableDatabase.version = 99
+        FaceClusterStore.resetInstanceForRestore()
+
+        val s2 = FaceClusterStore.getInstance(context)
+        val visible = s2.loadVisiblePeopleCached("buffalo_l")
+        assertEquals(0, visible.size)
+    }
+
+}

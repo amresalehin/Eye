@@ -71,6 +71,11 @@ import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiProviderProfile
 import com.amresalehin.emregallery.intelligence.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emregallery.intelligence.graph.GraphPromptSettings
+import com.amresalehin.emregallery.intelligence.graph.GraphPromptSlot
+import com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.intelligence.research.EmreResearchPromptSettings
+import com.amresalehin.emregallery.intelligence.research.EmreResearchPromptSlot
 import com.amresalehin.emregallery.pkm.vault.AskEmrePromptProfile
 import com.amresalehin.emregallery.pkm.webclipper.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
 import com.amresalehin.emregallery.pkm.webclipper.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
@@ -885,7 +890,7 @@ internal fun AiAskEmreScreen(
         )
 
         AiCollapsibleCard(
-            title = "Prompt Profiles",
+            title = "Prompt",
             icon = Icons.Outlined.Edit,
             summary = selectedProfile.title,
             initiallyExpanded = false,
@@ -895,61 +900,27 @@ internal fun AiAskEmreScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                CenteredScrollablePillRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ai_prompt_profile_selector"),
-                    spacing = 6.dp
-                ) {
-                    AskEmrePromptProfile.entries.forEach { profile ->
-                        val selected = profile.storageKey == selectedProfileKey
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    selectedProfileKey = profile.storageKey
-                                    promptFeedback = null
-                                }
-                                .testTag("ai_prompt_profile_${profile.storageKey}")
-                        ) {
-                            Text(
-                                text = profile.title,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = AskEmrePromptProfile.entries,
+                    selectedOption = selectedProfile,
+                    labelFor = { it.title },
+                    onSelect = { profile ->
+                        selectedProfileKey = profile.storageKey
+                        promptFeedback = null
+                    },
+                    modifier = Modifier.testTag("ai_prompt_profile_selector")
+                )
 
                 EmreTextField(
                     value = promptInput,
                     onValueChange = { promptInput = it; promptFeedback = null },
                     label = { Text(selectedProfile.title) },
-                    placeholder = if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
-                        { Text(KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT) }
-                    } else null,
                     minLines = 5,
                     maxLines = 12,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_prompt_profile_editor")
                 )
-                if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS && promptInput.isBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            promptInput = KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT
-                            promptFeedback = null
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Load default")
-                    }
-                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -1259,7 +1230,7 @@ internal fun AiBookmarksScreen(
                 EmreTextField(
                     value = systemPromptInput,
                     onValueChange = { systemPromptInput = it; feedback = null },
-                    label = { Text("System prompt (optional)") },
+                    label = { Text("System prompt") },
                     minLines = 2,
                     maxLines = 6,
                     modifier = Modifier
@@ -1269,7 +1240,7 @@ internal fun AiBookmarksScreen(
                 EmreTextField(
                     value = promptInput,
                     onValueChange = { promptInput = it; feedback = null },
-                    label = { Text("User prompt template") },
+                    label = { Text("Instructions") },
                     minLines = 5,
                     maxLines = 12,
                     modifier = Modifier
@@ -1392,9 +1363,15 @@ internal fun AiOcrScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val ocrModes = remember { listOf("Cloud OCR", "Deep Read") }
+    var selectedMode by remember { mutableStateOf(ocrModes.first()) }
     var ocrPrompt by remember { mutableStateOf(AiOcrEnricher.resolveEnrichmentInstructions(context)) }
     var ocrSystemPrompt by remember { mutableStateOf(AiOcrEnricher.getCustomSystemPrompt(context)) }
     var ocrFinalPromptOverride by remember { mutableStateOf(AiOcrEnricher.getCustomFinalPromptOverride(context)) }
+    val selectedLocalModel = remember { DeepReadModelManager.getSelectedModel(context) }
+    var localDeepReadPrompt by remember {
+        mutableStateOf(DeepReadModelManager.resolveOcrPrompt(context, selectedLocalModel))
+    }
     var feedback by remember { mutableStateOf<String?>(null) }
 
     AiScreenScaffold(title = "OCR & Deep Read", onBack = onBack, bottomBar = bottomBar) {
@@ -1409,6 +1386,7 @@ internal fun AiOcrScreen(
         AiCollapsibleCard(
             title = "Prompt",
             icon = Icons.Outlined.Edit,
+            summary = selectedMode,
             initiallyExpanded = true,
             modifier = Modifier.testTag("ai_ocr_prompt_card")
         ) {
@@ -1416,45 +1394,99 @@ internal fun AiOcrScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                EmreTextField(
-                    value = ocrPrompt,
-                    onValueChange = { ocrPrompt = it; feedback = null },
-                    label = { Text("OCR prompt") },
-                    minLines = 5,
-                    maxLines = 12,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ai_ocr_prompt_input")
+                FileToolScrollableChoicePillRow(
+                    options = ocrModes,
+                    selectedOption = selectedMode,
+                    labelFor = { it },
+                    onSelect = {
+                        selectedMode = it
+                        feedback = null
+                    }
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            keyboardController?.hide()
-                            AiOcrEnricher.setCustomEnrichmentPrompt(context, "")
-                            ocrPrompt = AiOcrEnricher.DEFAULT_ENRICHMENT_INSTRUCTIONS
-                            feedback = "Reset"
-                        },
-                        shape = RoundedCornerShape(20.dp),
+
+                if (selectedMode == "Cloud OCR") {
+                    EmreTextField(
+                        value = ocrPrompt,
+                        onValueChange = { ocrPrompt = it; feedback = null },
+                        label = { Text("Instructions") },
+                        minLines = 5,
+                        maxLines = 12,
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("ai_ocr_prompt_reset_button")
-                    ) { Text("Reset") }
-                    Button(
-                        onClick = {
-                            keyboardController?.hide()
-                            AiOcrEnricher.setCustomEnrichmentPrompt(context, ocrPrompt)
-                            feedback = "Saved"
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.inverseSurface,
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                        ),
+                            .fillMaxWidth()
+                            .testTag("ai_ocr_prompt_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                AiOcrEnricher.setCustomEnrichmentPrompt(context, "")
+                                ocrPrompt = AiOcrEnricher.DEFAULT_ENRICHMENT_INSTRUCTIONS
+                                feedback = "Reset"
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_ocr_prompt_reset_button")
+                        ) { Text("Reset") }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                AiOcrEnricher.setCustomEnrichmentPrompt(context, ocrPrompt)
+                                feedback = "Saved"
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("ai_ocr_prompt_save_button")
+                        ) { Text("Save") }
+                    }
+                } else {
+                    EmreTextField(
+                        value = localDeepReadPrompt,
+                        onValueChange = { localDeepReadPrompt = it; feedback = null },
+                        label = { Text("Deep Read prompt") },
+                        minLines = 3,
+                        maxLines = 8,
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("ai_ocr_prompt_save_button")
-                    ) { Text("Save") }
+                            .fillMaxWidth()
+                            .testTag("ai_deep_read_prompt_input")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                keyboardController?.hide()
+                                DeepReadModelManager.setCustomOcrPrompt(context, "")
+                                localDeepReadPrompt = selectedLocalModel.defaultPrompt
+                                feedback = "Reset"
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Reset") }
+                        Button(
+                            onClick = {
+                                keyboardController?.hide()
+                                val clean = localDeepReadPrompt.trim()
+                                DeepReadModelManager.setCustomOcrPrompt(
+                                    context,
+                                    if (clean == selectedLocalModel.defaultPrompt) "" else clean
+                                )
+                                localDeepReadPrompt = DeepReadModelManager.resolveOcrPrompt(context, selectedLocalModel)
+                                feedback = "Saved"
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Save") }
+                    }
                 }
+
                 feedback?.let { msg ->
                     Text(
                         text = msg,
@@ -1466,34 +1498,56 @@ internal fun AiOcrScreen(
             }
         }
 
-        val defaultOcrPreview = remember(ocrPrompt) {
-            AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt, finalPromptOverride = "")
+        if (selectedMode == "Cloud OCR") {
+            val defaultOcrPreview = remember(ocrPrompt) {
+                AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt, finalPromptOverride = "")
+            }
+            val activeOcrPreview = remember(ocrPrompt, ocrFinalPromptOverride) {
+                AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt, finalPromptOverride = ocrFinalPromptOverride)
+            }
+            AiExactPromptPreviewCard(
+                title = "Prompt Preview",
+                systemPromptText = ocrSystemPrompt,
+                promptText = activeOcrPreview,
+                isCustomOverride = ocrFinalPromptOverride.isNotBlank() || ocrSystemPrompt.isNotBlank(),
+                onSave = { sys, finalPrompt ->
+                    val savedSystem = sys.orEmpty().trim()
+                    val trimmedFinal = finalPrompt.trim()
+                    val overrideToSave = if (trimmedFinal == defaultOcrPreview.trim()) "" else trimmedFinal
+                    AiOcrEnricher.setCustomSystemPrompt(context, savedSystem)
+                    AiOcrEnricher.setCustomFinalPromptOverride(context, overrideToSave)
+                    ocrSystemPrompt = savedSystem
+                    ocrFinalPromptOverride = overrideToSave
+                },
+                onReset = {
+                    AiOcrEnricher.setCustomSystemPrompt(context, "")
+                    AiOcrEnricher.setCustomFinalPromptOverride(context, "")
+                    ocrSystemPrompt = ""
+                    ocrFinalPromptOverride = ""
+                },
+                testTag = "ai_ocr_exact_prompt_preview"
+            )
+        } else {
+            AiExactPromptPreviewCard(
+                title = "Prompt Preview",
+                promptLabel = "Final prompt",
+                promptText = localDeepReadPrompt,
+                isCustomOverride = DeepReadModelManager.getCustomOcrPrompt(context).isNotBlank(),
+                onSave = { _, finalPrompt ->
+                    val clean = finalPrompt.trim()
+                    DeepReadModelManager.setCustomOcrPrompt(
+                        context,
+                        if (clean == selectedLocalModel.defaultPrompt) "" else clean
+                    )
+                    localDeepReadPrompt = DeepReadModelManager.resolveOcrPrompt(context, selectedLocalModel)
+                },
+                onReset = {
+                    DeepReadModelManager.setCustomOcrPrompt(context, "")
+                    localDeepReadPrompt = selectedLocalModel.defaultPrompt
+                },
+                testTag = "ai_deep_read_exact_prompt_preview"
+            )
         }
-        val activeOcrPreview = remember(ocrPrompt, ocrFinalPromptOverride) {
-            AiOcrEnricher.previewEnrichmentPrompt(ocrPrompt, finalPromptOverride = ocrFinalPromptOverride)
-        }
-        AiExactPromptPreviewCard(
-            title = "Prompt Preview",
-            systemPromptText = ocrSystemPrompt,
-            promptText = activeOcrPreview,
-            isCustomOverride = ocrFinalPromptOverride.isNotBlank() || ocrSystemPrompt.isNotBlank(),
-            onSave = { sys, finalPrompt ->
-                val savedSystem = sys.orEmpty().trim()
-                val trimmedFinal = finalPrompt.trim()
-                val overrideToSave = if (trimmedFinal == defaultOcrPreview.trim()) "" else trimmedFinal
-                AiOcrEnricher.setCustomSystemPrompt(context, savedSystem)
-                AiOcrEnricher.setCustomFinalPromptOverride(context, overrideToSave)
-                ocrSystemPrompt = savedSystem
-                ocrFinalPromptOverride = overrideToSave
-            },
-            onReset = {
-                AiOcrEnricher.setCustomSystemPrompt(context, "")
-                AiOcrEnricher.setCustomFinalPromptOverride(context, "")
-                ocrSystemPrompt = ""
-                ocrFinalPromptOverride = ""
-            },
-            testTag = "ai_ocr_exact_prompt_preview"
-        )
     }
 }
 
@@ -1966,6 +2020,141 @@ internal fun AiKnowledgeIndexingScreen(
 }
 
 @Composable
+internal fun AiResearchScreen(
+    configuredProviders: List<AiProviderProfile>,
+    assignedProviderId: String?,
+    defaultProvider: AiProviderProfile?,
+    prefs: PreferencesRepository,
+    onBack: () -> Unit,
+    bottomBar: (@Composable () -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var selectedSlot by remember { mutableStateOf(EmreResearchPromptSlot.QUERY_PLANNER) }
+    var systemInput by remember(selectedSlot) {
+        mutableStateOf(EmreResearchPromptSettings.getSystemPrompt(context, selectedSlot))
+    }
+    var userInput by remember(selectedSlot) {
+        mutableStateOf(EmreResearchPromptSettings.getUserInstructions(context, selectedSlot))
+    }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    AiScreenScaffold(title = "Research", onBack = onBack, bottomBar = bottomBar) {
+        AiFeatureProviderSelector(
+            slot = AiFeatureSlot.ASK_EMRE,
+            configuredProviders = configuredProviders,
+            assignedProviderId = assignedProviderId,
+            defaultProvider = defaultProvider,
+            prefs = prefs,
+            sectionLabel = "Model"
+        )
+
+        AiCollapsibleCard(
+            title = "Prompt",
+            icon = Icons.Outlined.Edit,
+            summary = selectedSlot.label,
+            initiallyExpanded = true,
+            modifier = Modifier.testTag("ai_research_prompt_card")
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FileToolScrollableChoicePillRow(
+                    options = EmreResearchPromptSlot.entries,
+                    selectedOption = selectedSlot,
+                    labelFor = { it.label },
+                    onSelect = {
+                        selectedSlot = it
+                        feedback = null
+                    },
+                    modifier = Modifier.testTag("ai_research_prompt_selector")
+                )
+
+                EmreTextField(
+                    value = systemInput,
+                    onValueChange = { systemInput = it; feedback = null },
+                    label = { Text("System prompt") },
+                    minLines = 2,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                EmreTextField(
+                    value = userInput,
+                    onValueChange = { userInput = it; feedback = null },
+                    label = { Text("Instructions") },
+                    minLines = 4,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            EmreResearchPromptSettings.resetSlot(context, selectedSlot)
+                            systemInput = selectedSlot.defaultSystemPrompt
+                            userInput = selectedSlot.defaultUserInstructions
+                            feedback = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            EmreResearchPromptSettings.savePrompt(context, selectedSlot, systemInput, userInput)
+                            systemInput = EmreResearchPromptSettings.getSystemPrompt(context, selectedSlot)
+                            userInput = EmreResearchPromptSettings.getUserInstructions(context, selectedSlot)
+                            feedback = "Saved"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Save") }
+                }
+
+                feedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        AiExactPromptPreviewCard(
+            title = "Prompt Preview",
+            systemPromptText = systemInput,
+            promptLabel = "Instructions",
+            promptText = userInput,
+            isCustomOverride = EmreResearchPromptSettings.isCustomized(context, selectedSlot),
+            onSave = { sys, finalPrompt ->
+                EmreResearchPromptSettings.savePrompt(
+                    context = context,
+                    slot = selectedSlot,
+                    systemPrompt = sys.orEmpty(),
+                    userInstructions = finalPrompt
+                )
+                systemInput = EmreResearchPromptSettings.getSystemPrompt(context, selectedSlot)
+                userInput = EmreResearchPromptSettings.getUserInstructions(context, selectedSlot)
+            },
+            onReset = {
+                EmreResearchPromptSettings.resetSlot(context, selectedSlot)
+                systemInput = selectedSlot.defaultSystemPrompt
+                userInput = selectedSlot.defaultUserInstructions
+            },
+            testTag = "ai_research_exact_prompt_preview"
+        )
+    }
+}
+
+@Composable
 internal fun AiVisualGraphScreen(
     configuredProviders: List<AiProviderProfile>,
     assignedProviderId: String?,
@@ -1974,6 +2163,17 @@ internal fun AiVisualGraphScreen(
     onBack: () -> Unit,
     bottomBar: (@Composable () -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var selectedSlot by remember { mutableStateOf(GraphPromptSlot.TRIPLE_EXTRACTION) }
+    var systemInput by remember(selectedSlot) {
+        mutableStateOf(GraphPromptSettings.getSystemPrompt(context, selectedSlot))
+    }
+    var userInput by remember(selectedSlot) {
+        mutableStateOf(GraphPromptSettings.getUserInstructions(context, selectedSlot))
+    }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
     AiScreenScaffold(title = "Graph", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
             slot = AiFeatureSlot.VISUAL_GRAPH,
@@ -1985,27 +2185,108 @@ internal fun AiVisualGraphScreen(
             defaultOptionPrefix = "Ask Emre"
         )
 
-        AiSectionLabel("Pipeline")
-        AiGroupedCard {
+        AiCollapsibleCard(
+            title = "Prompt",
+            icon = Icons.Outlined.Edit,
+            summary = selectedSlot.label,
+            initiallyExpanded = true,
+            modifier = Modifier.testTag("ai_graph_prompt_card")
+        ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Entity & Relation Extraction",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                FileToolScrollableChoicePillRow(
+                    options = GraphPromptSlot.entries,
+                    selectedOption = selectedSlot,
+                    labelFor = { it.label },
+                    onSelect = {
+                        selectedSlot = it
+                        feedback = null
+                    },
+                    modifier = Modifier.testTag("ai_graph_prompt_selector")
                 )
-                Text(
-                    text = "Uses this cloud model for structured entity, relation, and temporal supersedes extraction, plus intelligent link verification. Falls back to Ask Emre when unassigned and to on-device GLiNER offline.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                EmreTextField(
+                    value = systemInput,
+                    onValueChange = { systemInput = it; feedback = null },
+                    label = { Text("System prompt") },
+                    minLines = 2,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
                 )
+
+                EmreTextField(
+                    value = userInput,
+                    onValueChange = { userInput = it; feedback = null },
+                    label = { Text("Instructions") },
+                    minLines = 4,
+                    maxLines = 10,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            keyboardController?.hide()
+                            GraphPromptSettings.resetSlot(context, selectedSlot)
+                            systemInput = selectedSlot.defaultSystemPrompt
+                            userInput = selectedSlot.defaultUserInstructions
+                            feedback = "Reset"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Reset") }
+                    Button(
+                        onClick = {
+                            keyboardController?.hide()
+                            GraphPromptSettings.savePrompt(context, selectedSlot, systemInput, userInput)
+                            systemInput = GraphPromptSettings.getSystemPrompt(context, selectedSlot)
+                            userInput = GraphPromptSettings.getUserInstructions(context, selectedSlot)
+                            feedback = "Saved"
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Save") }
+                }
+
+                feedback?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
+
+        AiExactPromptPreviewCard(
+            title = "Prompt Preview",
+            systemPromptText = systemInput,
+            promptLabel = "Instructions",
+            promptText = userInput,
+            isCustomOverride = GraphPromptSettings.isCustomized(context, selectedSlot),
+            onSave = { sys, finalPrompt ->
+                GraphPromptSettings.savePrompt(
+                    context = context,
+                    slot = selectedSlot,
+                    systemPrompt = sys.orEmpty(),
+                    userInstructions = finalPrompt
+                )
+                systemInput = GraphPromptSettings.getSystemPrompt(context, selectedSlot)
+                userInput = GraphPromptSettings.getUserInstructions(context, selectedSlot)
+            },
+            onReset = {
+                GraphPromptSettings.resetSlot(context, selectedSlot)
+                systemInput = selectedSlot.defaultSystemPrompt
+                userInput = selectedSlot.defaultUserInstructions
+            },
+            testTag = "ai_graph_exact_prompt_preview"
+        )
     }
 }
 

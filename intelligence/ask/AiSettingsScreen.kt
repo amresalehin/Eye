@@ -96,6 +96,7 @@ enum class AiSettingsDestination(val title: String) {
     LOCAL_MODELS("Local Models"),
     MEDIA_ANALYSIS("Media Analysis"),
     ASK_EMRE("Ask Emre"),
+    RESEARCH("Research"),
     BOOKMARKS("Bookmarks"),
     OCR_DEEP_READ("OCR & Deep Read"),
     GRAPH("Graph"),
@@ -251,6 +252,15 @@ fun AiSettingsScreen(
         )
 
         AiSettingsDestination.ASK_EMRE -> AiAskEmreScreen(
+            configuredProviders = configuredProviders,
+            assignedProviderId = featureAssignments[AiFeatureSlot.ASK_EMRE],
+            defaultProvider = defaultProvider,
+            prefs = prefs,
+            onBack = navigateBack,
+            bottomBar = topLevelBottomBar
+        )
+
+        AiSettingsDestination.RESEARCH -> AiResearchScreen(
             configuredProviders = configuredProviders,
             assignedProviderId = featureAssignments[AiFeatureSlot.ASK_EMRE],
             defaultProvider = defaultProvider,
@@ -445,6 +455,7 @@ private fun AiBottomNavigationBar(
         Triple(AiSettingsDestination.HUB, "General", Icons.Outlined.AutoAwesome),
         Triple(AiSettingsDestination.MEDIA_ANALYSIS, "Media", Icons.Filled.Image),
         Triple(AiSettingsDestination.ASK_EMRE, "Ask", Icons.Outlined.Search),
+        Triple(AiSettingsDestination.RESEARCH, "Research", Icons.Outlined.Tune),
         Triple(AiSettingsDestination.BOOKMARKS, "Bookmarks", Icons.Filled.Language),
         Triple(AiSettingsDestination.OCR_DEEP_READ, "OCR", Icons.Filled.TextFields),
         Triple(AiSettingsDestination.GRAPH, "Graph", Icons.Outlined.Layers),

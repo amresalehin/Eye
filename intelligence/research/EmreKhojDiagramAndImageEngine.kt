@@ -125,9 +125,17 @@ object EmreKhojDiagramAndImageEngine {
             !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl)
 
         val rawLlmOutput = if (canUseLlm) {
+            val mermaidInstructions = EmreResearchPromptSettings.getUserInstructions(
+                appCtx,
+                EmreResearchPromptSlot.MERMAID_DIAGRAM
+            )
+            val mermaidSystem = EmreResearchPromptSettings.getSystemPrompt(
+                appCtx,
+                EmreResearchPromptSlot.MERMAID_DIAGRAM
+            )
             val prompt = buildString {
-                appendLine("Generate a clean, valid Mermaid.js diagram ($diagramType) for the following description.")
-                appendLine("Rules: Quote node labels containing parentheses, brackets, or colons. Return ONLY the Mermaid code inside a ```mermaid fence.")
+                appendLine(mermaidInstructions)
+                appendLine("Diagram type: $diagramType")
                 appendLine("Description: $cleanDesc")
             }
             runCatching {
@@ -135,7 +143,7 @@ object EmreKhojDiagramAndImageEngine {
                 CustomAiClient().streamChat(
                     config = aiConfig,
                     messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                    systemPrompt = "You are a Mermaid.js diagram architect. Output valid Mermaid syntax only.",
+                    systemPrompt = mermaidSystem,
                     temperature = 0.2,
                     maxTokens = 1024,
                     onDelta = { sb.append(it) }
@@ -210,9 +218,16 @@ object EmreKhojDiagramAndImageEngine {
             !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(aiConfig.baseUrl)
 
         val nodesAndEdges = if (canUseLlm) {
+            val excalidrawInstructions = EmreResearchPromptSettings.getUserInstructions(
+                appCtx,
+                EmreResearchPromptSlot.EXCALIDRAW_DIAGRAM
+            )
+            val excalidrawSystem = EmreResearchPromptSettings.getSystemPrompt(
+                appCtx,
+                EmreResearchPromptSlot.EXCALIDRAW_DIAGRAM
+            )
             val prompt = buildString {
-                appendLine("Decompose this diagram into nodes and directed edges for an Excalidraw canvas.")
-                appendLine("Return ONLY JSON: {\"nodes\":[{\"id\":\"n1\",\"label\":\"...\"}],\"edges\":[{\"from\":\"n1\",\"to\":\"n2\"}]}")
+                appendLine(excalidrawInstructions)
                 appendLine("Description: $cleanDesc")
             }
             val raw = runCatching {
@@ -220,7 +235,7 @@ object EmreKhojDiagramAndImageEngine {
                 CustomAiClient().streamChat(
                     config = aiConfig,
                     messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                    systemPrompt = "You are a diagram layout planner. Return valid JSON only.",
+                    systemPrompt = excalidrawSystem,
                     temperature = 0.2,
                     maxTokens = 900,
                     onDelta = { sb.append(it) }

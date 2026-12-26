@@ -351,13 +351,25 @@ object KnowledgeGraphExtractor {
                         append(chunk)
                     }
                 }
-                val prompt = buildExtractionPrompt(contextualChunk, maxTriples = 12)
+                val customInstructions = GraphPromptSettings.getUserInstructions(
+                    context,
+                    GraphPromptSlot.TRIPLE_EXTRACTION
+                )
+                val tripleSystem = GraphPromptSettings.getSystemPrompt(
+                    context,
+                    GraphPromptSlot.TRIPLE_EXTRACTION
+                )
+                val prompt = if (customInstructions == GraphPromptSlot.TRIPLE_EXTRACTION.defaultUserInstructions) {
+                    buildExtractionPrompt(contextualChunk, maxTriples = 12)
+                } else {
+                    "$customInstructions\n\nText:\n$contextualChunk"
+                }
                 val sb = StringBuilder()
                 val result = runCatching {
                     client.streamChat(
                         config = remoteConfig,
                         messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                        systemPrompt = "You are a precise knowledge graph triple extractor. Output only valid JSON.",
+                        systemPrompt = tripleSystem,
                         temperature = 0.1,
                         maxTokens = 900,
                         onDelta = { delta -> sb.append(delta) }

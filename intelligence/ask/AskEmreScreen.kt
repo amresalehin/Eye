@@ -171,7 +171,18 @@ import com.amresalehin.emregallery.pkm.vault.isInAppEditableTextFile
 
 private enum class AskEmreTopTab(val label: String) {
     CHAT("Chat"),
-    RESEARCH("Research")
+    RESEARCH("Research"),
+    AGENTS("Agents"),
+    MEMORIES("Memories"),
+    AUTOMATIONS("Automations");
+
+    fun toResearchTab(): EmreResearchTab = when (this) {
+        RESEARCH -> EmreResearchTab.RESEARCH
+        AGENTS -> EmreResearchTab.AGENTS
+        MEMORIES -> EmreResearchTab.MEMORIES
+        AUTOMATIONS -> EmreResearchTab.AUTOMATIONS
+        CHAT -> EmreResearchTab.RESEARCH
+    }
 }
 
 private val CHAT_STARTER_PROMPTS = listOf(
@@ -865,7 +876,7 @@ fun AskEmreScreen(
         AskEmreChatTopBar(
             engineSummary = engineSummary,
             activeTopTab = activeTopTab,
-            researchSubTab = researchSubTab,
+            researchSubTab = activeTopTab.toResearchTab(),
             onOpenMenu = onOpenMenu,
             onOpenAiSettings = onOpenAiSettings,
             onOpenChatOptions = { showChatOptionsSheet = true },
@@ -893,15 +904,24 @@ fun AskEmreScreen(
                 .testTag("ask_emre_top_tab_switcher")
         )
 
-        if (activeTopTab == AskEmreTopTab.RESEARCH) {
-            val researchBottomPadding by animateDpAsState(
-                targetValue = if (showBottomNavBar && !isImeVisible) 92.dp else 16.dp,
+        if (activeTopTab != AskEmreTopTab.CHAT) {
+            val mappedResearchTab = activeTopTab.toResearchTab()
+            val researchComposerBottomPadding by animateDpAsState(
+                targetValue = if (showBottomNavBar && !isImeVisible) 86.dp else 10.dp,
                 animationSpec = tween(160),
-                label = "ask_emre_research_bottom_padding"
+                label = "ask_emre_research_composer_bottom_padding"
             )
             EmreResearchHubContent(
-                activeTab = researchSubTab,
-                onSelectTab = { researchSubTab = it },
+                activeTab = mappedResearchTab,
+                onSelectTab = { target ->
+                    researchSubTab = target
+                    activeTopTab = when (target) {
+                        EmreResearchTab.RESEARCH -> AskEmreTopTab.RESEARCH
+                        EmreResearchTab.AGENTS -> AskEmreTopTab.AGENTS
+                        EmreResearchTab.MEMORIES -> AskEmreTopTab.MEMORIES
+                        EmreResearchTab.AUTOMATIONS -> AskEmreTopTab.AUTOMATIONS
+                    }
+                },
                 onOpenAiSettings = onOpenAiSettings,
                 onOpenLocalFile = ::openLocalDocument,
                 showProviderSettingsDialog = showResearchProviderSettings,
@@ -910,7 +930,9 @@ fun AskEmreScreen(
                 newActionNonce = researchNewActionNonce,
                 onTriggerNewAction = { researchNewActionNonce++ },
                 onBack = null,
-                bottomContentPadding = researchBottomPadding,
+                showSectionPills = false,
+                composerBottomPadding = researchComposerBottomPadding,
+                bottomContentPadding = 12.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -2006,6 +2028,17 @@ private fun AskEmreChatTopBar(
                             contentDescription = "Search & Image Providers",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onTriggerResearchNewAction,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "New research",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 } else {

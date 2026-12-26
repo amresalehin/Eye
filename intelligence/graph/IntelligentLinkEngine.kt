@@ -521,16 +521,16 @@ object IntelligentLinkEngine {
 
         if (cloudReady && remoteConfig != null) {
             val llmBatch = hydrated.take(12)
+            val linkInstructions = GraphPromptSettings.getUserInstructions(
+                context,
+                GraphPromptSlot.LINK_VERIFICATION
+            )
+            val linkSystem = GraphPromptSettings.getSystemPrompt(
+                context,
+                GraphPromptSlot.LINK_VERIFICATION
+            )
             val prompt = buildString {
-                appendLine("You are a strict human-memory knowledge graph curator.")
-                appendLine("Evaluate each candidate pair below and decide if a genuine, meaningful relationship exists.")
-                appendLine("Return ONLY a compact JSON array of objects with keys:")
-                appendLine("  i (pair index), r (supports|contradicts|supersedes|causes|part_of|depends_on|authored_by|relates_to|none),")
-                appendLine("  c (confidence 0.0-1.0), d (one crisp sentence explaining WHY they connect).")
-                appendLine("Rules:")
-                appendLine("- Use 'none' for superficial or coincidental similarity.")
-                appendLine("- Use 'supersedes' ONLY if A is a newer update that replaces or outdates B.")
-                appendLine("- Use 'contradicts' ONLY if A and B make genuinely conflicting claims.")
+                appendLine(linkInstructions)
                 appendLine()
                 llmBatch.forEachIndexed { idx, c ->
                     appendLine("[$idx]")
@@ -544,7 +544,7 @@ object IntelligentLinkEngine {
                     CustomAiClient().streamChat(
                         config = remoteConfig,
                         messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                        systemPrompt = "Output only valid JSON.",
+                        systemPrompt = linkSystem,
                         temperature = 0.1,
                         maxTokens = 1000,
                         onDelta = { delta -> sb.append(delta) }

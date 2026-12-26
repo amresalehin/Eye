@@ -332,13 +332,20 @@ object EmreDeepResearchEngine {
         }
         if (allowedSources.isEmpty()) return emptyList()
 
+        val plannerInstructions = EmreResearchPromptSettings.getUserInstructions(
+            context,
+            EmreResearchPromptSlot.QUERY_PLANNER
+        )
+        val plannerSystem = EmreResearchPromptSettings.getSystemPrompt(
+            context,
+            EmreResearchPromptSlot.QUERY_PLANNER
+        )
         val prompt = buildString {
-            appendLine("Break this research question into 2 to 4 concise, non-overlapping search queries.")
+            appendLine(plannerInstructions)
             appendLine("Allowed sources: ${allowedSources.joinToString(", ")}.")
             if (parsed.filterTerms.isNotEmpty()) {
                 appendLine("Active user filters: ${parsed.filterTerms.joinToString(" ")}")
             }
-            appendLine("Return ONLY a JSON object: {\"queries\":[{\"source\":\"vault\"|\"web\",\"query\":\"...\"}]}")
             appendLine("Question: $query")
         }
 
@@ -347,7 +354,7 @@ object EmreDeepResearchEngine {
             CustomAiClient().streamChat(
                 config = aiConfig,
                 messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                systemPrompt = "You are a research query planner. Return valid JSON only.",
+                systemPrompt = plannerSystem,
                 temperature = 0.2,
                 maxTokens = 320,
                 onDelta = { sb.append(it) }
@@ -376,12 +383,20 @@ object EmreDeepResearchEngine {
         if (allowedSources.isEmpty()) return emptyList()
 
         val summary = evidence.take(6).joinToString("\n") { "- [${it.sourceKind}] ${it.title}: ${it.snippet.take(140)}" }
+        val gapInstructions = EmreResearchPromptSettings.getUserInstructions(
+            context,
+            EmreResearchPromptSlot.GAP_ANALYZER
+        )
+        val gapSystem = EmreResearchPromptSettings.getSystemPrompt(
+            context,
+            EmreResearchPromptSlot.GAP_ANALYZER
+        )
         val prompt = buildString {
             appendLine("Original question: $query")
             appendLine("Evidence gathered so far:")
             appendLine(summary.ifBlank { "(none)" })
             appendLine("Already tried queries: ${seenQueries.joinToString("; ")}")
-            appendLine("If enough evidence exists, return {\"queries\":[]}. Otherwise return 1 to 2 follow-up queries in JSON: {\"queries\":[{\"source\":\"vault\"|\"web\",\"query\":\"...\"}]}")
+            appendLine(gapInstructions)
         }
 
         val raw = runCatching {
@@ -389,7 +404,7 @@ object EmreDeepResearchEngine {
             CustomAiClient().streamChat(
                 config = aiConfig,
                 messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                systemPrompt = "You are a research gap analyzer. Return valid JSON only.",
+                systemPrompt = gapSystem,
                 temperature = 0.2,
                 maxTokens = 240,
                 onDelta = { sb.append(it) }
@@ -443,6 +458,14 @@ object EmreDeepResearchEngine {
         evidence: List<EvidenceItem>,
         onDelta: suspend (String) -> Unit
     ): String? {
+        val synthesisSystem = EmreResearchPromptSettings.getSystemPrompt(
+            context,
+            EmreResearchPromptSlot.SYNTHESIS
+        )
+        val synthesisInstructions = EmreResearchPromptSettings.getUserInstructions(
+            context,
+            EmreResearchPromptSlot.SYNTHESIS
+        )
         val systemPrompt = buildString {
             appendLine(agent.persona)
             if (memoriesBlock.isNotBlank()) {
@@ -450,10 +473,12 @@ object EmreDeepResearchEngine {
                 appendLine(memoriesBlock)
             }
             appendLine()
-            appendLine("Cite evidence inline as [1], [2], etc. matching the numbered sources provided. Never fabricate citations.")
+            appendLine(synthesisSystem)
         }.trim()
 
         val userContent = buildString {
+            appendLine(synthesisInstructions)
+            appendLine()
             appendLine("Research Question: $query")
             appendLine()
             if (evidence.isEmpty()) {

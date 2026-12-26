@@ -1780,8 +1780,9 @@ private fun PersonDetailView(
                         val sp = person.petSpecies.replaceFirstChar { it.uppercase() }
                         if (sp.isNotBlank()) "$sp · " else "Pet · "
                     } else ""
+                    val countUnit = if (detailTab == PersonDetailTab.FACES) "faces" else "photos"
                     Text(
-                        text = "$petBadge${orderedMedia.size} photos",
+                        text = "$petBadge${orderedMedia.size} $countUnit",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1906,14 +1907,12 @@ private fun PersonDetailView(
                     spacing = 8.dp,
                     outlinedRow = false
                 ) {
-                    if (detailTab == PersonDetailTab.PHOTOS) {
-                        PersonPhotoFilter.entries.forEach { f ->
-                            PeopleMinimalPill(
-                                label = f.label,
-                                selected = photoFilter == f,
-                                onClick = { photoFilter = f }
-                            )
-                        }
+                    PersonPhotoFilter.entries.forEach { f ->
+                        PeopleMinimalPill(
+                            label = f.label,
+                            selected = photoFilter == f,
+                            onClick = { photoFilter = f }
+                        )
                     }
                     if (allPeople.size > 1) {
                         PeopleMinimalPill(
@@ -2001,13 +2000,13 @@ private fun PersonDetailView(
                         }
                     )
                 }
-                // Warm first 12 face crops gently while viewing Photos so switching to Faces is instant
+                // Warm all face crops for this person in the background so Faces thumbnails open instantaneously
                 val appCtx = LocalContext.current.applicationContext
                 LaunchedEffect(person.id, orderedFaces) {
-                    if (detailTab == PersonDetailTab.PHOTOS && orderedFaces.isNotEmpty()) {
-                        delay(260L)
+                    if (orderedFaces.isNotEmpty()) {
+                        if (detailTab == PersonDetailTab.PHOTOS) delay(200L)
                         val loader = coil.Coil.imageLoader(appCtx)
-                        orderedFaces.take(12).forEach { f ->
+                        orderedFaces.forEach { f ->
                             loader.enqueue(
                                 ThumbnailUtils.buildFaceThumbnailRequest(
                                     context = appCtx,
@@ -2068,7 +2067,7 @@ private fun PersonDetailView(
                         val cols = detailGridColumns.coerceIn(1, 6)
                         val isTrueMosaic = normalizedDetailStyle == "mosaic"
                         val containerWidth = (maxWidth - 16.dp).coerceAtLeast(1.dp)
-                        val faceByUri = remember(orderedItems) { orderedItems.associate { it.second.uri to it.first } }
+                        // Mosaic/masonry rows open the photo directly on tap
                         val (sectionRows, rowFastScrollSections) = remember(detailSections, cols, isTrueMosaic) {
                             val builtRows = ArrayList<Triple<String, List<Pair<StoredFace, MediaItem>>, List<List<MediaItem>>>>(detailSections.size)
                             val fastSections = ArrayList<FastScrollSection>()
@@ -2142,7 +2141,7 @@ private fun PersonDetailView(
                                                     selectedMediaUris + item.uri
                                                 }
                                             },
-                                            onOpen = { item -> faceByUri[item.uri]?.let { actionFace = it } }
+                                            onOpen = { item -> onOpenPhoto(item, orderedMedia) }
                                         )
                                     } else {
                                         JustifiedMosaicRow(
@@ -2160,7 +2159,7 @@ private fun PersonDetailView(
                                                     selectedMediaUris + item.uri
                                                 }
                                             },
-                                            onOpen = { item -> faceByUri[item.uri]?.let { actionFace = it } }
+                                            onOpen = { item -> onOpenPhoto(item, orderedMedia) }
                                         )
                                     }
                                 }
@@ -2487,17 +2486,89 @@ private fun PersonDetailView(
     }
 
     actionFace?.let { face ->
+        val mediaItem = photoByUri[face.mediaUri]
+        val isCurrentCover = person.portraitUri == face.mediaUri && person.portraitFaceIndex == face.faceIndex
+        val dateText = remember(mediaItem?.dateTakenMillis, mediaItem?.dateAddedSeconds) {
+            val ts = mediaItem?.dateTakenMillis?.takeIf { it > 0L }
+                ?: mediaItem?.dateAddedSeconds?.takeIf { it > 0L }?.times(1000L)
+                ?: 0L
+            if (ts > 0L) SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(ts)) else ""
+        }
         AlertDialog(
             onDismissRequest = { actionFace = null },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Photo options", style = MaterialTheme.typography.titleMedium) },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PeopleFaceThumbnail(
+                        mediaUri = face.mediaUri,
+                        faceIndex = face.faceIndex,
+                        engineId = face.engineId,
+                        bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom),
+                        fallbackText = person.displayName,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (detailTab == PersonDetailTab.FACES) "Face options" else "Photo options",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val subtitle = listOfNotNull(
+                            if (isCurrentCover) "Current cover" else null,
+                            dateText.ifBlank { null },
+                            mediaItem?.name?.ifBlank { null }
+                        ).joinToString(" · ")
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (mediaItem != null) {
+                        PeopleMinimalPill(
+                            label = "Open photo",
+                            onClick = {
+                                actionFace = null
+                                onOpenPhoto(mediaItem, orderedMedia)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     PeopleMinimalPill(
-                        label = "Set as cover",
+                        label = if (isCurrentCover) "Current cover" else "Set as cover",
+                        selected = isCurrentCover,
                         onClick = {
                             actionFace = null
-                            onSetCover(face)
+                            if (!isCurrentCover) onSetCover(face)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    PeopleMinimalPill(
+                        label = "Move to another person",
+                        onClick = {
+                            actionFace = null
+                            onBulkMoveFaces(listOf(face.mediaUri to face.faceIndex))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    PeopleMinimalPill(
+                        label = "Split into new person",
+                        onClick = {
+                            actionFace = null
+                            onBulkSplitFaces(listOf(face.mediaUri to face.faceIndex))
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2637,7 +2708,14 @@ private fun PersonDetailMediaTile(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val meta = listOf(dateText, folderText).filter { it.isNotBlank() }.joinToString(" · ")
+                    val isCurrentCover = detailTab == PersonDetailTab.FACES &&
+                        person.portraitUri == face.mediaUri &&
+                        person.portraitFaceIndex == face.faceIndex
+                    val meta = listOfNotNull(
+                        if (isCurrentCover) "Cover" else null,
+                        dateText.ifBlank { null },
+                        folderText.ifBlank { null }
+                    ).joinToString(" · ")
                     if (meta.isNotBlank()) {
                         Text(
                             text = meta,
@@ -2757,17 +2835,46 @@ private fun PersonDetailMediaTile(
                         .size(22.dp)
                 ) {}
             } else {
-                IconButton(
-                    onClick = onOpenAction,
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f),
+                    contentColor = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(28.dp)
+                        .padding(5.dp)
+                        .size(26.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = "Photo options",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(16.dp)
+                    IconButton(
+                        onClick = onOpenAction,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = if (detailTab == PersonDetailTab.FACES) "Face options" else "Photo options",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+            if (detailTab == PersonDetailTab.FACES &&
+                !isSelected &&
+                person.portraitUri == face.mediaUri &&
+                person.portraitFaceIndex == face.faceIndex
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.58f),
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(5.dp)
+                ) {
+                    Text(
+                        text = "Cover",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
             }

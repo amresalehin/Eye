@@ -40,6 +40,7 @@ object EmreKhojContentChunker {
         """[\u2e80-\u2fdf\u3001-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]|[^\s\u2e80-\u2fdf\u3001-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]+"""
     )
     private val MD_HEADING_REGEX = Regex("""^(#{1,6})\s+(.+?)\s*$""")
+    private val PAGE_MARKER_REGEX = Regex("""^---\s*Page\s+(\d+)\s*---$""", RegexOption.IGNORE_CASE)
     private val ORG_HEADING_REGEX = Regex("""^(\*+)\s+(.*)$""")
     private val ORG_TODO_KEYWORDS = setOf("TODO", "DONE", "NEXT", "WAITING", "CANCELLED", "CANCELED", "IN-PROGRESS")
     private val ORG_PRIORITY_REGEX = Regex("""^\[#([A-Z])\]\s+(.*)$""")
@@ -122,10 +123,20 @@ object EmreKhojContentChunker {
         val ancestry = linkedMapOf<Int, String>()
         val sections = ArrayList<SectionDraft>()
 
+        var currentPage: String? = null
         var currentHeading = ""
         var currentStartLine = 1
         var currentAncestryPrefix = ""
         val currentBody = StringBuilder()
+
+        fun buildCurrentHeading(): String {
+            val trail = ancestry.values.joinToString(" > ")
+            return when {
+                currentPage != null && trail.isNotBlank() -> "$currentPage · $trail"
+                currentPage != null -> currentPage!!
+                else -> trail
+            }
+        }
 
         fun flushSection() {
             val bodyText = currentBody.toString().trim()
@@ -152,10 +163,19 @@ object EmreKhojContentChunker {
         var inCodeFence = false
         for (idx in lines.indices) {
             val line = lines[idx]
-            val trimmed = line.trimStart()
+            val trimmed = line.trim()
             if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
                 inCodeFence = !inCodeFence
                 currentBody.append(line).append('\n')
+                continue
+            }
+
+            val pageMatch = if (!inCodeFence) PAGE_MARKER_REGEX.matchEntire(trimmed) else null
+            if (pageMatch != null) {
+                flushSection()
+                currentPage = "Page ${pageMatch.groupValues[1]}"
+                currentHeading = buildCurrentHeading()
+                currentStartLine = idx + 1
                 continue
             }
 
@@ -167,7 +187,7 @@ object EmreKhojContentChunker {
                 val keysToRemove = ancestry.keys.filter { it >= level }
                 keysToRemove.forEach { ancestry.remove(it) }
                 ancestry[level] = title
-                currentHeading = ancestry.values.joinToString(" > ")
+                currentHeading = buildCurrentHeading()
                 currentAncestryPrefix = ancestry.entries.joinToString("\n") { (lvl, t) ->
                     "${"#".repeat(lvl)} $t"
                 }

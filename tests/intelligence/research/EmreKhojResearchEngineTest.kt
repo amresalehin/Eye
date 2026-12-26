@@ -212,9 +212,9 @@ class EmreKhojResearchEngineTest {
 
     @Test
     fun deepResearchEngine_parsesPlannedQueriesJson() {
-        val raw = """```json
+        val raw = """\x60\x60\x60json
             {"queries":[{"source":"vault","query":"renal physiology"},{"source":"web","query":"latest nephrology guidelines"},{"source":"invalid","query":"skip me"}]}
-        ```""".trimIndent()
+        \x60\x60\x60""".replace("\\x60", "`")
         val planned = EmreDeepResearchEngine.parsePlannedQueriesJson(raw, setOf("vault", "web"))
         assertEquals(2, planned.size)
         assertEquals("vault", planned[0].source)
@@ -306,7 +306,7 @@ flowchart TD
 
         val fallbackFlow = EmreKhojDiagramAndImageEngine.buildFallbackMermaid("Capture -> Index -> Search", "flowchart")
         assertTrue(fallbackFlow.startsWith("flowchart TD"))
-        assertTrue(fallbackFlow.contains("N0["Capture"]"))
+        assertTrue(fallbackFlow.contains("N0[\"Capture\"]"))
 
         val fallbackMind = EmreKhojDiagramAndImageEngine.buildFallbackMermaid("Cardiology, Heart Failure, Arrhythmia", "mindmap")
         assertTrue(fallbackMind.startsWith("mindmap"))
@@ -356,7 +356,7 @@ flowchart TD
             ToolExecutionScope()
         )
         assertTrue(eRes.success)
-        assertTrue(eRes.content.contains(""excalidraw""))
+        assertTrue(eRes.content.contains("\"excalidraw\""))
     }
 
     @Test

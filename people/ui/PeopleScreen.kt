@@ -486,8 +486,7 @@ fun PeopleScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
             GalleryFloatingSnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = PEOPLE_FLOATING_BAR_CLEARANCE)
+                hostState = snackbarHostState
             )
         },
         containerColor = MaterialTheme.colorScheme.background
@@ -2882,7 +2881,7 @@ private fun PersonDetailMediaTile(
             } else {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f),
+                    color = Color.Transparent,
                     contentColor = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopEnd)

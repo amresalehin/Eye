@@ -17,6 +17,12 @@ import com.amresalehin.emregallery.people.engine.FaceImageDecoder
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -100,15 +106,17 @@ class FaceThumbnailFetcher(
             ?: runCatching { resolveBounds(context, request) }.getOrNull()?.takeIf { isValidBox(it) }
             ?: return null
         val uri = Uri.parse(request.mediaUri)
-        val decoded = try {
-            if (FaceImageDecoder.isVideoUri(context, uri)) {
-                decodeVideoFrame(context, uri)
-            } else {
-                FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 1024)
+        val decoded = decodeSemaphore.withPermit {
+            try {
+                if (FaceImageDecoder.isVideoUri(context, uri)) {
+                    decodeVideoFrame(context, uri)
+                } else {
+                    FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 1024)
+                }
+            } catch (_: Throwable) {
+                avatarMemoryCache.evictAll()
+                null
             }
-        } catch (_: Throwable) {
-            avatarMemoryCache.evictAll()
-            null
         } ?: return null
         val normBox = normalizeBox(rawBox, decoded.originalWidth, decoded.originalHeight) ?: run {
             if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
@@ -150,6 +158,8 @@ class FaceThumbnailFetcher(
         const val DEFAULT_AVATAR_CROP_EXPANSION = 1.65f
         private const val CACHE_DIR_NAME = "face_thumbs"
 
+        private val decodeSemaphore = Semaphore(permits = 3)
+        private val prewarmSemaphore = Semaphore(permits = 2)
         private val boundsCache = LruCache<String, RectF>(512)
         private val avatarMemoryCache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
@@ -234,39 +244,86 @@ class FaceThumbnailFetcher(
         }
 
         /**
-         * Enqueues Coil face-avatar requests for all supplied people without an artificial count cap.
-         * Concurrency and RAM usage are bounded naturally by Coil's fetcherDispatcher and MemoryCache.
+         * Cooperatively warms face avatars for all supplied people off the Main Thread without
+         * any artificial count cap, pausing while the UI is actively scrolling and bounding
+         * concurrent decodes so scrolling, editing, and merging never freeze or OOM.
          */
-        fun prewarmPeopleAvatars(
+        suspend fun prewarmPeopleAvatarsAsync(
             context: Context,
             people: List<PersonSummary>,
             fallbackEngineId: String = YoloFaceConstants.ENGINE_ID
-        ) {
-            if (people.isEmpty()) return
+        ) = withContext(Dispatchers.IO) {
+            if (people.isEmpty()) return@withContext
             val appCtx = context.applicationContext
             val imageLoader = coil.Coil.imageLoader(appCtx)
             for (person in people) {
+                currentCoroutineContext().ensureActive()
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 val uri = (person.portraitUri ?: person.sampleUri)?.takeIf { it.isNotBlank() } ?: continue
                 val faceIndex = person.portraitFaceIndex ?: continue
                 val engine = person.engineId.ifBlank { fallbackEngineId }
                 val bounds = person.portraitBounds
-                if (!com.amresalehin.emregallery.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                if (com.amresalehin.emregallery.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
                         context = appCtx,
                         mediaUri = uri,
                         faceIndex = faceIndex,
                         engineId = engine,
                         bounds = bounds
                     )
-                ) {
-                    imageLoader.enqueue(
-                        com.amresalehin.emregallery.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
-                            context = appCtx,
-                            mediaUri = uri,
-                            faceIndex = faceIndex,
-                            engineId = engine,
-                            bounds = bounds
+                ) continue
+                prewarmSemaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    runCatching {
+                        imageLoader.execute(
+                            com.amresalehin.emregallery.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
+                                context = appCtx,
+                                mediaUri = uri,
+                                faceIndex = faceIndex,
+                                engineId = engine,
+                                bounds = bounds
+                            )
                         )
+                    }
+                }
+            }
+        }
+
+        /**
+         * Cooperatively warms face thumbnails for all supplied faces off the Main Thread without
+         * any artificial count cap, pausing during active scroll/fling gestures.
+         */
+        suspend fun prewarmFaceThumbnailsAsync(
+            context: Context,
+            faces: List<StoredFace>
+        ) = withContext(Dispatchers.IO) {
+            if (faces.isEmpty()) return@withContext
+            val appCtx = context.applicationContext
+            val imageLoader = coil.Coil.imageLoader(appCtx)
+            for (f in faces) {
+                currentCoroutineContext().ensureActive()
+                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                val bounds = RectF(f.boxLeft, f.boxTop, f.boxRight, f.boxBottom)
+                if (com.amresalehin.emregallery.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                        context = appCtx,
+                        mediaUri = f.mediaUri,
+                        faceIndex = f.faceIndex,
+                        engineId = f.engineId,
+                        bounds = bounds
                     )
+                ) continue
+                prewarmSemaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    runCatching {
+                        imageLoader.execute(
+                            com.amresalehin.emregallery.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
+                                context = appCtx,
+                                mediaUri = f.mediaUri,
+                                faceIndex = f.faceIndex,
+                                engineId = f.engineId,
+                                bounds = bounds
+                            )
+                        )
+                    }
                 }
             }
         }

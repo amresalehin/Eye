@@ -143,8 +143,8 @@ fun AlbumsScreen(
     // visible people summary list off-thread without scanning the full media library or personMediaIndex.
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
-        fun prewarmPeopleAvatars(people: List<PersonSummary>) {
-            com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatars(
+        fun prewarmPeopleAvatarsAsync(people: List<PersonSummary>) {
+            com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
                 context = context,
                 people = people,
                 fallbackEngineId = selectedEngineId
@@ -156,7 +156,7 @@ fun AlbumsScreen(
                 faceStore.loadVisiblePeopleCached(engineId = selectedEngineId)
             }
             detectedPeople = resolved
-            prewarmPeopleAvatars(resolved)
+            prewarmPeopleAvatarsAsync(resolved)
             lastAppliedFaceVersion = v
         }
         val currentVersion = FaceStoreEvents.currentVersion()
@@ -165,7 +165,7 @@ fun AlbumsScreen(
             if (detectedPeople != cachedPeople) {
                 detectedPeople = cachedPeople
             }
-            prewarmPeopleAvatars(cachedPeople)
+            prewarmPeopleAvatarsAsync(cachedPeople)
             if (faceStore.isVisiblePeopleCacheFresh(selectedEngineId)) {
                 lastAppliedFaceVersion = currentVersion
             }

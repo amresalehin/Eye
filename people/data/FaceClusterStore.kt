@@ -925,6 +925,48 @@ class FaceClusterStore private constructor(context: Context) :
         FaceStoreEvents.notifyPeopleUpdated()
     }
 
+    fun setPeopleHiddenBatch(personIds: Collection<String>, hidden: Boolean) {
+        if (personIds.isEmpty()) return
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        val cv = ContentValues().apply {
+            put("is_hidden", if (hidden) 1 else 0)
+            put("updated_at", now)
+        }
+        db.beginTransaction()
+        try {
+            for (pid in personIds) {
+                db.update("people", cv, "person_id = ?", arrayOf(pid))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        invalidateCaches()
+        FaceStoreEvents.notifyPeopleUpdated()
+    }
+
+    fun setPeoplePinnedBatch(personIds: Collection<String>, pinned: Boolean) {
+        if (personIds.isEmpty()) return
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        val cv = ContentValues().apply {
+            put("is_pinned", if (pinned) 1 else 0)
+            put("updated_at", now)
+        }
+        db.beginTransaction()
+        try {
+            for (pid in personIds) {
+                db.update("people", cv, "person_id = ?", arrayOf(pid))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        invalidateCaches()
+        FaceStoreEvents.notifyPeopleUpdated()
+    }
+
     fun setPersonCoverFace(personId: String, mediaUri: String, faceIndex: Int) {
         val engineId = resolvePersonEngineId(writableDatabase, personId)
         val cv = ContentValues().apply {
@@ -1007,6 +1049,88 @@ class FaceClusterStore private constructor(context: Context) :
                 .put("movedClusters", movedClusters)
                 .toString()
             recordCorrection(db, engineId, "merge", "Merged people", payload)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        invalidateCaches(engineId)
+        FaceStoreEvents.notifyAllUpdated()
+    }
+
+    /**
+     * Single-transaction multi-person merge: avoids N sequential transactions and N UI reload storms.
+     */
+    fun mergePeopleBatch(sourcePersonIds: List<String>, targetPersonId: String) {
+        val sources = sourcePersonIds.distinct().filter { it != targetPersonId }
+        if (sources.isEmpty()) return
+        val db = writableDatabase
+        val engineId = resolvePersonEngineId(db, targetPersonId)
+        db.beginTransaction()
+        try {
+            var anySrcMe = false
+            val cvTarget = ContentValues().apply { put("person_id", targetPersonId) }
+            for (sourcePersonId in sources) {
+                var srcName = ""
+                var srcHidden = 0
+                var srcPinned = 0
+                var srcMe = 0
+                var srcCover: String? = null
+                db.rawQuery(
+                    "SELECT display_name, is_hidden, is_pinned, is_me, cover_face_id FROM people WHERE person_id = ?",
+                    arrayOf(sourcePersonId)
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        srcName = c.getString(0).orEmpty()
+                        srcHidden = c.getInt(1)
+                        srcPinned = c.getInt(2)
+                        srcMe = c.getInt(3)
+                        srcCover = c.getString(4)
+                    } else {
+                        continue
+                    }
+                }
+                if (srcMe != 0) anySrcMe = true
+                val movedClusters = JSONArray()
+                db.rawQuery(
+                    "SELECT cluster_id FROM cluster_person WHERE person_id = ?",
+                    arrayOf(sourcePersonId)
+                ).use { c ->
+                    while (c.moveToNext()) movedClusters.put(c.getString(0))
+                }
+                db.update("cluster_person", cvTarget, "person_id = ?", arrayOf(sourcePersonId))
+                db.update("person_facts", cvTarget, "person_id = ?", arrayOf(sourcePersonId))
+                db.execSQL(
+                    "DELETE FROM person_relations WHERE (from_person_id = ? AND to_person_id = ?) OR (from_person_id = ? AND to_person_id = ?)",
+                    arrayOf(sourcePersonId, targetPersonId, targetPersonId, sourcePersonId)
+                )
+                db.execSQL(
+                    "UPDATE OR IGNORE person_relations SET from_person_id = ? WHERE from_person_id = ?",
+                    arrayOf(targetPersonId, sourcePersonId)
+                )
+                db.execSQL(
+                    "UPDATE OR IGNORE person_relations SET to_person_id = ? WHERE to_person_id = ?",
+                    arrayOf(targetPersonId, sourcePersonId)
+                )
+                db.delete("person_relations", "from_person_id = ? OR to_person_id = ?", arrayOf(sourcePersonId, sourcePersonId))
+                db.delete("people", "person_id = ?", arrayOf(sourcePersonId))
+
+                val payload = JSONObject()
+                    .put("sourcePersonId", sourcePersonId)
+                    .put("targetPersonId", targetPersonId)
+                    .put("sourceName", srcName)
+                    .put("sourceHidden", srcHidden)
+                    .put("sourcePinned", srcPinned)
+                    .put("sourceMe", srcMe)
+                    .put("sourceCover", srcCover ?: JSONObject.NULL)
+                    .put("movedClusters", movedClusters)
+                    .toString()
+                recordCorrection(db, engineId, "merge", "Merged people", payload)
+            }
+            val targetUpdate = ContentValues().apply {
+                put("updated_at", System.currentTimeMillis())
+                if (anySrcMe) put("is_me", 1)
+            }
+            db.update("people", targetUpdate, "person_id = ?", arrayOf(targetPersonId))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -1379,8 +1503,7 @@ class FaceClusterStore private constructor(context: Context) :
     fun prewarmActivePeopleCache(context: Context) {
         runCatching {
             val engineId = FaceRecognitionSettings.getActiveEngine(context)
-            val visible = loadVisiblePeopleCached(engineId)
-            FaceThumbnailFetcher.prewarmPeopleAvatars(context, visible, engineId)
+            loadVisiblePeopleCached(engineId)
         }
     }
 
@@ -2283,19 +2406,18 @@ class FaceClusterStore private constructor(context: Context) :
         }
         val byId = visible.associateBy { it.id }
 
-        val dismissed = HashSet<Pair<String, String>>()
+        val dismissed = HashSet<String>()
         readableDatabase.rawQuery(
             "SELECT person_a, person_b FROM dismissed_merge_pairs WHERE engine_id = ?",
             arrayOf(engineId)
         ).use { c ->
             while (c.moveToNext()) {
-                dismissed.add(c.getString(0) to c.getString(1))
+                dismissed.add("${c.getString(0)} ${c.getString(1)}")
             }
         }
 
-        // Compute weighted average centroid per person from cluster_summary (fallback: faces)
-        val personCentroids = HashMap<String, FloatArray>()
-        val personWeights = HashMap<String, Int>()
+        // Compute weighted average centroid per person from cluster_summary
+        val personCentroids = HashMap<String, FloatArray>(visible.size * 2)
         val sql = """
             SELECT cp.person_id, cs.avg, cs.count
             FROM cluster_person cp
@@ -2312,38 +2434,62 @@ class FaceClusterStore private constructor(context: Context) :
                 val acc = personCentroids[pid]
                 if (acc == null) {
                     personCentroids[pid] = FloatArray(vec.size) { i -> vec[i] * weight }
-                    personWeights[pid] = weight
                 } else if (acc.size == vec.size) {
                     for (i in acc.indices) acc[i] += vec[i] * weight
-                    personWeights[pid] = (personWeights[pid] ?: 0) + weight
                 }
             }
         }
-        // Normalize person centroids
+        // Pack into flat arrays and L2-normalize once so inner loop is a zero-allocation dot product
+        val n = personCentroids.size
+        if (n < 2) {
+            if (isDefaultQuery) mergeSuggestionsCacheByEngine[engineId] = v to emptyList()
+            return emptyList()
+        }
+        val idArr = ArrayList<String>(n)
+        val embArr = ArrayList<FloatArray>(n)
+        val personArr = ArrayList<PersonSummary>(n)
         for ((pid, vec) in personCentroids) {
+            val summary = byId[pid] ?: continue
             var sumSq = 0.0
-            for (v in vec) sumSq += v.toDouble() * v.toDouble()
+            for (k in vec.indices) {
+                val x = vec[k].toDouble()
+                sumSq += x * x
+            }
             val norm = kotlin.math.sqrt(sumSq).toFloat()
             if (norm > 1e-6f) {
-                for (i in vec.indices) vec[i] /= norm
+                for (k in vec.indices) vec[k] /= norm
             }
+            idArr.add(pid)
+            embArr.add(vec)
+            personArr.add(summary)
         }
 
-        val ids = personCentroids.keys.toList()
+        val count = idArr.size
+        val minDot = (1.0 - maxDistance).toFloat()
+        val hasDismissed = dismissed.isNotEmpty()
         val suggestions = ArrayList<MergeSuggestion>()
-        for (i in ids.indices) {
-            val idA = ids[i]
-            val embA = personCentroids[idA] ?: continue
-            for (j in i + 1 until ids.size) {
-                val idB = ids[j]
-                val pairKey = if (idA <= idB) idA to idB else idB to idA
-                if (pairKey in dismissed) continue
-                val embB = personCentroids[idB] ?: continue
-                if (embA.size != embB.size) continue
-                val dist = FaceClustering.cosineDistance(embA, embB)
-                if (dist <= maxDistance) {
-                    val pA = byId[idA] ?: continue
-                    val pB = byId[idB] ?: continue
+        for (i in 0 until count) {
+            val idA = idArr[i]
+            val embA = embArr[i]
+            val dim = embA.size
+            val pA = personArr[i]
+            for (j in i + 1 until count) {
+                val embB = embArr[j]
+                if (embB.size != dim) continue
+                var dot = 0f
+                var k = 0
+                while (k < dim) {
+                    dot += embA[k] * embB[k]
+                    k++
+                }
+                if (dot >= minDot) {
+                    val idB = idArr[j]
+                    if (hasDismissed) {
+                        val key = if (idA <= idB) "$idA $idB" else "$idB $idA"
+                        if (key in dismissed) continue
+                    }
+                    val pB = personArr[j]
+                    val dist = (1f - dot).coerceAtLeast(0f)
                     // Prefer keeping named / higher-count person as target
                     val (source, target) = when {
                         pA.isNamed && !pB.isNamed -> pB to pA
@@ -2351,7 +2497,7 @@ class FaceClusterStore private constructor(context: Context) :
                         pA.faceCount >= pB.faceCount -> pB to pA
                         else -> pA to pB
                     }
-                    suggestions.add(MergeSuggestion(source = source, target = target, distance = dist.toFloat()))
+                    suggestions.add(MergeSuggestion(source = source, target = target, distance = dist))
                 }
             }
         }
@@ -2376,7 +2522,14 @@ class FaceClusterStore private constructor(context: Context) :
             },
             SQLiteDatabase.CONFLICT_REPLACE
         )
-        FaceStoreEvents.notifyPeopleUpdated()
+        // Update cached suggestions in-place without triggering a full People reload storm
+        val cached = mergeSuggestionsCacheByEngine[engineId]
+        if (cached != null) {
+            val filtered = cached.second.filterNot { s ->
+                (s.source.id == a && s.target.id == b) || (s.source.id == b && s.target.id == a)
+            }
+            mergeSuggestionsCacheByEngine[engineId] = cached.first to filtered
+        }
     }
 
     // ---- Undo / Correction History ----

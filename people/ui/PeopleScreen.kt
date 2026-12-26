@@ -47,6 +47,7 @@ import com.amresalehin.emregallery.gallery.home.trueMediaAspectRatio
 import kotlin.math.roundToInt
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureModifier
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -326,8 +327,6 @@ fun PeopleScreen(
         if (visiblePeople != vis) {
             visiblePeople = vis
         }
-        // Warm all visible people avatars without any artificial count cap
-        com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatars(context, vis, activeEngineId)
         // Stage 2: lightweight hidden people + recent corrections (fast indexed queries)
         val (hid, history) = withContext(Dispatchers.IO) {
             val h = runCatching { store.loadHiddenPeople(activeEngineId) }.getOrDefault(emptyList())
@@ -338,13 +337,21 @@ fun PeopleScreen(
         recentCorrections = history
     }
 
+    // Cooperatively warm visible people avatars in the background (uncapped, scroll-idle-aware, cancellable)
+    LaunchedEffect(visiblePeople, activeEngineId, isVisible) {
+        if (!isVisible || visiblePeople.isEmpty()) return@LaunchedEffect
+        delay(250L)
+        com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
+            context = context,
+            people = visiblePeople,
+            fallbackEngineId = activeEngineId
+        )
+    }
+
+    // Only compute uncapped merge suggestions when the user actually opens the Merge tab
     LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
-        if (!isVisible) return@LaunchedEffect
-        if (activeTab != PeopleTab.MERGE) {
-            com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
-            delay(350L)
-        }
-        mergeSuggestions = withContext(Dispatchers.IO) {
+        if (!isVisible || activeTab != PeopleTab.MERGE) return@LaunchedEffect
+        mergeSuggestions = withContext(Dispatchers.Default) {
             runCatching { store.findMergeSuggestions(activeEngineId) }.getOrDefault(emptyList())
         }
     }
@@ -583,12 +590,19 @@ fun PeopleScreen(
                         }
                     },
                     onAcceptMerge = { suggestion ->
+                        mergeSuggestions = mergeSuggestions.filterNot {
+                            it.source.id == suggestion.source.id || it.target.id == suggestion.source.id
+                        }
                         scope.launch(Dispatchers.IO) {
                             store.mergePeople(suggestion.source.id, suggestion.target.id)
                         }
                         showUndoableSnackbar("Merged similar people")
                     },
                     onDismissSuggestion = { suggestion ->
+                        mergeSuggestions = mergeSuggestions.filterNot {
+                            (it.source.id == suggestion.source.id && it.target.id == suggestion.target.id) ||
+                                (it.source.id == suggestion.target.id && it.target.id == suggestion.source.id)
+                        }
                         scope.launch(Dispatchers.IO) {
                             store.dismissMergeSuggestion(suggestion.source.id, suggestion.target.id, activeEngineId)
                         }
@@ -598,7 +612,7 @@ fun PeopleScreen(
                     onOpenPerson = { selectedPersonId = it.id },
                     onBulkPinPeople = { ids, pinned ->
                         scope.launch(Dispatchers.IO) {
-                            ids.forEach { store.setPersonPinned(it, pinned) }
+                            store.setPeoplePinnedBatch(ids, pinned)
                         }
                         scope.launch {
                             snackbarHostState.showSnackbar(
@@ -609,7 +623,7 @@ fun PeopleScreen(
                     },
                     onBulkHidePeople = { ids, hidden ->
                         scope.launch(Dispatchers.IO) {
-                            ids.forEach { store.setPersonHidden(it, hidden) }
+                            store.setPeopleHiddenBatch(ids, hidden)
                         }
                         scope.launch {
                             snackbarHostState.showSnackbar(
@@ -630,7 +644,7 @@ fun PeopleScreen(
                             val target = sorted.first()
                             val sources = sorted.drop(1)
                             scope.launch(Dispatchers.IO) {
-                                sources.forEach { store.mergePeople(it.id, target.id) }
+                                store.mergePeopleBatch(sources.map { it.id }, target.id)
                             }
                             showUndoableSnackbar("Merged ${selectedList.size} people")
                         }
@@ -1038,6 +1052,7 @@ private fun PeopleGridView(
                 } else {
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
+                            flingBehavior = rememberGalleryFlingBehavior(),
                             state = mergeListState,
                             contentPadding = PaddingValues(
                                 start = 16.dp,
@@ -1287,10 +1302,10 @@ private fun PeopleGridView(
                         gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                     }
                         .distinctUntilChanged()
-                        .collect { lastVisible ->
+                        .collectLatest { lastVisible ->
                             val start = (lastVisible + 1).coerceAtLeast(0)
                             if (start < filtered.size) {
-                                com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatars(
+                                com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
                                     context = appCtx,
                                     people = filtered.subList(start, filtered.size)
                                 )
@@ -1299,6 +1314,7 @@ private fun PeopleGridView(
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
                 LazyVerticalGrid(
+                    flingBehavior = rememberGalleryFlingBehavior(),
                     state = gridState,
                     columns = GridCells.Fixed(peopleGridColumns),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomClearance + 16.dp),
@@ -1492,7 +1508,7 @@ private fun PeopleGridView(
             PeopleFloatingNavigationBar(
                 current = activeTab,
                 hiddenBadgeCount = hiddenCount,
-                mergeBadgeCount = mergeSuggestions.size,
+                mergeBadgeCount = 0,
                 onSelect = onSelectTab,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -2000,23 +2016,15 @@ private fun PersonDetailView(
                         }
                     )
                 }
-                // Warm all face crops for this person in the background so Faces thumbnails open instantaneously
+                // Warm all face crops for this person cooperatively in the background (uncapped, idle-aware, cancellable)
                 val appCtx = LocalContext.current.applicationContext
                 LaunchedEffect(person.id, orderedFaces) {
                     if (orderedFaces.isNotEmpty()) {
-                        if (detailTab == PersonDetailTab.PHOTOS) delay(200L)
-                        val loader = coil.Coil.imageLoader(appCtx)
-                        orderedFaces.forEach { f ->
-                            loader.enqueue(
-                                ThumbnailUtils.buildFaceThumbnailRequest(
-                                    context = appCtx,
-                                    mediaUri = f.mediaUri,
-                                    faceIndex = f.faceIndex,
-                                    engineId = f.engineId,
-                                    bounds = android.graphics.RectF(f.boxLeft, f.boxTop, f.boxRight, f.boxBottom)
-                                )
-                            )
-                        }
+                        delay(250L)
+                        com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmFaceThumbnailsAsync(
+                            context = appCtx,
+                            faces = orderedFaces
+                        )
                     }
                 }
                 val (detailSections, detailFastScrollSections) = remember(orderedItems, detailGroupBy, detailTab) {
@@ -2380,7 +2388,7 @@ private fun PersonDetailView(
                             showFolderPickerDialog = false
                         }
                     )
-                    availableFolders.take(24).forEach { (folder, count) ->
+                    availableFolders.forEach { (folder, count) ->
                         PeopleMinimalPill(
                             label = "$folder ($count)",
                             selected = selectedFolderFilter == folder,
@@ -2447,7 +2455,7 @@ private fun PersonDetailView(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        orderedOtherPeople.take(36).forEach { other ->
+                        orderedOtherPeople.forEach { other ->
                             val isSelected = other.id in selectedCoPersonIds
                             val baseName = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
                             val sharedCount = coCountById[other.id]
@@ -3227,7 +3235,7 @@ private fun ManageRelationsDialog(
                 } else {
                     Text("Related to", style = MaterialTheme.typography.labelMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(candidates.take(15), key = { it.id }) { other ->
+                        items(candidates, key = { it.id }) { other ->
                             val label = when {
                                 other.isMe -> if (other.displayName.isNotBlank()) "${other.displayName} (Me)" else "Me"
                                 other.displayName.isNotBlank() -> other.displayName

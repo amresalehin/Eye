@@ -354,7 +354,7 @@ internal fun PeopleFloatingNavigationBar(
                     PeopleTab.HIDDEN -> hiddenBadgeCount
                     else -> 0
                 },
-                showDotBadge = tab == PeopleTab.MERGE && mergeBadgeCount > 0,
+                showDotBadge = false,
                 testTag = "people_nav_${tab.label.lowercase(Locale.ROOT)}",
                 onClick = { onSelect(tab) }
             )

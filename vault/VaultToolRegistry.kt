@@ -543,9 +543,7 @@ object VaultToolRegistry {
                 EmreKhojWebSearchProviders.scrapeWebpageIfConfigured(context, url, scope.httpClient)
             }.getOrNull()
             if (!firecrawlMarkdown.isNullOrBlank()) {
-                return ToolExecutionResult(true, "Source: $url
-
-${firecrawlMarkdown.take(maxChars).trim()}")
+                return ToolExecutionResult(true, "Source: $url\n\n${firecrawlMarkdown.take(maxChars).trim()}")
             }
             val request = Request.Builder()
                 .url(url)
@@ -888,14 +886,10 @@ ${firecrawlMarkdown.take(maxChars).trim()}")
                 diagramType = diagramType,
                 saveToVault = saveToVault
             )
-            val savedNote = result.savedFile?.let { "
-
-Saved to Vault: `${it.name}`" }.orEmpty()
+            val savedNote = result.savedFile?.let { "\n\nSaved to Vault: `${it.name}`" }.orEmpty()
             return ToolExecutionResult(
                 success = true,
-                content = "```mermaid
-${result.code}
-```$savedNote"
+                content = "```mermaid\n${result.code}\n```$savedNote"
             )
         }
     }
@@ -930,11 +924,7 @@ ${result.code}
                 ?: "Generated Excalidraw v2 scene JSON."
             return ToolExecutionResult(
                 success = true,
-                content = "$savedInfo
-
-```json
-${result.code.take(3500)}
-```"
+                content = "$savedInfo\n\n```json\n${result.code.take(3500)}\n```"
             )
         }
     }

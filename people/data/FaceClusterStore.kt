@@ -2658,6 +2658,17 @@ class FaceClusterStore private constructor(context: Context) :
         return null
     }
 
+    fun latestCorrectionId(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ): Long? {
+        return readableDatabase.rawQuery(
+            "SELECT id FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT 1",
+            arrayOf(engineId)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else null
+        }
+    }
+
     fun getRecentCorrections(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
         limit: Int = 10

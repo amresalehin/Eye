@@ -212,9 +212,9 @@ class EmreKhojResearchEngineTest {
 
     @Test
     fun deepResearchEngine_parsesPlannedQueriesJson() {
-        val raw = """\x60\x60\x60json
+        val raw = """```json
             {"queries":[{"source":"vault","query":"renal physiology"},{"source":"web","query":"latest nephrology guidelines"},{"source":"invalid","query":"skip me"}]}
-        \x60\x60\x60""".replace("\\x60", "`")
+        ```""".trimIndent()
         val planned = EmreDeepResearchEngine.parsePlannedQueriesJson(raw, setOf("vault", "web"))
         assertEquals(2, planned.size)
         assertEquals("vault", planned[0].source)

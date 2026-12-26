@@ -117,7 +117,7 @@ object EmreKhojDiagramAndImageEngine {
         val appCtx = context.applicationContext
         val cleanDesc = description.trim()
         val aiConfig = runCatching {
-            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.ASK_EMRE)
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.RESEARCH)
         }.getOrNull()
         val canUseLlm = aiConfig != null &&
             aiConfig.enabled &&
@@ -210,7 +210,7 @@ object EmreKhojDiagramAndImageEngine {
         val cleanDesc = description.trim()
 
         val aiConfig = runCatching {
-            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.ASK_EMRE)
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.RESEARCH)
         }.getOrNull()
         val canUseLlm = aiConfig != null &&
             aiConfig.enabled &&

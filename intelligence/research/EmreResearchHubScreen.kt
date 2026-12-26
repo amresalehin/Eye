@@ -1,6 +1,14 @@
 package com.amresalehin.emregallery.intelligence.research
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,6 +45,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -81,12 +90,62 @@ import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
 import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private data class ResearchPendingImage(
+    val uri: Uri,
+    val displayName: String
+)
+
+private fun resolveResearchImageName(context: Context, uri: Uri): String {
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) c.getString(idx)?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+        }
+    }
+    return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Image" } ?: "Image"
+}
+
+private fun encodeResearchImageToJpegBase64(context: Context, uri: Uri, maxDim: Int = 1024): Pair<String, String>? {
+    return runCatching {
+        val cr = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2) {
+            sample *= 2
+        }
+        val decoded = cr.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return null
+        val scale = minOf(1f, maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat())
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true
+            ).also { if (it !== decoded) decoded.recycle() }
+        } else {
+            decoded
+        }
+        val baos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+        scaled.recycle()
+        "image/jpeg" to Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+    }.getOrNull()
+}
 
 internal enum class EmreResearchTab(val label: String) {
     RESEARCH("Research"),
@@ -167,7 +226,21 @@ internal fun EmreResearchHubContent(
     var lastSubmittedQuery by rememberSaveable { mutableStateOf("") }
     var filterText by rememberSaveable { mutableStateOf("") }
     var showResearchOptionsDialog by remember { mutableStateOf(false) }
+    var pendingImages by remember { mutableStateOf<List<ResearchPendingImage>>(emptyList()) }
+    var activeResearchJob by remember { mutableStateOf<Job?>(null) }
     var isResearching by remember { mutableStateOf(false) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val added = uris.map { uri ->
+                ResearchPendingImage(uri = uri, displayName = resolveResearchImageName(context, uri))
+            }
+            val merged = (pendingImages + added).distinctBy { it.uri }.take(4)
+            pendingImages = merged
+        }
+    }
     var statusLabel by remember { mutableStateOf("") }
     var streamingText by remember { mutableStateOf("") }
     var latestReport by remember { mutableStateOf<EmreResearchReport?>(null) }
@@ -207,15 +280,15 @@ internal fun EmreResearchHubContent(
                 EmreResearchTab.MEMORIES -> showNewMemoryDialog = true
                 EmreResearchTab.AUTOMATIONS -> showNewAutomationDialog = true
                 EmreResearchTab.RESEARCH -> {
-                    if (!isResearching) {
-                        queryText = ""
-                        lastSubmittedQuery = ""
-                        streamingText = ""
-                        latestReport = null
-                        generatedAssetTitle = ""
-                        generatedAssetPreview = ""
-                        generatedAssetFile = null
-                    }
+                    stopResearch()
+                    queryText = ""
+                    lastSubmittedQuery = ""
+                    pendingImages = emptyList()
+                    streamingText = ""
+                    latestReport = null
+                    generatedAssetTitle = ""
+                    generatedAssetPreview = ""
+                    generatedAssetFile = null
                 }
             }
         }
@@ -227,27 +300,42 @@ internal fun EmreResearchHubContent(
             ?: EmreKhojStore.builtInAgents().first()
     }
 
+    fun stopResearch() {
+        activeResearchJob?.cancel()
+        activeResearchJob = null
+        isResearching = false
+        statusLabel = ""
+    }
+
     fun launchResearch(prompt: String) {
         val clean = prompt.trim()
-        if (clean.isEmpty() || isResearching) return
-        lastSubmittedQuery = clean
+        if ((clean.isEmpty() && pendingImages.isEmpty()) || isResearching) return
+        val effectivePrompt = clean.ifBlank { "Analyze the attached image." }
+        val imagesSnapshot = pendingImages
+        pendingImages = emptyList()
+        lastSubmittedQuery = effectivePrompt
         queryText = ""
         isResearching = true
         statusLabel = "Starting…"
         streamingText = ""
         latestReport = null
-        scope.launch {
+        activeResearchJob = scope.launch {
+            val encodedImages = withContext(Dispatchers.IO) {
+                imagesSnapshot.mapNotNull { encodeResearchImageToJpegBase64(context, it.uri) }
+            }
             val report = runCatching {
                 EmreDeepResearchEngine.runResearch(
                     context = context,
-                    rawQuery = clean,
+                    rawQuery = effectivePrompt,
                     agent = activeAgent,
                     maxIterations = if (activeAgent.deepResearchDefault) 2 else 1,
+                    attachedImages = encodedImages,
                     onStatus = { status -> withContext(Dispatchers.Main) { statusLabel = status } },
                     onDelta = { delta -> withContext(Dispatchers.Main) { streamingText += delta } }
                 )
             }.getOrNull()
             isResearching = false
+            activeResearchJob = null
             statusLabel = ""
             if (report != null) {
                 latestReport = report
@@ -507,6 +595,52 @@ internal fun EmreResearchHubContent(
         }
 
         if (!showSectionPills) {
+            if (isResearchTab && pendingImages.isNotEmpty()) {
+                CenteredScrollablePillRow(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    spacing = 6.dp,
+                    outlinedRow = false
+                ) {
+                    pendingImages.forEach { img ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = researchCardBorder(),
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .clickable { pendingImages = pendingImages.filterNot { it.uri == img.uri } }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Image,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = img.displayName.take(18),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Remove image",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             ResearchBottomComposer(
                 value = activeInputValue,
                 onValueChange = { updated ->
@@ -521,10 +655,12 @@ internal fun EmreResearchHubContent(
                     else -> "Search automations…"
                 },
                 isResearchTab = isResearchTab,
+                hasAttachments = isResearchTab && pendingImages.isNotEmpty(),
                 isResearching = isResearching,
                 isListening = voiceInput.isListening,
                 isTranscribing = voiceInput.isTranscribing,
                 bottomPadding = composerBottomPadding,
+                onAttachImage = { imagePicker.launch(arrayOf("image/*")) },
                 onOpenOptions = { showResearchOptionsDialog = true },
                 onClear = {
                     if (isResearchTab) queryText = "" else filterText = ""
@@ -533,7 +669,8 @@ internal fun EmreResearchHubContent(
                 onSubmit = {
                     voiceInput.stopListening()
                     if (isResearchTab) launchResearch(queryText)
-                }
+                },
+                onStop = ::stopResearch
             )
         }
     }
@@ -896,14 +1033,17 @@ private fun ResearchBottomComposer(
     onValueChange: (String) -> Unit,
     placeholder: String,
     isResearchTab: Boolean,
+    hasAttachments: Boolean = false,
     isResearching: Boolean,
     isListening: Boolean,
     isTranscribing: Boolean,
     bottomPadding: Dp,
+    onAttachImage: () -> Unit = {},
     onOpenOptions: () -> Unit,
     onClear: () -> Unit,
     onToggleVoice: () -> Unit,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    onStop: () -> Unit = {}
 ) {
     Surface(
         shape = RoundedCornerShape(26.dp),
@@ -923,15 +1063,27 @@ private fun ResearchBottomComposer(
         ) {
             if (isResearchTab) {
                 IconButton(
+                    onClick = onAttachImage,
+                    enabled = !isResearching,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Image,
+                        contentDescription = "Attach image",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
                     onClick = onOpenOptions,
                     enabled = !isResearching,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Tune,
                         contentDescription = "Research options",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             } else {
@@ -1023,7 +1175,7 @@ private fun ResearchBottomComposer(
 
             if (isResearchTab) {
                 Spacer(Modifier.width(4.dp))
-                val canRun = value.isNotBlank() && !isResearching
+                val canRun = (value.isNotBlank() || hasAttachments) && !isResearching
                 Surface(
                     shape = CircleShape,
                     color = if (canRun || isResearching) {
@@ -1034,15 +1186,18 @@ private fun ResearchBottomComposer(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = canRun) { onSubmit() }
+                        .clickable(enabled = canRun || isResearching) {
+                            if (isResearching) onStop() else onSubmit()
+                        }
                         .testTag("emre_research_submit_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         if (isResearching) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.inverseOnSurface
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Stop research",
+                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.size(18.dp)
                             )
                         } else {
                             Icon(

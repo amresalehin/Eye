@@ -262,7 +262,7 @@ fun AiSettingsScreen(
 
         AiSettingsDestination.RESEARCH -> AiResearchScreen(
             configuredProviders = configuredProviders,
-            assignedProviderId = featureAssignments[AiFeatureSlot.ASK_EMRE],
+            assignedProviderId = featureAssignments[AiFeatureSlot.RESEARCH],
             defaultProvider = defaultProvider,
             prefs = prefs,
             onBack = navigateBack,

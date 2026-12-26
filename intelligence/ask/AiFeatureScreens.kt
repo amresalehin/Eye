@@ -2041,7 +2041,7 @@ internal fun AiResearchScreen(
 
     AiScreenScaffold(title = "Research", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
-            slot = AiFeatureSlot.ASK_EMRE,
+            slot = AiFeatureSlot.RESEARCH,
             configuredProviders = configuredProviders,
             assignedProviderId = assignedProviderId,
             defaultProvider = defaultProvider,

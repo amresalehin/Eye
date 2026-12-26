@@ -1,6 +1,11 @@
 package com.amresalehin.emregallery.intelligence.research
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Base64
+import com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaTokenCallback
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.intelligence.ask.AiChatMessage
@@ -16,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -77,6 +83,7 @@ object EmreDeepResearchEngine {
         rawQuery: String,
         agent: EmreAgentProfile = EmreKhojStore.builtInAgents().first { it.id == EmreKhojStore.AGENT_ID_RESEARCHER },
         maxIterations: Int = DEFAULT_MAX_ITERATIONS,
+        attachedImages: List<Pair<String, String>> = emptyList(),
         onStatus: suspend (String) -> Unit = {},
         onDelta: suspend (String) -> Unit = {}
     ): EmreResearchReport = withContext(Dispatchers.IO) {
@@ -91,7 +98,7 @@ object EmreDeepResearchEngine {
         val allowWeb = EmreAgentToolCapability.WEB_SEARCH in agent.enabledCapabilities
 
         val aiConfig = runCatching {
-            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.ASK_EMRE)
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.RESEARCH)
         }.getOrNull()
         val canUseCloudLlm = aiConfig != null &&
             aiConfig.enabled &&
@@ -188,18 +195,46 @@ object EmreDeepResearchEngine {
         }
 
         onStatus("Synthesizing report…")
+        var usedLlmEngine = false
         val answerMarkdown = if (canUseCloudLlm) {
-            synthesizeWithCloudLlm(
+            val cloudAns = synthesizeWithCloudLlm(
                 context = appCtx,
                 config = aiConfig,
                 agent = agent,
                 query = rawQuery,
                 memoriesBlock = memoriesBlock,
                 evidence = collectedEvidence,
+                attachedImages = attachedImages,
                 onDelta = onDelta
-            ) ?: buildExtractiveSynthesis(rawQuery, collectedEvidence)
+            )
+            if (!cloudAns.isNullOrBlank()) {
+                usedLlmEngine = true
+                cloudAns
+            } else {
+                synthesizeWithLocalGguf(
+                    context = appCtx,
+                    agent = agent,
+                    query = rawQuery,
+                    memoriesBlock = memoriesBlock,
+                    evidence = collectedEvidence,
+                    attachedImages = attachedImages,
+                    onStatus = onStatus,
+                    onDelta = onDelta
+                )?.also { usedLlmEngine = true }
+                    ?: buildExtractiveSynthesis(rawQuery, collectedEvidence).also { onDelta(it) }
+            }
         } else {
-            buildExtractiveSynthesis(rawQuery, collectedEvidence).also { onDelta(it) }
+            synthesizeWithLocalGguf(
+                context = appCtx,
+                agent = agent,
+                query = rawQuery,
+                memoriesBlock = memoriesBlock,
+                evidence = collectedEvidence,
+                attachedImages = attachedImages,
+                onStatus = onStatus,
+                onDelta = onDelta
+            )?.also { usedLlmEngine = true }
+                ?: buildExtractiveSynthesis(rawQuery, collectedEvidence).also { onDelta(it) }
         }
 
         val followUps = EmreReflectivePromptEngine.generateFollowUpQuestions(
@@ -216,7 +251,7 @@ object EmreDeepResearchEngine {
             citations = citations,
             iterations = iterationLogs,
             followUpQuestions = followUps,
-            usedLlm = canUseCloudLlm,
+            usedLlm = usedLlmEngine,
             durationMillis = System.currentTimeMillis() - startedAt
         )
     }
@@ -456,6 +491,7 @@ object EmreDeepResearchEngine {
         query: String,
         memoriesBlock: String,
         evidence: List<EvidenceItem>,
+        attachedImages: List<Pair<String, String>> = emptyList(),
         onDelta: suspend (String) -> Unit
     ): String? {
         val synthesisSystem = EmreResearchPromptSettings.getSystemPrompt(
@@ -496,7 +532,7 @@ object EmreDeepResearchEngine {
         val acc = StringBuilder()
         val res = CustomAiClient().streamChat(
             config = config,
-            messages = listOf(AiChatMessage(role = "user", content = userContent)),
+            messages = listOf(AiChatMessage(role = "user", content = userContent, images = attachedImages)),
             systemPrompt = systemPrompt,
             temperature = agent.temperature.toDouble(),
             maxTokens = 2048,
@@ -506,6 +542,108 @@ object EmreDeepResearchEngine {
             }
         )
         return res.getOrNull()?.takeIf { it.isNotBlank() } ?: acc.toString().takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun synthesizeWithLocalGguf(
+        context: Context,
+        agent: EmreAgentProfile,
+        query: String,
+        memoriesBlock: String,
+        evidence: List<EvidenceItem>,
+        attachedImages: List<Pair<String, String>>,
+        onStatus: suspend (String) -> Unit,
+        onDelta: suspend (String) -> Unit
+    ): String? = withContext(Dispatchers.IO) {
+        if (!LlamaCppBridge.isAvailable()) return@withContext null
+        val model = runCatching { DeepReadModelManager.getSelectedModel(context) }.getOrNull()
+            ?: return@withContext null
+        val gguf = DeepReadModelManager.ggufFile(context, model)
+        if (!DeepReadModelManager.isValidGgufFile(gguf)) return@withContext null
+
+        val synthesisSystem = EmreResearchPromptSettings.getSystemPrompt(
+            context,
+            EmreResearchPromptSlot.SYNTHESIS
+        )
+        val synthesisInstructions = EmreResearchPromptSettings.getUserInstructions(
+            context,
+            EmreResearchPromptSlot.SYNTHESIS
+        )
+        val localPrompt = buildString {
+            appendLine(agent.persona)
+            if (memoriesBlock.isNotBlank()) appendLine(memoriesBlock)
+            appendLine(synthesisSystem)
+            appendLine(synthesisInstructions)
+            appendLine()
+            appendLine("Question: $query")
+            if (evidence.isNotEmpty()) {
+                appendLine("Evidence:")
+                evidence.take(5).forEachIndexed { idx, ev ->
+                    appendLine("[${idx + 1}] (${ev.sourceKind}) ${ev.title}: ${ev.snippet.take(400)}")
+                }
+            }
+            appendLine()
+            append("Answer:")
+        }
+
+        if (attachedImages.isNotEmpty()) {
+            val mmproj = DeepReadModelManager.mmprojFile(context, model)
+            if (mmproj.exists() && DeepReadModelManager.isValidGgufFile(mmproj)) {
+                onStatus("Analyzing image on-device (${model.shortName})…")
+                val bytes = runCatching { Base64.decode(attachedImages.first().second, Base64.DEFAULT) }.getOrNull()
+                val bitmap = bytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+                if (bitmap != null) {
+                    val out = runCatching {
+                        try {
+                            val rgb = LlamaCppBridge.bitmapToRgbBytes(bitmap)
+                            LlamaCppBridge.extractDocumentRgb(
+                                modelPath = gguf.absolutePath,
+                                mmprojPath = mmproj.absolutePath,
+                                rgbBytes = rgb,
+                                width = bitmap.width,
+                                height = bitmap.height,
+                                prompt = localPrompt,
+                                maxTokens = 768,
+                                threads = 4
+                            )
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }.getOrNull()?.trim()
+                    if (!out.isNullOrBlank()) {
+                        onDelta(out)
+                        return@withContext out
+                    }
+                }
+            }
+        }
+
+        onStatus("Synthesizing on-device (${model.shortName})…")
+        val sb = StringBuilder()
+        val callCtx = coroutineContext
+        runCatching {
+            LlamaCppBridge.generateTextStream(
+                modelPath = gguf.absolutePath,
+                prompt = localPrompt,
+                grammar = null,
+                maxTokens = 768,
+                threads = 4,
+                temperature = agent.temperature,
+                callback = LlamaTokenCallback { piece ->
+                    if (!callCtx.isActive) return@LlamaTokenCallback false
+                    if (piece.isNotEmpty()) {
+                        sb.append(piece)
+                    }
+                    callCtx.isActive
+                }
+            )
+        }
+        val text = sb.toString().trim()
+        if (text.isNotBlank()) {
+            onDelta(text)
+            text
+        } else {
+            null
+        }
     }
 
     private fun buildExtractiveSynthesis(query: String, evidence: List<EvidenceItem>): String {

@@ -40,6 +40,7 @@ internal fun isLocalEndpoint(rawBaseUrl: String): Boolean =
 enum class AiFeatureSlot(val key: String, val label: String) {
     MEDIA_ANALYSIS("media_analysis", "Media Analysis"),
     ASK_EMRE("ask_emre", "Ask Emre"),
+    RESEARCH("research", "Research"),
     BOOKMARKS("bookmarks", "Bookmarks"),
     OCR_DEEP_READ("ocr_deep_read", "OCR & Deep Read"),
     VISUAL_GRAPH("visual_graph", "Graph"),
@@ -473,7 +474,7 @@ class AiPreferencesManager(private val context: Context) {
         val profiles = profilesOf(prefs)
         val assignments = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey])
         val assignedId = assignments[slot]
-            ?: if (slot == AiFeatureSlot.VISUAL_GRAPH || slot == AiFeatureSlot.SPEECH_TRANSCRIPTION) {
+            ?: if (slot == AiFeatureSlot.RESEARCH || slot == AiFeatureSlot.VISUAL_GRAPH || slot == AiFeatureSlot.SPEECH_TRANSCRIPTION) {
                 assignments[AiFeatureSlot.ASK_EMRE]
             } else {
                 null

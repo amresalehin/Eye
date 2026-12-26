@@ -51,5 +51,5 @@ object SemanticSearchConstants {
      * Standard zero-shot CLIP cosine scores for positive matches sit around 0.21–0.36.
      */
     const val DEFAULT_MIN_SIMILARITY = 0.21f
-    const val DEFAULT_MAX_RESULTS = 250
+    const val DEFAULT_MAX_RESULTS = Int.MAX_VALUE
 }

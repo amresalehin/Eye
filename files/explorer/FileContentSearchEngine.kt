@@ -62,9 +62,9 @@ object FileContentSearchEngine {
     const val MAX_PDF_FILE_BYTES = 15L * 1024L * 1024L
     const val MAX_CANDIDATE_FILE_BYTES = MAX_OFFICE_ZIP_FILE_BYTES
 
-    private const val MAX_PLAIN_TEXT_READ_BYTES = 1024 * 1024
-    private const val MAX_EXTRACTED_CHARS = 512 * 1024
-    private const val MAX_PDF_STREAM_INFLATE_BYTES = 512 * 1024
+    private const val MAX_PLAIN_TEXT_READ_BYTES = 16 * 1024 * 1024
+    private const val MAX_EXTRACTED_CHARS = 4 * 1024 * 1024
+    private const val MAX_PDF_STREAM_INFLATE_BYTES = 4 * 1024 * 1024
     private const val MAX_CACHE_ENTRIES = 160
     private const val MAX_CACHE_CHARS = 4_000_000
     private const val SNIPPET_RADIUS = 48
@@ -97,7 +97,7 @@ object FileContentSearchEngine {
     private var cachedCharCount = 0
     private val extractedTextCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {}
 
-    private const val MAX_PERSISTED_BODY_CHARS = 256 * 1024
+    private const val MAX_PERSISTED_BODY_CHARS = 2 * 1024 * 1024
     private const val INDEX_BATCH_SIZE = 48
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -251,7 +251,7 @@ object FileContentSearchEngine {
     suspend fun searchCandidates(
         candidates: List<FileEntry>,
         compiled: FileExplorerSearchEngine.CompiledFileSearch,
-        maxResults: Int = 200,
+        maxResults: Int = Int.MAX_VALUE,
         nowMillis: Long = System.currentTimeMillis()
     ): List<FileContentMatch> {
         if (!compiled.hasTextQuery || candidates.isEmpty()) return emptyList()

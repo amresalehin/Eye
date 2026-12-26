@@ -84,8 +84,8 @@ object PhotoStackEngine {
     const val DEFAULT_MAX_GAP_MILLIS = DEFAULT_MAX_WINDOW_MILLIS
     const val DEFAULT_MAX_TOTAL_SPAN_MILLIS = 15L * 60_000L
     const val CROSS_FOLDER_MAX_GAP_MILLIS = 5L * 60_000L
-    const val MAX_LOOKAHEAD_ITEMS = 24
-    const val MAX_STACK_SIZE = 40
+    const val MAX_LOOKAHEAD_ITEMS = 256
+    const val MAX_STACK_SIZE = Int.MAX_VALUE
 
     private const val MAX_ASPECT_RATIO_FACTOR = 1.30f
 

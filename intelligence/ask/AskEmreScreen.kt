@@ -1,10 +1,15 @@
 package com.amresalehin.emregallery.intelligence.ask
 
+import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -97,6 +102,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -398,6 +404,21 @@ fun AskEmreScreen(
     var streamingReplaceLastTurn by remember { mutableStateOf(false) }
     var pendingUserPrompt by remember { mutableStateOf<String?>(null) }
     var streamingBuffer by remember { mutableStateOf("") }
+    val compactionPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("emre_thread_compactions", Context.MODE_PRIVATE)
+    }
+    val threadCompactions = remember { mutableStateMapOf<String, EmreSessionCompaction>() }
+    fun loadThreadCompaction(threadId: String?): EmreSessionCompaction? {
+        if (threadId.isNullOrBlank()) return null
+        threadCompactions[threadId]?.let { return it }
+        val decoded = EmreSessionCompaction.decode(compactionPrefs.getString(threadId, null))
+        if (decoded != null) threadCompactions[threadId] = decoded
+        return decoded
+    }
+    fun saveThreadCompaction(threadId: String, compaction: EmreSessionCompaction) {
+        threadCompactions[threadId] = compaction
+        compactionPrefs.edit().putString(threadId, compaction.encode()).apply()
+    }
     var streamingStatus by remember { mutableStateOf("Thinking…") }
     val isStreaming = streamingJob != null
 
@@ -429,7 +450,7 @@ fun AskEmreScreen(
         if (uri != null) {
             val meta = resolveAttachmentMeta(context, uri)
             if (pendingAttachments.none { it.uri == uri }) {
-                pendingAttachments = (pendingAttachments + meta).take(4)
+                pendingAttachments = pendingAttachments + meta
             }
         }
     }
@@ -455,7 +476,6 @@ fun AskEmreScreen(
             }
             pendingAttachments = (pendingAttachments + resolved)
                 .distinctBy { it.uri }
-                .take(4)
         }
         onExternalAskEmreRequestConsumed?.invoke(req.requestId)
     }
@@ -707,7 +727,7 @@ fun AskEmreScreen(
                             uri = att.uri,
                             displayName = att.displayName,
                             mimeType = att.mimeType,
-                            maxChars = 12_000
+                            maxChars = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context.applicationContext).qaMaxAttachmentChars)
                         )?.let { excerpt ->
                                 fileExcerpts.appendLine("=== ${att.displayName} ===")
                                 fileExcerpts.appendLine(excerpt)
@@ -720,60 +740,83 @@ fun AskEmreScreen(
 
                 val streamDeltaAccumulator = StringBuilder()
                 var lastUiDeltaFlushMs = 0L
-                val answer = VaultGroundedQaEngine.streamChat(
-                    context = context.applicationContext,
-                    userMessage = cleanPrompt,
-                    conversationHistory = history,
-                    workspace = ws,
-                    useVaultContext = ragEnabled,
-                    engineMode = mode,
-                    attachedImages = encodedImages,
-                    attachedFilesContext = filesContext,
-                    onRequestReview = { draft ->
-                        if (!reviewRequestsBeforeSend) {
-                            draft
-                        } else {
-                            val review = AskEmrePendingRequestReview(
-                                draft = draft,
-                                completion = CompletableDeferred(),
-                                restorePrompt = cleanPrompt,
-                                restoreAttachments = attachmentsSnapshot
-                            )
-                            withContext(Dispatchers.Main.immediate) {
-                                pendingRequestReview = review
+                val kbSettings = KnowledgeIndexingSettings.load(context.applicationContext)
+                val existingCompaction = loadThreadCompaction(existingThreadId)
+                val pacingController = if (kbSettings.qaStreamingPacingEnabled) {
+                    EmreStreamingPacingController(
+                        scope = this,
+                        onPaced = { visibleText, _ ->
+                            if (streamingJob === selfJob) {
+                                streamingBuffer = visibleText
                             }
-                            try {
-                                review.completion.await()
-                            } finally {
+                        }
+                    ).also { it.start() }
+                } else {
+                    null
+                }
+                val answer = try {
+                    VaultGroundedQaEngine.streamChat(
+                        context = context.applicationContext,
+                        userMessage = cleanPrompt,
+                        conversationHistory = history,
+                        workspace = ws,
+                        useVaultContext = ragEnabled,
+                        engineMode = mode,
+                        attachedImages = encodedImages,
+                        attachedFilesContext = filesContext,
+                        sessionCompaction = existingCompaction,
+                        onRequestReview = { draft ->
+                            if (!reviewRequestsBeforeSend) {
+                                draft
+                            } else {
+                                val review = AskEmrePendingRequestReview(
+                                    draft = draft,
+                                    completion = CompletableDeferred(),
+                                    restorePrompt = cleanPrompt,
+                                    restoreAttachments = attachmentsSnapshot
+                                )
                                 withContext(Dispatchers.Main.immediate) {
-                                    if (pendingRequestReview === review) {
-                                        pendingRequestReview = null
+                                    pendingRequestReview = review
+                                }
+                                try {
+                                    review.completion.await()
+                                } finally {
+                                    withContext(Dispatchers.Main.immediate) {
+                                        if (pendingRequestReview === review) {
+                                            pendingRequestReview = null
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onStatus = { status ->
+                            withContext(Dispatchers.Main) {
+                                if (streamingJob === selfJob) {
+                                    streamingStatus = status
+                                }
+                            }
+                        },
+                        onDelta = { chunk ->
+                            streamDeltaAccumulator.append(chunk)
+                            val snapshot = streamDeltaAccumulator.toString()
+                            if (pacingController != null) {
+                                pacingController.onTextSnapshot(snapshot)
+                            } else {
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastUiDeltaFlushMs >= 80L) {
+                                    lastUiDeltaFlushMs = nowMs
+                                    withContext(Dispatchers.Main) {
+                                        if (streamingJob === selfJob) {
+                                            streamingBuffer = snapshot
+                                        }
                                     }
                                 }
                             }
                         }
-                    },
-                    onStatus = { status ->
-                        withContext(Dispatchers.Main) {
-                            if (streamingJob === selfJob) {
-                                streamingStatus = status
-                            }
-                        }
-                    },
-                    onDelta = { chunk ->
-                        streamDeltaAccumulator.append(chunk)
-                        val nowMs = System.currentTimeMillis()
-                        if (nowMs - lastUiDeltaFlushMs >= 80L) {
-                            lastUiDeltaFlushMs = nowMs
-                            val snapshot = streamDeltaAccumulator.toString()
-                            withContext(Dispatchers.Main) {
-                                if (streamingJob === selfJob) {
-                                    streamingBuffer = snapshot
-                                }
-                            }
-                        }
-                    }
-                )
+                    )
+                } finally {
+                    pacingController?.finish()
+                }
                 val newTurn = VaultQaTurn(question = cleanPrompt, answer = answer)
                 val targetThreadId = withContext(Dispatchers.IO) {
                     val id = existingThreadId ?: workspaceStore.createThread(ws.id, cleanPrompt).id
@@ -785,10 +828,50 @@ fun AskEmreScreen(
                     id
                 }
                 val refreshedThreads = withContext(Dispatchers.IO) { workspaceStore.listThreads(ws.id) }
+                val updatedTurns = baseTurns + newTurn
                 if (streamingJob === selfJob && activeWorkspace.id == ws.id) {
                     activeThreadId = targetThreadId
-                    chatTurns = baseTurns + newTurn
+                    chatTurns = updatedTurns
                     threads = refreshedThreads
+                }
+                if (kbSettings.qaRollingCompactionEnabled && updatedTurns.size > EmreSessionCompactor.DEFAULT_PROTECTED_RECENT_TURNS) {
+                    val turnsSnapshot = updatedTurns.map { it.question to it.answer.answerText }
+                    val prevCompaction = loadThreadCompaction(targetThreadId)
+                    scope.launch(Dispatchers.IO) {
+                        val compactor = EmreSessionCompactor(
+                            generator = EmreSummaryGenerator { compactionPrompt ->
+                                val cfg = runCatching {
+                                    AiPreferencesManager(context.applicationContext)
+                                        .currentConfigFor(AiFeatureSlot.ASK_EMRE)
+                                }.getOrNull()
+                                if (cfg == null) {
+                                    EmreCompactionSlots()
+                                } else {
+                                    val sb = StringBuilder()
+                                    runCatching {
+                                        CustomAiClient.shared.streamChat(
+                                            config = cfg,
+                                            systemPrompt = "You are a concise session state compactor. Output strict JSON only.",
+                                            userMessage = compactionPrompt,
+                                            temperature = 0.1f,
+                                            maxTokens = 600,
+                                            onDelta = { sb.append(it) }
+                                        )
+                                    }
+                                    EmreSessionCompactor.parseSlotsFromRawResponse(sb.toString())
+                                        ?: EmreCompactionSlots()
+                                }
+                            }
+                        )
+                        val nextCompaction = runCatching {
+                            compactor.maybeCompact(turnsSnapshot, prevCompaction)
+                        }.getOrNull()
+                        if (nextCompaction != null && nextCompaction != prevCompaction) {
+                            withContext(Dispatchers.Main) {
+                                saveThreadCompaction(targetThreadId, nextCompaction)
+                            }
+                        }
+                    }
                 }
             } catch (_: CancellationException) {
                 // Handled cleanly in stopStreaming()
@@ -1810,7 +1893,7 @@ fun AskEmreScreen(
                             ?.coerceIn(0.0, 2.0)
                             ?: review.draft.temperature
                         val parsedMaxTokens = editedMaxTokens.toIntOrNull()
-                            ?.coerceIn(64, 16384)
+                            ?.coerceIn(64, 65536)
                             ?: review.draft.maxTokens
                         review.completion.complete(
                             review.draft.copy(
@@ -2474,6 +2557,31 @@ private fun AskEmreChatTurnItem(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (turn.answer.artifacts.isNotEmpty()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        turn.answer.artifacts.forEach { artifact ->
+                            EmreChatArtifactCard(
+                                artifact = artifact,
+                                onOpenMediaUri = { rawUri ->
+                                    runCatching {
+                                        val parsed = Uri.parse(rawUri)
+                                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(parsed, "image/*")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        Toast.makeText(context, "Unable to open media item", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
                         }
                     }
                 }

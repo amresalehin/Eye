@@ -310,7 +310,7 @@ class UnifiedMetadataStore(context: Context) :
         CONFLICTS("Metadata conflicts")
     }
 
-    fun queryUrisForAuditBucket(bucket: AuditFilterBucket, limit: Int = 500): List<String> {
+    fun queryUrisForAuditBucket(bucket: AuditFilterBucket, limit: Int = Int.MAX_VALUE): List<String> {
         val where = when (bucket) {
             AuditFilterBucket.ALL_INDEXED -> "1 = 1"
             AuditFilterBucket.MISSING_DATE -> "capture_date_millis IS NULL OR capture_date_millis <= 0"

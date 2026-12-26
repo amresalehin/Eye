@@ -273,7 +273,7 @@ fun BraveShieldsPanelDialog(
                             modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            recentBlocked.take(15).forEach { blockedUrl ->
+                            recentBlocked.forEach { blockedUrl ->
                                 Text(
                                     text = blockedUrl,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
@@ -1392,14 +1392,14 @@ private fun BraveDownloadsSettingsContent(
             }
             Slider(
                 value = pendingMaxConcurrent,
-                onValueChange = { pendingMaxConcurrent = it.coerceIn(1f, 6f) },
+                onValueChange = { pendingMaxConcurrent = it.coerceIn(1f, 16f) },
                 onValueChangeFinished = {
-                    val committed = pendingMaxConcurrent.toInt().coerceIn(1, 6)
+                    val committed = pendingMaxConcurrent.toInt().coerceIn(1, 16)
                     if (committed != downloadsSettings.maxConcurrentDownloads) {
                         onMaxConcurrentDownloadsChange(committed)
                     }
                 },
-                valueRange = 1f..6f,
+                valueRange = 1f..16f,
                 steps = 4
             )
         }

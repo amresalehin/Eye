@@ -203,7 +203,7 @@ class FaceClusterStoreFeaturesTest {
         assertEquals(listOf(0L), shortTimes)
 
         val longTimes = FaceIndexingRepository.computeVideoSampleTimesUs(60_000L)
-        assertEquals(5, longTimes.size)
+        assertEquals(16, longTimes.size)
         assertTrue(longTimes.zipWithNext().all { (a, b) -> b > a })
 
         val emb = unitVec(1f, 0f)

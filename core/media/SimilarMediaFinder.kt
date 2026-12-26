@@ -32,7 +32,7 @@ object SimilarMediaFinder {
         context: Context,
         target: MediaItem,
         candidates: List<MediaItem>,
-        maxResults: Int = 36,
+        maxResults: Int = Int.MAX_VALUE,
         minSimilarity: Float = 0.62f
     ): List<SimilarMediaMatch> = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
@@ -73,7 +73,7 @@ object SimilarMediaFinder {
             val sameFolderBonus = if (candidate.relativePath.equals(target.relativePath, ignoreCase = true)) 0L else 86_400_000L * 30L
             val t = if (candidate.dateTakenMillis > 0L) candidate.dateTakenMillis else candidate.dateAddedSeconds * 1000L
             kotlin.math.abs(t - targetTime) + sameFolderBonus
-        }.take(400)
+        }
 
         val fallbackMatches = ArrayList<SimilarMediaMatch>()
         for (item in pool) {

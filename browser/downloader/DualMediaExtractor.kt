@@ -192,8 +192,8 @@ class BrowserProvider(private val context: Context) : ExtractionProvider {
     private val browserExtractor = BrowserMediaExtractor(context)
 
     companion object {
-        private const val MAX_EMBEDDED_PAGES = 4
-        private const val MAX_EMBEDDED_FRAME_DEPTH = 2
+        private const val MAX_EMBEDDED_PAGES = 16
+        private const val MAX_EMBEDDED_FRAME_DEPTH = 6
     }
 
     override fun isApplicable(context: MediaRequestContext): Boolean = true

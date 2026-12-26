@@ -188,7 +188,7 @@ object MediaKnowledgeDocumentBuilder {
         lastModifiedMillis: Long = 0L,
         chunkWordLimit: Int = CHUNK_WORD_LIMIT,
         chunkWordOverlap: Int = CHUNK_WORD_OVERLAP,
-        maxChunks: Int = 256
+        maxChunks: Int = Int.MAX_VALUE
     ): MediaKnowledgeDocument {
         val cleanTags = tags.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         val header = buildString {

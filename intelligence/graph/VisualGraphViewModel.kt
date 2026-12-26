@@ -234,7 +234,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 Triple(loadedEntities, loadedRelations, localIds)
             }
             val pendingSuggestions = withContext(Dispatchers.IO) {
-                store.getPendingSuggestedLinks(limit = 50)
+                store.getPendingSuggestedLinks(limit = Int.MAX_VALUE)
             }
             cachedEntities = entities
             cachedRelations = relations
@@ -302,7 +302,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 IntelligentLinkEngine.runConsolidationPass(appCtx)
             }.getOrNull()
             val pending = withContext(Dispatchers.IO) {
-                store.getPendingSuggestedLinks(limit = 50)
+                store.getPendingSuggestedLinks(limit = Int.MAX_VALUE)
             }
             _uiState.update {
                 it.copy(
@@ -321,7 +321,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) {
             val effectiveType = overrideType ?: link.relationType
             if (store.acceptSuggestedLink(link.sourceId, link.targetId, overrideType = effectiveType)) {
-                val pending = store.getPendingSuggestedLinks(limit = 50)
+                val pending = store.getPendingSuggestedLinks(limit = Int.MAX_VALUE)
                 _uiState.update {
                     it.copy(
                         suggestedLinks = pending,
@@ -335,7 +335,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
     fun dismissSuggestion(link: SuggestedGraphLink) {
         viewModelScope.launch(Dispatchers.IO) {
             if (store.dismissSuggestedLink(link.sourceId, link.targetId)) {
-                val pending = store.getPendingSuggestedLinks(limit = 50)
+                val pending = store.getPendingSuggestedLinks(limit = Int.MAX_VALUE)
                 _uiState.update { it.copy(suggestedLinks = pending) }
             }
         }
@@ -714,7 +714,7 @@ class VisualGraphViewModel(application: Application) : AndroidViewModel(applicat
                 seedNodeId = nodeId,
                 nodes = nodesSnap,
                 edges = edgesSnap,
-                maxResults = 8
+                maxResults = 64
             )
             ensureActive()
             _uiState.update { current ->

@@ -214,7 +214,7 @@ object VisualKnowledgeGraphEngine {
         appendLine(".")
         if (neighbors.isNotEmpty()) {
             appendLine("Connected nodes in my storage:")
-            for ((nb, rel) in neighbors.take(14)) {
+            for ((nb, rel) in neighbors) {
                 append("- [")
                 append(formatRelationLabel(rel))
                 append("] ")
@@ -243,13 +243,13 @@ object VisualKnowledgeGraphEngine {
             appendLine()
             appendLine("Topic Communities:")
             val nodesByComm = nodes.groupBy { it.communityId }
-            for (c in clusters.take(8)) {
+            for (c in clusters) {
                 val members = nodesByComm[c.id].orEmpty().sortedByDescending { it.degree }
-                val hubs = members.take(5).joinToString(", ") { "${it.label} (${formatKindSingular(it.kind)})" }
+                val hubs = members.joinToString(", ") { "${it.label} (${formatKindSingular(it.kind)})" }
                 appendLine("- [${c.label}] (${c.nodeCount} nodes): $hubs")
             }
         }
-        val bridges = nodes.filter { it.isBridge }.sortedByDescending { it.degree }.take(8)
+        val bridges = nodes.filter { it.isBridge }.sortedByDescending { it.degree }
         if (bridges.isNotEmpty()) {
             appendLine()
             appendLine("Key Bridge Entities connecting different communities:")
@@ -265,7 +265,6 @@ object VisualKnowledgeGraphEngine {
                 a != null && b != null && a.communityId != b.communityId
             }
             .sortedByDescending { it.weight }
-            .take(10)
             .toList()
         if (crossEdges.isNotEmpty()) {
             appendLine()
@@ -307,7 +306,6 @@ object VisualKnowledgeGraphEngine {
         val availableFolders = folderCounts.entries
             .filter { it.value >= 2 }
             .sortedByDescending { it.value }
-            .take(12)
             .map { it.key to it.value }
 
         if (entities.isEmpty()) {
@@ -1143,7 +1141,7 @@ object VisualKnowledgeGraphEngine {
                 )
             }
         }
-        return out.sortedByDescending { it.nodeCount }.take(12)
+        return out.sortedByDescending { it.nodeCount }
     }
 
     /** Andrew's Monotone Chain 2D Convex Hull in O(M log M). */

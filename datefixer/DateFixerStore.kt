@@ -18,7 +18,7 @@ object DateFixerStore {
 
     private const val STORE_FILE = "emre_date_fixer_store.json"
     private const val BACKUP_FILE = "emre_date_fixer_store.json.bak"
-    private const val MAX_UNDO_BATCHES = 30
+    private const val MAX_UNDO_BATCHES = Int.MAX_VALUE
 
     private val lock = Any()
 

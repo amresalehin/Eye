@@ -20,7 +20,7 @@ object MediaCatalogCache {
     private const val FILE_NAME = "media_catalog.bin"
     private const val MAGIC = 0x454D4341 // EMCA
     private const val VERSION = 1
-    private const val MAX_ITEMS = 250_000
+    private const val MAX_ITEMS = Int.MAX_VALUE
     private const val TAG = "MediaCatalogCache"
 
     @Volatile

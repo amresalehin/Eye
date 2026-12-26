@@ -1027,7 +1027,7 @@ class FileExplorerDatabase(context: Context) :
         recentCutoffMillis: Long,
         useFts: Boolean = true,
         useLikePreFilter: Boolean = false,
-        limit: Int = 2_000
+        limit: Int = Int.MAX_VALUE
     ): List<FileEntry> {
         val db = readableDatabase
         val ftsExpr = if (useFts && hints.canUseFtsFastPath && hasSearchFtsTable(db)) {
@@ -1182,7 +1182,7 @@ class FileExplorerDatabase(context: Context) :
         maxFileSizeBytes: Long,
         largeFileThresholdBytes: Long,
         recentCutoffMillis: Long,
-        limit: Int = 600
+        limit: Int = Int.MAX_VALUE
     ): List<FileEntry> {
         if (hints.foldersOnly || searchableExtensions.isEmpty()) return emptyList()
         val effectiveExts = if (hints.extensions.isNotEmpty()) {
@@ -1488,7 +1488,7 @@ class FileExplorerDatabase(context: Context) :
         ftsExpression: String,
         largeFileThresholdBytes: Long,
         recentCutoffMillis: Long,
-        limit: Int = 500
+        limit: Int = Int.MAX_VALUE
     ): List<FileContentMatch> {
         val db = readableDatabase
         if (!hasContentFtsTable(db) || ftsExpression.isBlank()) return emptyList()
@@ -1548,7 +1548,7 @@ class FileExplorerDatabase(context: Context) :
         compiled: FileExplorerSearchEngine.CompiledFileSearch,
         largeFileThresholdBytes: Long,
         recentCutoffMillis: Long,
-        limit: Int = 500
+        limit: Int = Int.MAX_VALUE
     ): List<FileContentMatch> {
         val db = readableDatabase
         if (!hasContentFtsTable(db)) return emptyList()
@@ -1704,7 +1704,7 @@ class FileExplorerDatabase(context: Context) :
     // Recent Folders
     // -------------------------------------------------------------------------
 
-    fun loadRecentFolders(limit: Int = 12): List<String> {
+    fun loadRecentFolders(limit: Int = Int.MAX_VALUE): List<String> {
         return readableDatabase.rawQuery(
             "SELECT path FROM recent_folders ORDER BY visited_at_millis DESC LIMIT ?",
             arrayOf(limit.coerceAtLeast(1).toString())
@@ -1717,7 +1717,7 @@ class FileExplorerDatabase(context: Context) :
         }
     }
 
-    fun recordRecentFolder(path: String, maxEntries: Int = 12) {
+    fun recordRecentFolder(path: String, maxEntries: Int = Int.MAX_VALUE) {
         val clean = path.trim()
         if (clean.isEmpty()) return
         val db = writableDatabase
@@ -1745,7 +1745,7 @@ class FileExplorerDatabase(context: Context) :
         }
     }
 
-    fun replaceRecentFolders(paths: List<String>, maxEntries: Int = 12) {
+    fun replaceRecentFolders(paths: List<String>, maxEntries: Int = Int.MAX_VALUE) {
         val db = writableDatabase
         db.beginTransactionNonExclusive()
         try {

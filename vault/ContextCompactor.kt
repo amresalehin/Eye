@@ -116,9 +116,9 @@ object ContextCompactor {
         val recentHistory = ArrayList<Pair<String, String>>()
         if (conversationHistory.isNotEmpty()) {
             var historyTokens = 0
-            for ((q, a) in conversationHistory.takeLast(3).asReversed()) {
-                val cleanQ = q.trim().take(240)
-                val cleanA = a.trim().take(420)
+            for ((q, a) in conversationHistory.asReversed()) {
+                val cleanQ = q.trim()
+                val cleanA = a.trim()
                 if (cleanQ.isEmpty() || cleanA.isEmpty()) continue
                 val turnTokens = estimateTokens("User: $cleanQ\nAssistant: $cleanA")
                 if (historyTokens + turnTokens > historyBudget && recentHistory.isNotEmpty()) break

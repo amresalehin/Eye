@@ -569,8 +569,8 @@ class KnowledgeGraphStore private constructor(context: Context) :
      */
     fun getNeighborhood(
         seedIds: Collection<String>,
-        maxDepth: Int = 1,
-        maxNodes: Int = 80
+        maxDepth: Int = Int.MAX_VALUE,
+        maxNodes: Int = Int.MAX_VALUE
     ): List<GraphNeighborHit> {
         if (seedIds.isEmpty() || maxDepth <= 0 || maxNodes <= 0) return emptyList()
         val visited = HashSet<String>(seedIds)
@@ -579,7 +579,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
 
         return runCatching {
             val db = readableDatabase
-            for (depth in 1..maxDepth.coerceAtMost(3)) {
+            for (depth in 1..maxDepth.coerceAtLeast(1)) {
                 if (frontier.isEmpty() || results.size >= maxNodes) break
                 val nextFrontier = ArrayList<String>()
 
@@ -607,7 +607,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
      */
     fun getContentEntitiesInDateRange(
         range: TemporalDateRange,
-        limit: Int = 120
+        limit: Int = Int.MAX_VALUE
     ): List<GraphEntity> {
         val startMs = range.startEpochMillis()
         val endMs = range.endEpochMillisExclusive()
@@ -636,7 +636,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
                     endMs.toString(),
                     range.startDate.toString(),
                     range.endDate.toString(),
-                    limit.coerceIn(1, 500).toString()
+                    limit.coerceAtLeast(1).toString()
                 )
             ).use { c ->
                 while (c.moveToNext()) out.add(readEntity(c))
@@ -649,7 +649,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
      * Resolves a human-readable entity name, URI, or alias (e.g. "Kolkata", "Jui",
      * "2026-06-27", or a raw `content://` / `note://` URI) to matching [GraphEntity] rows.
      */
-    fun findEntitiesByQuery(query: String, limit: Int = 10): List<GraphEntity> {
+    fun findEntitiesByQuery(query: String, limit: Int = 200): List<GraphEntity> {
         val raw = query.trim()
         if (raw.isEmpty()) return emptyList()
         val norm = normalizeForMatching(raw)
@@ -1025,7 +1025,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
     }
 
     /** Returns pending suggested links ordered by highest confidence. */
-    fun getPendingSuggestedLinks(limit: Int = 50): List<SuggestedGraphLink> = runCatching {
+    fun getPendingSuggestedLinks(limit: Int = Int.MAX_VALUE): List<SuggestedGraphLink> = runCatching {
         val db = readableDatabase
         val out = ArrayList<SuggestedGraphLink>()
         db.rawQuery(
@@ -1329,7 +1329,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
         )
     }.getOrDefault(KnowledgeGraphStats(0, 0, emptyMap()))
 
-    fun getAllEntities(limit: Int = 5000): List<GraphEntity> = runCatching {
+    fun getAllEntities(limit: Int = 0): List<GraphEntity> = runCatching {
         val out = ArrayList<GraphEntity>()
         val sql = if (limit > 0) {
             "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM $TABLE_ENTITIES ORDER BY timestamp_millis DESC LIMIT ?"
@@ -1343,7 +1343,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
         out
     }.getOrDefault(emptyList())
 
-    fun getAllRelations(limit: Int = 20000): List<GraphRelation> = runCatching {
+    fun getAllRelations(limit: Int = 0): List<GraphRelation> = runCatching {
         val out = ArrayList<GraphRelation>()
         val sql = if (limit > 0) {
             "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM $TABLE_RELATIONS LIMIT ?"

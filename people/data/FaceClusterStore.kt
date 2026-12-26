@@ -2561,16 +2561,7 @@ class FaceClusterStore private constructor(context: Context) :
                 put("created_at", System.currentTimeMillis())
             }
         )
-        // Trim to last 25 edits per engine
-        db.execSQL(
-            """
-            DELETE FROM correction_history
-            WHERE engine_id = ? AND id NOT IN (
-                SELECT id FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT 25
-            )
-            """.trimIndent(),
-            arrayOf(engineId, engineId)
-        )
+        // Correction history retained without an arbitrary 25-row trim.
     }
 
     private data class FacePreviewRef(
@@ -2680,7 +2671,7 @@ class FaceClusterStore private constructor(context: Context) :
 
     fun getRecentCorrections(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        limit: Int = 10
+        limit: Int = 200
     ): List<CorrectionEntry> {
         val db = readableDatabase
         val list = ArrayList<CorrectionEntry>()
@@ -3202,7 +3193,7 @@ class FaceClusterStore private constructor(context: Context) :
 
     // ---- Co-Appearance Graph & Solo/Group Photo Filters ----
 
-    fun coAppearancesForPerson(personId: String, limit: Int = 12): List<CoAppearanceSummary> {
+    fun coAppearancesForPerson(personId: String, limit: Int = 100): List<CoAppearanceSummary> {
         val db = readableDatabase
         val engineId = resolvePersonEngineId(db, personId)
         val visibleById = loadVisiblePeopleCached(engineId).associateBy { it.id }

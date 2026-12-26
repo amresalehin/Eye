@@ -8,6 +8,8 @@ import com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaTokenCallback
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import com.amresalehin.emregallery.intelligence.ask.AiChatMessage
 import com.amresalehin.emregallery.intelligence.ask.CustomAiClient
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
@@ -65,10 +67,10 @@ data class EmreResearchReport(
  */
 object EmreDeepResearchEngine {
 
-    const val DEFAULT_MAX_ITERATIONS = 2
-    const val MAX_ALLOWED_ITERATIONS = 3
-    private const val MAX_EVIDENCE_ITEMS = 12
-    private const val MAX_SNIPPET_CHARS = 700
+    const val DEFAULT_MAX_ITERATIONS = 15
+    const val MAX_ALLOWED_ITERATIONS = 15
+    private const val MAX_EVIDENCE_ITEMS = 128
+    private const val MAX_SNIPPET_CHARS = 8_000
 
     private data class EvidenceItem(
         val title: String,
@@ -110,7 +112,8 @@ object EmreDeepResearchEngine {
         val collectedEvidence = ArrayList<EvidenceItem>()
         val iterationLogs = ArrayList<ResearchIterationRecord>()
 
-        val cappedIterations = maxIterations.coerceIn(1, MAX_ALLOWED_ITERATIONS)
+        val drLimits = EmreLimitsStore.load(context)
+        val cappedIterations = maxIterations.coerceIn(1, drLimits.deepResearchMaxIterations.coerceAtLeast(1))
 
         for (iter in 1..cappedIterations) {
             onStatus(if (iter == 1) "Planning research…" else "Refining search (step $iter/$cappedIterations)…")
@@ -397,7 +400,7 @@ object EmreDeepResearchEngine {
         }.getOrNull()
 
         val parsedPlan = parsePlannedQueriesJson(raw, allowedSources.toSet())
-        return if (parsedPlan.isNotEmpty()) parsedPlan.take(4) else fallback
+        return if (parsedPlan.isNotEmpty()) parsedPlan else fallback
     }
 
     private suspend fun planFollowUpSubQueries(
@@ -417,7 +420,7 @@ object EmreDeepResearchEngine {
         }
         if (allowedSources.isEmpty()) return emptyList()
 
-        val summary = evidence.take(6).joinToString("\n") { "- [${it.sourceKind}] ${it.title}: ${it.snippet.take(140)}" }
+        val summary = evidence.joinToString("\n") { "- [${it.sourceKind}] ${it.title}: ${it.snippet.take(1_200)}" }
         val gapInstructions = EmreResearchPromptSettings.getUserInstructions(
             context,
             EmreResearchPromptSlot.GAP_ANALYZER
@@ -535,7 +538,7 @@ object EmreDeepResearchEngine {
             messages = listOf(AiChatMessage(role = "user", content = userContent, images = attachedImages)),
             systemPrompt = systemPrompt,
             temperature = agent.temperature.toDouble(),
-            maxTokens = 2048,
+            maxTokens = EmreLimitsStore.load(context).deepResearchMaxTokens,
             onDelta = { chunk ->
                 acc.append(chunk)
                 onDelta(chunk)
@@ -577,8 +580,8 @@ object EmreDeepResearchEngine {
             appendLine("Question: $query")
             if (evidence.isNotEmpty()) {
                 appendLine("Evidence:")
-                evidence.take(5).forEachIndexed { idx, ev ->
-                    appendLine("[${idx + 1}] (${ev.sourceKind}) ${ev.title}: ${ev.snippet.take(400)}")
+                evidence.forEachIndexed { idx, ev ->
+                    appendLine("[${idx + 1}] (${ev.sourceKind}) ${ev.title}: ${ev.snippet}")
                 }
             }
             appendLine()

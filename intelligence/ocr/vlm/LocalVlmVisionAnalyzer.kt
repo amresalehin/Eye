@@ -31,8 +31,8 @@ object LocalVlmVisionAnalyzer {
     private const val ON_DEVICE_PROVIDER_ID_PREFIX = "ondevice_deepread_"
     private const val ANALYSIS_IMAGE_MAX_DIM = 640
     private const val QA_IMAGE_MAX_DIM = 768
-    private const val ANALYSIS_MAX_TOKENS = 384
-    private const val QA_MAX_TOKENS = 512
+    private const val ANALYSIS_MAX_TOKENS = 16384
+    private const val QA_MAX_TOKENS = 16384
     private const val DEFAULT_THREADS = 4
 
     fun isOnDeviceEndpoint(rawBaseUrl: String): Boolean =
@@ -121,8 +121,8 @@ object LocalVlmVisionAnalyzer {
             modelPath = modelPath,
             mmprojPath = mmprojPath,
             prompt = effectivePrompt,
-            maxDimension = config.analysisImageMaxDimension.coerceIn(384, 1024),
-            maxTokens = config.analysisMaxTokens.coerceIn(128, 2048),
+            maxDimension = config.analysisImageMaxDimension.coerceIn(384, 4096),
+            maxTokens = config.analysisMaxTokens.coerceAtLeast(128),
             backend = backend
         )
         return parseLocalVisionResponse(
@@ -164,7 +164,7 @@ object LocalVlmVisionAnalyzer {
         val prompt = buildString {
             append("Answer the user's question about this image accurately and concisely.\n")
             if (config.customPromptInstructions.isNotBlank()) {
-                append("User preferences: ").append(config.customPromptInstructions.take(300)).append('\n')
+                append("User preferences: ").append(config.customPromptInstructions).append('\n')
             }
             append("Question: ").append(question.trim())
         }
@@ -175,7 +175,7 @@ object LocalVlmVisionAnalyzer {
             mmprojPath = mmprojPath,
             prompt = prompt,
             maxDimension = QA_IMAGE_MAX_DIM,
-            maxTokens = QA_MAX_TOKENS,
+            maxTokens = config.analysisMaxTokens.coerceAtLeast(128),
             backend = backend
         ).trim()
     }
@@ -234,7 +234,7 @@ object LocalVlmVisionAnalyzer {
         )
         val extra = customInstructions.trim()
         if (extra.isNotBlank()) {
-            append("\nAdditional preferences: ").append(extra.take(300))
+            append("\nAdditional preferences: ").append(extra)
         }
     }
 

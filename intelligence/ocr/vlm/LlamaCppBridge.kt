@@ -25,7 +25,7 @@ interface DeepReadBackend {
         mmprojPath: String,
         imagePath: String,
         prompt: String,
-        maxTokens: Int = 1024,
+        maxTokens: Int = 8192,
         threads: Int = 4
     ): String
 
@@ -36,7 +36,7 @@ interface DeepReadBackend {
         width: Int,
         height: Int,
         prompt: String,
-        maxTokens: Int = 1024,
+        maxTokens: Int = 8192,
         threads: Int = 4
     ): String {
         throw UnsupportedOperationException("RGB extraction is not implemented by this backend.")
@@ -46,7 +46,7 @@ interface DeepReadBackend {
         modelPath: String,
         prompt: String,
         grammar: String? = null,
-        maxTokens: Int = 1024,
+        maxTokens: Int = 8192,
         threads: Int = 4
     ): String {
         throw UnsupportedOperationException("Text-only generation is not implemented by this backend.")
@@ -56,7 +56,7 @@ interface DeepReadBackend {
         modelPath: String,
         prompt: String,
         grammar: String? = null,
-        maxTokens: Int = 1024,
+        maxTokens: Int = 8192,
         threads: Int = 4,
         temperature: Float = 0.6f,
         callback: LlamaTokenCallback

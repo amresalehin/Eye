@@ -91,7 +91,7 @@ data class AskEmreSharePayload(
     }
 
     companion object {
-        const val MAX_ATTACHMENTS = 4
+        const val MAX_ATTACHMENTS = Int.MAX_VALUE
 
         fun fromIntent(intent: Intent?): AskEmreSharePayload {
             if (intent == null) return AskEmreSharePayload()
@@ -140,7 +140,7 @@ data class AskEmreSharePayload(
             return AskEmreSharePayload(
                 text = textExtra,
                 subject = subject,
-                uris = uriSet.take(MAX_ATTACHMENTS)
+                uris = uriSet.toList()
             )
         }
     }

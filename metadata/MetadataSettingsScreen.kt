@@ -1625,7 +1625,7 @@ private fun RawTagInspectorCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                filtered.take(200).forEach { entry ->
+                filtered.forEach { entry ->
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,

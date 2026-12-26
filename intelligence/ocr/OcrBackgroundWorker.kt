@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.intelligence.ocr
 
 import android.content.Context
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -98,8 +100,9 @@ class OcrBackgroundWorker(
 
         if (photos.isEmpty()) return@withContext Result.success()
 
-        val maxItems = inputData.getInt(KEY_MAX_ITEMS_PER_RUN, DEFAULT_MAX_ITEMS_PER_RUN)
-            .coerceIn(1, 500)
+        val configuredMax = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(applicationContext).ocrBackgroundMaxItems)
+        val requestedMax = inputData.getInt(KEY_MAX_ITEMS_PER_RUN, configuredMax)
+        val maxItems = if (requestedMax <= 0) Int.MAX_VALUE else requestedMax
 
         val isDeepRead = partition.engineId == com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
         if (isDeepRead) {
@@ -235,7 +238,7 @@ class OcrBackgroundWorker(
 
     companion object {
         const val KEY_MAX_ITEMS_PER_RUN = "max_items_per_run"
-        const val DEFAULT_MAX_ITEMS_PER_RUN = 60
+        const val DEFAULT_MAX_ITEMS_PER_RUN = Int.MAX_VALUE
 
         internal fun resolvePartition(
             engineId: String,

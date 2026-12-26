@@ -459,7 +459,7 @@ class DownloaderPreferencesManager(private val context: Context) {
     }
 
     suspend fun setMaxConcurrentDownloads(maxConcurrent: Int) {
-        val clamped = maxConcurrent.coerceIn(1, 6)
+        val clamped = maxConcurrent.coerceIn(1, 16)
         syncPrefs.edit().putInt(PREF_MAX_CONCURRENT, clamped).apply()
         appContext.galleryDataStore.edit { it[KEY_MAX_CONCURRENT] = clamped }
     }

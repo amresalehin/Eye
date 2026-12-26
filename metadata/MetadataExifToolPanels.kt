@@ -522,7 +522,7 @@ private fun ExifToolCommandRunnerCard(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh
                 ) {
                     Text(
-                        text = lastOutput.take(2500),
+                        text = lastOutput,
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1481,7 +1481,7 @@ internal fun MetadataMediaPickerSheet(
                 Spacer(Modifier.height(8.dp))
                 CenteredScrollablePillRow(spacing = 6.dp) {
                     MetadataChoicePill("All (${allMedia.size})", selectedFolder == null, { selectedFolder = null })
-                    folders.take(30).forEach { folder ->
+                    folders.forEach { folder ->
                         val shortName = folder.substringAfterLast('/')
                         MetadataChoicePill(
                             label = shortName,
@@ -1579,7 +1579,7 @@ internal fun RawTagEditDialog(
             it.key.lowercase(Locale.ROOT).contains(q) ||
                 it.displayName.lowercase(Locale.ROOT).contains(q) ||
                 it.category.label.lowercase(Locale.ROOT).contains(q)
-        }.take(20)
+        }
     }
 
     AlertDialog(

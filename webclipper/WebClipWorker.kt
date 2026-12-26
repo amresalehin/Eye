@@ -123,7 +123,7 @@ class WebClipWorker(
         // WorkManager Data.MAX_DATA_BYTES is 10,240 bytes; reserve generous headroom for
         // ObjectOutputStream/Data framing and key overhead.
         internal const val MAX_BATCH_DATA_BYTES = 7_500
-        internal const val MAX_BATCH_URL_COUNT = 8
+        internal const val MAX_BATCH_URL_COUNT = 64
         private const val PER_URL_OVERHEAD_BYTES = 24
 
         /**

@@ -27,6 +27,9 @@ import com.amresalehin.emregallery.intelligence.research.EmreKhojDiagramAndImage
 import com.amresalehin.emregallery.intelligence.research.EmreKhojStore
 import com.amresalehin.emregallery.intelligence.research.EmreKhojWebSearchProviders
 import com.amresalehin.emregallery.intelligence.research.EmreMemoryItem
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
+import com.amresalehin.emregallery.intelligence.ask.EmreChatArtifact
 import com.amresalehin.emregallery.intelligence.research.EmreWebSearchSettings
 
 data class ToolExecutionScope(
@@ -39,7 +42,8 @@ data class ToolExecutionResult(
     val success: Boolean,
     val content: String,
     val suggestedAction: VaultAssistantAction? = null,
-    val discoveredCitations: List<VaultQaCitation> = emptyList()
+    val discoveredCitations: List<VaultQaCitation> = emptyList(),
+    val artifacts: List<EmreChatArtifact> = emptyList()
 )
 
 interface VaultAgentTool {
@@ -86,7 +90,7 @@ object VaultToolRegistry {
 
     private const val WEB_TIMEOUT_SECONDS = 12L
     private const val MAX_WEB_BODY_BYTES = 256 * 1024
-    private const val MAX_FILE_READ_CHARS = 8_000
+    private const val MAX_FILE_READ_CHARS = 64_000
     private const val DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 
     private val sharedWebClient: OkHttpClient by lazy {
@@ -118,7 +122,7 @@ object VaultToolRegistry {
             GenerateMermaidDiagramTool(),
             GenerateExcalidrawDiagramTool(),
             GenerateImageTool()
-        )
+        ) + EmreGalleryAgentTools.allTools() + listOf(EmreWebViewBrowserTool)
     }
 
     fun defaultWebClient(): OkHttpClient = sharedWebClient
@@ -319,7 +323,8 @@ object VaultToolRegistry {
             if (!file.exists() || !file.isFile) {
                 return ToolExecutionResult(false, "File not found: ${file.name}")
             }
-            val maxChars = args.optInt("max_chars", 6_000).coerceIn(500, MAX_FILE_READ_CHARS)
+            val cfgLimit = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).qaToolReadMaxChars)
+            val maxChars = args.optInt("max_chars", cfgLimit).coerceIn(500, cfgLimit.coerceAtLeast(500))
             val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
             val entry = FileEntry(
                 path = file.absolutePath,
@@ -476,7 +481,7 @@ object VaultToolRegistry {
         ): ToolExecutionResult {
             val query = args.optString("query").trim()
             if (query.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: query")
-            val maxResults = args.optInt("max_results", 5).coerceIn(1, 8)
+            val maxResults = args.optInt("max_results", 10).coerceIn(1, 50)
 
             return runCatching {
                 val hits = EmreKhojWebSearchProviders.search(
@@ -538,7 +543,8 @@ object VaultToolRegistry {
             if (!isSafePublicHttpUrl(url)) {
                 return ToolExecutionResult(false, "Blocked URL: only public http/https URLs are permitted.")
             }
-            val maxChars = args.optInt("max_chars", 6_000).coerceIn(500, 12_000)
+            val cfgLimit = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).qaToolReadMaxChars)
+            val maxChars = args.optInt("max_chars", cfgLimit).coerceIn(500, cfgLimit.coerceAtLeast(500))
             val firecrawlMarkdown = runCatching {
                 EmreKhojWebSearchProviders.scrapeWebpageIfConfigured(context, url, scope.httpClient)
             }.getOrNull()

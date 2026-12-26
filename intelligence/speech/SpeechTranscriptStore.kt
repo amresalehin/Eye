@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.intelligence.speech
 
 import android.content.Context
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import com.amresalehin.emregallery.pkm.vault.KnowledgeLinkEvents
 import com.amresalehin.emregallery.pkm.vault.KnowledgeUri
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
@@ -63,7 +65,7 @@ object SpeechTranscriptStore {
     private const val AUDIO_DIR_NAME = "speech_audio"
     private const val FILE_NAME = "history.json"
     private const val BAK_NAME = "history.json.bak"
-    private const val MAX_RECORDS = 200
+    private const val MAX_RECORDS = Int.MAX_VALUE
     private const val MAX_RETAINED_AUDIO_BYTES = 80L * 1024L * 1024L
 
     private val lock = Any()
@@ -123,8 +125,9 @@ object SpeechTranscriptStore {
                 updatedAtMillis = System.currentTimeMillis()
             )
             val retained = existing.filter { it.id != stamped.id }
-            val trimmed = retained.take(MAX_RECORDS - 1)
-            val dropped = retained.drop(MAX_RECORDS - 1)
+            val limit = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).speechMaxTranscripts)
+            val trimmed = if (limit == Int.MAX_VALUE) retained else retained.take((limit - 1).coerceAtLeast(0))
+            val dropped = if (limit == Int.MAX_VALUE) emptyList() else retained.drop((limit - 1).coerceAtLeast(0))
             dropped.forEach { deleteManagedAudio(context, it.audioPath) }
 
             val next = buildList {

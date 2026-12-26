@@ -99,7 +99,7 @@ object IntelligentLinkEngine {
         seedNodeId: String,
         nodes: List<VisualGraphNode>,
         edges: List<VisualGraphEdge>,
-        maxResults: Int = 8
+        maxResults: Int = Int.MAX_VALUE
     ): List<AssociativeRecallHit> {
         val n = nodes.size
         if (n < 3 || edges.isEmpty() || maxResults <= 0) return emptyList()
@@ -403,7 +403,7 @@ object IntelligentLinkEngine {
      */
     suspend fun discoverIntelligentSuggestions(
         context: Context,
-        maxSuggestions: Int = 24
+        maxSuggestions: Int = Int.MAX_VALUE
     ): Pair<Int, Boolean> = withContext(Dispatchers.Default) {
         val appCtx = context.applicationContext
         val store = KnowledgeGraphStore.getInstance(appCtx)
@@ -520,7 +520,7 @@ object IntelligentLinkEngine {
         var usedLlm = false
 
         if (cloudReady && remoteConfig != null) {
-            val llmBatch = hydrated.take(12)
+            val llmBatch = hydrated
             val linkInstructions = GraphPromptSettings.getUserInstructions(
                 context,
                 GraphPromptSlot.LINK_VERIFICATION

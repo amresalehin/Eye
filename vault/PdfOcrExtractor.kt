@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import android.os.ParcelFileDescriptor
 import android.net.Uri
 import com.amresalehin.emregallery.core.preferences.AiConfig
@@ -30,7 +32,7 @@ import kotlin.math.roundToInt
 object PdfOcrExtractor {
 
     const val MIN_EMBEDDED_TEXT_CHARS = 40
-    const val DEFAULT_MAX_PAGES = 5
+    const val DEFAULT_MAX_PAGES = Int.MAX_VALUE
     private const val MAX_RENDER_EDGE_PX = 1600
     private const val OCR_TIMEOUT_SECONDS = 15L
 
@@ -51,7 +53,9 @@ object PdfOcrExtractor {
             val sb = StringBuilder()
             ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
-                    val pagesToScan = min(renderer.pageCount, maxPages)
+                    val configuredPages = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).pdfOcrMaxPages)
+                    val effectiveMax = if (maxPages == DEFAULT_MAX_PAGES) configuredPages else maxPages
+                    val pagesToScan = min(renderer.pageCount, effectiveMax)
                     if (pagesToScan <= 0) return ""
                     val recognizer = MlKitOcr.getRecognizer(language)
 
@@ -110,7 +114,7 @@ object PdfOcrExtractor {
     fun extractVisualDiagramCaptions(
         context: Context,
         pdfFile: File,
-        maxPages: Int = 3
+        maxPages: Int = DEFAULT_MAX_PAGES
     ): String {
         if (!pdfFile.exists() || !pdfFile.isFile || !pdfFile.canRead() || maxPages <= 0) {
             return ""
@@ -136,7 +140,9 @@ object PdfOcrExtractor {
             val sb = StringBuilder()
             ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
-                    val pagesToScan = min(renderer.pageCount, maxPages)
+                    val configuredPages = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).pdfOcrMaxPages)
+                    val effectiveMax = if (maxPages == DEFAULT_MAX_PAGES) configuredPages else maxPages
+                    val pagesToScan = min(renderer.pageCount, effectiveMax)
                     if (pagesToScan <= 0) return ""
                     for (pageIndex in 0 until pagesToScan) {
                         renderer.openPage(pageIndex).use { page ->

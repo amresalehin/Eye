@@ -37,7 +37,13 @@ data class KnowledgeIndexingConfig(
     val qaTemperature: Float = KnowledgeIndexingSettings.DEFAULT_QA_TEMPERATURE,
     val qaSystemPrompt: String = "",
     val qaPromptProfiles: Map<AskEmrePromptProfile, String> = emptyMap(),
-    val qaFinalSystemPromptOverride: String = ""
+    val qaFinalSystemPromptOverride: String = "",
+    val qaNativeToolsEnabled: Boolean = KnowledgeIndexingSettings.DEFAULT_QA_NATIVE_TOOLS_ENABLED,
+    val qaParallelReadOnlyTools: Boolean = KnowledgeIndexingSettings.DEFAULT_QA_PARALLEL_READ_ONLY_TOOLS,
+    val qaRollingCompactionEnabled: Boolean = KnowledgeIndexingSettings.DEFAULT_QA_ROLLING_COMPACTION_ENABLED,
+    val qaStreamingPacingEnabled: Boolean = KnowledgeIndexingSettings.DEFAULT_QA_STREAMING_PACING_ENABLED,
+    val qaPrivacyPolicyMode: String = KnowledgeIndexingSettings.DEFAULT_QA_PRIVACY_POLICY_MODE,
+    val qaMaxAgentIterations: Int = KnowledgeIndexingSettings.DEFAULT_QA_MAX_AGENT_ITERATIONS
 ) {
     fun promptFor(profile: AskEmrePromptProfile): String =
         if (profile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
@@ -85,6 +91,23 @@ object KnowledgeIndexingSettings {
     private const val KEY_QA_SYSTEM_PROMPT = "kb_qa_system_prompt"
     private const val KEY_QA_PROMPT_PREFIX = "kb_qa_prompt_"
     private const val KEY_QA_FINAL_SYSTEM_PROMPT_OVERRIDE = "kb_qa_final_system_prompt_override"
+    private const val KEY_QA_NATIVE_TOOLS_ENABLED = "qa_native_tools_enabled"
+    private const val KEY_QA_PARALLEL_READ_ONLY_TOOLS = "qa_parallel_read_only_tools"
+    private const val KEY_QA_ROLLING_COMPACTION_ENABLED = "qa_rolling_compaction_enabled"
+    private const val KEY_QA_STREAMING_PACING_ENABLED = "qa_streaming_pacing_enabled"
+    private const val KEY_QA_PRIVACY_POLICY_MODE = "qa_privacy_policy_mode"
+    private const val KEY_QA_MAX_AGENT_ITERATIONS = "qa_max_agent_iterations"
+
+    const val DEFAULT_QA_NATIVE_TOOLS_ENABLED = true
+    const val DEFAULT_QA_PARALLEL_READ_ONLY_TOOLS = true
+    const val DEFAULT_QA_ROLLING_COMPACTION_ENABLED = true
+    const val DEFAULT_QA_STREAMING_PACING_ENABLED = true
+    const val DEFAULT_QA_PRIVACY_POLICY_MODE = "BALANCED"
+    const val DEFAULT_QA_MAX_AGENT_ITERATIONS = 6
+    const val MIN_QA_MAX_AGENT_ITERATIONS = 2
+    const val MAX_QA_MAX_AGENT_ITERATIONS = 64
+    val QA_AGENT_ITERATION_PRESETS = listOf(4, 8, 16, 32, 64)
+    val QA_PRIVACY_POLICY_OPTIONS = listOf("STRICT", "BALANCED", "PERMISSIVE")
 
     const val MIN_FILE_SIZE_MB = 1
     const val DEFAULT_MAX_FILE_SIZE_MB = 15
@@ -179,7 +202,17 @@ object KnowledgeIndexingSettings {
             qaTemperature = qaTemp,
             qaSystemPrompt = qaPrompt,
             qaPromptProfiles = qaPromptProfiles,
-            qaFinalSystemPromptOverride = qaFinalSystemPromptOverride
+            qaFinalSystemPromptOverride = qaFinalSystemPromptOverride,
+            qaNativeToolsEnabled = prefs.getBoolean(KEY_QA_NATIVE_TOOLS_ENABLED, DEFAULT_QA_NATIVE_TOOLS_ENABLED),
+            qaParallelReadOnlyTools = prefs.getBoolean(KEY_QA_PARALLEL_READ_ONLY_TOOLS, DEFAULT_QA_PARALLEL_READ_ONLY_TOOLS),
+            qaRollingCompactionEnabled = prefs.getBoolean(KEY_QA_ROLLING_COMPACTION_ENABLED, DEFAULT_QA_ROLLING_COMPACTION_ENABLED),
+            qaStreamingPacingEnabled = prefs.getBoolean(KEY_QA_STREAMING_PACING_ENABLED, DEFAULT_QA_STREAMING_PACING_ENABLED),
+            qaPrivacyPolicyMode = prefs.getString(KEY_QA_PRIVACY_POLICY_MODE, DEFAULT_QA_PRIVACY_POLICY_MODE)
+                ?.uppercase()
+                ?.takeIf { it in QA_PRIVACY_POLICY_OPTIONS }
+                ?: DEFAULT_QA_PRIVACY_POLICY_MODE,
+            qaMaxAgentIterations = prefs.getInt(KEY_QA_MAX_AGENT_ITERATIONS, DEFAULT_QA_MAX_AGENT_ITERATIONS)
+                .coerceIn(MIN_QA_MAX_AGENT_ITERATIONS, MAX_QA_MAX_AGENT_ITERATIONS)
         )
     }
 
@@ -265,6 +298,44 @@ object KnowledgeIndexingSettings {
         }.apply()
     }
 
+
+    fun saveAgentEngineSettings(
+        context: Context,
+        nativeToolsEnabled: Boolean,
+        parallelReadOnlyTools: Boolean,
+        rollingCompactionEnabled: Boolean,
+        streamingPacingEnabled: Boolean,
+        privacyPolicyMode: String,
+        maxAgentIterations: Int
+    ) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val normalizedPolicy = privacyPolicyMode.uppercase()
+            .takeIf { it in QA_PRIVACY_POLICY_OPTIONS }
+            ?: DEFAULT_QA_PRIVACY_POLICY_MODE
+        prefs.edit()
+            .putBoolean(KEY_QA_NATIVE_TOOLS_ENABLED, nativeToolsEnabled)
+            .putBoolean(KEY_QA_PARALLEL_READ_ONLY_TOOLS, parallelReadOnlyTools)
+            .putBoolean(KEY_QA_ROLLING_COMPACTION_ENABLED, rollingCompactionEnabled)
+            .putBoolean(KEY_QA_STREAMING_PACING_ENABLED, streamingPacingEnabled)
+            .putString(KEY_QA_PRIVACY_POLICY_MODE, normalizedPolicy)
+            .putInt(
+                KEY_QA_MAX_AGENT_ITERATIONS,
+                maxAgentIterations.coerceIn(MIN_QA_MAX_AGENT_ITERATIONS, MAX_QA_MAX_AGENT_ITERATIONS)
+            )
+            .apply()
+    }
+
+    fun resetAgentEngineSettings(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_QA_NATIVE_TOOLS_ENABLED)
+            .remove(KEY_QA_PARALLEL_READ_ONLY_TOOLS)
+            .remove(KEY_QA_ROLLING_COMPACTION_ENABLED)
+            .remove(KEY_QA_STREAMING_PACING_ENABLED)
+            .remove(KEY_QA_PRIVACY_POLICY_MODE)
+            .remove(KEY_QA_MAX_AGENT_ITERATIONS)
+            .apply()
+    }
 
     fun defaultPromptFor(profile: AskEmrePromptProfile): String = ""
 

@@ -397,7 +397,7 @@ class FaceIndexingRepository(
     }
 
     companion object {
-        private const val MAX_VIDEO_FRAMES = 5
+        private const val MAX_VIDEO_FRAMES = 32
         private const val MIN_VIDEO_STEP_MS = 4_000L
 
         internal fun computeVideoSampleTimesUs(durationMs: Long): List<Long> {

@@ -224,9 +224,9 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
                         pinnedFiles = decodeStringList(c.getString(4)),
                         temperature = c.getFloat(5).coerceIn(0f, 1.5f),
                         similarityThreshold = c.getFloat(6).coerceIn(0f, 0.9f),
-                        historyDepth = c.getInt(7).coerceIn(2, 32),
+                        historyDepth = c.getInt(7).coerceAtLeast(2),
                         chatMode = c.getString(8)?.takeIf { it.isNotBlank() } ?: VaultWorkspace.MODE_CHAT,
-                        topN = c.getInt(9).coerceIn(1, 12),
+                        topN = c.getInt(9).coerceAtLeast(1),
                         vectorSearchMode = c.getString(10)?.takeIf { it.isNotBlank() } ?: VaultWorkspace.SEARCH_MODE_DEFAULT,
                         queryRefusalResponse = c.getString(11).orEmpty(),
                         createdAtMillis = c.getLong(12),
@@ -261,9 +261,9 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
                     pinnedFiles = decodeStringList(c.getString(4)),
                     temperature = c.getFloat(5).coerceIn(0f, 1.5f),
                     similarityThreshold = c.getFloat(6).coerceIn(0f, 0.9f),
-                    historyDepth = c.getInt(7).coerceIn(2, 32),
+                    historyDepth = c.getInt(7).coerceAtLeast(2),
                     chatMode = c.getString(8)?.takeIf { it.isNotBlank() } ?: VaultWorkspace.MODE_CHAT,
-                    topN = c.getInt(9).coerceIn(1, 12),
+                    topN = c.getInt(9).coerceAtLeast(1),
                     vectorSearchMode = c.getString(10)?.takeIf { it.isNotBlank() } ?: VaultWorkspace.SEARCH_MODE_DEFAULT,
                     queryRefusalResponse = c.getString(11).orEmpty(),
                     createdAtMillis = c.getLong(12),
@@ -301,8 +301,8 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         val cleanFiles = pinnedFiles.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val clampedTemp = temperature.coerceIn(0f, 1.5f)
         val clampedSim = similarityThreshold.coerceIn(0f, 0.9f)
-        val clampedHist = historyDepth.coerceIn(2, 32)
-        val clampedTopN = topN.coerceIn(1, 12)
+        val clampedHist = historyDepth.coerceAtLeast(2)
+        val clampedTopN = topN.coerceAtLeast(1)
         val cleanMode = if (chatMode.equals(VaultWorkspace.MODE_QUERY, ignoreCase = true)) {
             VaultWorkspace.MODE_QUERY
         } else {
@@ -451,7 +451,7 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         return writableDatabase.delete(TABLE_WORKSPACES, "id = ?", arrayOf(id)) > 0
     }
 
-    fun listThreads(workspaceId: String, limit: Int = 30): List<VaultChatThread> {
+    fun listThreads(workspaceId: String, limit: Int = Int.MAX_VALUE): List<VaultChatThread> {
         val result = ArrayList<VaultChatThread>()
         readableDatabase.rawQuery(
             """
@@ -702,7 +702,7 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
         fun resolveWorkspacePinnedUris(
             context: Context,
             workspace: VaultWorkspace,
-            maxFiles: Int = 200
+            maxFiles: Int = Int.MAX_VALUE
         ): Set<String> {
             if (workspace.pinnedFiles.isEmpty() && workspace.pinnedFolders.isEmpty()) {
                 return emptySet()

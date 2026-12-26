@@ -1680,7 +1680,7 @@ private fun TextEditorContent(
     val csvRows = remember(content, isCsv, showCsvTable) {
         if (isCsv && showCsvTable) {
             val normalized = if (entry.extension.equals("tsv", ignoreCase = true)) content.replace('\t', ',') else content
-            UniversalFilePreviewEngine.parseCsvPreview(normalized, maxRows = 120)
+            UniversalFilePreviewEngine.parseCsvPreview(normalized, maxRows = Int.MAX_VALUE)
         } else {
             emptyList()
         }

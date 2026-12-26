@@ -649,7 +649,7 @@ fun FilesScreen(
                             candidates = safEntries,
                             compiled = compiledPreview,
                             scopeRootPath = searchRoot,
-                            maxResults = 500
+                            maxResults = Int.MAX_VALUE
                         )
                         if (compiledPreview.hasTextQuery) ranked else FileExplorerEngine.sortEntries(ranked, sortOrder)
                     } else {
@@ -659,7 +659,7 @@ fun FilesScreen(
                             scopePath = searchRoot,
                             query = searchQuery,
                             filter = effectiveFilter,
-                            maxResults = 500
+                            maxResults = Int.MAX_VALUE
                         )
                         if (searchQuery.isNotBlank()) raw else FileExplorerEngine.sortEntries(raw, sortOrder)
                     }
@@ -693,7 +693,7 @@ fun FilesScreen(
                             query = searchQuery,
                             filter = effectiveFilter,
                             excludePaths = phase1Paths,
-                            maxResults = 500
+                            maxResults = Int.MAX_VALUE
                         )
                     }
                     if (contentMatches.isNotEmpty() || explicitContentOnly) {
@@ -777,7 +777,7 @@ fun FilesScreen(
             folderSizesMap = emptyMap()
             return@LaunchedEffect
         }
-        val dirs = entries.filter { it.isDirectory }.take(40)
+        val dirs = entries.filter { it.isDirectory }
         if (dirs.isEmpty()) return@LaunchedEffect
 
         val (cachedMap, uncachedDirs) = withContext(Dispatchers.IO) {

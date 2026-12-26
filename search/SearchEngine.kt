@@ -431,7 +431,7 @@ class SearchEngine(private val context: Context) {
         }
 
     companion object {
-        private const val MAX_DISCOVERY_GEOCODE_LOOKUPS = 15
+        private const val MAX_DISCOVERY_GEOCODE_LOOKUPS = 100
         private val WHITESPACE_REGEX = Regex("\\s+")
 
         internal fun normalizeSemanticSimilarity(
@@ -500,7 +500,7 @@ class SearchEngine(private val context: Context) {
                 if (t.isNotBlank()) tagCounts.getOrPut(t) { mutableListOf() }.add(item)
             }
         }
-        val tagItems = tagCounts.entries.sortedByDescending { it.value.size }.take(8).map { (tag, items) ->
+        val tagItems = tagCounts.entries.sortedByDescending { it.value.size }.map { (tag, items) ->
             DiscoveryEntityItem(
                 id = "tag_$tag",
                 title = tag,
@@ -755,7 +755,7 @@ class SearchEngine(private val context: Context) {
             }
         }
 
-        val tagItems = tagCounts.entries.sortedByDescending { it.value.size }.take(8).map { (tag, items) ->
+        val tagItems = tagCounts.entries.sortedByDescending { it.value.size }.map { (tag, items) ->
             DiscoveryEntityItem(
                 id = "tag_$tag",
                 title = tag,

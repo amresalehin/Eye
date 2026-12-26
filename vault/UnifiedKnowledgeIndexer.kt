@@ -52,13 +52,13 @@ data class FileIndexSkipDecision(
 object UnifiedKnowledgeIndexer {
 
     const val MAX_FILE_SIZE_BYTES = 15L * 1024L * 1024L
-    const val MAX_CHUNKS_PER_FILE = 128
+    const val MAX_CHUNKS_PER_FILE = KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE
     const val DEFAULT_RRF_K = 60f
 
-    private const val MAX_SEARCH_DIRS = 2_000
-    private const val MAX_SEARCH_DEPTH = 8
-    private const val MAX_SEARCH_FILES = 1_500
-    private const val SEARCH_HEAD_BYTES = 16 * 1024
+    private const val MAX_SEARCH_DIRS = Int.MAX_VALUE
+    private const val MAX_SEARCH_DEPTH = Int.MAX_VALUE
+    private const val MAX_SEARCH_FILES = Int.MAX_VALUE
+    private const val SEARCH_HEAD_BYTES = 2 * 1024 * 1024
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val asyncIndexScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val fastFingerprintCache = ConcurrentHashMap<String, String>()
@@ -575,7 +575,7 @@ object UnifiedKnowledgeIndexer {
         k: Float = DEFAULT_RRF_K,
         lexicalWeight: Float = 1.0f,
         semanticWeight: Float = 1.0f,
-        limit: Int = 50
+        limit: Int = 500
     ): List<UnifiedKnowledgeHit> {
         val byUri = LinkedHashMap<String, UnifiedKnowledgeHit>()
 
@@ -761,8 +761,8 @@ object UnifiedKnowledgeIndexer {
     }
 
     private const val COUNT_CACHE_TTL_MS = 15_000L
-    private const val MAX_COUNT_DIRS = 4_000
-    private const val MAX_COUNT_DEPTH = 10
+    private const val MAX_COUNT_DIRS = Int.MAX_VALUE
+    private const val MAX_COUNT_DEPTH = Int.MAX_VALUE
 
     @Volatile
     private var cachedAllFilesCount: Int = -1
@@ -863,7 +863,7 @@ object UnifiedKnowledgeIndexer {
     fun searchVaultAndIndexedDocs(
         context: Context,
         query: String,
-        limit: Int = 25
+        limit: Int = 200
     ): List<UnifiedKnowledgeHit> {
         val appCtx = context.applicationContext
         val tuning = KnowledgeIndexingSettings.load(appCtx)

@@ -281,7 +281,7 @@ data class CustomPlaceEditorState(
     }
 
     companion object {
-        private const val MAX_UNDO_HISTORY = 32
+        private const val MAX_UNDO_HISTORY = Int.MAX_VALUE
     }
 }
 

@@ -51,12 +51,12 @@ object FileExplorerEngine {
     private const val PREFS_NAME = "eye_file_explorer_prefs"
     private const val KEY_BOOKMARKS = "custom_bookmarks_paths"
     private const val MAX_SEARCH_RESULTS = Int.MAX_VALUE
-    private const val MAX_SCANNER_AFFECTED_PATHS = 250
+    private const val MAX_SCANNER_AFFECTED_PATHS = 5_000
     private const val LARGE_FILE_THRESHOLD_BYTES = 50L * 1024L * 1024L // 50 MB
     private const val RECENT_WINDOW_MILLIS = 7L * 24L * 60L * 60L * 1000L // 7 days
     private const val SEARCH_INDEX_TTL_MS = 90_000L
     private const val SQLITE_INDEX_FRESHNESS_MS = 5L * 60L * 1000L // 5 minutes
-    private const val SEARCH_INDEX_MAX_ENTRIES = 150_000
+    private const val SEARCH_INDEX_MAX_ENTRIES = Int.MAX_VALUE
     const val MAX_TEXT_EDITOR_BYTES = 512L * 1024L // 512 KB safe inline editor cap
     const val LARGE_TEXT_CHUNK_BYTES = 128 * 1024 // 128 KB page size for large text files
 
@@ -1305,7 +1305,7 @@ object FileExplorerEngine {
             if (db.hasSyncedRoot(rootPath)) {
                 val hints = compiled.sqlHints
                 val recentCutoff = now - RECENT_WINDOW_MILLIS
-                val fastLimit = if (maxResults == Int.MAX_VALUE) 5_000 else (maxResults * 4).coerceIn(500, 5_000)
+                val fastLimit = if (maxResults == Int.MAX_VALUE) Int.MAX_VALUE else maxResults
 
                 coroutineContext.ensureActive()
                 val stage1 = when {
@@ -1340,7 +1340,7 @@ object FileExplorerEngine {
                         recentCutoffMillis = recentCutoff,
                         useFts = false,
                         useLikePreFilter = false,
-                        limit = if (compiled.hasTextQuery) 25_000 else maxResults.coerceAtMost(25_000)
+                        limit = maxResults
                     )
                 }
 
@@ -1405,7 +1405,7 @@ object FileExplorerEngine {
         query: String,
         filter: FileSearchFilter,
         excludePaths: Set<String> = emptySet(),
-        maxResults: Int = 500
+        maxResults: Int = Int.MAX_VALUE
     ): List<FileContentMatch> {
         val now = System.currentTimeMillis()
         val compiled = FileExplorerSearchEngine.compile(query, filter, now)

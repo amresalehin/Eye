@@ -564,8 +564,8 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
             try {
                 val snap = withContext(Dispatchers.Default) {
                     val kg = com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphStore.getInstance(appCtx)
-                    val entities = kg.getAllEntities(limit = 2000)
-                    val relations = kg.getAllRelations(limit = 8000)
+                    val entities = kg.getAllEntities(limit = 0)
+                    val relations = kg.getAllRelations(limit = 0)
                     com.amresalehin.emregallery.intelligence.graph.TimeDepthGraphLayout.buildLayout(
                         entities = entities,
                         relations = relations,
@@ -615,8 +615,8 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                 ?: return@launch
             val snap = withContext(Dispatchers.Default) {
                 com.amresalehin.emregallery.intelligence.graph.TimeDepthGraphLayout.buildLayout(
-                    entities = kg.getAllEntities(limit = 4000),
-                    relations = kg.getAllRelations(limit = 16000),
+                    entities = kg.getAllEntities(limit = 0),
+                    relations = kg.getAllRelations(limit = 0),
                     focusedNodeId = matched.id
                 )
             }
@@ -650,8 +650,8 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                 val kg = com.amresalehin.emregallery.intelligence.graph.KnowledgeGraphStore.getInstance(appCtx)
                 val snap = withContext(Dispatchers.Default) {
                     com.amresalehin.emregallery.intelligence.graph.TimeDepthGraphLayout.buildLayout(
-                        entities = kg.getAllEntities(limit = 4000),
-                        relations = kg.getAllRelations(limit = 16000)
+                        entities = kg.getAllEntities(limit = 0),
+                        relations = kg.getAllRelations(limit = 0)
                     )
                 }
                 val target = com.amresalehin.emregallery.intelligence.graph.TimeDepthGraphLayout.resolveCameraTarget(snap, range)

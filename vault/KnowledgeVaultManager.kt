@@ -60,7 +60,7 @@ object KnowledgeVaultManager {
     private const val KEY_FULL_STORAGE_INDEXING = "kb_full_storage_indexing"
 
     private val dailyNoteLock = Any()
-    private const val MAX_LINK_SYNC_BYTES = 512 * 1024
+    private const val MAX_LINK_SYNC_BYTES = 8 * 1024 * 1024
 
     private fun readUtf8Bounded(file: File, maxBytes: Int = MAX_LINK_SYNC_BYTES): String {
         if (!file.exists() || !file.isFile) return ""

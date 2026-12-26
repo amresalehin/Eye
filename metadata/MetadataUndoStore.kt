@@ -119,7 +119,6 @@ class MetadataUndoStore(context: Context) :
                             WHERE reverted = 0
                             GROUP BY batch_id
                             ORDER BY ts DESC
-                            LIMIT 100
                         )
                     )
                     """.trimIndent()
@@ -131,7 +130,7 @@ class MetadataUndoStore(context: Context) :
         }
     }
 
-    fun listRecentBatches(limit: Int = 30): List<MetadataUndoBatchSummary> {
+    fun listRecentBatches(limit: Int = Int.MAX_VALUE): List<MetadataUndoBatchSummary> {
         val result = ArrayList<MetadataUndoBatchSummary>()
         runCatching {
             readableDatabase.rawQuery(

@@ -534,13 +534,13 @@ internal fun VaultWorkspaceEditorDialog(
     var similarityThreshold by remember(existing) {
         mutableStateOf((existing?.similarityThreshold ?: 0.25f).coerceIn(0f, 0.9f))
     }
-    var historyDepth by remember(existing) { mutableStateOf((existing?.historyDepth ?: 12).coerceIn(2, 32)) }
+    var historyDepth by remember(existing) { mutableStateOf((existing?.historyDepth ?: 12).coerceIn(2, 128)) }
     var chatMode by remember(existing) {
         mutableStateOf(
             if (existing?.isStrictQueryMode == true) VaultWorkspace.MODE_QUERY else VaultWorkspace.MODE_CHAT
         )
     }
-    var topN by remember(existing) { mutableStateOf((existing?.topN ?: VaultWorkspace.DEFAULT_TOP_N).coerceIn(1, 12)) }
+    var topN by remember(existing) { mutableStateOf((existing?.topN ?: VaultWorkspace.DEFAULT_TOP_N).coerceIn(1, 64)) }
     var vectorSearchMode by remember(existing) {
         mutableStateOf(
             if (existing?.usesReranker == true) VaultWorkspace.SEARCH_MODE_RERANK else VaultWorkspace.SEARCH_MODE_DEFAULT
@@ -751,9 +751,9 @@ internal fun VaultWorkspaceEditorDialog(
                     Slider(
                         value = historyDepth.toFloat(),
                         onValueChange = { raw ->
-                            historyDepth = ((raw / 2f).toInt() * 2).coerceIn(2, 32)
+                            historyDepth = ((raw / 2f).toInt() * 2).coerceIn(2, 128)
                         },
-                        valueRange = 2f..32f,
+                        valueRange = 2f..128f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.inverseSurface,
                             activeTrackColor = MaterialTheme.colorScheme.inverseSurface,
@@ -799,8 +799,8 @@ internal fun VaultWorkspaceEditorDialog(
                     }
                     Slider(
                         value = topN.toFloat(),
-                        onValueChange = { raw -> topN = raw.toInt().coerceIn(1, 12) },
-                        valueRange = 1f..12f,
+                        onValueChange = { raw -> topN = raw.toInt().coerceIn(1, 64) },
+                        valueRange = 1f..64f,
                         colors = SliderDefaults.colors(
                             thumbColor = MaterialTheme.colorScheme.inverseSurface,
                             activeTrackColor = MaterialTheme.colorScheme.inverseSurface,
@@ -842,7 +842,7 @@ internal fun VaultWorkspaceEditorDialog(
                                     expanded = showAddDocMenu,
                                     onDismissRequest = { showAddDocMenu = false }
                                 ) {
-                                    unattached.take(20).forEach { libDoc ->
+                                    unattached.forEach { libDoc ->
                                         DropdownMenuItem(
                                             text = { Text(libDoc.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             onClick = {

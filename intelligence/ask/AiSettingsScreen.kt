@@ -60,6 +60,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,7 +88,9 @@ import com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
 import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
 
 enum class AiSettingsDestination(val title: String) {
@@ -142,8 +145,10 @@ fun AiSettingsScreen(
     val remoteProviders = remember(providers) {
         providers.filterNot { LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl) }
     }
-    val installedLocalCount = remember(context, destination) {
-        DeepReadModel.GENERAL_VISION_PRIORITY.count { DeepReadModelManager.isModelInstalled(context, it) }
+    val installedLocalCount by produceState(initialValue = 0, context, destination) {
+        value = withContext(Dispatchers.IO) {
+            DeepReadModel.GENERAL_VISION_PRIORITY.count { DeepReadModelManager.isModelInstalled(context, it) }
+        }
     }
     val defaultProvider = remember(configuredProviders, config.providerId) {
         configuredProviders.firstOrNull { it.id == config.providerId } ?: configuredProviders.firstOrNull()
@@ -217,6 +222,70 @@ fun AiSettingsScreen(
                         trailingValue = graphAssignedProvider?.name ?: graphFallbackProvider?.name,
                         onClick = { destination = AiSettingsDestination.KNOWLEDGE_INDEXING },
                         modifier = Modifier.testTag("ai_nav_knowledge_indexing")
+                    )
+                }
+
+                fun assignedName(slot: AiFeatureSlot, fallback: AiProviderProfile? = defaultProvider): String? =
+                    featureAssignments[slot]
+                        ?.let { id -> configuredProviders.firstOrNull { it.id == id }?.name }
+                        ?: fallback?.name
+
+                AiSectionLabel("Features")
+                AiGroupedCard {
+                    AiNavRow(
+                        icon = Icons.Outlined.Search,
+                        title = "Ask Emre",
+                        trailingValue = assignedName(AiFeatureSlot.ASK_EMRE),
+                        onClick = { destination = AiSettingsDestination.ASK_EMRE },
+                        modifier = Modifier.testTag("ai_nav_ask_emre")
+                    )
+                    AiCardDivider()
+                    AiNavRow(
+                        icon = Icons.Filled.Image,
+                        title = "Media Analysis",
+                        trailingValue = assignedName(AiFeatureSlot.MEDIA_ANALYSIS),
+                        onClick = { destination = AiSettingsDestination.MEDIA_ANALYSIS },
+                        modifier = Modifier.testTag("ai_nav_media_analysis")
+                    )
+                    AiCardDivider()
+                    AiNavRow(
+                        icon = Icons.Outlined.Tune,
+                        title = "Research",
+                        trailingValue = assignedName(AiFeatureSlot.RESEARCH),
+                        onClick = { destination = AiSettingsDestination.RESEARCH },
+                        modifier = Modifier.testTag("ai_nav_research")
+                    )
+                    AiCardDivider()
+                    AiNavRow(
+                        icon = Icons.Filled.Language,
+                        title = "Bookmarks",
+                        trailingValue = assignedName(AiFeatureSlot.BOOKMARKS),
+                        onClick = { destination = AiSettingsDestination.BOOKMARKS },
+                        modifier = Modifier.testTag("ai_nav_bookmarks")
+                    )
+                    AiCardDivider()
+                    AiNavRow(
+                        icon = Icons.Filled.TextFields,
+                        title = "OCR & Deep Read",
+                        trailingValue = assignedName(AiFeatureSlot.OCR_DEEP_READ),
+                        onClick = { destination = AiSettingsDestination.OCR_DEEP_READ },
+                        modifier = Modifier.testTag("ai_nav_ocr_deep_read")
+                    )
+                    AiCardDivider()
+                    AiNavRow(
+                        icon = Icons.Outlined.Layers,
+                        title = "Graph",
+                        trailingValue = assignedName(AiFeatureSlot.VISUAL_GRAPH, graphFallbackProvider),
+                        onClick = { destination = AiSettingsDestination.GRAPH },
+                        modifier = Modifier.testTag("ai_nav_graph")
+                    )
+                    AiCardDivider()
+                    AiNavRow(
+                        icon = Icons.Outlined.Audiotrack,
+                        title = "Speech",
+                        trailingValue = assignedName(AiFeatureSlot.SPEECH_TRANSCRIPTION, graphFallbackProvider),
+                        onClick = { destination = AiSettingsDestination.SPEECH },
+                        modifier = Modifier.testTag("ai_nav_speech")
                     )
                 }
 

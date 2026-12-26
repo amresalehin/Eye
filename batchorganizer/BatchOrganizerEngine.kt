@@ -67,7 +67,7 @@ object BatchOrganizerEngine {
 
     // Bounded in-memory EXIF cache keyed by "path|mtime|size" so Preview -> Run skips duplicate disk reads
     private data class CachedMetadata(val meta: BatchFileMetadata, val hasLocationNames: Boolean)
-    private const val MAX_METADATA_CACHE_ENTRIES = 10_000
+    private const val MAX_METADATA_CACHE_ENTRIES = 100_000
     private val metadataCache = ConcurrentHashMap<String, CachedMetadata>()
 
     private val workerConcurrency: Int = Runtime.getRuntime().availableProcessors().coerceIn(4, 8)
@@ -1367,7 +1367,7 @@ object BatchOrganizerEngine {
             failed = failed,
             bytesSaved = bytesSaved,
             undoBatchId = undoBatchId,
-            errors = errors.take(25),
+            errors = errors.toList(),
             affectedPaths = distinctAffected,
             durationMillis = duration
         )
@@ -1451,7 +1451,7 @@ object BatchOrganizerEngine {
             skipped = totalSkipped,
             failed = totalFailed,
             bytesSaved = totalSaved,
-            errors = allErrors.take(25),
+            errors = allErrors.toList(),
             affectedPaths = allAffected.distinct(),
             durationMillis = System.currentTimeMillis() - startMs
         )
@@ -2406,7 +2406,7 @@ object BatchOrganizerEngine {
             skipped = skipped,
             failed = failed,
             bytesSaved = bytesSaved,
-            errors = errors.take(25),
+            errors = errors.toList(),
             affectedPaths = distinctAffected,
             durationMillis = duration
         )

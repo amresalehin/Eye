@@ -70,7 +70,24 @@ import com.amresalehin.emregallery.core.preferences.AiProviderProfile
 import com.amresalehin.emregallery.core.preferences.isOllamaEndpoint
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.launch
+import com.amresalehin.emregallery.core.ui.EmreTextField
 import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
+
+private data class AiProviderQuickPreset(
+    val label: String,
+    val baseUrl: String,
+    val protocol: String
+)
+
+private val AI_PROVIDER_QUICK_PRESETS = listOf(
+    AiProviderQuickPreset("OpenAI", "https://api.openai.com/v1", "openai"),
+    AiProviderQuickPreset("DeepSeek", "https://api.deepseek.com/v1", "openai"),
+    AiProviderQuickPreset("Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini"),
+    AiProviderQuickPreset("Anthropic", "https://api.anthropic.com/v1", "anthropic"),
+    AiProviderQuickPreset("OpenRouter", "https://openrouter.ai/api/v1", "openai"),
+    AiProviderQuickPreset("Groq", "https://api.groq.com/openai/v1", "openai"),
+    AiProviderQuickPreset("Ollama", "http://127.0.0.1:11434/v1", "openai")
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,14 +205,9 @@ internal fun AiProvidersScreen(
             }
         }
     ) {
-        // Default Provider Selector
-        AiCollapsibleCard(
-            title = "Default Provider",
-            icon = Icons.Outlined.AutoAwesome,
-            summary = defaultProvider?.name ?: "None",
-            initiallyExpanded = true,
-            contentPadding = PaddingValues(0.dp),
-            verticalSpacing = 0.dp,
+        // Default Provider Selector (static single-row card matching sibling screens)
+        AiSectionLabel("Default Provider")
+        AiGroupedCard(
             modifier = Modifier.testTag("ai_default_model_card")
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -266,13 +278,8 @@ internal fun AiProvidersScreen(
         }
 
         // Saved Cloud / Ollama Providers
-        AiCollapsibleCard(
-            title = "Saved Providers",
-            icon = Icons.Outlined.Tune,
-            summary = "${remoteProviders.size}",
-            initiallyExpanded = true,
-            contentPadding = PaddingValues(0.dp),
-            verticalSpacing = 0.dp,
+        AiSectionLabel("Saved Providers")
+        AiGroupedCard(
             modifier = Modifier.testTag("ai_configured_models_card")
         ) {
             if (remoteProviders.isEmpty()) {
@@ -312,7 +319,14 @@ internal fun AiProvidersScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = provider.modelId.ifBlank { provider.baseUrl },
+                                    text = buildString {
+                                        append(provider.modelId.ifBlank { provider.baseUrl })
+                                        val proto = provider.protocolOverride.trim().lowercase()
+                                        if (proto.isNotEmpty() && proto != "auto") {
+                                            append(" · ")
+                                            append(proto.replaceFirstChar { it.uppercase() })
+                                        }
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isActiveProvider) FontWeight.Medium else FontWeight.Normal,
                                     color = if (isActiveProvider) {
@@ -356,22 +370,18 @@ internal fun AiProvidersScreen(
             }
         }
 
-        // Add / Edit Provider Form
+        // Add / Edit Provider Form (static active form matching sibling screens)
         if (showForm) {
-            AiCollapsibleCard(
-                title = if (editingProviderId != null) "Edit Provider" else "New Provider",
-                icon = if (editingProviderId != null) Icons.Outlined.Edit else Icons.Outlined.Add,
-                initiallyExpanded = true,
+            AiSectionLabel(if (editingProviderId != null) "Edit Provider" else "New Provider")
+            AiGroupedCard(
                 modifier = Modifier.testTag("ai_unified_config_card")
             ) {
-                val providerFieldShape = RoundedCornerShape(22.dp)
-                val providerFieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 val fetchModelsAction: () -> Unit = {
                     val cleanUrl = baseUrlInput.trim().trimEnd('/')
                     if (cleanUrl.isNotBlank() && !isFetchingModels) {
@@ -401,35 +411,47 @@ internal fun AiProvidersScreen(
                     }
                 }
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
+                    val matchedPreset = AI_PROVIDER_QUICK_PRESETS.firstOrNull { preset ->
+                        baseUrlInput.trim().trimEnd('/').equals(preset.baseUrl, ignoreCase = true)
+                    }
+                    FileToolScrollableChoicePillRow(
+                        options = AI_PROVIDER_QUICK_PRESETS,
+                        selectedOption = matchedPreset,
+                        labelFor = { it.label },
+                        onSelect = { preset ->
+                            if (nameInput.isBlank() || AI_PROVIDER_QUICK_PRESETS.any { it.label.equals(nameInput.trim(), ignoreCase = true) }) {
+                                nameInput = preset.label
+                            }
+                            baseUrlInput = preset.baseUrl
+                            protocolOverrideInput = preset.protocol
+                            availableModels = emptyList()
+                            capabilityReport = null
+                            errorMessage = null
+                        },
+                        modifier = Modifier.testTag("ai_provider_quick_presets")
+                    )
+
+                    EmreTextField(
                         value = nameInput,
                         onValueChange = { nameInput = it; errorMessage = null },
                         label = { Text("Name") },
                         singleLine = true,
-                        shape = providerFieldShape,
-                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_provider_name_input")
                     )
 
-                    OutlinedTextField(
+                    EmreTextField(
                         value = baseUrlInput,
                         onValueChange = { baseUrlInput = it; errorMessage = null },
                         label = { Text("Base URL") },
                         singleLine = true,
-                        shape = providerFieldShape,
-                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_base_url_input")
                     )
 
-                    OutlinedTextField(
+                    EmreTextField(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it; errorMessage = null },
                         label = { Text("API Key") },
@@ -447,8 +469,6 @@ internal fun AiProvidersScreen(
                                 )
                             }
                         },
-                        shape = providerFieldShape,
-                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_api_key_input")
@@ -478,7 +498,7 @@ internal fun AiProvidersScreen(
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        OutlinedTextField(
+                        EmreTextField(
                             value = modelInput,
                             onValueChange = {
                                 modelInput = it
@@ -537,8 +557,6 @@ internal fun AiProvidersScreen(
                                     }
                                 }
                             },
-                            shape = providerFieldShape,
-                            colors = providerFieldColors,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .menuAnchor(MenuAnchorType.PrimaryEditable, enabled = true)
@@ -604,7 +622,7 @@ internal fun AiProvidersScreen(
                         }
                     )
 
-                    OutlinedTextField(
+                    EmreTextField(
                         value = customHeadersInput,
                         onValueChange = { customHeadersInput = it; errorMessage = null },
                         label = { Text("Custom headers") },
@@ -612,8 +630,6 @@ internal fun AiProvidersScreen(
                         singleLine = false,
                         minLines = 1,
                         maxLines = 4,
-                        shape = providerFieldShape,
-                        colors = providerFieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ai_custom_headers_input")

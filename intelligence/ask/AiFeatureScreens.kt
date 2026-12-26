@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.intelligence.ask
 
 import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -27,7 +29,9 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -863,22 +867,49 @@ internal fun AiAskEmreScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val initial = remember { KnowledgeIndexingSettings.load(context) }
+    var cachedTuning by remember { mutableStateOf(KnowledgeIndexingSettings.load(context)) }
 
     var selectedProfileKey by remember { mutableStateOf(AskEmrePromptProfile.GLOBAL_INSTRUCTIONS.storageKey) }
     val selectedProfile = AskEmrePromptProfile.entries.firstOrNull { it.storageKey == selectedProfileKey }
         ?: AskEmrePromptProfile.GLOBAL_INSTRUCTIONS
     var promptInput by remember(selectedProfileKey) {
-        mutableStateOf(KnowledgeIndexingSettings.load(context).promptFor(selectedProfile))
+        mutableStateOf(cachedTuning.promptFor(selectedProfile))
     }
     var promptFeedback by remember { mutableStateOf<String?>(null) }
-    var finalSystemPromptOverride by remember { mutableStateOf(initial.qaFinalSystemPromptOverride) }
+    var finalSystemPromptOverride by remember { mutableStateOf(cachedTuning.qaFinalSystemPromptOverride) }
 
-    var qaContextWindow by remember { mutableIntStateOf(initial.qaContextWindowTokens) }
-    var qaMaxSources by remember { mutableIntStateOf(initial.qaMaxSourceChunks) }
-    var qaMaxTokens by remember { mutableIntStateOf(initial.qaMaxResponseTokens) }
-    var qaTemperature by remember { mutableFloatStateOf(initial.qaTemperature) }
+    var qaContextWindow by remember { mutableIntStateOf(cachedTuning.qaContextWindowTokens) }
+    var qaMaxSources by remember { mutableIntStateOf(cachedTuning.qaMaxSourceChunks) }
+    var qaMaxTokens by remember { mutableIntStateOf(cachedTuning.qaMaxResponseTokens) }
+    var qaTemperature by remember { mutableFloatStateOf(cachedTuning.qaTemperature) }
     var qaFeedback by remember { mutableStateOf<String?>(null) }
+
+    var nativeToolsEnabled by remember { mutableStateOf(cachedTuning.qaNativeToolsEnabled) }
+    var parallelReadOnlyTools by remember { mutableStateOf(cachedTuning.qaParallelReadOnlyTools) }
+    var rollingCompactionEnabled by remember { mutableStateOf(cachedTuning.qaRollingCompactionEnabled) }
+    var streamingPacingEnabled by remember { mutableStateOf(cachedTuning.qaStreamingPacingEnabled) }
+    var privacyPolicyMode by remember { mutableStateOf(cachedTuning.qaPrivacyPolicyMode) }
+    var maxAgentIterations by remember { mutableIntStateOf(cachedTuning.qaMaxAgentIterations) }
+
+    fun persistAgentEngine() {
+        KnowledgeIndexingSettings.saveAgentEngineSettings(
+            context = context,
+            nativeToolsEnabled = nativeToolsEnabled,
+            parallelReadOnlyTools = parallelReadOnlyTools,
+            rollingCompactionEnabled = rollingCompactionEnabled,
+            streamingPacingEnabled = streamingPacingEnabled,
+            privacyPolicyMode = privacyPolicyMode,
+            maxAgentIterations = maxAgentIterations
+        )
+        cachedTuning = cachedTuning.copy(
+            qaNativeToolsEnabled = nativeToolsEnabled,
+            qaParallelReadOnlyTools = parallelReadOnlyTools,
+            qaRollingCompactionEnabled = rollingCompactionEnabled,
+            qaStreamingPacingEnabled = streamingPacingEnabled,
+            qaPrivacyPolicyMode = privacyPolicyMode,
+            qaMaxAgentIterations = maxAgentIterations
+        )
+    }
 
     AiScreenScaffold(title = "Ask Emre", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
@@ -888,6 +919,150 @@ internal fun AiAskEmreScreen(
             defaultProvider = defaultProvider,
             prefs = prefs
         )
+
+        AiSectionLabel("Agent Engine")
+        AiGroupedCard(
+            modifier = Modifier.testTag("ai_agent_engine_card")
+        ) {
+            AiSwitchRow(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Native Tool Calling",
+                checked = nativeToolsEnabled,
+                onCheckedChange = {
+                    nativeToolsEnabled = it
+                    persistAgentEngine()
+                }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                icon = Icons.Outlined.Tune,
+                title = "Parallel Read-Only Tools",
+                checked = parallelReadOnlyTools,
+                onCheckedChange = {
+                    parallelReadOnlyTools = it
+                    persistAgentEngine()
+                }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                icon = Icons.Outlined.Layers,
+                title = "Rolling Memory Summary",
+                checked = rollingCompactionEnabled,
+                onCheckedChange = {
+                    rollingCompactionEnabled = it
+                    persistAgentEngine()
+                }
+            )
+            AiCardDivider()
+            AiSwitchRow(
+                icon = Icons.Outlined.Search,
+                title = "Smooth Stream Pacing",
+                checked = streamingPacingEnabled,
+                onCheckedChange = {
+                    streamingPacingEnabled = it
+                    persistAgentEngine()
+                }
+            )
+            AiCardDivider()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Privacy Routing",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FileToolScrollableChoicePillRow(
+                    options = KnowledgeIndexingSettings.QA_PRIVACY_POLICY_OPTIONS,
+                    selectedOption = privacyPolicyMode,
+                    labelFor = { mode -> mode.lowercase().replaceFirstChar { it.uppercase() } },
+                    onSelect = {
+                        privacyPolicyMode = it
+                        persistAgentEngine()
+                    },
+                    modifier = Modifier.testTag("ai_privacy_routing_pills")
+                )
+
+                Text(
+                    text = "Max Tool Rounds",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FileToolScrollableChoicePillRow(
+                    options = KnowledgeIndexingSettings.QA_AGENT_ITERATION_PRESETS,
+                    selectedOption = maxAgentIterations,
+                    labelFor = { "$it" },
+                    onSelect = {
+                        maxAgentIterations = it
+                        persistAgentEngine()
+                    },
+                    modifier = Modifier.testTag("ai_max_tool_rounds_pills")
+                )
+            }
+        }
+
+        var askLimits by remember { mutableStateOf(EmreLimitsStore.load(context)) }
+        AiSectionLabel("Context & Tool Budgets")
+        AiGroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AiLimitChoiceBlock(
+                    label = "Cloud History Budget",
+                    options = EmreLimitsConfig.QA_HISTORY_PRESETS,
+                    selectedOption = askLimits.qaCloudHistoryCharBudget,
+                    suffix = "chars",
+                    testTag = "ai_limit_cloud_history_pills",
+                    onSelect = { value ->
+                        askLimits = EmreLimitsStore.update(context) { it.copy(qaCloudHistoryCharBudget = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "File & Web Read Limit",
+                    options = EmreLimitsConfig.QA_TOOL_READ_PRESETS,
+                    selectedOption = askLimits.qaToolReadMaxChars,
+                    suffix = "chars",
+                    testTag = "ai_limit_tool_read_pills",
+                    onSelect = { value ->
+                        askLimits = EmreLimitsStore.update(context) { it.copy(qaToolReadMaxChars = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Attachment Text Limit",
+                    options = EmreLimitsConfig.QA_ATTACHMENT_PRESETS,
+                    selectedOption = askLimits.qaMaxAttachmentChars,
+                    suffix = "chars",
+                    testTag = "ai_limit_attachment_pills",
+                    onSelect = { value ->
+                        askLimits = EmreLimitsStore.update(context) { it.copy(qaMaxAttachmentChars = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Gallery Scan Rows",
+                    options = EmreLimitsConfig.GALLERY_ROW_PRESETS,
+                    selectedOption = askLimits.galleryAgentMaxRows,
+                    testTag = "ai_limit_gallery_rows_pills",
+                    onSelect = { value ->
+                        askLimits = EmreLimitsStore.update(context) { it.copy(galleryAgentMaxRows = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Browser History Retention",
+                    options = EmreLimitsConfig.RETENTION_PRESETS,
+                    selectedOption = askLimits.browserMaxHistory,
+                    testTag = "ai_limit_browser_history_pills",
+                    onSelect = { value ->
+                        askLimits = EmreLimitsStore.update(context) { it.copy(browserMaxHistory = value) }
+                    }
+                )
+            }
+        }
 
         AiCollapsibleCard(
             title = "Prompt",
@@ -967,8 +1142,8 @@ internal fun AiAskEmreScreen(
             }
         }
 
-        val previewTuning = remember(promptInput, selectedProfile, finalSystemPromptOverride) {
-            val current = KnowledgeIndexingSettings.load(context).copy(
+        val previewTuning = remember(cachedTuning, promptInput, selectedProfile, finalSystemPromptOverride) {
+            val current = cachedTuning.copy(
                 qaFinalSystemPromptOverride = finalSystemPromptOverride
             )
             if (selectedProfile == AskEmrePromptProfile.GLOBAL_INSTRUCTIONS) {
@@ -1548,6 +1723,38 @@ internal fun AiOcrScreen(
                 testTag = "ai_deep_read_exact_prompt_preview"
             )
         }
+
+        var ocrLimits by remember { mutableStateOf(EmreLimitsStore.load(context)) }
+        AiSectionLabel("Limits")
+        AiGroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AiLimitChoiceBlock(
+                    label = "PDF OCR Pages",
+                    options = EmreLimitsConfig.PDF_OCR_PAGE_PRESETS,
+                    selectedOption = ocrLimits.pdfOcrMaxPages,
+                    suffix = "pages",
+                    testTag = "ai_limit_pdf_ocr_pages_pills",
+                    onSelect = { value ->
+                        ocrLimits = EmreLimitsStore.update(context) { it.copy(pdfOcrMaxPages = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Background OCR Batch",
+                    options = EmreLimitsConfig.OCR_BACKGROUND_BATCH_PRESETS,
+                    selectedOption = ocrLimits.ocrBackgroundMaxItems,
+                    suffix = "items",
+                    testTag = "ai_limit_ocr_bg_batch_pills",
+                    onSelect = { value ->
+                        ocrLimits = EmreLimitsStore.update(context) { it.copy(ocrBackgroundMaxItems = value) }
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -1938,7 +2145,7 @@ internal fun AiKnowledgeIndexingScreen(
             }
             if (indexedDocs.isNotEmpty()) {
                 AiCardDivider()
-                indexedDocs.take(30).forEachIndexed { idx, doc ->
+                indexedDocs.forEachIndexed { idx, doc ->
                     if (idx > 0) AiCardDivider()
                     Row(
                         modifier = Modifier
@@ -2151,6 +2358,55 @@ internal fun AiResearchScreen(
             },
             testTag = "ai_research_exact_prompt_preview"
         )
+
+        var researchLimits by remember { mutableStateOf(EmreLimitsStore.load(context)) }
+        AiSectionLabel("Limits")
+        AiGroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AiLimitChoiceBlock(
+                    label = "Max Research Iterations",
+                    options = EmreLimitsConfig.DEEP_RESEARCH_ITERATION_PRESETS,
+                    selectedOption = researchLimits.deepResearchMaxIterations,
+                    testTag = "ai_limit_research_iters_pills",
+                    onSelect = { value ->
+                        researchLimits = EmreLimitsStore.update(context) { it.copy(deepResearchMaxIterations = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Max Sources",
+                    options = EmreLimitsConfig.DEEP_RESEARCH_SOURCE_PRESETS,
+                    selectedOption = researchLimits.deepResearchMaxSources,
+                    testTag = "ai_limit_research_sources_pills",
+                    onSelect = { value ->
+                        researchLimits = EmreLimitsStore.update(context) { it.copy(deepResearchMaxSources = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Source Snippet Budget",
+                    options = EmreLimitsConfig.DEEP_RESEARCH_SNIPPET_PRESETS,
+                    selectedOption = researchLimits.deepResearchSnippetChars,
+                    suffix = "chars",
+                    testTag = "ai_limit_research_snippet_pills",
+                    onSelect = { value ->
+                        researchLimits = EmreLimitsStore.update(context) { it.copy(deepResearchSnippetChars = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Synthesis Max Tokens",
+                    options = EmreLimitsConfig.DEEP_RESEARCH_TOKEN_PRESETS,
+                    selectedOption = researchLimits.deepResearchMaxTokens,
+                    testTag = "ai_limit_research_tokens_pills",
+                    onSelect = { value ->
+                        researchLimits = EmreLimitsStore.update(context) { it.copy(deepResearchMaxTokens = value) }
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -2287,6 +2543,46 @@ internal fun AiVisualGraphScreen(
             },
             testTag = "ai_graph_exact_prompt_preview"
         )
+
+        var graphLimits by remember { mutableStateOf(EmreLimitsStore.load(context)) }
+        AiSectionLabel("Limits")
+        AiGroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AiLimitChoiceBlock(
+                    label = "Chunks per Document",
+                    options = EmreLimitsConfig.KG_CHUNK_PRESETS,
+                    selectedOption = graphLimits.kgMaxChunksPerDoc,
+                    testTag = "ai_limit_kg_chunks_pills",
+                    onSelect = { value ->
+                        graphLimits = EmreLimitsStore.update(context) { it.copy(kgMaxChunksPerDoc = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Extraction Max Tokens",
+                    options = EmreLimitsConfig.KG_TOKEN_PRESETS,
+                    selectedOption = graphLimits.kgExtractionMaxTokens,
+                    testTag = "ai_limit_kg_tokens_pills",
+                    onSelect = { value ->
+                        graphLimits = EmreLimitsStore.update(context) { it.copy(kgExtractionMaxTokens = value) }
+                    }
+                )
+                AiLimitChoiceBlock(
+                    label = "Graph Traversal Depth",
+                    options = EmreLimitsConfig.KG_DEPTH_PRESETS,
+                    selectedOption = graphLimits.kgMaxTraversalDepth,
+                    suffix = "hops",
+                    testTag = "ai_limit_kg_depth_pills",
+                    onSelect = { value ->
+                        graphLimits = EmreLimitsStore.update(context) { it.copy(kgMaxTraversalDepth = value) }
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -2363,5 +2659,49 @@ internal fun AiSpeechScreen(
                 onCheckedChange = { SpeechToTextSettings.setLiveAndroidPreview(appCtx, it) }
             )
         }
+
+        var speechLimits by remember { mutableStateOf(EmreLimitsStore.load(appCtx)) }
+        AiSectionLabel("Retention")
+        AiGroupedCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AiLimitChoiceBlock(
+                    label = "Saved Transcripts",
+                    options = EmreLimitsConfig.RETENTION_PRESETS,
+                    selectedOption = speechLimits.speechMaxTranscripts,
+                    testTag = "ai_limit_speech_retention_pills",
+                    onSelect = { value ->
+                        speechLimits = EmreLimitsStore.update(appCtx) { it.copy(speechMaxTranscripts = value) }
+                    }
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun AiLimitChoiceBlock(
+    label: String,
+    options: List<Int>,
+    selectedOption: Int,
+    suffix: String = "",
+    testTag: String,
+    onSelect: (Int) -> Unit
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    FileToolScrollableChoicePillRow(
+        options = options,
+        selectedOption = selectedOption,
+        labelFor = { EmreLimitsConfig.formatLimitLabel(it, suffix) },
+        onSelect = onSelect,
+        modifier = Modifier.testTag(testTag)
+    )
 }

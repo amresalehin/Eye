@@ -892,7 +892,7 @@ fun ConstellationScreen(
 
     val clusterPills = remember(uiState.clusters) {
         val multi = uiState.clusters.filter { it.memberUris.size >= 2 }
-        (if (multi.isNotEmpty()) multi else uiState.clusters).take(32)
+        (if (multi.isNotEmpty()) multi else uiState.clusters)
     }
 
     Box(
@@ -1666,7 +1666,7 @@ private fun EmbeddingGraphCanvasCard(
         if (clusters.isEmpty()) {
             Triple(FloatArray(0), FloatArray(0), FloatArray(0)) to (IntArray(0) to IntArray(0))
         } else {
-            val multi = clusters.filter { it.memberUris.size >= 2 }.take(32)
+            val multi = clusters.filter { it.memberUris.size >= 2 }
             val cxArr = FloatArray(multi.size)
             val cyArr = FloatArray(multi.size)
             val czArr = FloatArray(multi.size)

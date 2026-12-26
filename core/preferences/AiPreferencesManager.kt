@@ -382,7 +382,7 @@ class AiPreferencesManager(private val context: Context) {
                 val extra = legacyInstructions.orEmpty().trim()
                 if (extra.isNotBlank()) {
                     append("\n\nAdditional user instructions:\n")
-                    append(extra.take(500))
+                    append(extra)
                 }
             }
         }

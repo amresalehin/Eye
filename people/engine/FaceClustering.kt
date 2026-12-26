@@ -20,7 +20,7 @@ object FaceClustering {
     const val RECOMMENDED_DISTANCE_THRESHOLD = 0.24
     const val CONSERVATIVE_DISTANCE_THRESHOLD = 0.16
     const val CONSERVATIVE_DISTANCE_DELTA = RECOMMENDED_DISTANCE_THRESHOLD - CONSERVATIVE_DISTANCE_THRESHOLD
-    const val COMPLETE_CLUSTERING_FACE_LIMIT = 500
+    const val COMPLETE_CLUSTERING_FACE_LIMIT = 5_000
 
     private const val CLUSTER_ID_PREFIX = "cluster_"
     private const val CLUSTER_ID_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -99,7 +99,7 @@ object FaceClustering {
         candidateMeans: Map<String, ClusterMean>,
         excludedClusterIds: Set<String> = emptySet(),
         maxDistance: Double = 0.34,
-        limit: Int = 20
+        limit: Int = 200
     ): List<Pair<String, Double>> {
         val matches = ArrayList<Pair<String, Double>>()
         for ((clusterId, mean) in candidateMeans) {

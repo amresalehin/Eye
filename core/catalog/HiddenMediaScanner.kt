@@ -60,7 +60,7 @@ object HiddenMediaScanner {
         "so", "dex", "odex", "vdex", "jar", "class", "py", "js", "kt", "java", "cpp", "h"
     )
 
-    private const val MAX_SCAN_DEPTH = 14
+    private const val MAX_SCAN_DEPTH = 64
 
     // Standard Android/OEM system cache, thumbnail, and trash directories to skip even when
     // "Show Hidden Files & Folders" is enabled.

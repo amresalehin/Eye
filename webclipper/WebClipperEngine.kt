@@ -179,7 +179,7 @@ internal fun normalizeBookmarkAiEnrichmentPrompt(prompt: String?): String {
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_TIMEOUT_MS = 120_000L
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE = 0.15f
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS = 2048
-internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS = 3500
+internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS = 0
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS = 6
 
 internal fun normalizeBookmarkAiSettings(settings: WebClipperSettings): WebClipperSettings =
@@ -189,9 +189,9 @@ internal fun normalizeBookmarkAiSettings(settings: WebClipperSettings): WebClipp
             .takeIf { it.isFinite() }
             ?.coerceIn(0f, 2f)
             ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE,
-        aiEnrichmentMaxTokens = settings.aiEnrichmentMaxTokens.coerceIn(128, 32_768),
-        aiEnrichmentMaxExcerptChars = settings.aiEnrichmentMaxExcerptChars.coerceIn(1000, 100_000),
-        aiEnrichmentMaxTags = settings.aiEnrichmentMaxTags.coerceIn(1, 30)
+        aiEnrichmentMaxTokens = settings.aiEnrichmentMaxTokens.coerceAtLeast(128),
+        aiEnrichmentMaxExcerptChars = settings.aiEnrichmentMaxExcerptChars.coerceAtLeast(0),
+        aiEnrichmentMaxTags = settings.aiEnrichmentMaxTags.coerceIn(1, 200)
     )
 
 internal fun normalizeBookmarkTag(raw: String): String? =
@@ -381,8 +381,8 @@ object WebClipperEngine {
     private const val KEY_READER_FONT_SIZE = "reader_font_size"
     private const val KEY_READER_LINE_HEIGHT = "reader_line_height"
     private const val KEY_READER_THEME = "reader_theme"
-    private const val MAX_FETCH_BYTES = 3 * 1024 * 1024
-    private const val MAX_CLIP_MARKDOWN_CHARS = 100_000
+    private const val MAX_FETCH_BYTES = 25 * 1024 * 1024
+    private const val MAX_CLIP_MARKDOWN_CHARS = Int.MAX_VALUE
 
     private val TRACKING_QUERY_PARAMS = setOf(
         "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid",
@@ -3718,7 +3718,7 @@ object WebClipperEngine {
         data class Failure(val reason: String) : AiEnrichmentOutcome()
     }
 
-    fun collectExistingTagVocabulary(context: Context, limit: Int = 40): List<String> {
+    fun collectExistingTagVocabulary(context: Context, limit: Int = 500): List<String> {
         val counts = HashMap<String, Int>()
         val excluded = setOf("web-clip", "quick-note", "image", "pdf", "ocr")
         for (clip in listClips(context)) {
@@ -3757,7 +3757,7 @@ object WebClipperEngine {
      * Strips markdown image/URL noise and large code blocks so token budget goes to prose,
      * keeping both the opening and conclusion of long articles.
      */
-    internal fun prepareAiExcerpt(markdown: String, maxChars: Int = 3500): String {
+    internal fun prepareAiExcerpt(markdown: String, maxChars: Int = 0): String {
         val cleaned = markdown
             .replace(Regex("""!\[[^\]]*\]\([^)]+\)"""), "")
             .replace(Regex("""```[\s\S]*?```""")) { m ->
@@ -3768,7 +3768,7 @@ object WebClipperEngine {
             .replace(Regex("""\n{3,}"""), "\n\n")
             .replace(Regex("""[ \t]{2,}"""), " ")
             .trim()
-        if (cleaned.length <= maxChars) return cleaned
+        if (maxChars <= 0 || cleaned.length <= maxChars) return cleaned
         val headLen = (maxChars * 0.72).toInt().coerceAtLeast(200)
         val tailLen = (maxChars - headLen - 5).coerceAtLeast(100)
         return cleaned.take(headLen).trimEnd() + "\n...\n" + cleaned.takeLast(tailLen).trimStart()
@@ -3851,7 +3851,7 @@ object WebClipperEngine {
         val tags = normalizeBookmarkTags(rawTags)
             .map { it.lowercase(Locale.ROOT) }
             .filter { it.length <= 32 }
-            .take(maxTags.coerceIn(1, 30))
+            .take(maxTags.coerceIn(1, 200))
 
         if (aiSummary == null && tags.isEmpty()) return null
         return AiClipEnrichment(summary = aiSummary, tags = tags)
@@ -3865,7 +3865,7 @@ object WebClipperEngine {
             .replace(Regex("""\n{3,}"""), "\n\n")
             .trim()
         if (normalized.isEmpty() || normalized.equals("null", ignoreCase = true)) return null
-        return normalized.take(8000)
+        return normalized
     }
 
     private fun appendSplitTagTokens(raw: String, out: MutableList<String>) {
@@ -3961,7 +3961,7 @@ object WebClipperEngine {
         val tags = normalizeBookmarkTags(rawTags)
             .map { it.lowercase(Locale.ROOT) }
             .filter { it.length <= 32 }
-            .take(maxTags.coerceIn(1, 30))
+            .take(maxTags.coerceIn(1, 200))
 
         if (aiSummary == null && tags.isEmpty()) return null
         return AiClipEnrichment(summary = aiSummary, tags = tags)

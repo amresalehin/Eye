@@ -468,14 +468,7 @@ internal class RcloneScreenState(
                     .onSuccess { server ->
                         val (targetItem, list) = withContext(Dispatchers.Default) {
                             val allMedia = orderedEntries.filter { it.isStreamableMedia }
-                            val targetIdx = allMedia.indexOfFirst { it.path == target.path }
-                            val windowed = if (allMedia.size > 200 && targetIdx >= 0) {
-                                val start = (targetIdx - 100).coerceAtLeast(0)
-                                val end = (start + 200).coerceAtMost(allMedia.size)
-                                allMedia.subList(start, end)
-                            } else {
-                                allMedia.take(200)
-                            }
+                            val windowed = allMedia
                             val mapped = windowed.map { RcloneServeManager.toStreamMediaItem(server, it) }
                             val item = RcloneServeManager.toStreamMediaItem(server, target)
                             val finalList = if (mapped.any { it.uri == item.uri }) mapped else listOf(item)

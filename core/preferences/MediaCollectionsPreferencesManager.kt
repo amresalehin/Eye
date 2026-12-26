@@ -467,7 +467,7 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
 
             list.remove(normalized)
             list.add(0, normalized)
-            val trimmed = list.take(20)
+            val trimmed = list
             prefs[searchesKey] = JSONArray(trimmed).toString()
         }
     }
@@ -735,7 +735,7 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
             prefs[mediaPeopleKey] = peopleJson.toString()
 
             val targetSearches = if (replaceExisting) {
-                snapshot.recentSearches.take(20)
+                snapshot.recentSearches
             } else {
                 val existing = runCatching {
                     val raw = prefs[searchesKey]
@@ -744,7 +744,7 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                         (0 until arr.length()).map { arr.optString(it, "") }.filter { it.isNotEmpty() }
                     } else emptyList()
                 }.getOrDefault(emptyList())
-                (existing + snapshot.recentSearches).distinct().take(20)
+                (existing + snapshot.recentSearches).distinct()
             }
             prefs[searchesKey] = JSONArray(targetSearches).toString()
         }

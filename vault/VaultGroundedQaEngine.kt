@@ -6,10 +6,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import com.amresalehin.emregallery.intelligence.ask.AiChatMessage
+import com.amresalehin.emregallery.intelligence.ask.AiTokenUsage
+import com.amresalehin.emregallery.intelligence.ask.AiToolDefinition
+import com.amresalehin.emregallery.intelligence.ask.EmreChatArtifact
+import com.amresalehin.emregallery.intelligence.ask.EmreChatPromptRules
+import com.amresalehin.emregallery.intelligence.ask.EmrePrivacyGuard
+import com.amresalehin.emregallery.intelligence.ask.EmrePrivacyPolicyMode
+import com.amresalehin.emregallery.intelligence.ask.EmreSessionCompaction
+import com.amresalehin.emregallery.intelligence.ask.EmreToolLoopGuard
 import com.amresalehin.emregallery.intelligence.ask.CustomAiClient
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import com.amresalehin.emregallery.intelligence.ocr.vlm.AiOcrEnricher
 import com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LlamaCppBridge
@@ -63,7 +73,10 @@ data class VaultQaAnswer(
     val engineLabel: String,
     val isExtractiveFallback: Boolean,
     val suggestedActions: List<VaultAssistantAction> = emptyList(),
-    val toolTraces: List<VaultToolTrace> = emptyList()
+    val toolTraces: List<VaultToolTrace> = emptyList(),
+    val tokenUsage: AiTokenUsage? = null,
+    val loopGuardTripped: Boolean = false,
+    val artifacts: List<EmreChatArtifact> = emptyList()
 )
 
 data class VaultQaTurn(
@@ -111,9 +124,9 @@ data class VaultAiRequestDraft(
  */
 object VaultGroundedQaEngine {
 
-    private const val MAX_FILE_READ_CHARS = 2400
+    private const val MAX_FILE_READ_CHARS = 64_000
     private const val DEFAULT_THREADS = 4
-    private const val MAX_CHUNKS_PER_URI = 3
+    private const val MAX_CHUNKS_PER_URI = Int.MAX_VALUE
     private const val MAX_LOCAL_IMAGE_DIM_PX = 1536
 
     internal fun decodeBase64ImageToBitmap(base64Data: String, maxDimPx: Int = MAX_LOCAL_IMAGE_DIM_PX): Bitmap? {
@@ -153,8 +166,8 @@ object VaultGroundedQaEngine {
         "\nUser:", "\nHuman:", "<|im_end|>", "<|eot_id|>", "<|endoftext|>"
     )
 
-    private const val CLOUD_HISTORY_CHAR_BUDGET = 16_000
-    private const val LOCAL_HISTORY_CHAR_BUDGET = 2_400
+    private const val CLOUD_HISTORY_CHAR_BUDGET = 128_000
+    private const val LOCAL_HISTORY_CHAR_BUDGET = 64_000
 
     private inline fun <T> suspendRunCatching(block: () -> T): Result<T> {
         return try {
@@ -290,7 +303,7 @@ object VaultGroundedQaEngine {
                 if (hasAttachedText) {
                     appendLine()
                     appendLine("USER-ATTACHED DOCUMENT EXCERPTS:")
-                    appendLine(attachedFilesContext.take(12_000))
+                    appendLine(attachedFilesContext)
                 }
                 if (hasVaultText) {
                     appendLine()
@@ -360,6 +373,16 @@ object VaultGroundedQaEngine {
                     append(outputConstraints)
                 }
             }
+
+            // Inject PoLang-ported modular behavioral rules (multi-turn refinement, convergence, tool routing)
+            val modularRules = EmreChatPromptRules.render(
+                includeTools = agentTools.isNotEmpty(),
+                includeCitations = includeSourceContextInstructions
+            )
+            if (modularRules.isNotBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append(modularRules)
+            }
         }.trim()
     }
 
@@ -428,6 +451,8 @@ object VaultGroundedQaEngine {
         attachedFilesContext: String = "",
         enableAgentTools: Boolean = true,
         featureSlot: AiFeatureSlot = AiFeatureSlot.ASK_EMRE,
+        sessionCompaction: EmreSessionCompaction? = null,
+        privacyGuard: EmrePrivacyGuard = EmrePrivacyGuard(),
         onRequestReview: suspend (VaultAiRequestDraft) -> VaultAiRequestDraft? = { it },
         onStatus: suspend (String) -> Unit = {},
         onDelta: suspend (String) -> Unit = {}
@@ -457,13 +482,19 @@ object VaultGroundedQaEngine {
             if (DeepReadModelManager.isValidGgufFile(gguf)) model to gguf else null
         }.getOrNull()
 
-        val usingCloud = engineMode != AskLlmEngineMode.LOCAL && cloudAvailable
+        val configuredPrivacyMode = runCatching {
+            EmrePrivacyPolicyMode.valueOf(tuning.qaPrivacyPolicyMode)
+        }.getOrDefault(EmrePrivacyPolicyMode.BALANCED)
+        privacyGuard.updatePolicy(configuredPrivacyMode)
+        val privacyPreferLocal = engineMode == AskLlmEngineMode.AUTO &&
+            privacyGuard.shouldPreferLocalExecution(cleanQuery, hasLocalModel = installedModel != null)
+        val usingCloud = engineMode != AskLlmEngineMode.LOCAL && cloudAvailable && !privacyPreferLocal
 
         val wsTemperature = (workspace?.temperature ?: tuning.qaTemperature).coerceIn(0f, 1.5f).toDouble()
         val wsSimilarityThreshold = (workspace?.similarityThreshold ?: if (usingCloud) 0.16f else 0.18f)
             .coerceIn(0f, 0.9f)
-        val wsHistoryDepth = (workspace?.historyDepth ?: 12).coerceIn(2, 32)
-        val wsTopN = workspace?.topN?.coerceIn(1, 12)
+        val wsHistoryDepth = (workspace?.historyDepth ?: 12).coerceAtLeast(2)
+        val wsTopN = workspace?.topN?.coerceAtLeast(1)
         val wsUseReranker = workspace?.usesReranker == true
         val isStrictQueryMode = workspace?.isStrictQueryMode == true
         val wsAttachedDocUris = if (workspace != null) {
@@ -543,9 +574,9 @@ object VaultGroundedQaEngine {
 
             if (!isScopedWorkspace || scopedHits.isNotEmpty() || allWorkspaceScopeUris.isNotEmpty()) {
                 val maxChunks = wsTopN ?: if (usingCloud) {
-                    tuning.qaMaxSourceChunks.coerceIn(4, 12)
+                    tuning.qaMaxSourceChunks.coerceIn(1, KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS)
                 } else {
-                    tuning.qaMaxSourceChunks.coerceIn(3, 6)
+                    tuning.qaMaxSourceChunks.coerceIn(1, KnowledgeIndexingSettings.MAX_QA_SOURCE_CHUNKS)
                 }
                 val explicitPinnedFilePaths = workspace?.pinnedFiles.orEmpty()
                 val rankedChunks = buildPassageChunks(
@@ -640,10 +671,11 @@ object VaultGroundedQaEngine {
             strictQueryMode = isStrictQueryMode
         )
         val includeSourceContextInstructions = sourceContextMessage != null || attachedImages.isNotEmpty()
+        // Always expose native tools on cloud ReAct turns (unless strict document-only mode is active),
+        // matching PoLang's always-ready ReAct architecture instead of fragile keyword gating.
         val shouldEnableAgentTools = enableAgentTools &&
             usingCloud &&
-            !isStrictQueryMode &&
-            selectedTaskProfile == AskEmrePromptProfile.AGENT_OPERATIONS
+            !isStrictQueryMode
         val activeTools = if (shouldEnableAgentTools) {
             VaultToolRegistry.defaultTools()
         } else {
@@ -664,6 +696,15 @@ object VaultGroundedQaEngine {
                     agentTools = activeTools
                 )
             )
+            val renderedCompaction = if (tuning.qaRollingCompactionEnabled) {
+                sessionCompaction?.slots?.render().orEmpty()
+            } else {
+                ""
+            }
+            if (renderedCompaction.isNotBlank()) {
+                append("\n\n[Session Memory Summary]\n")
+                append(renderedCompaction)
+            }
             if (memoriesSnippet.isNotBlank()) {
                 append("\n\n")
                 append(memoriesSnippet)
@@ -673,7 +714,7 @@ object VaultGroundedQaEngine {
         val budgetedCloudHistory = trimHistoryToBudget(
             history = conversationHistory,
             maxTurns = wsHistoryDepth,
-            maxChars = CLOUD_HISTORY_CHAR_BUDGET
+            maxChars = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(appCtx).qaCloudHistoryCharBudget)
         )
         val chatMessages = buildList {
             budgetedCloudHistory.forEach { (userTurn, assistantTurn) ->
@@ -743,28 +784,84 @@ object VaultGroundedQaEngine {
                         discoveredCitations = emptyList()
                     )
                 } else {
-                    VaultAgentLoop.run(
-                        context = appCtx,
-                        initialMessages = chatMessages,
-                        tools = activeTools,
-                        scope = toolScope,
-                        onStatus = onStatus,
-                        onDelta = onDelta
-                    ) { turnMessages, streamToUser ->
-                        val request = prepareRequest(
-                            messages = turnMessages,
-                            modelLabel = label,
-                            maxTokens = tuning.qaMaxResponseTokens,
-                            agentToolsEnabled = true
+                    val toolDefs = activeTools.map { t ->
+                        AiToolDefinition(
+                            name = t.name,
+                            description = t.description,
+                            parametersSchema = t.parametersSchema
                         )
-                        CustomAiClient.shared.streamChat(
-                            config = remoteConfig,
-                            messages = request.messages,
-                            systemPrompt = request.systemPrompt,
-                            temperature = request.temperature,
-                            maxTokens = request.maxTokens,
-                            onDelta = { delta -> if (streamToUser) onDelta(delta) }
-                        ).getOrThrow()
+                    }
+                    val nativeAttempt = if (tuning.qaNativeToolsEnabled) {
+                        suspendRunCatching {
+                            VaultAgentLoop.runNative(
+                                context = appCtx,
+                                initialMessages = chatMessages,
+                                tools = activeTools,
+                                scope = toolScope,
+                                maxIterations = tuning.qaMaxAgentIterations,
+                                allowParallelReadOnly = tuning.qaParallelReadOnlyTools,
+                                loopGuard = EmreToolLoopGuard(),
+                                onStatus = onStatus,
+                                onDelta = onDelta
+                            ) { turnMessages, allowTools ->
+                            val request = prepareRequest(
+                                messages = turnMessages,
+                                modelLabel = label,
+                                maxTokens = tuning.qaMaxResponseTokens,
+                                agentToolsEnabled = allowTools
+                            )
+                            CustomAiClient.shared.streamChatWithTools(
+                                config = remoteConfig,
+                                messages = request.messages,
+                                tools = if (allowTools) toolDefs else emptyList(),
+                                systemPrompt = request.systemPrompt,
+                                temperature = request.temperature,
+                                maxTokens = request.maxTokens,
+                                onDelta = onDelta
+                            ).getOrThrow()
+                            }
+                        }
+                    } else {
+                        Result.failure(IllegalStateException("Native tool calling disabled in settings"))
+                    }
+                    nativeAttempt.getOrElse { err ->
+                        val msg = err.message.orEmpty().lowercase()
+                        val toolSchemaUnsupported = msg.contains("tool") ||
+                            msg.contains("function") ||
+                            msg.contains("400") ||
+                            msg.contains("unsupported")
+                        if (!toolSchemaUnsupported) throw err
+                        // Fallback for legacy endpoints without native tool_calls: inject XML schema & run loop
+                        val xmlToolsPrompt = buildString {
+                            append(effectiveSystemPrompt)
+                            append("\n\n")
+                            append(VaultAgentLoop.buildAgentSystemInstruction(activeTools))
+                        }
+                        VaultAgentLoop.run(
+                            context = appCtx,
+                            initialMessages = chatMessages,
+                            tools = activeTools,
+                            scope = toolScope,
+                            maxIterations = tuning.qaMaxAgentIterations,
+                            allowParallelReadOnly = tuning.qaParallelReadOnlyTools,
+                            onStatus = onStatus,
+                            onDelta = onDelta
+                        ) { turnMessages, streamToUser ->
+                            val request = prepareRequest(
+                                messages = turnMessages,
+                                modelLabel = label,
+                                maxTokens = tuning.qaMaxResponseTokens,
+                                agentToolsEnabled = true
+                            )
+                            CustomAiClient.shared.streamChat(
+                                config = remoteConfig,
+                                messages = request.messages,
+                                systemPrompt = xmlToolsPrompt,
+                                temperature = request.temperature,
+                                maxTokens = request.maxTokens,
+                                onDelta = { delta -> if (streamToUser) onDelta(delta) }
+                            ).getOrThrow()
+                        }
                     }
                 }
             }
@@ -778,7 +875,10 @@ object VaultGroundedQaEngine {
                     engineLabel = label,
                     isExtractiveFallback = false,
                     suggestedActions = res.suggestedActions,
-                    toolTraces = res.traces
+                    toolTraces = res.traces,
+                    tokenUsage = res.tokenUsage,
+                    loopGuardTripped = res.loopGuardTripped,
+                    artifacts = res.artifacts
                 )
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -791,7 +891,7 @@ object VaultGroundedQaEngine {
             val (model, gguf) = installedModel
             val budgetedLocalHistory = trimHistoryToBudget(
                 history = conversationHistory,
-                maxTurns = wsHistoryDepth.coerceAtMost(6),
+                maxTurns = wsHistoryDepth,
                 maxChars = LOCAL_HISTORY_CHAR_BUDGET
             )
             val localMessages = buildList {
@@ -1108,7 +1208,7 @@ object VaultGroundedQaEngine {
             val vaultRootPath = runCatching {
                 KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
             }.getOrDefault("")
-            for (rawPath in explicitPinnedFilePaths.take(4)) {
+            for (rawPath in explicitPinnedFilePaths) {
                 val file = File(rawPath)
                 if (!file.exists() || !file.isFile) continue
                 val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
@@ -1307,7 +1407,7 @@ object VaultGroundedQaEngine {
                         GroundedContextChunk(
                             sourceUri = ent.id,
                             title = ent.label.ifBlank { KnowledgeUri.displayLabel(ent.id) },
-                            text = fullText.take(1200),
+                            text = fullText,
                             score = 0.22f + lexicalBoost(fullText, ent.label),
                             chunkIndex = 0,
                             sectionLabel = "Date: ${temporalRange.matchedExpression}"
@@ -1332,7 +1432,7 @@ object VaultGroundedQaEngine {
                         GroundedContextChunk(
                             sourceUri = uri,
                             title = hit.entity.label.ifBlank { KnowledgeUri.displayLabel(uri) },
-                            text = fullText.take(900),
+                            text = fullText,
                             score = 0.14f + (hit.relation.weight * 0.04f) + lexicalBoost(fullText, hit.entity.label),
                             chunkIndex = 0,
                             sectionLabel = "Linked (${hit.relation.relationType.wire})"

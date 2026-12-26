@@ -67,10 +67,10 @@ data class PreservedUserAnnotations(
  */
 object ReadItLaterParsers {
 
-    private const val MAX_CLIP_MARKDOWN_CHARS = 100_000
+    private const val MAX_CLIP_MARKDOWN_CHARS = Int.MAX_VALUE
     private const val MAX_PDF_DOWNLOAD_BYTES = 12 * 1024 * 1024
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 8 * 1024 * 1024
-    private const val MAX_OFFLINE_INLINE_IMAGES = 24
+    private const val MAX_OFFLINE_INLINE_IMAGES = Int.MAX_VALUE
 
     private val NEGATIVE_HINT_REGEX = Regex(
         """(comment|combx|disqus|foot|header|menu|meta|nav|rss|shoutbox|sidebar|sponsor|ad-break|agegate|pagination|pager|popup|promo|related|recommend|share|social|cookie|consent|newsletter|subscribe|modal|banner|breadcrumb|toolbar|widget)""",
@@ -233,7 +233,6 @@ object ReadItLaterParsers {
                 if (commentsArr != null && commentsArr.length() > 0) {
                     val topComments = ArrayList<String>()
                     for (i in 0 until commentsArr.length()) {
-                        if (topComments.size >= 8) break
                         val c = commentsArr.optJSONObject(i)?.optJSONObject("data") ?: continue
                         if (c.optBoolean("stickied", false)) continue
                         val cBody = c.optString("body").trim()
@@ -588,7 +587,7 @@ object ReadItLaterParsers {
     }
 
     private fun extractHeroImageFromElement(root: Element, baseUrl: String?): String? {
-        for (img in root.select("img").take(20)) {
+        for (img in root.select("img")) {
             val pictureSource = img.parent()
                 ?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
                 ?.select("source")
@@ -637,7 +636,7 @@ object ReadItLaterParsers {
         if (answers.isNotEmpty()) {
             sb.appendLine()
             sb.appendLine("## Top Answers")
-            answers.take(3).forEachIndexed { idx, ans ->
+            answers.forEachIndexed { idx, ans ->
                 val isAccepted = ans.hasClass("accepted-answer")
                 val votes = ans.selectFirst(".js-vote-count")?.text()?.trim().orEmpty()
                 val ansBody = ans.selectFirst(".js-post-body, .s-prose") ?: return@forEachIndexed
@@ -1010,7 +1009,7 @@ object ReadItLaterParsers {
             if (cells.isEmpty() || cells.all { it.isBlank() }) null else cells
         }
         if (matrix.isEmpty()) return ""
-        val colCount = matrix.maxOf { it.size }.coerceAtMost(8)
+        val colCount = matrix.maxOf { it.size }
         if (colCount <= 0) return ""
 
         fun formatRow(cells: List<String>): String {

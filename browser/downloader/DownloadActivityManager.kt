@@ -168,7 +168,7 @@ object DownloadActivityManager {
         try {
             val jsonArray = JSONArray()
             // Only persist active, paused, retrying, or failed items (finished are in repository)
-            val toSave = _activities.value.filter { it.status != DownloadActivityStatus.FINISHED }.take(500)
+            val toSave = _activities.value.filter { it.status != DownloadActivityStatus.FINISHED }
             for (item in toSave) {
                 val obj = JSONObject().apply {
                     put("id", item.id)

@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.browser.web
 
 import android.content.Context
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -394,7 +396,9 @@ class BrowserHistoryManager(private val context: Context) {
                 )
             }
 
-            prefs[historyKey] = encodeSites(list.sortedByDescending { it.lastVisitedMillis }.take(100))
+            val maxHist = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(appContext).browserMaxHistory)
+            val sortedHist = list.sortedByDescending { it.lastVisitedMillis }
+            prefs[historyKey] = encodeSites(if (maxHist == Int.MAX_VALUE) sortedHist else sortedHist.take(maxHist))
         }
     }
 
@@ -514,7 +518,7 @@ class BrowserHistoryManager(private val context: Context) {
             }
 
             prefs[savedSitesKey] = encodeSites(
-                list.sortedByDescending { it.lastVisitedMillis }.take(100)
+                list.sortedByDescending { it.lastVisitedMillis }
             )
         }
     }

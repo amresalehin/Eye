@@ -79,13 +79,13 @@ object EmreKhojWebSearchProviders {
     suspend fun search(
         context: Context,
         query: String,
-        maxResults: Int = 5,
+        maxResults: Int = 20,
         client: OkHttpClient
     ): List<WebSearchHit> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isEmpty()) return@withContext emptyList()
         val config = EmreWebSearchSettings.load(context)
-        val capped = maxResults.coerceIn(1, 10)
+        val capped = maxResults.coerceIn(1, 50)
 
         val primaryHits = runCatching {
             when (config.provider) {
@@ -333,7 +333,7 @@ object EmreKhojWebSearchProviders {
             val url = item.optString("url").trim()
             val text = item.optString("text").trim().ifBlank { item.optString("summary").trim() }
             if (url.isNotEmpty()) {
-                out += WebSearchHit(title = title.ifBlank { url }, url = url, snippet = text.take(500))
+                out += WebSearchHit(title = title.ifBlank { url }, url = url, snippet = text)
             }
         }
         return out
@@ -351,7 +351,7 @@ object EmreKhojWebSearchProviders {
             val url = item.optString("url").trim()
             val snippet = item.optString("description").trim().ifBlank { item.optString("markdown").trim() }
             if (url.isNotEmpty()) {
-                out += WebSearchHit(title = title.ifBlank { url }, url = url, snippet = snippet.take(500))
+                out += WebSearchHit(title = title.ifBlank { url }, url = url, snippet = snippet)
             }
         }
         return out

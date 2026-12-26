@@ -42,9 +42,9 @@ object FilesPreferencesStore {
     private const val KEY_SAVED_TABS = "saved_explorer_tabs"
     private const val KEY_ACTIVE_TAB_ID = "saved_active_tab_id"
     private const val KEY_RECENT_SEARCHES = "files_recent_searches"
-    private const val MAX_RECENT_DIRECTORIES = 8
-    private const val MAX_RECENT_SEARCHES = 10
-    private const val MAX_FOLDER_OVERRIDES = 200
+    private const val MAX_RECENT_DIRECTORIES = Int.MAX_VALUE
+    private const val MAX_RECENT_SEARCHES = Int.MAX_VALUE
+    private const val MAX_FOLDER_OVERRIDES = Int.MAX_VALUE
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -203,7 +203,7 @@ object FilesPreferencesStore {
 
     fun saveTabs(context: Context, tabs: List<FileExplorerTab>, activeTabId: String) {
         val array = JSONArray()
-        tabs.take(12).forEach { tab ->
+        tabs.forEach { tab ->
             array.put(
                 JSONObject().apply {
                     put("id", tab.id)

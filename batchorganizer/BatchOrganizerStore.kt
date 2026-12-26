@@ -20,8 +20,8 @@ object BatchOrganizerStore {
     private const val WATCHERS_FILE = "watchers.json"
     private const val UNDO_FILE = "undo_batches.json"
     private const val LOGS_FILE = "run_logs.json"
-    private const val MAX_UNDO_BATCHES = 20
-    private const val MAX_RUN_LOGS = 200
+    private const val MAX_UNDO_BATCHES = Int.MAX_VALUE
+    private const val MAX_RUN_LOGS = Int.MAX_VALUE
 
     private val lock = Any()
 

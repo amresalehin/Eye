@@ -18,8 +18,8 @@ import kotlin.math.roundToLong
  */
 object VideoOcrFrameSamplingPolicy {
 
-    const val MAX_SAMPLED_FRAMES = 16
-    const val MAX_DEEP_READ_FRAMES = 6
+    const val MAX_SAMPLED_FRAMES = 64
+    const val MAX_DEEP_READ_FRAMES = 32
     const val MIN_SAMPLED_FRAMES = 1
     const val MAX_FRAME_DIMENSION = 1600
 
@@ -30,7 +30,7 @@ object VideoOcrFrameSamplingPolicy {
         durationMillis: Long,
         maxFrames: Int = MAX_SAMPLED_FRAMES
     ): List<Long> {
-        val safeMax = maxFrames.coerceIn(1, 32)
+        val safeMax = maxFrames.coerceIn(1, 256)
         if (durationMillis <= 0L) {
             return listOf(500_000L)
         }

@@ -52,7 +52,7 @@ object AdBlockEngine {
     private const val BUNDLED_LISTS_ASSET = "adblock/brave_default_lists.txt.gz"
     private const val CACHE_FILE_PREFIX = "brave_adblock_engine_"
     private const val CACHE_FILE_SUFFIX = ".dat"
-    private const val MAX_RECENT_URLS_PER_HOST = 40
+    private const val MAX_RECENT_URLS_PER_HOST = 500
 
     val AVAILABLE_FILTER_LISTS = listOf(
         BraveFilterListDescriptor(

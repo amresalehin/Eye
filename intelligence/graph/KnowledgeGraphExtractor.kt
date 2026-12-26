@@ -5,6 +5,8 @@ import com.amresalehin.emregallery.intelligence.ask.AiChatMessage
 import com.amresalehin.emregallery.intelligence.ask.CustomAiClient
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
+import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer
 import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeEmbedder
 import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore
@@ -76,7 +78,7 @@ object KnowledgeGraphExtractor {
         appendLine("Prefer canonical entity names and specific semantic relations over co_occurs. Do not invent facts. If nothing concrete exists, return [].")
         appendLine()
         appendLine("TEXT:")
-        append(sourceText.take(2800))
+        append(sourceText)
     }
 
     /**
@@ -87,13 +89,13 @@ object KnowledgeGraphExtractor {
         sourceText: String,
         chunkSize: Int = 2600,
         overlap: Int = 240,
-        maxChunks: Int = 4
+        maxChunks: Int = Int.MAX_VALUE
     ): List<String> {
         val clean = sourceText.trim()
         if (clean.isEmpty()) return emptyList()
         if (clean.length <= chunkSize) return listOf(clean)
 
-        val chunks = ArrayList<String>(maxChunks)
+        val chunks = ArrayList<String>()
         var start = 0
         val step = (chunkSize - overlap).coerceAtLeast(500)
         while (start < clean.length && chunks.size < maxChunks) {
@@ -146,7 +148,7 @@ object KnowledgeGraphExtractor {
         val cleanTitle = docTitle.substringBeforeLast('.').trim()
         if (cleanTitle.length < 2 || sourceText.isBlank()) return emptyList()
 
-        val sample = sourceText.take(12000)
+        val sample = sourceText
         val conceptScores = LinkedHashMap<String, Int>()
 
         // 1. Markdown headings are strong topic anchors
@@ -202,7 +204,6 @@ object KnowledgeGraphExtractor {
         // 3. Explicit ISO dates
         val seenDates = LinkedHashSet<String>()
         for (m in ISO_DATE_REGEX.findAll(sample)) {
-            if (seenDates.size >= 3) break
             seenDates.add(m.value)
         }
         for (date in seenDates) {
@@ -239,7 +240,7 @@ object KnowledgeGraphExtractor {
         if (cleanTitle.length >= 2 && hasGliner) {
             val nerEntities = GlinerOnnxNerEngine.extractEntities(
                 context = context,
-                text = sourceText.take(4000),
+                text = sourceText,
                 maxEntities = 14
             )
             for (ent in nerEntities) {
@@ -259,7 +260,7 @@ object KnowledgeGraphExtractor {
                     )
                 )
             }
-            val coCap = minOf(nerEntities.size, 5)
+            val coCap = nerEntities.size
             for (i in 0 until coCap) {
                 for (j in i + 1 until coCap) {
                     if (nerEntities[i].text.equals(nerEntities[j].text, ignoreCase = true)) continue
@@ -339,7 +340,8 @@ object KnowledgeGraphExtractor {
 
         var cloudAttemptedAndFailed = false
         if (cloudReady && remoteConfig != null) {
-            val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = 4)
+            val kgLimits = EmreLimitsStore.load(context)
+            val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc))
             val allExtracted = ArrayList<ExtractedTriple>()
             val carryoverEntities = LinkedHashSet<String>()
             val client = CustomAiClient()
@@ -384,7 +386,7 @@ object KnowledgeGraphExtractor {
                         messages = listOf(AiChatMessage(role = "user", content = prompt)),
                         systemPrompt = tripleSystem,
                         temperature = 0.1,
-                        maxTokens = 900,
+                        maxTokens = kgLimits.kgExtractionMaxTokens,
                         onDelta = { delta -> sb.append(delta) }
                     )
                 }.getOrNull()
@@ -395,7 +397,6 @@ object KnowledgeGraphExtractor {
                     val parsed = parseLlmJson(raw)
                     allExtracted.addAll(parsed)
                     for (t in parsed) {
-                        if (carryoverEntities.size >= 12) break
                         if (t.subject.length in 2..40) carryoverEntities.add(t.subject)
                         if (t.obj.length in 2..40) carryoverEntities.add(t.obj)
                     }

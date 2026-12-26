@@ -254,7 +254,7 @@ object UniversalFilePreviewEngine {
         }
     }
 
-    fun parseCsvPreview(raw: String, maxRows: Int = 100): List<List<String>> {
+    fun parseCsvPreview(raw: String, maxRows: Int = Int.MAX_VALUE): List<List<String>> {
         if (raw.isEmpty() || maxRows <= 0) return emptyList()
 
         val rows = mutableListOf<List<String>>()

@@ -237,7 +237,7 @@ internal fun EmreResearchHubContent(
             val added = uris.map { uri ->
                 ResearchPendingImage(uri = uri, displayName = resolveResearchImageName(context, uri))
             }
-            val merged = (pendingImages + added).distinctBy { it.uri }.take(4)
+            val merged = (pendingImages + added).distinctBy { it.uri }
             pendingImages = merged
         }
     }

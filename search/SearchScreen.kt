@@ -1112,7 +1112,7 @@ private fun DiscoveryContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(recentSearches.take(8), key = { it }) { recentQuery ->
+                        items(recentSearches, key = { it }) { recentQuery ->
                             Surface(
                                 modifier = Modifier
                                     .height(36.dp)

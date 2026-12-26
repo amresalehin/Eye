@@ -882,7 +882,7 @@ private fun TreeFilesViewContent(
     onInspectNode: (DiskTreeNode) -> Unit,
     onOpenFile: (DiskTreeNode) -> Unit
 ) {
-    val cappedFiles = remember(files) { files.take(500) }
+    val cappedFiles = files
     val groupedFiles = remember(cappedFiles, groupBy) {
         groupDiskTreeNodes(cappedFiles, groupBy)
     }

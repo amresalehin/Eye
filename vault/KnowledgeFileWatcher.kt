@@ -83,7 +83,7 @@ object KnowledgeFileWatcher {
         activeObservers.clear()
     }
 
-    private const val MAX_WATCHED_DIRS = 256
+    private const val MAX_WATCHED_DIRS = 4_096
 
     /**
      * Schedule all filesystem enumeration and FileObserver registration on the watcher's

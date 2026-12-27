@@ -534,39 +534,55 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setOcrModel(modelId: String) {
+        if (_uiState.value.ocr.isRunning) return
         currentOcrModel = modelId
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_OCR)
         _uiState.update { it.copy(ocr = it.ocr.copy(model = modelId, error = null)) }
         refreshOcrCountsOnly()
     }
 
     fun setOcrEngine(engineId: String) {
+        if (_uiState.value.ocr.isRunning) return
         currentOcrEngine = engineId
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_OCR)
         _uiState.update { it.copy(ocr = it.ocr.copy(engine = engineId, error = null)) }
         refreshOcrCountsOnly()
     }
 
     fun setMlKitLanguages(languages: Set<String>) {
+        if (_uiState.value.ocr.isRunning) return
         currentMlKitLanguages = languages
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_OCR)
         _uiState.update { it.copy(ocr = it.ocr.copy(mlKitLanguages = languages, error = null)) }
         refreshOcrCountsOnly()
     }
 
     fun setPpOcrScriptPacks(packs: Set<String>) {
+        if (_uiState.value.ocr.isRunning) return
         currentPpOcrScriptPacks = packs
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_OCR)
         _uiState.update { it.copy(ocr = it.ocr.copy(ppOcrScriptPacks = packs, error = null)) }
         refreshOcrCountsOnly()
     }
 
     fun setOcrIndexingFolders(allFolders: Boolean, folders: Set<String>) {
         if (_uiState.value.ocr.isRunning) return
-        val effectiveFolders = if (allFolders) emptySet() else folders
+        val effectiveFolders = if (allFolders) emptySet() else folders.mapTo(HashSet()) { OcrIndexingSettings.normalizeFolderPath(it) }
         OcrIndexingSettings.setIndexAllFolders(context, allFolders)
         OcrIndexingSettings.setSelectedFolders(context, effectiveFolders)
+        val ocrCandidateMedia = if (OcrIndexingSettings.isVideoOcrEnabled(context)) {
+            currentAllMedia.ifEmpty { currentPhotos }
+        } else {
+            currentPhotos
+        }
+        val scopedCount = OcrIndexingSettings.filterMediaForOcrIndexing(context, ocrCandidateMedia) { it.relativePath }.size
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_OCR)
         _uiState.update { state ->
             state.copy(
                 ocr = state.ocr.copy(
                     isAllFolders = allFolders,
                     selectedFolders = effectiveFolders,
+                    scopedTotalPhotos = scopedCount,
                     error = null
                 )
             )
@@ -1234,13 +1250,30 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             state.clustering.isClusteringRunning || state.yoloClustering.isClusteringRunning ||
             state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading
         ) return
-        val effectiveFolders = if (allFolders) emptySet() else folders
+        val effectiveFolders = if (allFolders) emptySet() else folders.mapTo(HashSet()) { FaceRecognitionSettings.normalizeFolderPath(it) }
         FaceRecognitionSettings.setIndexAllFolders(context, allFolders)
         FaceRecognitionSettings.setSelectedFolders(context, effectiveFolders)
+        val faceCandidateMedia = if (FaceRecognitionSettings.isVideoRecognitionEnabled(context)) {
+            currentAllMedia.ifEmpty { currentPhotos }
+        } else {
+            currentPhotos
+        }
+        val scopedCount = FaceRecognitionSettings.filterMediaForFaceIndexing(context, faceCandidateMedia) { it.relativePath }.size
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_FACE)
         _uiState.update { s ->
             s.copy(
-                faceFinding = s.faceFinding.copy(isAllFolders = allFolders, selectedFolders = effectiveFolders),
-                yoloFaceFinding = s.yoloFaceFinding.copy(isAllFolders = allFolders, selectedFolders = effectiveFolders)
+                faceFinding = s.faceFinding.copy(
+                    isAllFolders = allFolders,
+                    selectedFolders = effectiveFolders,
+                    scopedTotalPhotos = scopedCount,
+                    error = null
+                ),
+                yoloFaceFinding = s.yoloFaceFinding.copy(
+                    isAllFolders = allFolders,
+                    selectedFolders = effectiveFolders,
+                    scopedTotalPhotos = scopedCount,
+                    error = null
+                )
             )
         }
         refreshCounts()
@@ -2027,6 +2060,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val state = _uiState.value.semantic
         if (state.isRunning || state.isDownloadingModel || state.selectedProfile == profile) return
         SemanticIndexingSettings.setSelectedProfile(context, profile)
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC)
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC_MODEL)
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_KNOWLEDGE)
         val installed = SemanticModelManager.isInstalled(context, profile)
         _uiState.update {
             it.copy(
@@ -2041,6 +2077,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 )
             )
         }
+        com.amresalehin.emregallery.pkm.vault.KnowledgeLinkEvents.notifyChanged()
         refreshCounts()
     }
 
@@ -2053,11 +2090,12 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun setSemanticIndexingFolders(allFolders: Boolean, folders: Set<String>) {
         if (_uiState.value.semantic.isRunning) return
-        val effectiveFolders = if (allFolders) emptySet() else folders
+        val effectiveFolders = if (allFolders) emptySet() else folders.mapTo(HashSet()) { SemanticIndexingSettings.normalizeFolderPath(it) }
         SemanticIndexingSettings.setIndexAllFolders(context, allFolders)
         SemanticIndexingSettings.setSelectedFolders(context, effectiveFolders)
         val media = currentAllMedia.ifEmpty { currentPhotos }
         val scopedCount = SemanticIndexingSettings.filterMediaForSemanticIndexing(context, media) { it.relativePath }.size
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC)
         _uiState.update { state ->
             state.copy(
                 semantic = state.semantic.copy(

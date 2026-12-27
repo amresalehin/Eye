@@ -530,17 +530,23 @@ fun SemanticIndexingCard(
 
                     Spacer(Modifier.height(4.dp))
 
+                    val normalizedSemanticSelected = remember(semanticState.selectedFolders) {
+                        semanticState.selectedFolders.mapTo(HashSet()) {
+                            com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings.normalizeFolderPath(it)
+                        }
+                    }
                     CenteredScrollablePillRow(
                         rowModifier = Modifier.testTag("semantic_folders_horizontal_row"),
                         spacing = 8.dp
                     ) {
                         availableFolders.forEach { folder ->
-                            val selected = !semanticState.isAllFolders && folder.path in semanticState.selectedFolders
+                            val normalizedPath = com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings.normalizeFolderPath(folder.path)
+                            val selected = !semanticState.isAllFolders && normalizedPath in normalizedSemanticSelected
                             SemanticFolderChip(
                                 label = folder.name,
                                 isSelected = selected,
                                 enabled = !semanticState.isRunning,
-                                onClick = { onToggleFolder(folder.path) },
+                                onClick = { onToggleFolder(normalizedPath) },
                                 testTag = "semantic_folder_chip_${folder.path.hashCode()}"
                             )
                         }

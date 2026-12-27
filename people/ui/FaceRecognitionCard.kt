@@ -169,6 +169,11 @@ fun FaceRecognitionCard(
                 }
                 if (FaceRecognitionSettings.setActiveEngine(context, YoloFaceConstants.ENGINE_ID)) {
                     FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
+                    dismissedFaceError = null
+                    com.amresalehin.emregallery.IndexingForegroundService.clearIdleTaskSnapshot(
+                        context.applicationContext,
+                        com.amresalehin.emregallery.IndexingForegroundService.TASK_FACE
+                    )
                 }
             }
             "buffalo" -> {
@@ -178,6 +183,11 @@ fun FaceRecognitionCard(
                 }
                 if (FaceRecognitionSettings.setActiveEngine(context, BuffaloLFaceEngine.ENGINE_ID)) {
                     FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
+                    dismissedFaceError = null
+                    com.amresalehin.emregallery.IndexingForegroundService.clearIdleTaskSnapshot(
+                        context.applicationContext,
+                        com.amresalehin.emregallery.IndexingForegroundService.TASK_FACE
+                    )
                 }
             }
         }

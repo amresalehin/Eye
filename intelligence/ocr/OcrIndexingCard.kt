@@ -338,11 +338,12 @@ fun OcrIndexingCard(
                         onClick = {
                             when {
                                 isRunning || isPaused -> onToggleOcr()
+                                downloadingLanguageCode != null -> Unit
                                 isCompleted -> onReindexOcr()
                                 indexingPhotoCount > 0 -> onToggleOcr()
                             }
                         },
-                        enabled = indexingPhotoCount > 0 || ocrState.isRunning,
+                        enabled = ocrState.isRunning || (indexingPhotoCount > 0 && downloadingLanguageCode == null),
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -544,16 +545,24 @@ fun OcrIndexingCard(
                             )
                         )
 
+                        val ocrFoldersEnabled = !ocrState.isRunning && downloadingLanguageCode == null
+                        val ocrFolderAlpha = if (ocrFoldersEnabled) 1f else 0.45f
                         Surface(
                             onClick = onSelectAllFolders,
-                            enabled = !ocrState.isRunning,
+                            enabled = ocrFoldersEnabled,
                             shape = RoundedCornerShape(16.dp),
-                            color = if (ocrState.isAllFolders) MaterialTheme.colorScheme.inverseSurface
-                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            color = if (ocrState.isAllFolders) {
+                                MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (ocrFoldersEnabled) 1f else 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
                             border = BorderStroke(
                                 1.dp,
-                                if (ocrState.isAllFolders) MaterialTheme.colorScheme.inverseSurface
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                if (ocrState.isAllFolders) {
+                                    MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (ocrFoldersEnabled) 1f else 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                }
                             ),
                             modifier = Modifier
                                 .height(36.dp)
@@ -568,8 +577,7 @@ fun OcrIndexingCard(
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (ocrState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (ocrState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface
-                                            else MaterialTheme.colorScheme.onSurface
+                                        color = (if (ocrState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface).copy(alpha = ocrFolderAlpha)
                                     )
                                 )
                             }
@@ -578,6 +586,7 @@ fun OcrIndexingCard(
 
                     Spacer(Modifier.height(8.dp))
 
+                    val ocrFoldersEnabled = !ocrState.isRunning && downloadingLanguageCode == null
                     CenteredScrollablePillRow(
                         rowModifier = Modifier.testTag("ocr_folders_horizontal_row"),
                         spacing = 8.dp
@@ -589,7 +598,7 @@ fun OcrIndexingCard(
                                 isSelected = selected,
                                 onClick = { onToggleFolder(folder.path) },
                                 testTag = "ocr_folder_chip_${folder.path.hashCode()}",
-                                enabled = !ocrState.isRunning
+                                enabled = ocrFoldersEnabled
                             )
                         }
                     }
@@ -842,7 +851,7 @@ fun OcrIndexingCard(
                             IndexingCardAction(
                                 label = "Re-index",
                                 leadingIcon = Icons.Outlined.Refresh,
-                                enabled = !ocrState.isRunning && indexingPhotoCount > 0,
+                                enabled = !ocrState.isRunning && downloadingLanguageCode == null && indexingPhotoCount > 0,
                                 onClick = onReindexOcr,
                                 testTag = "ocr_action_reindex"
                             )
@@ -851,7 +860,7 @@ fun OcrIndexingCard(
                             IndexingCardAction(
                                 label = "Clear Cache",
                                 leadingIcon = Icons.Outlined.DeleteOutline,
-                                enabled = !ocrState.isRunning,
+                                enabled = !ocrState.isRunning && downloadingLanguageCode == null,
                                 isDestructive = true,
                                 onClick = onClearCache,
                                 testTag = "ocr_action_clear_cache"

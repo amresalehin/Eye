@@ -886,7 +886,11 @@ fun SpeechIndexingCard(
                         selectedOption = config.engineMode,
                         labelFor = { it.label },
                         onSelect = {
-                            if (!isTaskActive) SpeechToTextSettings.setEngineMode(context, it)
+                            if (!isTaskActive) {
+                                lastError = null
+                                IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SPEECH)
+                                SpeechToTextSettings.setEngineMode(context, it)
+                            }
                         }
                     )
 
@@ -903,7 +907,11 @@ fun SpeechIndexingCard(
                         selectedOption = config.language,
                         labelFor = { it.label },
                         onSelect = {
-                            if (!isTaskActive) SpeechToTextSettings.setLanguage(context, it)
+                            if (!isTaskActive) {
+                                lastError = null
+                                IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SPEECH)
+                                SpeechToTextSettings.setLanguage(context, it)
+                            }
                         }
                     )
 
@@ -921,7 +929,11 @@ fun SpeechIndexingCard(
                             selectedOption = config.whisperTier,
                             labelFor = { it.shortLabel },
                             onSelect = {
-                                if (!isTaskActive) SpeechToTextSettings.setWhisperTier(context, it)
+                                if (!isTaskActive) {
+                                    lastError = null
+                                    IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SPEECH)
+                                    SpeechToTextSettings.setWhisperTier(context, it)
+                                }
                             }
                         )
                     }
@@ -959,6 +971,8 @@ fun SpeechIndexingCard(
                                 .height(36.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable(enabled = !isTaskActive) {
+                                    lastError = null
+                                    IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SPEECH)
                                     SpeechToTextSettings.setAudioTranscriptionFolders(context, emptySet())
                                 }
                                 .testTag("speech_all_folders")
@@ -1017,6 +1031,8 @@ fun SpeechIndexingCard(
                                         .height(36.dp)
                                         .clip(RoundedCornerShape(16.dp))
                                         .clickable(enabled = !isTaskActive) {
+                                            lastError = null
+                                            IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SPEECH)
                                             toggleFolder(folder.absolutePath)
                                         }
                                 ) {

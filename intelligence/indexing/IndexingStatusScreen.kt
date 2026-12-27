@@ -402,13 +402,22 @@ fun IndexingStatusScreen(
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.semantic.isAllFolders
-                    val availablePaths = availableFolders.mapTo(HashSet()) { it.path }
-                    val currentSelected = uiState.semantic.selectedFolders.filterTo(HashSet()) { it in availablePaths }
+                    val normalizedTarget = com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings.normalizeFolderPath(folderPath)
+                    val availablePaths = availableFolders.mapTo(HashSet()) {
+                        com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings.normalizeFolderPath(it.path)
+                    }
+                    val currentSelected = uiState.semantic.selectedFolders
+                        .map { com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings.normalizeFolderPath(it) }
+                        .filterTo(HashSet()) { it in availablePaths }
                     if (isAll) {
-                        viewModel.setSemanticIndexingFolders(allFolders = false, folders = setOf(folderPath))
+                        if (availablePaths.size <= 1) {
+                            viewModel.setSemanticIndexingFolders(allFolders = true, folders = emptySet())
+                        } else {
+                            viewModel.setSemanticIndexingFolders(allFolders = false, folders = setOf(normalizedTarget))
+                        }
                     } else {
-                        val next = if (folderPath in currentSelected) currentSelected - folderPath
-                            else currentSelected + folderPath
+                        val next = if (normalizedTarget in currentSelected) currentSelected - normalizedTarget
+                            else currentSelected + normalizedTarget
                         if (next.isEmpty() || (availablePaths.isNotEmpty() && next.size >= availablePaths.size)) {
                             viewModel.setSemanticIndexingFolders(allFolders = true, folders = emptySet())
                         } else {

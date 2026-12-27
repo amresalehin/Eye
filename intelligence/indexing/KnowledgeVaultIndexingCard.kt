@@ -749,17 +749,19 @@ fun KnowledgeVaultIndexingCard(
                             )
                         )
 
+                        val foldersEnabled = !isTaskActive && !isClearingIndex && !isDownloadingModel
+                        val folderAlpha = if (foldersEnabled) 1f else 0.45f
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = if (snapshot.fullStorageEnabled) {
-                                MaterialTheme.colorScheme.inverseSurface
+                                MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             },
                             border = BorderStroke(
                                 1.dp,
                                 if (snapshot.fullStorageEnabled) {
-                                    MaterialTheme.colorScheme.inverseSurface
+                                    MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                                 }
@@ -767,7 +769,12 @@ fun KnowledgeVaultIndexingCard(
                             modifier = Modifier
                                 .height(36.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable(enabled = !isTaskActive) {
+                                .clickable(enabled = foldersEnabled) {
+                                    lastError = null
+                                    IndexingForegroundService.clearIdleTaskSnapshot(
+                                        context.applicationContext,
+                                        IndexingForegroundService.TASK_KNOWLEDGE
+                                    )
                                     KnowledgeVaultManager.setFullStorageIndexingEnabled(
                                         context.applicationContext,
                                         !snapshot.fullStorageEnabled
@@ -785,11 +792,11 @@ fun KnowledgeVaultIndexingCard(
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (snapshot.fullStorageEnabled) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (snapshot.fullStorageEnabled) {
+                                        color = (if (snapshot.fullStorageEnabled) {
                                             MaterialTheme.colorScheme.inverseOnSurface
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
-                                        }
+                                        }).copy(alpha = folderAlpha)
                                     )
                                 )
                             }
@@ -797,6 +804,7 @@ fun KnowledgeVaultIndexingCard(
                     }
 
                     if (quickStorageFolders.isNotEmpty()) {
+                        val foldersEnabled = !isTaskActive && !isClearingIndex && !isDownloadingModel
                         Spacer(Modifier.height(4.dp))
                         CenteredScrollablePillRow(
                             rowModifier = Modifier.testTag("knowledge_folders_horizontal_row"),
@@ -807,14 +815,14 @@ fun KnowledgeVaultIndexingCard(
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = if (isSelected) {
-                                        MaterialTheme.colorScheme.inverseSurface
+                                        MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainerHigh
                                     },
                                     border = BorderStroke(
                                         1.dp,
                                         if (isSelected) {
-                                            MaterialTheme.colorScheme.inverseSurface
+                                            MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
                                         } else {
                                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                                         }
@@ -822,7 +830,12 @@ fun KnowledgeVaultIndexingCard(
                                     modifier = Modifier
                                         .height(36.dp)
                                         .clip(RoundedCornerShape(16.dp))
-                                        .clickable(enabled = !isTaskActive) {
+                                        .clickable(enabled = foldersEnabled) {
+                                            lastError = null
+                                            IndexingForegroundService.clearIdleTaskSnapshot(
+                                                context.applicationContext,
+                                                IndexingForegroundService.TASK_KNOWLEDGE
+                                            )
                                             scope.launch {
                                                 withContext(Dispatchers.IO) {
                                                     if (snapshot.fullStorageEnabled) {

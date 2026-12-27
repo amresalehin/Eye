@@ -37,12 +37,13 @@ object OcrIndexingSettings {
     }
 
     fun setSelectedFolders(context: Context, folders: Set<String>) {
-        preferences(context).edit().putStringSet(KEY_SELECTED_FOLDERS, HashSet(folders)).apply()
+        val normalized = folders.mapTo(HashSet()) { normalizeFolderPath(it) }
+        preferences(context).edit().putStringSet(KEY_SELECTED_FOLDERS, normalized).apply()
         OcrSyncEvents.notifyFolderScopeChanged()
     }
 
     fun normalizeFolderPath(relativePath: String): String =
-        relativePath.trim().trim('/').ifBlank { "Internal storage" }
+        relativePath.replace('\\', '/').trim().trim('/').ifBlank { "Internal storage" }
 
     fun <T> filterMediaForOcrIndexing(
         context: Context,

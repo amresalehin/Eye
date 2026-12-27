@@ -702,7 +702,7 @@ class SearchEngine(private val context: Context) {
 
         (customDiscoveryCandidates + geoDiscoveryCandidates)
             .sortedWith(compareByDescending<Pair<Int, DiscoveryEntityItem>> { it.first }.thenBy { it.second.title.lowercase(Locale.ROOT) })
-            .take(12)
+            .take(48)
             .forEach { (_, item) -> placeItems.add(item) }
 
         // 3. Real Albums

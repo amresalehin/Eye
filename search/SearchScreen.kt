@@ -1023,6 +1023,7 @@ fun SearchScreen(
  * Discovery Content for State A.
  * Strictly uses real app data. Omits empty sections!
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiscoveryContent(
     discoveryData: DiscoveryData?,
@@ -1052,6 +1053,8 @@ private fun DiscoveryContent(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val discoveryListState = rememberLazyListState()
+    var expandedDiscoverySections by remember { mutableStateOf<Set<SearchSuggestionSectionId>>(emptySet()) }
+    val sectionDividerColor = dividerCol.copy(alpha = if (isDark) 0.45f else 0.65f)
 
     LaunchedEffect(discoveryListState.isScrollInProgress) {
         if (discoveryListState.isScrollInProgress) {
@@ -1277,93 +1280,124 @@ private fun DiscoveryContent(
                     }
                 }
                 SearchSuggestionSectionId.PEOPLE -> {
-        // 3. Real People (Horizontal strip of recognized person clusters)
+        // 3. Real People (Horizontal strip or expanded grid with See all)
         if (discoveryData != null && discoveryData.people.isNotEmpty()) {
-            item {
+            val isPeopleExpanded = SearchSuggestionSectionId.PEOPLE in expandedDiscoverySections
+            item(key = "discovery_section_people") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "People",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        ),
-                        color = textColor
+                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                    DiscoverySectionHeader(
+                        title = "People",
+                        totalCount = discoveryData.people.size,
+                        collapseThreshold = 4,
+                        isExpanded = isPeopleExpanded,
+                        onToggleExpand = {
+                            expandedDiscoverySections = if (isPeopleExpanded) {
+                                expandedDiscoverySections - SearchSuggestionSectionId.PEOPLE
+                            } else {
+                                expandedDiscoverySections + SearchSuggestionSectionId.PEOPLE
+                            }
+                        },
+                        textColor = textColor,
+                        secondaryText = secondaryText,
+                        seeAllTestTag = "discovery_people_see_all"
                     )
 
-                    LazyRow(
-                        flingBehavior = rememberGalleryFlingBehavior(),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(discoveryData.people, key = { it.id }) { person ->
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(72.dp)
-                                    .clickable { onSelectEntity(person) }
-                                    .testTag("discovery_person_${person.id}")
-                            ) {
-                                if (person.isPerson && person.personEngineId != null) {
-                                    Surface(
-                                        modifier = Modifier.size(64.dp),
-                                        shape = CircleShape,
-                                        color = cardSurface,
-                                        border = BorderStroke(1.dp, dividerCol)
-                                    ) {
-                                        FaceCropThumbnail(
-                                            mediaUri = person.thumbnailUri,
-                                            faceIndex = person.personFaceIndex,
-                                            engineId = person.personEngineId
-                                                ?: FaceRecognitionSettings.getActiveEngine(context),
-                                            contentDescription = person.title.takeIf { it.isNotBlank() } ?: "Person",
-                                            fallbackText = person.title.takeIf { it.isNotBlank() },
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(CircleShape)
-                                        )
-                                    }
-                                } else if (person.thumbnailUri != null) {
-                                    AsyncImage(
-                                        model = remember(person.thumbnailUri, context) {
-                                            ThumbnailUtils.buildThumbnailRequest(context, person.thumbnailUri)
-                                        },
-                                        contentDescription = person.title,
+                    val renderPersonTile: @Composable (DiscoveryEntityItem, Modifier) -> Unit = { person, tileModifier ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = tileModifier
+                                .clickable { onSelectEntity(person) }
+                                .testTag("discovery_person_${person.id}")
+                        ) {
+                            if (person.isPerson && person.personEngineId != null) {
+                                Surface(
+                                    modifier = Modifier.size(64.dp),
+                                    shape = CircleShape,
+                                    color = cardSurface,
+                                    border = BorderStroke(1.dp, dividerCol)
+                                ) {
+                                    FaceCropThumbnail(
+                                        mediaUri = person.thumbnailUri,
+                                        faceIndex = person.personFaceIndex,
+                                        engineId = person.personEngineId
+                                            ?: FaceRecognitionSettings.getActiveEngine(context),
+                                        contentDescription = person.title.takeIf { it.isNotBlank() } ?: "Person",
+                                        fallbackText = person.title.takeIf { it.isNotBlank() },
                                         modifier = Modifier
-                                            .size(64.dp)
+                                            .fillMaxSize()
                                             .clip(CircleShape)
-                                            .border(1.dp, dividerCol, CircleShape),
-                                        contentScale = ContentScale.Crop
                                     )
-                                } else {
-                                    Surface(
-                                        modifier = Modifier.size(64.dp),
-                                        shape = CircleShape,
-                                        color = cardSurface,
-                                        border = BorderStroke(1.dp, dividerCol)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Outlined.Person, null, tint = secondaryText, modifier = Modifier.size(28.dp))
-                                        }
+                                }
+                            } else if (person.thumbnailUri != null) {
+                                AsyncImage(
+                                    model = remember(person.thumbnailUri, context) {
+                                        ThumbnailUtils.buildThumbnailRequest(context, person.thumbnailUri)
+                                    },
+                                    contentDescription = person.title,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(CircleShape)
+                                        .border(1.dp, dividerCol, CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.size(64.dp),
+                                    shape = CircleShape,
+                                    color = cardSurface,
+                                    border = BorderStroke(1.dp, dividerCol)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Outlined.Person, null, tint = secondaryText, modifier = Modifier.size(28.dp))
                                     }
                                 }
-                                if (person.title.isNotBlank()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = person.title,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                        color = textColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            }
+                            if (person.title.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = person.title,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                    color = textColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!person.subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = person.subtitle,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                    color = secondaryText,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (isPeopleExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            discoveryData.people.chunked(4).forEach { rowPeople ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowPeople.forEach { person ->
+                                        renderPersonTile(person, Modifier.weight(1f))
+                                    }
+                                    repeat(4 - rowPeople.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
-                                if (!person.subtitle.isNullOrBlank()) {
-                                    Text(
-                                        text = person.subtitle,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                        color = secondaryText,
-                                        maxLines = 1
-                                    )
-                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(discoveryData.people, key = { it.id }) { person ->
+                                renderPersonTile(person, Modifier.width(72.dp))
                             }
                         }
                     }
@@ -1373,76 +1407,107 @@ private fun DiscoveryContent(
 
                 }
                 SearchSuggestionSectionId.PLACES -> {
-        // 4. Real Places (Horizontal strip of indexed locations)
+        // 4. Real Places (Horizontal strip or expanded 3-column grid with See all)
         if (discoveryData != null && discoveryData.places.isNotEmpty()) {
-            item {
+            val isPlacesExpanded = SearchSuggestionSectionId.PLACES in expandedDiscoverySections
+            item(key = "discovery_section_places") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Places",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        ),
-                        color = textColor
+                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                    DiscoverySectionHeader(
+                        title = "Places",
+                        totalCount = discoveryData.places.size,
+                        collapseThreshold = 3,
+                        isExpanded = isPlacesExpanded,
+                        onToggleExpand = {
+                            expandedDiscoverySections = if (isPlacesExpanded) {
+                                expandedDiscoverySections - SearchSuggestionSectionId.PLACES
+                            } else {
+                                expandedDiscoverySections + SearchSuggestionSectionId.PLACES
+                            }
+                        },
+                        textColor = textColor,
+                        secondaryText = secondaryText,
+                        seeAllTestTag = "discovery_places_see_all"
                     )
 
-                    LazyRow(
-                        flingBehavior = rememberGalleryFlingBehavior(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(discoveryData.places, key = { it.id }) { place ->
-                            Surface(
-                                modifier = Modifier
-                                    .width(118.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSelectEntity(place) }
-                                    .testTag("discovery_place_${place.id}"),
-                                shape = RoundedCornerShape(12.dp),
-                                color = cardSurface,
-                                border = BorderStroke(1.dp, dividerCol)
-                            ) {
-                                Column {
-                                    if (place.thumbnailUri != null) {
-                                        AsyncImage(
-                                            model = remember(place.thumbnailUri, context) {
-                                                ThumbnailUtils.buildThumbnailRequest(context, place.thumbnailUri)
-                                            },
-                                            contentDescription = place.title,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(76.dp),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(76.dp)
-                                                .background(dividerCol.copy(alpha = 0.5f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Outlined.Place, null, tint = secondaryText)
-                                        }
-                                    }
-                                    Column(Modifier.padding(8.dp)) {
-                                        Text(
-                                            text = place.title,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = textColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (!place.subtitle.isNullOrBlank()) {
-                                            Text(
-                                                text = place.subtitle,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                                color = secondaryText,
-                                                maxLines = 1
-                                            )
-                                        }
+                    val renderPlaceCard: @Composable (DiscoveryEntityItem, Modifier) -> Unit = { place, cardModifier ->
+                        Surface(
+                            modifier = cardModifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectEntity(place) }
+                                .testTag("discovery_place_${place.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = cardSurface,
+                            border = BorderStroke(1.dp, dividerCol)
+                        ) {
+                            Column {
+                                if (place.thumbnailUri != null) {
+                                    AsyncImage(
+                                        model = remember(place.thumbnailUri, context) {
+                                            ThumbnailUtils.buildThumbnailRequest(context, place.thumbnailUri)
+                                        },
+                                        contentDescription = place.title,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(76.dp),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(76.dp)
+                                            .background(dividerCol.copy(alpha = 0.5f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Outlined.Place, null, tint = secondaryText)
                                     }
                                 }
+                                Column(Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = place.title,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!place.subtitle.isNullOrBlank()) {
+                                        Text(
+                                            text = place.subtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = secondaryText,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isPlacesExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            discoveryData.places.chunked(3).forEach { rowPlaces ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowPlaces.forEach { place ->
+                                        renderPlaceCard(place, Modifier.weight(1f))
+                                    }
+                                    repeat(3 - rowPlaces.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(discoveryData.places, key = { it.id }) { place ->
+                                renderPlaceCard(place, Modifier.width(118.dp))
                             }
                         }
                     }
@@ -1452,76 +1517,107 @@ private fun DiscoveryContent(
 
                 }
                 SearchSuggestionSectionId.ALBUMS -> {
-        // 5. Real Albums (Horizontal strip of existing albums)
+        // 5. Real Albums (Horizontal strip or expanded 3-column grid with See all)
         if (discoveryData != null && discoveryData.albums.isNotEmpty()) {
-            item {
+            val isAlbumsExpanded = SearchSuggestionSectionId.ALBUMS in expandedDiscoverySections
+            item(key = "discovery_section_albums") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Albums",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        ),
-                        color = textColor
+                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                    DiscoverySectionHeader(
+                        title = "Albums",
+                        totalCount = discoveryData.albums.size,
+                        collapseThreshold = 3,
+                        isExpanded = isAlbumsExpanded,
+                        onToggleExpand = {
+                            expandedDiscoverySections = if (isAlbumsExpanded) {
+                                expandedDiscoverySections - SearchSuggestionSectionId.ALBUMS
+                            } else {
+                                expandedDiscoverySections + SearchSuggestionSectionId.ALBUMS
+                            }
+                        },
+                        textColor = textColor,
+                        secondaryText = secondaryText,
+                        seeAllTestTag = "discovery_albums_see_all"
                     )
 
-                    LazyRow(
-                        flingBehavior = rememberGalleryFlingBehavior(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(discoveryData.albums, key = { it.id }) { album ->
-                            Surface(
-                                modifier = Modifier
-                                    .width(118.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSelectEntity(album) }
-                                    .testTag("discovery_album_${album.id}"),
-                                shape = RoundedCornerShape(12.dp),
-                                color = cardSurface,
-                                border = BorderStroke(1.dp, dividerCol)
-                            ) {
-                                Column {
-                                    if (album.thumbnailUri != null) {
-                                        AsyncImage(
-                                            model = remember(album.thumbnailUri, context) {
-                                                ThumbnailUtils.buildThumbnailRequest(context, album.thumbnailUri)
-                                            },
-                                            contentDescription = album.title,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(76.dp),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(76.dp)
-                                                .background(dividerCol.copy(alpha = 0.5f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Outlined.PhotoAlbum, null, tint = secondaryText)
-                                        }
-                                    }
-                                    Column(Modifier.padding(8.dp)) {
-                                        Text(
-                                            text = album.title,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = textColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (!album.subtitle.isNullOrBlank()) {
-                                            Text(
-                                                text = album.subtitle,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                                color = secondaryText,
-                                                maxLines = 1
-                                            )
-                                        }
+                    val renderAlbumCard: @Composable (DiscoveryEntityItem, Modifier) -> Unit = { album, cardModifier ->
+                        Surface(
+                            modifier = cardModifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectEntity(album) }
+                                .testTag("discovery_album_${album.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = cardSurface,
+                            border = BorderStroke(1.dp, dividerCol)
+                        ) {
+                            Column {
+                                if (album.thumbnailUri != null) {
+                                    AsyncImage(
+                                        model = remember(album.thumbnailUri, context) {
+                                            ThumbnailUtils.buildThumbnailRequest(context, album.thumbnailUri)
+                                        },
+                                        contentDescription = album.title,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(76.dp),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(76.dp)
+                                            .background(dividerCol.copy(alpha = 0.5f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Outlined.PhotoAlbum, null, tint = secondaryText)
                                     }
                                 }
+                                Column(Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = album.title,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!album.subtitle.isNullOrBlank()) {
+                                        Text(
+                                            text = album.subtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = secondaryText,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isAlbumsExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            discoveryData.albums.chunked(3).forEach { rowAlbums ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowAlbums.forEach { album ->
+                                        renderAlbumCard(album, Modifier.weight(1f))
+                                    }
+                                    repeat(3 - rowAlbums.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(discoveryData.albums, key = { it.id }) { album ->
+                                renderAlbumCard(album, Modifier.width(118.dp))
                             }
                         }
                     }
@@ -1533,75 +1629,106 @@ private fun DiscoveryContent(
                 SearchSuggestionSectionId.FOLDERS -> {
         // 6. Device folders stay visually separate from user-created Albums.
         if (discoveryData != null && discoveryData.folders.isNotEmpty()) {
-            item {
+            val isFoldersExpanded = SearchSuggestionSectionId.FOLDERS in expandedDiscoverySections
+            item(key = "discovery_section_folders") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Folders",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        ),
-                        color = textColor
+                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                    DiscoverySectionHeader(
+                        title = "Folders",
+                        totalCount = discoveryData.folders.size,
+                        collapseThreshold = 3,
+                        isExpanded = isFoldersExpanded,
+                        onToggleExpand = {
+                            expandedDiscoverySections = if (isFoldersExpanded) {
+                                expandedDiscoverySections - SearchSuggestionSectionId.FOLDERS
+                            } else {
+                                expandedDiscoverySections + SearchSuggestionSectionId.FOLDERS
+                            }
+                        },
+                        textColor = textColor,
+                        secondaryText = secondaryText,
+                        seeAllTestTag = "discovery_folders_see_all"
                     )
 
-                    LazyRow(
-                        flingBehavior = rememberGalleryFlingBehavior(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(discoveryData.folders, key = { it.id }) { folder ->
-                            Surface(
-                                modifier = Modifier
-                                    .width(118.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSelectEntity(folder) }
-                                    .testTag("discovery_folder_${folder.id}"),
-                                shape = RoundedCornerShape(12.dp),
-                                color = cardSurface,
-                                border = BorderStroke(1.dp, dividerCol)
-                            ) {
-                                Column {
-                                    if (folder.thumbnailUri != null) {
-                                        AsyncImage(
-                                            model = remember(folder.thumbnailUri, context) {
-                                                ThumbnailUtils.buildThumbnailRequest(context, folder.thumbnailUri)
-                                            },
-                                            contentDescription = folder.title,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(76.dp),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(76.dp)
-                                                .background(dividerCol.copy(alpha = 0.5f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Outlined.Folder, null, tint = secondaryText)
-                                        }
-                                    }
-                                    Column(Modifier.padding(8.dp)) {
-                                        Text(
-                                            text = folder.title,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = textColor,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (!folder.subtitle.isNullOrBlank()) {
-                                            Text(
-                                                text = folder.subtitle,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                                color = secondaryText,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                    val renderFolderCard: @Composable (DiscoveryEntityItem, Modifier) -> Unit = { folder, cardModifier ->
+                        Surface(
+                            modifier = cardModifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectEntity(folder) }
+                                .testTag("discovery_folder_${folder.id}"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = cardSurface,
+                            border = BorderStroke(1.dp, dividerCol)
+                        ) {
+                            Column {
+                                if (folder.thumbnailUri != null) {
+                                    AsyncImage(
+                                        model = remember(folder.thumbnailUri, context) {
+                                            ThumbnailUtils.buildThumbnailRequest(context, folder.thumbnailUri)
+                                        },
+                                        contentDescription = folder.title,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(76.dp),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(76.dp)
+                                            .background(dividerCol.copy(alpha = 0.5f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Outlined.Folder, null, tint = secondaryText)
                                     }
                                 }
+                                Column(Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = folder.title,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!folder.subtitle.isNullOrBlank()) {
+                                        Text(
+                                            text = folder.subtitle,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                            color = secondaryText,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isFoldersExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            discoveryData.folders.chunked(3).forEach { rowFolders ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowFolders.forEach { folder ->
+                                        renderFolderCard(folder, Modifier.weight(1f))
+                                    }
+                                    repeat(3 - rowFolders.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(discoveryData.folders, key = { it.id }) { folder ->
+                                renderFolderCard(folder, Modifier.width(118.dp))
                             }
                         }
                     }
@@ -1611,46 +1738,72 @@ private fun DiscoveryContent(
 
                 }
                 SearchSuggestionSectionId.TAGS -> {
-        // 7. Real Tags (If user has created tags)
+        // 7. Real Tags (Horizontal strip or expanded FlowRow with See all)
         if (discoveryData != null && discoveryData.tags.isNotEmpty()) {
-            item {
+            val isTagsExpanded = SearchSuggestionSectionId.TAGS in expandedDiscoverySections
+            item(key = "discovery_section_tags") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Tags",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        ),
-                        color = textColor
+                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                    DiscoverySectionHeader(
+                        title = "Tags",
+                        totalCount = discoveryData.tags.size,
+                        collapseThreshold = 5,
+                        isExpanded = isTagsExpanded,
+                        onToggleExpand = {
+                            expandedDiscoverySections = if (isTagsExpanded) {
+                                expandedDiscoverySections - SearchSuggestionSectionId.TAGS
+                            } else {
+                                expandedDiscoverySections + SearchSuggestionSectionId.TAGS
+                            }
+                        },
+                        textColor = textColor,
+                        secondaryText = secondaryText,
+                        seeAllTestTag = "discovery_tags_see_all"
                     )
 
-                    LazyRow(
-                        flingBehavior = rememberGalleryFlingBehavior(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(discoveryData.tags, key = { it.id }) { tag ->
-                            Surface(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onSelectEntity(tag) }
-                                    .testTag("discovery_tag_${tag.id}"),
-                                shape = CircleShape,
-                                color = cardSurface,
-                                border = BorderStroke(1.dp, dividerCol)
+                    val renderTagChip: @Composable (DiscoveryEntityItem) -> Unit = { tag ->
+                        Surface(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .clickable { onSelectEntity(tag) }
+                                .testTag("discovery_tag_${tag.id}"),
+                            shape = CircleShape,
+                            color = cardSurface,
+                            border = BorderStroke(1.dp, dividerCol)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(Icons.Default.Tag, null, modifier = Modifier.size(15.dp), tint = secondaryText)
-                                    Text(text = tag.title, style = MaterialTheme.typography.labelMedium, color = textColor)
-                                    if (!tag.subtitle.isNullOrBlank()) {
-                                        Text(text = tag.subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = secondaryText)
-                                    }
+                                Icon(Icons.Default.Tag, null, modifier = Modifier.size(15.dp), tint = secondaryText)
+                                Text(text = tag.title, style = MaterialTheme.typography.labelMedium, color = textColor)
+                                if (!tag.subtitle.isNullOrBlank()) {
+                                    Text(text = tag.subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = secondaryText)
                                 }
+                            }
+                        }
+                    }
+
+                    if (isTagsExpanded) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            discoveryData.tags.forEach { tag ->
+                                renderTagChip(tag)
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(discoveryData.tags, key = { it.id }) { tag ->
+                                renderTagChip(tag)
                             }
                         }
                     }
@@ -1687,6 +1840,45 @@ private fun DiscoveryContent(
             CustomizeSearchSuggestionsFooterButton(
                 onClick = onOpenCustomizeSuggestions,
                 isDark = isDark
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscoverySectionHeader(
+    title: String,
+    totalCount: Int,
+    collapseThreshold: Int,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    textColor: Color,
+    secondaryText: Color,
+    seeAllTestTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            ),
+            color = textColor
+        )
+        if (totalCount > collapseThreshold) {
+            Text(
+                text = if (isExpanded) "Show less" else "See all ($totalCount)",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = secondaryText,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag(seeAllTestTag)
             )
         }
     }

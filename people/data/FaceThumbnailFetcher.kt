@@ -204,6 +204,58 @@ class FaceThumbnailFetcher(
          * Pre-generates and persists the 256x256 JPEG avatar crop directly from an already-decoded
          * bitmap during face indexing, avoiding a second MediaStore open/decode when People opens.
          */
+        /**
+         * Synchronously extracts a small 256x256 avatar crop from an already-decoded bitmap
+         * and returns `(cacheFile, croppedBitmap)` so JPEG compression + disk I/O can run
+         * asynchronously off the inference thread. Returns null if already cached or invalid.
+         */
+        fun extractFaceCropForAsyncPersist(
+            context: Context,
+            mediaUri: String,
+            faceIndex: Int,
+            engineId: String,
+            bitmap: Bitmap,
+            originalWidth: Int,
+            originalHeight: Int,
+            box: RectF,
+            cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
+            squareCrop: Boolean = true
+        ): Pair<File, Bitmap>? {
+            if (mediaUri.isBlank() || bitmap.isRecycled) return null
+            val normBox = normalizeBox(box, originalWidth, originalHeight) ?: return null
+            val cacheKey = buildCacheKey(
+                uriString = mediaUri,
+                faceIndex = faceIndex,
+                engineId = engineId,
+                bounds = box,
+                cropExpansion = cropExpansion,
+                squareCrop = squareCrop
+            )
+            val cacheFile = diskCacheFile(context.applicationContext, cacheKey)
+            if (cacheFile.exists() && cacheFile.length() > 0L) return null
+            val cropped = runCatching {
+                cropSquareFace(bitmap, normBox, cropExpansion, CROP_SIZE)
+            }.getOrNull() ?: return null
+            return cacheFile to cropped
+        }
+
+        /**
+         * Persists an extracted avatar bitmap to disk and always recycles it.
+         */
+        fun persistExtractedFaceCrop(cacheFile: File, cropped: Bitmap) {
+            try {
+                if (cropped.isRecycled) return
+                runCatching {
+                    cacheFile.parentFile?.mkdirs()
+                    val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
+                    tmp.outputStream().use { out -> cropped.compress(Bitmap.CompressFormat.JPEG, 85, out) }
+                    if (!tmp.renameTo(cacheFile)) tmp.delete()
+                }
+            } finally {
+                if (!cropped.isRecycled) cropped.recycle()
+            }
+        }
+
         fun warmFaceCropFromBitmap(
             context: Context,
             mediaUri: String,
@@ -216,31 +268,19 @@ class FaceThumbnailFetcher(
             cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
             squareCrop: Boolean = true
         ) {
-            if (mediaUri.isBlank() || bitmap.isRecycled) return
-            val normBox = normalizeBox(box, originalWidth, originalHeight) ?: return
-            val cacheKey = buildCacheKey(
-                uriString = mediaUri,
+            val pair = extractFaceCropForAsyncPersist(
+                context = context,
+                mediaUri = mediaUri,
                 faceIndex = faceIndex,
                 engineId = engineId,
-                bounds = box,
+                bitmap = bitmap,
+                originalWidth = originalWidth,
+                originalHeight = originalHeight,
+                box = box,
                 cropExpansion = cropExpansion,
                 squareCrop = squareCrop
-            )
-            val cacheFile = diskCacheFile(context.applicationContext, cacheKey)
-            if (cacheFile.exists() && cacheFile.length() > 0L) return
-            val cropped = runCatching {
-                cropSquareFace(bitmap, normBox, cropExpansion, CROP_SIZE)
-            }.getOrNull() ?: return
-            try {
-                runCatching {
-                    cacheFile.parentFile?.mkdirs()
-                    val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
-                    tmp.outputStream().use { out -> cropped.compress(Bitmap.CompressFormat.JPEG, 88, out) }
-                    if (!tmp.renameTo(cacheFile)) tmp.delete()
-                }
-            } finally {
-                if (!cropped.isRecycled) cropped.recycle()
-            }
+            ) ?: return
+            persistExtractedFaceCrop(pair.first, pair.second)
         }
 
         /**

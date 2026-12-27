@@ -36,41 +36,92 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val detectorSession: OrtSession
     private val recognitionSession: OrtSession
+    private val detectorInputName: String
+    private val recognitionInputName: String
+    private val detectorOutputLastDims: List<Pair<String, Int>>
+    @Volatile
+    private var recognitionSupportsDynamicBatch: Boolean
+
+    // Reusable buffers guarded by inferenceLock to eliminate ~10MB/photo GC churn
+    private val inferenceLock = Any()
+    private val detCanvasBmp: Bitmap = Bitmap.createBitmap(DETECT_SIZE, DETECT_SIZE, Bitmap.Config.ARGB_8888)
+    private val detCanvas: Canvas = Canvas(detCanvasBmp)
+    private val filterPaint: Paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val alignPaint: Paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val detDstRect: RectF = RectF()
+    private val detPixels: IntArray = IntArray(DETECT_SIZE * DETECT_SIZE)
+    private val detInput: FloatArray = FloatArray(3 * DETECT_SIZE * DETECT_SIZE)
+    private val facePixels: IntArray = IntArray(RECOGNITION_SIZE * RECOGNITION_SIZE)
+    private val singleFaceInput: FloatArray = FloatArray(3 * RECOGNITION_SIZE * RECOGNITION_SIZE)
+    private val lapGray: FloatArray = FloatArray(RECOGNITION_SIZE * RECOGNITION_SIZE)
 
     init {
         val dir = getModelDir(context)
         var det: OrtSession? = null
         try {
             OrtSession.SessionOptions().use { opts ->
-                opts.setIntraOpNumThreads(max(1, min(4, Runtime.getRuntime().availableProcessors() / 2)))
-                opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                YoloFacePipeline.configureFastSessionOptions(opts)
                 det = env.createSession(File(dir, DETECTOR_FILE).absolutePath, opts)
                 recognitionSession = env.createSession(File(dir, RECOGNITION_FILE).absolutePath, opts)
             }
             detectorSession = requireNotNull(det)
+            detectorInputName = detectorSession.inputNames.first()
+            recognitionInputName = recognitionSession.inputNames.first()
+            detectorOutputLastDims = detectorSession.outputNames.map { name ->
+                val infoShape = (detectorSession.outputInfo[name]?.info as? ai.onnxruntime.TensorInfo)?.shape
+                name to (infoShape?.lastOrNull()?.toInt() ?: 1)
+            }
+            val recShape = (recognitionSession.inputInfo[recognitionInputName]?.info as? ai.onnxruntime.TensorInfo)?.shape
+            recognitionSupportsDynamicBatch = recShape != null && recShape.size == 4 && recShape[0] <= 0L
         } catch (t: Throwable) {
             runCatching { det?.close() }
+            runCatching { if (!detCanvasBmp.isRecycled) detCanvasBmp.recycle() }
             throw t
         }
     }
 
     override fun detectAndEmbed(bitmap: Bitmap, minScore: Float): List<RawFaceDetection> {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return emptyList()
-        val detections = detectFaces(bitmap, minScore.coerceIn(0.15f, 0.95f))
-        if (detections.isEmpty()) return emptyList()
-        return detections.mapNotNull { det ->
-            val aligned = YoloFacePipeline.alignFace(bitmap, det) ?: return@mapNotNull null
+        synchronized(inferenceLock) {
+            val detections = detectFacesLocked(bitmap, minScore.coerceIn(0.15f, 0.95f))
+            if (detections.isEmpty()) return emptyList()
+
+            val alignedFaces = ArrayList<Bitmap>(detections.size)
+            val keptDetections = ArrayList<RawFaceDetection>(detections.size)
+            val directions = ArrayList<FaceDirection>(detections.size)
+            val blurs = FloatArray(detections.size)
+
             try {
-                val direction = YoloFacePipeline.estimateFaceDirection(det.landmarks)
-                val blur = YoloFacePipeline.computeLaplacianVariance(aligned, direction)
-                val embedding = inferEmbedding(aligned) ?: return@mapNotNull null
-                det.copy(
-                    embedding = embedding,
-                    blurValue = blur,
-                    isSideways = direction != FaceDirection.STRAIGHT
-                )
+                for (det in detections) {
+                    val aligned = YoloFacePipeline.alignFace(bitmap, det, alignPaint) ?: continue
+                    val direction = YoloFacePipeline.estimateFaceDirection(det.landmarks)
+                    val blur = YoloFacePipeline.computeLaplacianVarianceInternal(aligned, direction, facePixels, lapGray)
+                    val idx = keptDetections.size
+                    alignedFaces.add(aligned)
+                    keptDetections.add(det)
+                    directions.add(direction)
+                    blurs[idx] = blur
+                }
+                if (keptDetections.isEmpty()) return emptyList()
+
+                val embeddings = inferEmbeddingsBatchLocked(alignedFaces)
+                val out = ArrayList<RawFaceDetection>(keptDetections.size)
+                for (i in keptDetections.indices) {
+                    val emb = embeddings.getOrNull(i) ?: continue
+                    if (emb.isEmpty()) continue
+                    out.add(
+                        keptDetections[i].copy(
+                            embedding = emb,
+                            blurValue = blurs[i],
+                            isSideways = directions[i] != FaceDirection.STRAIGHT
+                        )
+                    )
+                }
+                return out
             } finally {
-                if (aligned !== bitmap && !aligned.isRecycled) aligned.recycle()
+                for (bmp in alignedFaces) {
+                    if (bmp !== bitmap && !bmp.isRecycled) bmp.recycle()
+                }
             }
         }
     }
@@ -85,7 +136,7 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
         val scaled = Bitmap.createScaledBitmap(crop, RECOGNITION_SIZE, RECOGNITION_SIZE, true)
         if (scaled !== crop && crop !== bitmap && !crop.isRecycled) crop.recycle()
         return try {
-            inferEmbedding(scaled)
+            synchronized(inferenceLock) { inferEmbeddingLocked(scaled) }
         } finally {
             if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
         }
@@ -96,23 +147,30 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
         detections: List<RawFaceDetection>
     ): List<RawFaceDetection> {
         if (detections.isEmpty()) return emptyList()
-        val decoded = FaceImageDecoder.decodeOrientedImage(appContext, imageUri, maxDimension = 1600)
-            ?: return detections
+        val decoded = FaceImageDecoder.decodeOrientedImage(
+            appContext,
+            imageUri,
+            maxDimension = 1600,
+            skipVideoCheck = true,
+            requireOriginal = false
+        ) ?: return detections
         return try {
-            detections.map { det ->
-                val emb = if (det.landmarks.size == 5) {
-                    val aligned = YoloFacePipeline.alignFace(decoded.bitmap, det)
-                    if (aligned != null) {
-                        try {
-                            inferEmbedding(aligned)
-                        } finally {
-                            if (aligned !== decoded.bitmap && !aligned.isRecycled) aligned.recycle()
-                        }
-                    } else embedManualCrop(decoded.bitmap, det.box)
-                } else {
-                    embedManualCrop(decoded.bitmap, det.box)
+            synchronized(inferenceLock) {
+                detections.map { det ->
+                    val emb = if (det.landmarks.size == 5) {
+                        val aligned = YoloFacePipeline.alignFace(decoded.bitmap, det, alignPaint)
+                        if (aligned != null) {
+                            try {
+                                inferEmbeddingLocked(aligned)
+                            } finally {
+                                if (aligned !== decoded.bitmap && !aligned.isRecycled) aligned.recycle()
+                            }
+                        } else embedManualCrop(decoded.bitmap, det.box)
+                    } else {
+                        embedManualCrop(decoded.bitmap, det.box)
+                    }
+                    if (emb != null && emb.isNotEmpty()) det.copy(embedding = emb) else det
                 }
-                if (emb != null && emb.isNotEmpty()) det.copy(embedding = emb) else det
             }
         } finally {
             decoded.bitmap.recycle()
@@ -121,36 +179,34 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
 
     private data class Output(val values: FloatArray, val dims: Int)
 
-    private fun detectFaces(bitmap: Bitmap, minScore: Float): List<RawFaceDetection> {
+    private fun detectFacesLocked(bitmap: Bitmap, minScore: Float): List<RawFaceDetection> {
         val scale = min(DETECT_SIZE.toFloat() / bitmap.width, DETECT_SIZE.toFloat() / bitmap.height)
         val newW = max(1, (bitmap.width * scale).toInt())
         val newH = max(1, (bitmap.height * scale).toInt())
 
-        val canvasBmp = Bitmap.createBitmap(DETECT_SIZE, DETECT_SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(canvasBmp)
-        canvas.drawColor(Color.BLACK)
-        val resized = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
-        canvas.drawBitmap(resized, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
-        if (resized !== bitmap && !resized.isRecycled) resized.recycle()
+        detCanvas.drawColor(Color.BLACK)
+        detDstRect.set(0f, 0f, newW.toFloat(), newH.toFloat())
+        detCanvas.drawBitmap(bitmap, null, detDstRect, filterPaint)
 
-        val input = chwTensor(canvasBmp, DETECT_SIZE, mean = 127.5f, std = 128f)
-        canvasBmp.recycle()
+        packChwIntoBuffer(detCanvasBmp, DETECT_SIZE, detPixels, detInput, offset = 0, mean = 127.5f, invStd = INV_128)
 
         val shape = longArrayOf(1, 3, DETECT_SIZE.toLong(), DETECT_SIZE.toLong())
-        val outputs = ArrayList<Output>()
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
-            detectorSession.run(mapOf(detectorSession.inputNames.first() to tensor)).use { result ->
-                for (name in detectorSession.outputNames) {
-                    val value = result.get(name).orElse(null)?.value ?: continue
-                    val flat = YoloFacePipeline.flattenFloatOutput(value) ?: continue
-                    val infoShape = (detectorSession.outputInfo[name]?.info as? ai.onnxruntime.TensorInfo)?.shape
-                    val lastDim = infoShape?.lastOrNull()?.toInt() ?: 1
+        val outputs = ArrayList<Output>(detectorOutputLastDims.size)
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(detInput), shape).use { tensor ->
+            detectorSession.run(mapOf(detectorInputName to tensor)).use { result ->
+                for ((name, lastDim) in detectorOutputLastDims) {
+                    val flat = YoloFacePipeline.extractFloatArray(result.get(name).orElse(null)) ?: continue
                     outputs.add(Output(flat, lastDim))
                 }
             }
         }
 
-        val candidates = ArrayList<RawFaceDetection>()
+        val candidates = ArrayList<RawFaceDetection>(8)
+        val invScaleW = 1f / (scale * bitmap.width)
+        val invScaleH = 1f / (scale * bitmap.height)
+        val bmpW = bitmap.width.toFloat()
+        val bmpH = bitmap.height.toFloat()
+
         for (stride in STRIDES) {
             val grid = DETECT_SIZE / stride
             val cells = grid * grid
@@ -162,27 +218,26 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
             val scores = scoreOut.values
             val boxes = boxOut.values
             val kps = kpOut?.values
+            val strideF = stride.toFloat()
             for (i in scores.indices) {
                 val score = scores[i]
                 if (!score.isFinite() || score < minScore) continue
                 val cell = i / anchors
-                val cx = (cell % grid) * stride.toFloat()
-                val cy = (cell / grid) * stride.toFloat()
+                val cx = (cell % grid) * strideF
+                val cy = (cell / grid) * strideF
                 val bo = i * 4
-                val l = ((cx - boxes[bo] * stride) / scale / bitmap.width).coerceIn(0f, 1f)
-                val t = ((cy - boxes[bo + 1] * stride) / scale / bitmap.height).coerceIn(0f, 1f)
-                val r = ((cx + boxes[bo + 2] * stride) / scale / bitmap.width).coerceIn(0f, 1f)
-                val b = ((cy + boxes[bo + 3] * stride) / scale / bitmap.height).coerceIn(0f, 1f)
-                val faceWpx = (r - l) * bitmap.width
-                val faceHpx = (b - t) * bitmap.height
-                if (faceWpx < MIN_FACE_SIZE_PX || faceHpx < MIN_FACE_SIZE_PX) continue
+                val l = ((cx - boxes[bo] * strideF) * invScaleW).coerceIn(0f, 1f)
+                val t = ((cy - boxes[bo + 1] * strideF) * invScaleH).coerceIn(0f, 1f)
+                val r = ((cx + boxes[bo + 2] * strideF) * invScaleW).coerceIn(0f, 1f)
+                val b = ((cy + boxes[bo + 3] * strideF) * invScaleH).coerceIn(0f, 1f)
+                if ((r - l) * bmpW < MIN_FACE_SIZE_PX || (b - t) * bmpH < MIN_FACE_SIZE_PX) continue
 
                 val landmarks = if (kps != null && i * 10 + 9 < kps.size) {
                     val ko = i * 10
                     List(5) { k ->
                         PointF(
-                            ((cx + kps[ko + k * 2] * stride) / scale / bitmap.width).coerceIn(0f, 1f),
-                            ((cy + kps[ko + k * 2 + 1] * stride) / scale / bitmap.height).coerceIn(0f, 1f)
+                            ((cx + kps[ko + k * 2] * strideF) * invScaleW).coerceIn(0f, 1f),
+                            ((cy + kps[ko + k * 2 + 1] * strideF) * invScaleH).coerceIn(0f, 1f)
                         )
                     }
                 } else emptyList()
@@ -193,35 +248,83 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
         return YoloFacePipeline.greedyNms(candidates, NMS_THRESHOLD)
     }
 
-    private fun inferEmbedding(face112: Bitmap): FloatArray? {
-        val input = chwTensor(face112, RECOGNITION_SIZE, mean = 127.5f, std = 127.5f)
+    private fun inferEmbeddingsBatchLocked(alignedFaces: List<Bitmap>): List<FloatArray?> {
+        val n = alignedFaces.size
+        if (n == 0) return emptyList()
+        if (n == 1 || !recognitionSupportsDynamicBatch) {
+            return alignedFaces.map { inferEmbeddingLocked(it) }
+        }
+
+        val stride = 3 * RECOGNITION_SIZE * RECOGNITION_SIZE
+        val batchInput = FloatArray(n * stride)
+        for (i in 0 until n) {
+            packChwIntoBuffer(
+                alignedFaces[i],
+                RECOGNITION_SIZE,
+                facePixels,
+                batchInput,
+                offset = i * stride,
+                mean = 127.5f,
+                invStd = INV_127_5
+            )
+        }
+        val shape = longArrayOf(n.toLong(), 3, RECOGNITION_SIZE.toLong(), RECOGNITION_SIZE.toLong())
+        val batched = runCatching {
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(batchInput), shape).use { tensor ->
+                recognitionSession.run(mapOf(recognitionInputName to tensor)).use { result ->
+                    val raw = YoloFacePipeline.extractFloatArray(result[0]) ?: return@runCatching null
+                    if (raw.size != n * EMBEDDING_DIMENSION) return@runCatching null
+                    List(n) { idx ->
+                        val vec = raw.copyOfRange(idx * EMBEDDING_DIMENSION, (idx + 1) * EMBEDDING_DIMENSION)
+                        if (vec.any { !it.isFinite() }) null else YoloFacePipeline.l2NormalizeInPlace(vec)
+                    }
+                }
+            }
+        }.getOrNull()
+
+        if (batched != null) return batched
+        recognitionSupportsDynamicBatch = false
+        return alignedFaces.map { inferEmbeddingLocked(it) }
+    }
+
+    private fun inferEmbeddingLocked(face112: Bitmap): FloatArray? {
+        packChwIntoBuffer(face112, RECOGNITION_SIZE, facePixels, singleFaceInput, offset = 0, mean = 127.5f, invStd = INV_127_5)
         val shape = longArrayOf(1, 3, RECOGNITION_SIZE.toLong(), RECOGNITION_SIZE.toLong())
-        return OnnxTensor.createTensor(env, FloatBuffer.wrap(input), shape).use { tensor ->
-            recognitionSession.run(mapOf(recognitionSession.inputNames.first() to tensor)).use { result ->
-                val vec = YoloFacePipeline.flattenFloatOutput(result[0].value) ?: return null
+        return OnnxTensor.createTensor(env, FloatBuffer.wrap(singleFaceInput), shape).use { tensor ->
+            recognitionSession.run(mapOf(recognitionInputName to tensor)).use { result ->
+                val vec = YoloFacePipeline.extractFloatArray(result[0]) ?: return null
                 if (vec.size != EMBEDDING_DIMENSION || vec.any { !it.isFinite() }) return null
-                YoloFacePipeline.l2Normalize(vec)
+                YoloFacePipeline.l2NormalizeInPlace(vec)
             }
         }
     }
 
-    private fun chwTensor(bitmap: Bitmap, size: Int, mean: Float, std: Float): FloatArray {
-        val pixels = IntArray(size * size)
+    private fun packChwIntoBuffer(
+        bitmap: Bitmap,
+        size: Int,
+        pixels: IntArray,
+        out: FloatArray,
+        offset: Int,
+        mean: Float,
+        invStd: Float
+    ) {
         bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
         val plane = size * size
-        val out = FloatArray(3 * plane)
+        val plane2 = plane * 2
         for (i in 0 until plane) {
             val px = pixels[i]
-            out[i] = (((px ushr 16) and 0xFF) - mean) / std
-            out[plane + i] = (((px ushr 8) and 0xFF) - mean) / std
-            out[2 * plane + i] = ((px and 0xFF) - mean) / std
+            out[offset + i] = (((px ushr 16) and 0xFF) - mean) * invStd
+            out[offset + plane + i] = (((px ushr 8) and 0xFF) - mean) * invStd
+            out[offset + plane2 + i] = ((px and 0xFF) - mean) * invStd
         }
-        return out
     }
 
     override fun close() {
-        runCatching { detectorSession.close() }
-        runCatching { recognitionSession.close() }
+        synchronized(inferenceLock) {
+            runCatching { detectorSession.close() }
+            runCatching { recognitionSession.close() }
+            runCatching { if (!detCanvasBmp.isRecycled) detCanvasBmp.recycle() }
+        }
     }
 
     companion object {
@@ -233,6 +336,8 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
         const val DEFAULT_RECOGNITION_DISTANCE = 0.60f
 
         private const val MIN_FACE_SIZE_PX = 24f
+        private const val INV_128 = 1f / 128f
+        private const val INV_127_5 = 1f / 127.5f
         private const val DETECT_SIZE = 640
         private const val RECOGNITION_SIZE = 112
         private const val NMS_THRESHOLD = 0.4f

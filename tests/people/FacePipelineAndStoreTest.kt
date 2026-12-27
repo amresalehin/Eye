@@ -38,4 +38,16 @@ class FacePipelineAndStoreTest {
         assertEquals(BuffaloLFaceEngineFactory, FaceEngineRegistry.getFactory(BuffaloLFaceEngine.ENGINE_ID))
         assertFalse(YoloFaceConstants.ENGINE_ID == BuffaloLFaceEngine.ENGINE_ID)
     }
+
+    @Test
+    fun flattenFloatOutput_flattensNested3DArrayWithoutBoxing() {
+        val nested = arrayOf(
+            arrayOf(floatArrayOf(1f, 2f, 3f), floatArrayOf(4f, 5f, 6f))
+        )
+        val flat = YoloFacePipeline.flattenFloatOutput(nested)!!
+        assertEquals(6, flat.size)
+        for (i in 0 until 6) {
+            assertEquals((i + 1).toFloat(), flat[i], 1e-6f)
+        }
+    }
 }

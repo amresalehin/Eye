@@ -1,22 +1,30 @@
 package com.amresalehin.emregallery.people.data
 
-import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
-
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emregallery.people.engine.DecodedOrientedImage
 import com.amresalehin.emregallery.people.engine.DetailedDownloadProgress
 import com.amresalehin.emregallery.people.engine.FaceClustering
 import com.amresalehin.emregallery.people.engine.FaceEngine
 import com.amresalehin.emregallery.people.engine.FaceEngineFactory
 import com.amresalehin.emregallery.people.engine.FaceImageDecoder
+import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
 import com.amresalehin.emregallery.people.engine.RawFaceDetection
 import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class FaceIndexProgress(
@@ -34,11 +42,14 @@ data class FaceIndexProgress(
 )
 
 /**
- * Clean indexing orchestrator shared by both YOLO v5 and Buffalo L engines:
+ * High-throughput pipelined indexing orchestrator shared by both YOLO v5 and Buffalo L engines:
  * 1. Downloads/verifies ONNX models for the active engine
- * 2. Detects, aligns (5-point Umeyama), scores blur, and embeds faces on unindexed photos
- *    (and video keyframes when video face scanning is enabled)
- * 3. Runs incremental linear clustering (`FaceClustering.clusterIncrementally`)
+ * 2. Runs a bounded producer-consumer pipeline:
+ *    - 2 parallel IO image-decoder workers prefetch & EXIF-orient upcoming photos
+ *    - 1 ONNX inference consumer runs XNNPACK-accelerated detection + batched 5-point embedding
+ *    - 1 async thumbnail writer persists 256x256 JPEG avatar crops off the inference thread
+ *    - Batched SQLite transactions commit 16 items per transaction
+ * 3. Runs adaptive incremental clustering (`FaceClustering.clusterIncrementally`)
  */
 class FaceIndexingRepository(
     private val context: Context,
@@ -46,6 +57,12 @@ class FaceIndexingRepository(
 ) {
     private val appContext = context.applicationContext
     private val store = FaceClusterStore.getInstance(appContext)
+
+    private data class DecodedPendingItem(
+        val item: MediaItem,
+        val decoded: DecodedOrientedImage? = null,
+        val decodeError: String? = null
+    )
 
     suspend fun downloadModel(
         force: Boolean = false,
@@ -70,14 +87,17 @@ class FaceIndexingRepository(
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             if (!engineFactory.isInstalled(appContext)) error("Face models are not installed")
-            var finalGroupingStatus = ""
-        var finalClusteringStage = StageProgress()
-        engineFactory.create(appContext).use { engine ->
+            engineFactory.create(appContext).use { engine ->
                 val detections = if (isVideo) {
                     detectFacesInVideo(engine, Uri.parse(mediaUri), detectionThreshold, recognitionDistance.toDouble())
                 } else {
-                    val decoded = FaceImageDecoder.decodeOrientedImage(appContext, Uri.parse(mediaUri), maxDimension = 1600)
-                        ?: error("Unable to decode image")
+                    val decoded = FaceImageDecoder.decodeOrientedImage(
+                        appContext,
+                        Uri.parse(mediaUri),
+                        maxDimension = 1600,
+                        skipVideoCheck = true,
+                        requireOriginal = false
+                    ) ?: error("Unable to decode image")
                     try {
                         engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
                     } finally {
@@ -177,119 +197,234 @@ class FaceIndexingRepository(
 
         engineFactory.create(appContext).use { engine ->
             var newlyDetectedSinceCluster = 0
-            for (item in pending) {
-                awaitIfResumed?.invoke()
-                currentCoroutineContext().ensureActive()
-                try {
-                    if (item.isVideo) {
-                        val detections = detectFacesInVideo(
-                            engine = engine,
-                            videoUri = Uri.parse(item.uri),
-                            detectionThreshold = detectionThreshold,
-                            dedupDistance = recognitionDistance.toDouble()
-                        )
-                        activeStore.replaceFacesForMedia(
-                            mediaUri = item.uri,
-                            detections = detections,
-                            creationTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L),
-                            engineId = engineId,
-                            modelVersion = engine.modelVersion
-                        )
-                        if (detections.isNotEmpty()) {
-                            facesFound += detections.size
-                            photosWithFaces++
-                            newlyDetectedSinceCluster += detections.size
+            var clusterTriggerThreshold = INITIAL_CLUSTER_TRIGGER
+            var runningTotalFaces = activeStore.indexedFaceCount(engineId)
+            var lastProgressEmitMs = 0L
+            val pendingDbBatch = ArrayList<FaceClusterStore.MediaFacesBatchEntry>(DB_BATCH_SIZE)
+
+            fun flushDbBatch() {
+                if (pendingDbBatch.isNotEmpty()) {
+                    activeStore.replaceFacesForMediaBatch(
+                        entries = pendingDbBatch.toList(),
+                        engineId = engineId,
+                        modelVersion = engine.modelVersion
+                    )
+                    pendingDbBatch.clear()
+                }
+            }
+
+            coroutineScope {
+                val workQueue = Channel<MediaItem>(capacity = Channel.UNLIMITED)
+                for (item in pending) {
+                    workQueue.trySend(item)
+                }
+                workQueue.close()
+
+                val decodedChannel = Channel<DecodedPendingItem>(
+                    capacity = PREFETCH_BUFFER_SIZE,
+                    onUndeliveredElement = { undelivered ->
+                        undelivered.decoded?.bitmap?.let { bmp ->
+                            if (!bmp.isRecycled) bmp.recycle()
                         }
-                    } else {
-                        val decoded = FaceImageDecoder.decodeOrientedImage(
-                            appContext,
-                            Uri.parse(item.uri),
-                            maxDimension = 1600
-                        )
-                        if (decoded == null) {
-                            activeStore.markMediaFailed(item.uri, engineId, "Decode failed")
-                            failed++
-                        } else {
-                            try {
-                                val detections = engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
-                                activeStore.replaceFacesForMedia(
-                                    mediaUri = item.uri,
-                                    detections = detections,
-                                    creationTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L),
-                                    engineId = engineId,
-                                    modelVersion = engine.modelVersion
-                                )
-                                if (detections.isNotEmpty()) {
-                                    detections.forEachIndexed { faceIdx, det ->
-                                        FaceThumbnailFetcher.warmFaceCropFromBitmap(
-                                            context = appContext,
-                                            mediaUri = item.uri,
-                                            faceIndex = faceIdx,
-                                            engineId = engineId,
-                                            bitmap = decoded.bitmap,
-                                            originalWidth = decoded.originalWidth,
-                                            originalHeight = decoded.originalHeight,
-                                            box = android.graphics.RectF(det.left, det.top, det.right, det.bottom)
-                                        )
-                                    }
-                                    facesFound += detections.size
-                                    photosWithFaces++
-                                    newlyDetectedSinceCluster += detections.size
+                    }
+                )
+
+                val thumbChannel = Channel<Pair<File, Bitmap>>(
+                    capacity = THUMB_WRITER_BUFFER_SIZE,
+                    onUndeliveredElement = { (_, bmp) ->
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                )
+
+                val thumbWriterJob = launch(Dispatchers.IO) {
+                    for ((file, bmp) in thumbChannel) {
+                        FaceThumbnailFetcher.persistExtractedFaceCrop(file, bmp)
+                    }
+                }
+
+                val decoderWorkerCount = if (pending.size <= 1) 1 else DECODER_WORKERS
+                val decoderJobs = List(decoderWorkerCount) {
+                    launch(Dispatchers.IO) {
+                        for (item in workQueue) {
+                            awaitIfResumed?.invoke()
+                            currentCoroutineContext().ensureActive()
+                            if (item.isVideo) {
+                                decodedChannel.send(DecodedPendingItem(item = item))
+                            } else {
+                                val decoded = try {
+                                    FaceImageDecoder.decodeOrientedImage(
+                                        context = appContext,
+                                        uri = Uri.parse(item.uri),
+                                        maxDimension = 1600,
+                                        skipVideoCheck = true,
+                                        requireOriginal = false
+                                    )
+                                } catch (t: Throwable) {
+                                    if (t is CancellationException) throw t
+                                    decodedChannel.send(DecodedPendingItem(item = item, decodeError = t.message ?: "Decode failed"))
+                                    continue
                                 }
-                            } finally {
-                                if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
+                                if (decoded == null) {
+                                    decodedChannel.send(DecodedPendingItem(item = item, decodeError = "Decode failed"))
+                                } else {
+                                    decodedChannel.send(DecodedPendingItem(item = item, decoded = decoded))
+                                }
                             }
                         }
                     }
-                } catch (t: Throwable) {
-                    if (t is kotlinx.coroutines.CancellationException) throw t
-                    activeStore.markMediaFailed(item.uri, engineId, t.message ?: "Indexing error")
-                    failed++
                 }
 
-                processed++
-                val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
-                val scanPct = if (candidates.isNotEmpty()) ((processed * 100) / candidates.size).coerceIn(0, 100) else 100
-                if (newlyDetectedSinceCluster >= 32) {
-                    val currentFaces = activeStore.indexedFaceCount(engineId)
-                    onProgress(
-                        FaceIndexProgress(
-                            processed = processed,
-                            total = candidates.size,
-                            facesFound = facesFound,
-                            photosWithFaces = photosWithFaces,
-                            failed = failed,
-                            currentItemName = itemName,
-                            currentItemStatus = "Grouping faces…",
-                            groupingStatus = "Grouping people…",
-                            detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                            embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                            clusteringStage = StageProgress(StageState.RUNNING, 0, currentFaces, 0)
-                        )
-                    )
-                    activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
-                    newlyDetectedSinceCluster = 0
+                // Close decodedChannel as soon as all decoder workers finish
+                launch(Dispatchers.IO) {
+                    try {
+                        decoderJobs.joinAll()
+                    } finally {
+                        decodedChannel.close()
+                    }
                 }
-                onProgress(
-                    FaceIndexProgress(
-                        processed = processed,
-                        total = candidates.size,
-                        facesFound = facesFound,
-                        photosWithFaces = photosWithFaces,
-                        failed = failed,
-                        currentItemName = itemName,
-                        currentItemStatus = "$processed / ${candidates.size}",
-                        detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                        embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
-                        clusteringStage = StageProgress(StageState.PENDING, 0, activeStore.indexedFaceCount(engineId), 0)
-                    )
-                )
+
+                try {
+                    for (ready in decodedChannel) {
+                        awaitIfResumed?.invoke()
+                        currentCoroutineContext().ensureActive()
+                        val item = ready.item
+                        val creationTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
+                        try {
+                            if (item.isVideo) {
+                                val detections = detectFacesInVideo(
+                                    engine = engine,
+                                    videoUri = Uri.parse(item.uri),
+                                    detectionThreshold = detectionThreshold,
+                                    dedupDistance = recognitionDistance.toDouble()
+                                )
+                                pendingDbBatch.add(
+                                    FaceClusterStore.MediaFacesBatchEntry(
+                                        mediaUri = item.uri,
+                                        detections = detections,
+                                        creationTimeMs = creationTimeMs
+                                    )
+                                )
+                                if (detections.isNotEmpty()) {
+                                    facesFound += detections.size
+                                    runningTotalFaces += detections.size
+                                    photosWithFaces++
+                                    newlyDetectedSinceCluster += detections.size
+                                }
+                            } else {
+                                val decoded = ready.decoded
+                                if (decoded == null) {
+                                    activeStore.markMediaFailed(item.uri, engineId, ready.decodeError ?: "Decode failed")
+                                    failed++
+                                } else {
+                                    try {
+                                        val detections = engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
+                                        pendingDbBatch.add(
+                                            FaceClusterStore.MediaFacesBatchEntry(
+                                                mediaUri = item.uri,
+                                                detections = detections,
+                                                creationTimeMs = creationTimeMs
+                                            )
+                                        )
+                                        if (detections.isNotEmpty()) {
+                                            for (faceIdx in detections.indices) {
+                                                val det = detections[faceIdx]
+                                                val cropPair = FaceThumbnailFetcher.extractFaceCropForAsyncPersist(
+                                                    context = appContext,
+                                                    mediaUri = item.uri,
+                                                    faceIndex = faceIdx,
+                                                    engineId = engineId,
+                                                    bitmap = decoded.bitmap,
+                                                    originalWidth = decoded.originalWidth,
+                                                    originalHeight = decoded.originalHeight,
+                                                    box = RectF(det.left, det.top, det.right, det.bottom)
+                                                )
+                                                if (cropPair != null) {
+                                                    if (thumbChannel.trySend(cropPair).isFailure) {
+                                                        // Backpressure fallback: write directly so bitmap is always recycled
+                                                        FaceThumbnailFetcher.persistExtractedFaceCrop(cropPair.first, cropPair.second)
+                                                    }
+                                                }
+                                            }
+                                            facesFound += detections.size
+                                            runningTotalFaces += detections.size
+                                            photosWithFaces++
+                                            newlyDetectedSinceCluster += detections.size
+                                        }
+                                    } finally {
+                                        if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
+                                    }
+                                }
+                            }
+                        } catch (t: Throwable) {
+                            if (t is CancellationException) throw t
+                            activeStore.markMediaFailed(item.uri, engineId, t.message ?: "Indexing error")
+                            failed++
+                        }
+
+                        processed++
+                        if (pendingDbBatch.size >= DB_BATCH_SIZE) {
+                            flushDbBatch()
+                        }
+
+                        val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
+                        val scanPct = if (candidates.isNotEmpty()) ((processed * 100) / candidates.size).coerceIn(0, 100) else 100
+                        if (newlyDetectedSinceCluster >= clusterTriggerThreshold) {
+                            flushDbBatch()
+                            onProgress(
+                                FaceIndexProgress(
+                                    processed = processed,
+                                    total = candidates.size,
+                                    facesFound = facesFound,
+                                    photosWithFaces = photosWithFaces,
+                                    failed = failed,
+                                    currentItemName = itemName,
+                                    currentItemStatus = "Grouping faces…",
+                                    groupingStatus = "Grouping people…",
+                                    detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
+                                    embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
+                                    clusteringStage = StageProgress(StageState.RUNNING, 0, runningTotalFaces, 0)
+                                )
+                            )
+                            activeStore.runIncrementalClustering(recognitionDistance.toDouble(), engineId)
+                            newlyDetectedSinceCluster = 0
+                            // Ramp clustering interval so large libraries don't re-cluster every 32 faces
+                            clusterTriggerThreshold = when {
+                                clusterTriggerThreshold < MID_CLUSTER_TRIGGER -> MID_CLUSTER_TRIGGER
+                                else -> MAX_CLUSTER_TRIGGER
+                            }
+                            lastProgressEmitMs = System.currentTimeMillis()
+                        } else {
+                            val now = System.currentTimeMillis()
+                            if (processed == 1 || processed == candidates.size || (now - lastProgressEmitMs) >= PROGRESS_THROTTLE_MS) {
+                                lastProgressEmitMs = now
+                                onProgress(
+                                    FaceIndexProgress(
+                                        processed = processed,
+                                        total = candidates.size,
+                                        facesFound = facesFound,
+                                        photosWithFaces = photosWithFaces,
+                                        failed = failed,
+                                        currentItemName = itemName,
+                                        currentItemStatus = "$processed / ${candidates.size}",
+                                        detectionStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
+                                        embeddingStage = StageProgress(StageState.RUNNING, processed, candidates.size, scanPct),
+                                        clusteringStage = StageProgress(StageState.PENDING, 0, runningTotalFaces, 0)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    flushDbBatch()
+                    thumbChannel.close()
+                    thumbWriterJob.join()
+                }
             }
 
             val currentTotalFaces = activeStore.indexedFaceCount(engineId)
             finalClusteringStage = StageProgress(StageState.COMPLETED, currentTotalFaces, currentTotalFaces, 100)
             if (newlyDetectedSinceCluster > 0 || activeStore.unassignedFaceCount(engineId) > 0 || activeStore.isGroupingRequired(engineId)) {
-                val totalFaces = activeStore.indexedFaceCount(engineId)
+                val totalFaces = currentTotalFaces
                 onProgress(
                     FaceIndexProgress(
                         processed = processed,
@@ -349,8 +484,8 @@ class FaceIndexingRepository(
     }
 
     /**
-     * Samples up to [MAX_VIDEO_FRAMES] keyframes across a video and deduplicates
-     * repeated appearances of the same person by keeping their sharpest detection.
+     * Samples up to [MAX_VIDEO_FRAMES] keyframes across a video using hardware-scaled frame
+     * extraction when available, and deduplicates repeated appearances of the same person.
      */
     private fun detectFacesInVideo(
         engine: FaceEngine,
@@ -368,9 +503,18 @@ class FaceIndexingRepository(
             val sampleTimesUs = computeVideoSampleTimesUs(durationMs)
             for (timeUs in sampleTimesUs) {
                 val frame = runCatching {
-                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            VIDEO_FRAME_MAX_DIM,
+                            VIDEO_FRAME_MAX_DIM
+                        )
+                    } else {
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
                 }.getOrNull() ?: continue
-                val working = downscaleIfNeeded(frame, maxDim = 960)
+                val working = downscaleIfNeeded(frame, maxDim = VIDEO_FRAME_MAX_DIM)
                 try {
                     collected.addAll(engine.detectAndEmbed(working, detectionThreshold))
                 } finally {
@@ -397,6 +541,16 @@ class FaceIndexingRepository(
     }
 
     companion object {
+        private const val DECODER_WORKERS = 2
+        private const val PREFETCH_BUFFER_SIZE = 3
+        private const val THUMB_WRITER_BUFFER_SIZE = 24
+        private const val DB_BATCH_SIZE = 16
+        private const val INITIAL_CLUSTER_TRIGGER = 32
+        private const val MID_CLUSTER_TRIGGER = 128
+        private const val MAX_CLUSTER_TRIGGER = 256
+        private const val PROGRESS_THROTTLE_MS = 100L
+        private const val VIDEO_FRAME_MAX_DIM = 960
+
         private const val MAX_VIDEO_FRAMES = 32
         private const val MIN_VIDEO_STEP_MS = 4_000L
 

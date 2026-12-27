@@ -484,4 +484,52 @@ class FaceClusterStoreFeaturesTest {
         assertEquals(0, visible.size)
     }
 
+
+    @Test
+    fun replaceFacesForMediaBatch_commitsAllMediaInSingleTransactionAndReplacesDuplicates() {
+        val embA = unitVec(1f, 0f)
+        val embB = unitVec(0f, 1f)
+        store.replaceFacesForMediaBatch(
+            entries = listOf(
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://batch/1",
+                    detections = listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA)),
+                    creationTimeMs = 1000L
+                ),
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://batch/2",
+                    detections = listOf(
+                        RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.92f, embedding = embA),
+                        RawFaceDetection(0.5f, 0.1f, 0.8f, 0.4f, 0.91f, embedding = embB)
+                    ),
+                    creationTimeMs = 2000L
+                ),
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://batch/3",
+                    detections = emptyList(),
+                    creationTimeMs = 3000L
+                )
+            ),
+            engineId = engineId
+        )
+
+        assertEquals(3, store.indexedFaceCount(engineId))
+        val indexed = store.getIndexedMediaUris(engineId)
+        assertTrue("content://batch/1" in indexed)
+        assertTrue("content://batch/2" in indexed)
+        assertTrue("content://batch/3" in indexed)
+
+        // Re-scanning batch/2 with 1 face replaces its previous 2 faces cleanly
+        store.replaceFacesForMediaBatch(
+            entries = listOf(
+                FaceClusterStore.MediaFacesBatchEntry(
+                    mediaUri = "content://batch/2",
+                    detections = listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.96f, embedding = embB)),
+                    creationTimeMs = 2000L
+                )
+            ),
+            engineId = engineId
+        )
+        assertEquals(2, store.indexedFaceCount(engineId))
+    }
 }

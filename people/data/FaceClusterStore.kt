@@ -726,6 +726,99 @@ class FaceClusterStore private constructor(context: Context) :
         FaceStoreEvents.notifyMediaUpdated()
     }
 
+    data class MediaFacesBatchEntry(
+        val mediaUri: String,
+        val detections: List<RawFaceDetection>,
+        val creationTimeMs: Long
+    )
+
+    /**
+     * Commits a batch of scanned media items and their face detections in a single SQLite
+     * transaction, eliminating per-photo fsync and UI cache-invalidation overhead.
+     */
+    fun replaceFacesForMediaBatch(
+        entries: List<MediaFacesBatchEntry>,
+        engineId: String = YoloFaceConstants.ENGINE_ID,
+        modelVersion: String = YoloFaceConstants.MODEL_VERSION
+    ) {
+        if (entries.isEmpty()) return
+        val db = writableDatabase
+        val nowMs = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            val clearCoverStmt = db.compileStatement(
+                "UPDATE people SET cover_face_id = NULL WHERE engine_id = ? AND cover_face_id IN (SELECT face_id FROM faces WHERE media_uri = ? AND engine_id = ?)"
+            )
+            val delClusterStmt = db.compileStatement(
+                "DELETE FROM face_clusters WHERE face_id IN (SELECT face_id FROM faces WHERE media_uri = ? AND engine_id = ?)"
+            )
+            val delFacesStmt = db.compileStatement(
+                "DELETE FROM faces WHERE media_uri = ? AND engine_id = ?"
+            )
+            val insFaceStmt = db.compileStatement(
+                "INSERT OR REPLACE INTO faces (face_id, engine_id, media_uri, face_index, box_left, box_top, box_right, box_bottom, embedding, score, blur, is_sideways, creation_time, model_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            )
+            val insIdxStmt = db.compileStatement(
+                "INSERT OR REPLACE INTO indexed_media (media_uri, engine_id, status, face_count, error_message, indexed_at) VALUES (?, ?, 'DONE', ?, NULL, ?)"
+            )
+            try {
+                for (entry in entries) {
+                    val mediaUri = entry.mediaUri
+                    clearCoverStmt.bindString(1, engineId)
+                    clearCoverStmt.bindString(2, mediaUri)
+                    clearCoverStmt.bindString(3, engineId)
+                    clearCoverStmt.executeUpdateDelete()
+
+                    delClusterStmt.bindString(1, mediaUri)
+                    delClusterStmt.bindString(2, engineId)
+                    delClusterStmt.executeUpdateDelete()
+
+                    delFacesStmt.bindString(1, mediaUri)
+                    delFacesStmt.bindString(2, engineId)
+                    delFacesStmt.executeUpdateDelete()
+
+                    val dets = entry.detections
+                    for (idx in dets.indices) {
+                        val det = dets[idx]
+                        insFaceStmt.bindString(1, faceKey(engineId, mediaUri, idx))
+                        insFaceStmt.bindString(2, engineId)
+                        insFaceStmt.bindString(3, mediaUri)
+                        insFaceStmt.bindLong(4, idx.toLong())
+                        insFaceStmt.bindDouble(5, det.left.toDouble())
+                        insFaceStmt.bindDouble(6, det.top.toDouble())
+                        insFaceStmt.bindDouble(7, det.right.toDouble())
+                        insFaceStmt.bindDouble(8, det.bottom.toDouble())
+                        insFaceStmt.bindBlob(9, encodeFloatArray(det.embedding))
+                        insFaceStmt.bindDouble(10, det.score.toDouble())
+                        insFaceStmt.bindDouble(11, det.blurValue.toDouble())
+                        insFaceStmt.bindLong(12, if (det.isSideways) 1L else 0L)
+                        insFaceStmt.bindLong(13, entry.creationTimeMs)
+                        insFaceStmt.bindString(14, modelVersion)
+                        insFaceStmt.executeInsert()
+                    }
+
+                    insIdxStmt.bindString(1, mediaUri)
+                    insIdxStmt.bindString(2, engineId)
+                    insIdxStmt.bindLong(3, dets.size.toLong())
+                    insIdxStmt.bindLong(4, nowMs)
+                    insIdxStmt.executeInsert()
+                }
+            } finally {
+                clearCoverStmt.close()
+                delClusterStmt.close()
+                delFacesStmt.close()
+                insFaceStmt.close()
+                insIdxStmt.close()
+            }
+            setMeta(db, metaKey(engineId, KEY_GROUPING_DIRTY), "1")
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        invalidateCaches(engineId)
+        FaceStoreEvents.notifyMediaUpdated()
+    }
+
     fun markMediaFailed(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID,

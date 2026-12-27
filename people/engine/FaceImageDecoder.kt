@@ -44,13 +44,20 @@ object FaceImageDecoder {
             lowerPath.endsWith(".3gp") || lowerPath.endsWith(".avi")
     }
 
-    fun decodeOrientedImage(context: Context, uri: Uri, maxDimension: Int = 1600, exactScale: Boolean = false): DecodedOrientedImage? {
+    fun decodeOrientedImage(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int = 1600,
+        exactScale: Boolean = false,
+        skipVideoCheck: Boolean = false,
+        requireOriginal: Boolean = true
+    ): DecodedOrientedImage? {
         // Never attempt bitmap/stream decoding on video URIs (would read the entire video into RAM).
-        if (isVideoUri(context, uri)) {
+        if (!skipVideoCheck && isVideoUri(context, uri)) {
             return null
         }
 
-        val targetUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == ContentResolver.SCHEME_CONTENT) {
+        val targetUri = if (requireOriginal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == ContentResolver.SCHEME_CONTENT) {
             runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
         } else {
             uri

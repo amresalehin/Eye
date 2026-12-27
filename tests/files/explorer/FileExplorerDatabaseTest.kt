@@ -355,4 +355,84 @@ class FileExplorerDatabaseTest {
 
         db.close()
     }
+
+    @Test
+    fun streamFuzzySearchAndFtsOrAndSkipSqlSortWorkUncapped() {
+        val db = openFreshDb()
+        val rootPath = "/storage/emulated/0"
+        val now = System.currentTimeMillis()
+        db.replaceRootIndex(
+            rootPath = rootPath,
+            entries = listOf(
+                FileEntry("$rootPath/DCIM/IMG20261227.jpg", "IMG20261227.jpg", false, 2_000_000L, now, "jpg", "image/jpeg", category = FileCategory.IMAGES),
+                FileEntry("$rootPath/Docs/invoice_2026.pdf", "invoice_2026.pdf", false, 500_000L, now - 1_000L, "pdf", "application/pdf", category = FileCategory.DOCUMENTS),
+                FileEntry("$rootPath/Docs/résumé_final.pdf", "résumé_final.pdf", false, 300_000L, now - 2_000L, "pdf", "application/pdf", category = FileCategory.DOCUMENTS),
+                FileEntry("$rootPath/Downloads/archive.zip", "archive.zip", false, 10_000L, now - 3_000L, "zip", "application/zip", category = FileCategory.ARCHIVES)
+            ),
+            syncedAtMillis = now
+        )
+
+        // Letter-digit boundary token in FTS4 with skipSqlSort=true
+        val yearCompiled = FileExplorerSearchEngine.compile("2026", FileSearchFilter(), now)
+        val yearHits = db.searchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = rootPath,
+            includeSubfolders = true,
+            hints = yearCompiled.sqlHints,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = 0L,
+            skipSqlSort = true
+        )
+        assertEquals(setOf("IMG20261227.jpg", "invoice_2026.pdf"), yearHits.map { it.name }.toSet())
+
+        // Multi-branch OR in FTS4
+        val orCompiled = FileExplorerSearchEngine.compile("invoice | archive", FileSearchFilter(), now)
+        val orHits = db.searchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = rootPath,
+            includeSubfolders = true,
+            hints = orCompiled.sqlHints,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = 0L,
+            skipSqlSort = true
+        )
+        assertEquals(setOf("invoice_2026.pdf", "archive.zip"), orHits.map { it.name }.toSet())
+
+        // Uncapped streaming fuzzy fallback (typo + diacritic)
+        val typoCompiled = FileExplorerSearchEngine.compile("invocie", FileSearchFilter(), now)
+        val typoHits = db.streamFuzzySearchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = rootPath,
+            includeSubfolders = true,
+            compiled = typoCompiled,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = 0L
+        )
+        assertEquals(listOf("invoice_2026.pdf"), typoHits.map { it.name })
+
+        val diacriticCompiled = FileExplorerSearchEngine.compile("resume", FileSearchFilter(), now)
+        val diacriticHits = db.streamFuzzySearchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = rootPath,
+            includeSubfolders = true,
+            compiled = diacriticCompiled,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = 0L
+        )
+        assertEquals(listOf("résumé_final.pdf"), diacriticHits.map { it.name })
+
+        // Immediate cancellation stops streaming scan
+        val cancelledHits = db.streamFuzzySearchIndexedFiles(
+            rootPath = rootPath,
+            scopePath = rootPath,
+            includeSubfolders = true,
+            compiled = typoCompiled,
+            largeFileThresholdBytes = 50L * 1024L * 1024L,
+            recentCutoffMillis = 0L,
+            isCancelled = { true }
+        )
+        assertTrue(cancelledHits.isEmpty())
+
+        db.close()
+    }
 }

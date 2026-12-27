@@ -127,12 +127,52 @@ class FileExplorerSearchEngineTest {
     }
 
     @Test
-    fun buildSearchableTokensSplitsSeparatorsAndCamelCase() {
+    fun buildSearchableTokensSplitsSeparatorsCamelCaseAndLetterDigitBoundaries() {
         val tokens = FileExplorerSearchEngine.buildSearchableTokens("MyBudget_2026-final.xlsx")
         assertTrue(tokens.contains("my"))
         assertTrue(tokens.contains("budget"))
         assertTrue(tokens.contains("2026"))
         assertTrue(tokens.contains("final"))
         assertTrue(tokens.contains("xlsx"))
+
+        val photoTokens = FileExplorerSearchEngine.buildSearchableTokens("IMG20261227.jpg")
+        assertTrue(photoTokens.contains("img"))
+        assertTrue(photoTokens.contains("20261227"))
+        assertTrue(photoTokens.contains("jpg"))
+    }
+
+    @Test
+    fun buildFtsMatchExpressionSupportsSingleCharOrBranchesAndLeadingWildcardSafety() {
+        val single = FileExplorerSearchEngine.compile("a", FileSearchFilter(), now)
+        assertTrue(single.sqlHints.canUseFtsFastPath)
+        assertEquals("a*", single.sqlHints.ftsMatchExpression)
+
+        val orQuery = FileExplorerSearchEngine.compile("pdf | docx", FileSearchFilter(), now)
+        assertTrue(orQuery.sqlHints.canUseFtsFastPath)
+        assertEquals("pdf* OR docx*", orQuery.sqlHints.ftsMatchExpression)
+
+        val leadingWildcard = FileExplorerSearchEngine.compile("*ice.pdf", FileSearchFilter(), now)
+        assertFalse(leadingWildcard.sqlHints.canUseFtsFastPath)
+        assertTrue(leadingWildcard.sqlHints.likeTokens.isNotEmpty())
+    }
+
+    @Test
+    fun fuzzyBitmaskPreFilterPreservesSubsequencesTyposAndNonAscii() {
+        val entries = listOf(
+            file("Trips/mountain_trip.jpg", category = FileCategory.IMAGES),
+            file("Docs/বাংলা_নোটস.txt"),
+            file("Docs/unrelated_xyz.bin")
+        )
+        val subseq = FileExplorerSearchEngine.compile("mntn", FileSearchFilter(), now)
+        assertEquals(
+            listOf("mountain_trip.jpg"),
+            FileExplorerSearchEngine.filterAndRank(entries, subseq, root, nowMillis = now).map { it.name }
+        )
+
+        val bengali = FileExplorerSearchEngine.compile("বাংলা", FileSearchFilter(), now)
+        assertEquals(
+            listOf("বাংলা_নোটস.txt"),
+            FileExplorerSearchEngine.filterAndRank(entries, bengali, root, nowMillis = now).map { it.name }
+        )
     }
 }

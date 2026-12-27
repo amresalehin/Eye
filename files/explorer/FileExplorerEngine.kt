@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -1300,92 +1301,136 @@ object FileExplorerEngine {
         ) {
             return emptyList()
         }
-        if (effFilter.includeSubfolders) {
-            val db = FileExplorerDatabase.getInstance(context)
-            if (db.hasSyncedRoot(rootPath)) {
-                val hints = compiled.sqlHints
-                val recentCutoff = now - RECENT_WINDOW_MILLIS
-                val fastLimit = if (maxResults == Int.MAX_VALUE) Int.MAX_VALUE else maxResults
 
-                coroutineContext.ensureActive()
-                val stage1 = when {
-                    hints.canUseFtsFastPath -> db.searchIndexedFiles(
-                        rootPath = rootPath,
-                        scopePath = scopePath,
-                        includeSubfolders = true,
-                        hints = hints,
-                        largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
-                        recentCutoffMillis = recentCutoff,
-                        useFts = true,
-                        useLikePreFilter = false,
-                        limit = fastLimit
-                    )
-                    hints.likeTokens.isNotEmpty() -> db.searchIndexedFiles(
-                        rootPath = rootPath,
-                        scopePath = scopePath,
-                        includeSubfolders = true,
-                        hints = hints,
-                        largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
-                        recentCutoffMillis = recentCutoff,
-                        useFts = false,
-                        useLikePreFilter = true,
-                        limit = fastLimit
-                    )
-                    else -> db.searchIndexedFiles(
-                        rootPath = rootPath,
-                        scopePath = scopePath,
-                        includeSubfolders = true,
-                        hints = hints,
-                        largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
-                        recentCutoffMillis = recentCutoff,
-                        useFts = false,
-                        useLikePreFilter = false,
-                        limit = maxResults
-                    )
-                }
+        val db = FileExplorerDatabase.getInstance(context)
+        if (!db.hasSyncedRoot(rootPath)) {
+            // Seed SQLite in one zero-FUSE MediaStore pass (~200-400 ms) instead of falling back
+            // to a slow FUSE File.listFiles() walk over full storage.
+            runCatching { syncRootIndex(context, rootPath, force = false) }
+        }
 
-                coroutineContext.ensureActive()
-                val stage1Ranked = FileExplorerSearchEngine.filterAndRank(
-                    candidates = stage1,
-                    compiled = compiled,
-                    scopeRootPath = scopePath,
-                    maxResults = maxResults,
-                    nowMillis = now
-                )
+        if (db.hasSyncedRoot(rootPath)) {
+            val hints = compiled.sqlHints
+            val recentCutoff = now - RECENT_WINDOW_MILLIS
+            val includeSubfolders = effFilter.includeSubfolders
+            val skipSqlSort = compiled.hasTextQuery && (maxResults <= 0 || maxResults == Int.MAX_VALUE)
+            val coroCtx = coroutineContext
 
-                // Stage 2: Fuzzy / diacritic / mid-word substring fallback when fast FTS/LIKE
-                // returns few hits (e.g. typos like "invocie" or accents like "resume" -> "résumé").
-                val needFuzzyFallback = stage1Ranked.size < 25 &&
-                    hints.supportsFuzzyFallback &&
-                    (hints.canUseFtsFastPath || hints.likeTokens.isNotEmpty())
-                if (!needFuzzyFallback) {
-                    return stage1Ranked
-                }
+            coroCtx.ensureActive()
 
-                coroutineContext.ensureActive()
-                val fallbackPool = db.searchIndexedFiles(
+            // Pure regex / negation-only / complex multi-branch queries without FTS or LIKE:
+            // stream directly in SQLite with zero FileEntry allocation for non-matches (uncapped).
+            if (compiled.hasTextQuery && !hints.canUseFtsFastPath && hints.likeTokens.isEmpty()) {
+                return db.streamFuzzySearchIndexedFiles(
                     rootPath = rootPath,
                     scopePath = scopePath,
-                    includeSubfolders = true,
+                    includeSubfolders = includeSubfolders,
+                    compiled = compiled,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    maxResults = maxResults,
+                    isCancelled = { !coroCtx.isActive }
+                )
+            }
+
+            // Tier 1: O(log N) SQLite FTS4 (or direct SQL filter when no text query), 100% uncapped.
+            val stage1 = when {
+                hints.canUseFtsFastPath -> db.searchIndexedFiles(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = includeSubfolders,
+                    hints = hints,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    useFts = true,
+                    useLikePreFilter = false,
+                    limit = maxResults,
+                    skipSqlSort = skipSqlSort
+                )
+                hints.likeTokens.isNotEmpty() -> db.searchIndexedFiles(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = includeSubfolders,
+                    hints = hints,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    useFts = false,
+                    useLikePreFilter = true,
+                    limit = maxResults,
+                    skipSqlSort = skipSqlSort
+                )
+                else -> db.searchIndexedFiles(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = includeSubfolders,
                     hints = hints,
                     largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
                     recentCutoffMillis = recentCutoff,
                     useFts = false,
                     useLikePreFilter = false,
-                    limit = 15_000
+                    limit = maxResults,
+                    skipSqlSort = false
                 )
-                coroutineContext.ensureActive()
-                val merged = LinkedHashMap<String, FileEntry>(stage1.size + fallbackPool.size)
-                for (e in stage1) merged[e.path] = e
-                for (e in fallbackPool) merged.putIfAbsent(e.path, e)
-                return FileExplorerSearchEngine.filterAndRank(
-                    candidates = merged.values,
+            }
+
+            coroCtx.ensureActive()
+            val stage1Ranked = FileExplorerSearchEngine.filterAndRank(
+                candidates = stage1,
+                compiled = compiled,
+                scopeRootPath = scopePath,
+                maxResults = maxResults,
+                nowMillis = now
+            )
+            if (stage1Ranked.isNotEmpty() || !compiled.hasTextQuery) {
+                return stage1Ranked
+            }
+
+            // Tier 2: Uncapped SQLite native-C LIKE substring pass (catches mid-word substrings
+            // like "voice" in "invoice.pdf" when FTS4 prefix index returned 0 hits).
+            if (hints.canUseFtsFastPath && hints.likeTokens.isNotEmpty()) {
+                coroCtx.ensureActive()
+                val likeHits = db.searchIndexedFiles(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = includeSubfolders,
+                    hints = hints,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    useFts = false,
+                    useLikePreFilter = true,
+                    limit = maxResults,
+                    skipSqlSort = skipSqlSort
+                )
+                coroCtx.ensureActive()
+                val stage2Ranked = FileExplorerSearchEngine.filterAndRank(
+                    candidates = likeHits,
                     compiled = compiled,
                     scopeRootPath = scopePath,
                     maxResults = maxResults,
                     nowMillis = now
                 )
+                if (stage2Ranked.isNotEmpty()) {
+                    return stage2Ranked
+                }
             }
+
+            // Tier 3: Uncapped, zero-allocation streaming fuzzy/diacritic fallback across 100% of
+            // storage ONLY when exact/FTS/LIKE returned 0 hits (e.g. typos like "invocie" or accents).
+            if (hints.supportsFuzzyFallback) {
+                coroCtx.ensureActive()
+                return db.streamFuzzySearchIndexedFiles(
+                    rootPath = rootPath,
+                    scopePath = scopePath,
+                    includeSubfolders = includeSubfolders,
+                    compiled = compiled,
+                    largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
+                    recentCutoffMillis = recentCutoff,
+                    maxResults = maxResults,
+                    isCancelled = { !coroCtx.isActive }
+                )
+            }
+
+            return emptyList()
         }
         return searchAdvanced(scopePath, query, filter, maxResults)
     }
@@ -1416,16 +1461,20 @@ object FileExplorerEngine {
         }
 
         val db = FileExplorerDatabase.getInstance(context)
+        if (!db.hasSyncedRoot(rootPath)) {
+            runCatching { syncRootIndex(context, rootPath, force = false) }
+        }
         if (db.hasSyncedRoot(rootPath)) {
             // Ensure background full-storage indexer is running for any new/modified/unindexed files
             FileContentSearchEngine.startBackgroundIndexing(context, rootPath)
 
-            coroutineContext.ensureActive()
+            val coroCtx = coroutineContext
+            coroCtx.ensureActive()
             val contentFtsExpr = FileExplorerSearchEngine.buildContentFtsExpression(compiled)
             val recentCutoff = now - RECENT_WINDOW_MILLIS
 
             val rawMatches = if (!contentFtsExpr.isNullOrBlank()) {
-                val ftsHits = db.searchIndexedContentsFts(
+                db.searchIndexedContentsFts(
                     rootPath = rootPath,
                     scopePath = scopePath,
                     includeSubfolders = effFilter.includeSubfolders,
@@ -1435,11 +1484,6 @@ object FileExplorerEngine {
                     recentCutoffMillis = recentCutoff,
                     limit = maxResults
                 )
-                if (ftsHits.isNotEmpty() || compiled.pathExcludes.isEmpty()) {
-                    ftsHits
-                } else {
-                    ftsHits
-                }
             } else {
                 db.scanIndexedContentsInDb(
                     rootPath = rootPath,
@@ -1449,7 +1493,8 @@ object FileExplorerEngine {
                     compiled = compiled,
                     largeFileThresholdBytes = LARGE_FILE_THRESHOLD_BYTES,
                     recentCutoffMillis = recentCutoff,
-                    limit = maxResults
+                    limit = maxResults,
+                    isCancelled = { !coroCtx.isActive }
                 )
             }
 
@@ -1460,8 +1505,8 @@ object FileExplorerEngine {
             }
         }
 
-        // Fallback before initial root sync finishes: live scan of current folder/scope
-        val candidates = collectLiveContentCandidates(scopePath, compiled, maxCandidates = 2_000, nowMillis = now)
+        // Fallback if MediaStore & filesystem sync could not populate SQLite: uncapped live scan
+        val candidates = collectLiveContentCandidates(scopePath, compiled, maxCandidates = Int.MAX_VALUE, nowMillis = now)
         val filteredCandidates = if (excludePaths.isEmpty()) {
             candidates
         } else {

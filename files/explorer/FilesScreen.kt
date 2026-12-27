@@ -252,6 +252,7 @@ fun FilesScreen(
     var recentSearches by remember { mutableStateOf(FilesPreferencesStore.loadRecentSearches(context)) }
     var contentSnippets by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var isContentSearching by remember { mutableStateOf(false) }
+    var lastPhase1Entries by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     val contentIndexProgress by FileContentSearchEngine.indexingProgress.collectAsState()
     val contentIndexVersion by FileContentSearchEngine.indexVersion.collectAsState()
     val closeSearch: () -> Unit = {
@@ -260,6 +261,7 @@ fun FilesScreen(
         searchFilter = FileSearchFilter()
         contentSnippets = emptyMap()
         isContentSearching = false
+        lastPhase1Entries = emptyList()
     }
 
     var pendingScrollToFilePath by remember { mutableStateOf<String?>(null) }
@@ -321,6 +323,8 @@ fun FilesScreen(
         isCurrentContentLoaded,
         isOnLanding,
         isSearchActive,
+        searchQuery,
+        searchFilter,
         activeCategory,
         currentPath,
         activeVolumeRoot,
@@ -330,6 +334,7 @@ fun FilesScreen(
         when {
             isOnLanding -> emptyList()
             isCurrentContentLoaded -> entries
+            isSearchActive && (searchQuery.isNotBlank() || searchFilter.hasActiveConstraints) -> entries
             !isSearchActive && activeCategory != null -> {
                 val rootForCat = if (SafStorageBridge.isSafPath(activeVolumeRoot)) initialRoot else activeVolumeRoot
                 FileExplorerEngine.peekCachedCategory(rootForCat, activeCategory, showHidden, sortOrder) ?: emptyList()
@@ -526,7 +531,6 @@ fun FilesScreen(
         isSearchActive,
         searchQuery,
         searchFilter,
-        if (isSearchActive && searchQuery.isNotBlank()) contentIndexVersion else 0L,
         refreshNonce,
         resumeTick
     ) {
@@ -628,17 +632,24 @@ fun FilesScreen(
         }
         if (searchIsActive) {
             if (searchQuery.isNotBlank()) {
-                delay(90)
+                delay(50)
             }
-            val searchRoot = if (activeTab.isOnLanding || activeCategory != null) activeVolumeRoot else currentPath
+            val searchRoot = if (activeTab.isOnLanding || activeCategory != null || searchFilter.searchFullStorage) {
+                activeVolumeRoot
+            } else {
+                currentPath
+            }
             val effectiveFilter = searchFilter.copy(
-                includeSubfolders = searchFilter.includeSubfolders || activeTab.isOnLanding || activeCategory != null,
+                includeSubfolders = searchFilter.includeSubfolders ||
+                    activeTab.isOnLanding ||
+                    activeCategory != null ||
+                    searchFilter.searchFullStorage,
                 showHidden = showHidden
             )
             val compiledPreview = FileExplorerSearchEngine.compile(searchQuery, effectiveFilter)
             val explicitContentOnly = compiledPreview.effectiveFilter.searchContent
 
-            // Phase 1: Instant filename + path search (skipped when Content-only pill/operator is active)
+            // Phase 1: Instant uncapped filename + path search (skipped when Content-only pill/operator is active)
             val phase1 = if (explicitContentOnly && compiledPreview.hasTextQuery) {
                 emptyList()
             } else {
@@ -666,10 +677,13 @@ fun FilesScreen(
                 }
             }
 
+            lastPhase1Entries = phase1
             entries = phase1
             folderSizesMap = emptyMap()
             contentSnippets = emptyMap()
-            selectedPaths = selectedPaths.intersect(phase1.mapTo(HashSet()) { it.path })
+            if (selectedPaths.isNotEmpty()) {
+                selectedPaths = selectedPaths.intersect(phase1.mapTo(HashSet()) { it.path })
+            }
             isLoading = false
             isRefreshing = false
             loadedContentKey = expectedContentKey
@@ -682,9 +696,16 @@ fun FilesScreen(
                 (explicitContentOnly || searchQuery.trim().length >= 2)
 
             if (shouldScanContents) {
+                if (!explicitContentOnly) {
+                    delay(110)
+                }
                 isContentSearching = true
                 try {
-                    val phase1Paths = if (explicitContentOnly) emptySet() else phase1.mapTo(HashSet()) { it.path }
+                    val phase1Paths = if (explicitContentOnly || phase1.isEmpty()) {
+                        emptySet()
+                    } else {
+                        withContext(Dispatchers.Default) { phase1.mapTo(HashSet(phase1.size)) { it.path } }
+                    }
                     val contentMatches = withContext(Dispatchers.IO) {
                         FileExplorerEngine.searchFileContents(
                             context = context,
@@ -704,7 +725,9 @@ fun FilesScreen(
                         }
                         entries = merged
                         contentSnippets = contentMatches.associate { it.entry.path to it.snippet }
-                        selectedPaths = selectedPaths.intersect(merged.mapTo(HashSet()) { it.path })
+                        if (selectedPaths.isNotEmpty()) {
+                            selectedPaths = selectedPaths.intersect(merged.mapTo(HashSet()) { it.path })
+                        }
                     }
                 } finally {
                     isContentSearching = false
@@ -772,6 +795,65 @@ fun FilesScreen(
     // Optional inline folder size calculation backed by persistent SQLite cache:
     // publish cached sizes immediately, then walk uncached subfolders progressively and cancellably
     // so navigating into a large folder is never starved by background FUSE walks.
+    // Silently refresh Phase 2 content matches (throttled) as background content indexing progresses,
+    // without cancelling or flickering Phase 1 filename/path search results.
+    LaunchedEffect(isVisible, isSearchActive, contentIndexVersion) {
+        if (!isVisible || !isSearchActive || contentIndexVersion <= 0L || searchQuery.trim().length < 2) {
+            return@LaunchedEffect
+        }
+        delay(2_000)
+        val searchRoot = if (activeTab.isOnLanding || activeCategory != null || searchFilter.searchFullStorage) {
+            activeVolumeRoot
+        } else {
+            currentPath
+        }
+        if (SafStorageBridge.isSafPath(searchRoot)) return@LaunchedEffect
+        val effectiveFilter = searchFilter.copy(
+            includeSubfolders = searchFilter.includeSubfolders ||
+                activeTab.isOnLanding ||
+                activeCategory != null ||
+                searchFilter.searchFullStorage,
+            showHidden = showHidden
+        )
+        val compiledPreview = FileExplorerSearchEngine.compile(searchQuery, effectiveFilter)
+        val explicitContentOnly = compiledPreview.effectiveFilter.searchContent
+        val shouldScanContents = compiledPreview.hasTextQuery &&
+            !compiledPreview.effectiveFilter.foldersOnly &&
+            FileContentSearchEngine.isCategoryCompatibleWithContentSearch(compiledPreview.effectiveFilter.category) &&
+            (explicitContentOnly || searchQuery.trim().length >= 2)
+        if (!shouldScanContents) return@LaunchedEffect
+
+        val basePhase1 = lastPhase1Entries
+        val phase1Paths = if (explicitContentOnly || basePhase1.isEmpty()) {
+            emptySet()
+        } else {
+            withContext(Dispatchers.Default) { basePhase1.mapTo(HashSet(basePhase1.size)) { it.path } }
+        }
+        val contentMatches = withContext(Dispatchers.IO) {
+            FileExplorerEngine.searchFileContents(
+                context = context,
+                rootPath = toolScanRoot,
+                scopePath = searchRoot,
+                query = searchQuery,
+                filter = effectiveFilter,
+                excludePaths = phase1Paths,
+                maxResults = Int.MAX_VALUE
+            )
+        }
+        if (contentMatches.isNotEmpty() || explicitContentOnly) {
+            val merged = if (explicitContentOnly) {
+                contentMatches.map { it.entry }
+            } else {
+                basePhase1 + contentMatches.map { it.entry }
+            }
+            entries = merged
+            contentSnippets = contentMatches.associate { it.entry.path to it.snippet }
+            if (selectedPaths.isNotEmpty()) {
+                selectedPaths = selectedPaths.intersect(merged.mapTo(HashSet()) { it.path })
+            }
+        }
+    }
+
     LaunchedEffect(entries, showFolderSizes, isCurrentSaf) {
         if (!showFolderSizes || isCurrentSaf) {
             folderSizesMap = emptyMap()
@@ -1109,7 +1191,8 @@ fun FilesScreen(
         ) {
             // Emre-consistent Floating Pill Top Bar
             val searchPlaceholder = when {
-                activeTab.isOnLanding && activeCategory == null -> "Search files, contents, ext:pdf…"
+                (activeTab.isOnLanding && activeCategory == null) || searchFilter.searchFullStorage ->
+                    "Search full storage, contents, ext:pdf…"
                 else -> "Search in $currentFolderName…"
             }
             FilesFloatingTopBar(

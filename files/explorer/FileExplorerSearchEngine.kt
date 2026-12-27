@@ -54,7 +54,9 @@ object FileExplorerSearchEngine {
         val normalized: String,
         val negated: Boolean,
         val isQuoted: Boolean,
-        val globRegex: Regex?
+        val globRegex: Regex?,
+        val asciiCharMask: Long = computePureAsciiAlnumMask(normalized),
+        val maxFuzzyEdits: Int = maxFuzzyEditsForLength(normalized.length)
     )
 
     data class CompiledBranch(
@@ -78,7 +80,8 @@ object FileExplorerSearchEngine {
         val pathIncludes: List<String>,
         val pathExcludes: List<String>,
         val sqlHints: FileSearchSqlHints,
-        internal val branches: List<CompiledBranch>
+        internal val branches: List<CompiledBranch>,
+        val normalizedRawQuery: String = normalizeForMatch(rawQuery)
     )
 
     fun compile(
@@ -452,6 +455,11 @@ object FileExplorerSearchEngine {
      * Scores [entry] against [compiled] across filename, stem, parent path, extension, and category.
      * Returns `0` for non-match, or `1..1000` where higher means a stronger match.
      */
+    private class ScoredFileEntry(
+        val entry: FileEntry,
+        val score: Int
+    )
+
     fun scoreEntry(
         entry: FileEntry,
         compiled: CompiledFileSearch,
@@ -459,23 +467,97 @@ object FileExplorerSearchEngine {
         nowMillis: Long = System.currentTimeMillis()
     ): Int {
         if (!matchesStructuredFilter(entry, compiled, nowMillis)) return 0
+        return scoreTextOnly(
+            path = entry.path,
+            name = entry.name,
+            isDirectory = entry.isDirectory,
+            extension = entry.extension,
+            compiled = compiled,
+            cleanScopeRoot = scopeRootPath.trimEnd('/')
+        )
+    }
+
+    /**
+     * Zero-allocation raw-column scorer for streaming SQLite cursor scans (structural SQL filters
+     * are already enforced in SQLite; checks `pathExcludes` + full multi-field text/fuzzy scoring
+     * before allocating any [FileEntry]).
+     */
+    internal fun scoreRawRow(
+        path: String,
+        name: String,
+        isDirectory: Boolean,
+        extension: String,
+        compiled: CompiledFileSearch,
+        cleanScopeRoot: String
+    ): Int {
+        if (compiled.pathExcludes.isNotEmpty()) {
+            val normPath = normalizeForMatch(path)
+            for (exc in compiled.pathExcludes) {
+                if (normPath.contains(exc)) return 0
+            }
+        }
+        return scoreTextOnly(
+            path = path,
+            name = name,
+            isDirectory = isDirectory,
+            extension = extension,
+            compiled = compiled,
+            cleanScopeRoot = cleanScopeRoot
+        )
+    }
+
+    private fun scoreTextOnly(
+        path: String,
+        name: String,
+        isDirectory: Boolean,
+        extension: String,
+        compiled: CompiledFileSearch,
+        cleanScopeRoot: String
+    ): Int {
         if (!compiled.hasTextQuery) return 100
 
         if (compiled.useRegex) {
             val rx = compiled.regex ?: return 0
-            return when {
-                rx.containsMatchIn(entry.name) -> 850
-                else -> 0
-            }
+            return if (rx.containsMatchIn(name)) 850 else 0
         }
 
-        val lowerName = entry.name.lowercase(Locale.ROOT)
-        val normName = normalizeForMatch(entry.name)
+        val isAsciiName = isPureAscii(name)
+        val lowerName = name.lowercase(Locale.ROOT)
+        val normName = if (isAsciiName) lowerName.trim() else normalizeForMatch(name)
         val dotIdx = normName.lastIndexOf('.')
-        val normStem = if (!entry.isDirectory && dotIdx > 0) normName.substring(0, dotIdx) else normName
-        val relativeParent = computeRelativeParent(entry.path, scopeRootPath)
-        val normParent = if (relativeParent.isNotEmpty()) normalizeForMatch(relativeParent) else ""
-        val normExt = entry.extension.lowercase(Locale.ROOT)
+        val normStem = if (!isDirectory && dotIdx > 0) normName.substring(0, dotIdx) else normName
+        val normExt = if (extension.isEmpty()) "" else extension.lowercase(Locale.ROOT)
+
+        // Compute name bitmask and normalized parent path lazily only when actually needed.
+        var nameMaskComputed = false
+        var nameAsciiMask = 0L
+        fun getNameMask(): Long {
+            if (!nameMaskComputed) {
+                nameAsciiMask = computeAsciiPresenceMask(normName)
+                nameMaskComputed = true
+            }
+            return nameAsciiMask
+        }
+
+        var parentComputed = false
+        var normParent = ""
+        var parentMaskComputed = false
+        var parentAsciiMask = 0L
+        fun getNormParent(): String {
+            if (!parentComputed) {
+                val rel = computeRelativeParentPreTrimmed(path, cleanScopeRoot)
+                normParent = if (rel.isNotEmpty()) normalizeForMatch(rel) else ""
+                parentComputed = true
+            }
+            return normParent
+        }
+        fun getParentMask(): Long {
+            if (!parentMaskComputed) {
+                parentAsciiMask = computeAsciiPresenceMask(getNormParent())
+                parentMaskComputed = true
+            }
+            return parentAsciiMask
+        }
 
         var bestBranchScore = 0
         for (branch in compiled.branches) {
@@ -491,9 +573,9 @@ object FileExplorerSearchEngine {
                         normalized = normName,
                         allowFuzzy = false
                     ) > 0
-                    val excludedInParent = token.globRegex == null &&
-                        normParent.isNotEmpty() &&
-                        normParent.contains(token.normalized)
+                    val excludedInParent = !excludedInName &&
+                        token.globRegex == null &&
+                        getNormParent().let { it.isNotEmpty() && it.contains(token.normalized) }
                     if (excludedInName || excludedInParent) {
                         branchMatched = false
                         break
@@ -506,7 +588,8 @@ object FileExplorerSearchEngine {
                     token = token,
                     rawLowerName = lowerName,
                     normName = normName,
-                    normStem = normStem
+                    normStem = normStem,
+                    getNameMask = { getNameMask() }
                 )
                 val tokenScore = if (nameScore > 0) {
                     nameScore
@@ -514,10 +597,17 @@ object FileExplorerSearchEngine {
                     // Fallback: match against extension or parent folder path
                     when {
                         normExt.isNotEmpty() && normExt == token.normalized -> 560
-                        normParent.isNotEmpty() && normParent.contains(token.normalized) -> 420
-                        normParent.isNotEmpty() && token.normalized.length >= 4 &&
-                            FuzzySearchMatcher.score(normParent, token.normalized) >= 48 -> 320
-                        else -> 0
+                        else -> {
+                            val np = getNormParent()
+                            when {
+                                np.isNotEmpty() && np.contains(token.normalized) -> 420
+                                np.isNotEmpty() &&
+                                    token.maxFuzzyEdits > 0 &&
+                                    passesAsciiFuzzyPreFilter(token, getParentMask()) &&
+                                    FuzzySearchMatcher.score(np, token.normalized) >= 48 -> 320
+                                else -> 0
+                            }
+                        }
                     }
                 } else {
                     0
@@ -533,7 +623,7 @@ object FileExplorerSearchEngine {
             if (branchMatched) {
                 var branchScore = if (positiveCount > 0) tokenScoreSum / positiveCount else 100
                 // Bonus if the full unsplit normalized query matches the filename directly
-                val normFullQuery = normalizeForMatch(compiled.rawQuery)
+                val normFullQuery = compiled.normalizedRawQuery
                 if (normFullQuery.isNotEmpty() && positiveCount > 1) {
                     when {
                         normName == normFullQuery || normStem == normFullQuery -> branchScore = 1000
@@ -567,33 +657,42 @@ object FileExplorerSearchEngine {
             return emptyList()
         }
 
-        val scored = ArrayList<Pair<FileEntry, Int>>(128)
+        val cleanScopeRoot = scopeRootPath.trimEnd('/')
+        val scored = ArrayList<ScoredFileEntry>(128)
         for (entry in candidates) {
-            val score = scoreEntry(entry, compiled, scopeRootPath, nowMillis)
+            if (!matchesStructuredFilter(entry, compiled, nowMillis)) continue
+            val score = scoreTextOnly(
+                path = entry.path,
+                name = entry.name,
+                isDirectory = entry.isDirectory,
+                extension = entry.extension,
+                compiled = compiled,
+                cleanScopeRoot = cleanScopeRoot
+            )
             if (score > 0) {
-                scored.add(entry to score)
+                scored.add(ScoredFileEntry(entry, score))
             }
         }
         if (scored.isEmpty()) return emptyList()
 
         if (compiled.hasTextQuery) {
             scored.sortWith(
-                compareByDescending<Pair<FileEntry, Int>> { it.second }
-                    .thenBy { it.first.name.length }
-                    .thenByDescending { it.first.isDirectory }
-                    .thenByDescending { it.first.lastModifiedMillis }
+                compareByDescending<ScoredFileEntry> { it.score }
+                    .thenBy { it.entry.name.length }
+                    .thenByDescending { it.entry.isDirectory }
+                    .thenByDescending { it.entry.lastModifiedMillis }
             )
         } else {
             scored.sortWith(
-                compareByDescending<Pair<FileEntry, Int>> { it.first.isDirectory }
-                    .thenByDescending { it.first.lastModifiedMillis }
+                compareByDescending<ScoredFileEntry> { it.entry.isDirectory }
+                    .thenByDescending { it.entry.lastModifiedMillis }
             )
         }
 
         val limit = if (maxResults <= 0) scored.size else minOf(maxResults, scored.size)
         val out = ArrayList<FileEntry>(limit)
         for (i in 0 until limit) {
-            out.add(scored[i].first)
+            out.add(scored[i].entry)
         }
         return out
     }
@@ -795,9 +894,14 @@ object FileExplorerSearchEngine {
         for (i in text.indices) {
             val ch = text[i]
             if (isTokenChar(ch)) {
-                // Split camelCase boundaries (e.g. "MyBudget" -> "My Budget")
-                if (!prevWasSep && ch.isUpperCase() && i > 0 && text[i - 1].isLowerCase()) {
-                    sb.append(' ')
+                // Split camelCase ("MyBudget" -> "My Budget") and letter<->digit ("IMG2026" -> "IMG 2026")
+                if (!prevWasSep && i > 0) {
+                    val prev = text[i - 1]
+                    val camelBoundary = ch.isUpperCase() && prev.isLowerCase()
+                    val digitBoundary = (ch.isDigit() && prev.isLetter()) || (ch.isLetter() && prev.isDigit())
+                    if (camelBoundary || digitBoundary) {
+                        sb.append(' ')
+                    }
                 }
                 sb.append(ch.lowercaseChar())
                 prevWasSep = false
@@ -815,11 +919,12 @@ object FileExplorerSearchEngine {
     // Internal scoring & parsing helpers
     // -------------------------------------------------------------------------
 
-    private fun scorePositiveTokenInName(
+    private inline fun scorePositiveTokenInName(
         token: CompiledToken,
         rawLowerName: String,
         normName: String,
-        normStem: String
+        normStem: String,
+        getNameMask: () -> Long
     ): Int {
         if (token.globRegex != null) {
             return if (token.globRegex.matches(rawLowerName)) 860 else 0
@@ -837,7 +942,10 @@ object FileExplorerSearchEngine {
             return if (isWordBoundary) 820 else 740
         }
 
-        if (token.isQuoted) return 0
+        // FuzzySearchMatcher requires token length >= 4 for edit-distance/subsequence matches;
+        // shorter tokens already exhausted exact/prefix/substring checks above.
+        if (token.isQuoted || token.maxFuzzyEdits == 0) return 0
+        if (!passesAsciiFuzzyPreFilter(token, getNameMask())) return 0
 
         // Fuzzy + camelCase / typo-tolerant match via shared FuzzySearchMatcher
         val fuzzyScore = FuzzySearchMatcher.score(normName, q)
@@ -866,49 +974,71 @@ object FileExplorerSearchEngine {
         return if (fuzzy > 0) (480 + fuzzy * 2).coerceAtMost(700) else 0
     }
 
+    private fun formatFtsPrefixTerm(rawTerm: String): String {
+        val lower = rawTerm.lowercase(Locale.ROOT)
+        return if (lower == "and" || lower == "or" || lower == "not" || lower == "near") {
+            "\"$lower\"*"
+        } else {
+            "$lower*"
+        }
+    }
+
     private fun buildFtsMatchExpression(
         branches: List<CompiledBranch>,
         pathIncludes: List<String>
     ): String? {
         if (branches.isEmpty() && pathIncludes.isEmpty()) return null
-        // FTS4 works best for single-branch positive prefix queries; multi-branch OR uses LIKE or scan
-        if (branches.size > 1) return null
 
-        val ftsTerms = ArrayList<String>(4)
-        val branch = branches.firstOrNull()
-        if (branch != null) {
+        val pathTerms = ArrayList<String>(2)
+        for (p in pathIncludes) {
+            for (sub in extractAlnumTokens(p)) {
+                if (sub.isNotEmpty()) {
+                    pathTerms.add(formatFtsPrefixTerm(sub))
+                }
+            }
+        }
+
+        if (branches.isEmpty()) {
+            return if (pathTerms.isEmpty()) null else pathTerms.distinct().joinToString(" ")
+        }
+
+        val branchExprs = ArrayList<String>(branches.size)
+        for (branch in branches) {
+            val ftsTerms = ArrayList<String>(4)
             for (token in branch.tokens) {
                 if (token.negated) continue
                 if (token.globRegex != null) {
-                    // Extract longest alphanumeric literal segment for FTS4 acceleration
+                    // Leading wildcards (e.g. "*ice.pdf") can match mid-word substrings that FTS4
+                    // prefix search cannot see; route those to SQLite LIKE pre-filter instead.
+                    if (token.raw.startsWith("*") || token.raw.startsWith("?")) {
+                        return null
+                    }
                     val literal = extractLongestLiteralSegment(token.raw)
                     if (literal.length >= 2) {
-                        ftsTerms.add("$literal*")
+                        ftsTerms.add(formatFtsPrefixTerm(literal))
                     }
                     continue
                 }
                 val subTokens = extractAlnumTokens(token.normalized)
                 for (sub in subTokens) {
-                    if (sub.length >= 2) {
-                        val lower = sub.lowercase()
-                        if (lower in setOf("and", "or", "not", "near")) {
-                            ftsTerms.add("\"$lower\"*")
-                        } else {
-                            ftsTerms.add("$sub*")
-                        }
+                    if (sub.isNotEmpty()) {
+                        ftsTerms.add(formatFtsPrefixTerm(sub))
                     }
                 }
             }
-        }
-        for (p in pathIncludes) {
-            for (sub in extractAlnumTokens(p)) {
-                if (sub.length >= 2) {
-                    ftsTerms.add("$sub*")
-                }
+            ftsTerms.addAll(pathTerms)
+            if (ftsTerms.isEmpty()) {
+                // If any OR branch cannot be narrowed via FTS4, avoid dropping matches from that branch
+                return null
             }
+            branchExprs.add(ftsTerms.distinct().joinToString(" "))
         }
-        if (ftsTerms.isEmpty()) return null
-        return ftsTerms.distinct().joinToString(" ")
+
+        return when (branchExprs.size) {
+            0 -> null
+            1 -> branchExprs[0]
+            else -> branchExprs.joinToString(" OR ")
+        }
     }
 
     private fun extractSqlLikeTokens(branches: List<CompiledBranch>): List<String> {
@@ -956,16 +1086,71 @@ object FileExplorerSearchEngine {
         return out
     }
 
-    private fun computeRelativeParent(path: String, scopeRootPath: String): String {
+    private fun computeRelativeParentPreTrimmed(path: String, cleanRoot: String): String {
         val slash = path.lastIndexOf('/')
         if (slash <= 0) return ""
         val parent = path.substring(0, slash)
-        val cleanRoot = scopeRootPath.trimEnd('/')
         return if (cleanRoot.isNotEmpty() && parent.startsWith(cleanRoot)) {
-            parent.removePrefix(cleanRoot).trimStart('/')
+            val start = if (parent.length > cleanRoot.length && parent[cleanRoot.length] == '/') {
+                cleanRoot.length + 1
+            } else {
+                cleanRoot.length
+            }
+            if (start < parent.length) parent.substring(start) else ""
         } else {
             parent
         }
+    }
+
+    private fun isPureAscii(text: String): Boolean {
+        for (i in text.indices) {
+            if (text[i].code >= 128) return false
+        }
+        return true
+    }
+
+    private fun maxFuzzyEditsForLength(len: Int): Int = when {
+        len <= 3 -> 0
+        len <= 6 -> 1
+        else -> 2
+    }
+
+    private fun computePureAsciiAlnumMask(normalized: String): Long {
+        if (normalized.isEmpty()) return 0L
+        var mask = 0L
+        for (i in normalized.indices) {
+            val ch = normalized[i]
+            val bit = when (ch) {
+                in 'a'..'z' -> ch.code - 'a'.code
+                in '0'..'9' -> 26 + (ch.code - '0'.code)
+                else -> return 0L // non-alnum or non-ASCII: bypass pre-filter to guarantee 0 false negatives
+            }
+            mask = mask or (1L shl bit)
+        }
+        return mask
+    }
+
+    private fun computeAsciiPresenceMask(normalized: String): Long {
+        var mask = 0L
+        for (i in normalized.indices) {
+            val ch = normalized[i]
+            val bit = when (ch) {
+                in 'a'..'z' -> ch.code - 'a'.code
+                in '0'..'9' -> 26 + (ch.code - '0'.code)
+                else -> -1
+            }
+            if (bit >= 0) {
+                mask = mask or (1L shl bit)
+            }
+        }
+        return mask
+    }
+
+    private fun passesAsciiFuzzyPreFilter(token: CompiledToken, targetMask: Long): Boolean {
+        val qMask = token.asciiCharMask
+        if (qMask == 0L) return true
+        val missing = java.lang.Long.bitCount(qMask and targetMask.inv())
+        return missing <= token.maxFuzzyEdits
     }
 
     private fun splitTopLevelOr(query: String): List<String> {

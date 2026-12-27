@@ -394,12 +394,29 @@ fun FileAdvancedSearchFilterBar(
     ) {
         if (showScopePill) {
             FileSearchFilterPill(
-                label = "Subfolders",
-                selected = filter.includeSubfolders,
-                onClick = { onFilterChange(filter.copy(includeSubfolders = !filter.includeSubfolders)) },
-                leadingIcon = Icons.Default.Layers,
-                testTag = "files_search_recursive_chip"
+                label = "Full storage",
+                selected = filter.searchFullStorage,
+                onClick = {
+                    val nextFull = !filter.searchFullStorage
+                    onFilterChange(
+                        filter.copy(
+                            searchFullStorage = nextFull,
+                            includeSubfolders = if (nextFull) true else filter.includeSubfolders
+                        )
+                    )
+                },
+                leadingIcon = Icons.Default.Storage,
+                testTag = "files_search_full_storage_chip"
             )
+            if (!filter.searchFullStorage) {
+                FileSearchFilterPill(
+                    label = "Subfolders",
+                    selected = filter.includeSubfolders,
+                    onClick = { onFilterChange(filter.copy(includeSubfolders = !filter.includeSubfolders)) },
+                    leadingIcon = Icons.Default.Layers,
+                    testTag = "files_search_recursive_chip"
+                )
+            }
         }
         FileSearchFilterPill(
             label = "Content",

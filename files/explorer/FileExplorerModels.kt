@@ -121,7 +121,8 @@ data class FileSearchFilter(
     val foldersOnly: Boolean = false,
     val includeSubfolders: Boolean = true,
     val showHidden: Boolean = false,
-    val searchContent: Boolean = false
+    val searchContent: Boolean = false,
+    val searchFullStorage: Boolean = false
 ) {
     val hasActiveConstraints: Boolean
         get() = useRegex ||

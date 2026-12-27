@@ -47,6 +47,14 @@ data class IndexedContentEntry(
 class FileExplorerDatabase(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
 
+    private class ScoredHit(val entry: FileEntry, val score: Int)
+
+    @Volatile
+    private var cachedHasSearchFts: Boolean? = null
+
+    @Volatile
+    private var cachedHasContentFts: Boolean? = null
+
     init {
         runCatching { setWriteAheadLoggingEnabled(true) }
     }
@@ -152,6 +160,9 @@ class FileExplorerDatabase(context: Context) :
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS idx_indexed_files_root_name ON indexed_files(root_path, name COLLATE NOCASE)"
         )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_indexed_files_root_ext ON indexed_files(root_path, is_directory, extension, is_hidden)"
+        )
 
         db.execSQL(
             """
@@ -181,6 +192,7 @@ class FileExplorerDatabase(context: Context) :
     }
 
     private fun createSearchFtsTable(db: SQLiteDatabase) {
+        cachedHasSearchFts = null
         val created = runCatching {
             db.execSQL(
                 """
@@ -211,6 +223,7 @@ class FileExplorerDatabase(context: Context) :
     }
 
     private fun createContentIndexTables(db: SQLiteDatabase) {
+        cachedHasContentFts = null
         db.execSQL(
             """
             CREATE TABLE IF NOT EXISTS file_content_meta (
@@ -250,21 +263,29 @@ class FileExplorerDatabase(context: Context) :
         }
     }
 
-    private fun hasContentFtsTable(db: SQLiteDatabase): Boolean =
-        runCatching {
+    private fun hasContentFtsTable(db: SQLiteDatabase): Boolean {
+        cachedHasContentFts?.let { return it }
+        val exists = runCatching {
             db.rawQuery(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_content_fts' LIMIT 1",
                 null
             ).use { it.moveToFirst() }
         }.getOrDefault(false)
+        cachedHasContentFts = exists
+        return exists
+    }
 
-    private fun hasSearchFtsTable(db: SQLiteDatabase): Boolean =
-        runCatching {
+    private fun hasSearchFtsTable(db: SQLiteDatabase): Boolean {
+        cachedHasSearchFts?.let { return it }
+        val exists = runCatching {
             db.rawQuery(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='indexed_files_fts' LIMIT 1",
                 null
             ).use { it.moveToFirst() }
         }.getOrDefault(false)
+        cachedHasSearchFts = exists
+        return exists
+    }
 
     private fun rebuildSearchFts(db: SQLiteDatabase) {
         if (!hasSearchFtsTable(db)) return
@@ -312,6 +333,13 @@ class FileExplorerDatabase(context: Context) :
         }
         if (oldVersion < 5) {
             createContentIndexTables(db)
+        }
+        if (oldVersion < 6) {
+            runCatching {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS idx_indexed_files_root_ext ON indexed_files(root_path, is_directory, extension, is_hidden)"
+                )
+            }
         }
     }
 
@@ -1027,7 +1055,8 @@ class FileExplorerDatabase(context: Context) :
         recentCutoffMillis: Long,
         useFts: Boolean = true,
         useLikePreFilter: Boolean = false,
-        limit: Int = Int.MAX_VALUE
+        limit: Int = Int.MAX_VALUE,
+        skipSqlSort: Boolean = false
     ): List<FileEntry> {
         val db = readableDatabase
         val ftsExpr = if (useFts && hints.canUseFtsFastPath && hasSearchFtsTable(db)) {
@@ -1131,18 +1160,23 @@ class FileExplorerDatabase(context: Context) :
             }
         }
 
-        val limitClause = if (limit > 0) " LIMIT $limit" else ""
+        val hasBoundedLimit = limit > 0 && limit < Int.MAX_VALUE
+        val orderClause = if (skipSqlSort && !hasBoundedLimit) {
+            ""
+        } else {
+            " ORDER BY f.is_directory DESC, f.last_modified_millis DESC"
+        }
+        val limitClause = if (hasBoundedLimit) " LIMIT $limit" else ""
         val sql = """
             SELECT f.path, f.name, f.is_directory, f.size_bytes, f.last_modified_millis,
                    f.extension, f.mime_type, f.is_hidden, f.category
             FROM $fromClause
-            WHERE $where
-            ORDER BY f.is_directory DESC, f.last_modified_millis DESC$limitClause
+            WHERE $where$orderClause$limitClause
         """.trimIndent()
 
         return runCatching {
             db.rawQuery(sql, args.toTypedArray()).use { cursor ->
-                val list = ArrayList<FileEntry>(cursor.count.coerceAtLeast(0))
+                val list = ArrayList<FileEntry>(256)
                 while (cursor.moveToNext()) {
                     list.add(cursor.toFileEntry())
                 }
@@ -1160,12 +1194,158 @@ class FileExplorerDatabase(context: Context) :
                     recentCutoffMillis = recentCutoffMillis,
                     useFts = false,
                     useLikePreFilter = true,
-                    limit = limit
+                    limit = limit,
+                    skipSqlSort = skipSqlSort
                 )
             } else {
                 emptyList()
             }
         }
+    }
+
+    /**
+     * Uncapped, zero-ORDER-BY streaming SQLite scan for typo/diacritic fuzzy fallback across
+     * the entire storage root. Evaluates [FileExplorerSearchEngine.scoreRawRow] directly on raw
+     * cursor columns and only materializes [FileEntry] objects for rows that actually match.
+     */
+    fun streamFuzzySearchIndexedFiles(
+        rootPath: String,
+        scopePath: String,
+        includeSubfolders: Boolean,
+        compiled: FileExplorerSearchEngine.CompiledFileSearch,
+        largeFileThresholdBytes: Long,
+        recentCutoffMillis: Long,
+        maxResults: Int = Int.MAX_VALUE,
+        isCancelled: () -> Boolean = { false }
+    ): List<FileEntry> {
+        val db = readableDatabase
+        val hints = compiled.sqlHints
+        val cleanScope = scopePath.trimEnd('/').ifEmpty { "/" }
+        val cleanRoot = rootPath.trimEnd('/').ifEmpty { "/" }
+
+        val where = StringBuilder("f.root_path = ?")
+        val args = ArrayList<String>(12).apply { add(rootPath) }
+
+        if (!includeSubfolders) {
+            where.append(" AND f.parent_path = ?")
+            args.add(cleanScope)
+        } else if (cleanScope != cleanRoot) {
+            where.append(" AND f.path >= ? AND f.path < ?")
+            args.add("$cleanScope/")
+            args.add("${cleanScope}0")
+        }
+
+        if (!hints.showHidden) {
+            where.append(" AND f.is_hidden = 0")
+        }
+        if (hints.foldersOnly) {
+            where.append(" AND f.is_directory = 1")
+        } else if (hints.filesOnly) {
+            where.append(" AND f.is_directory = 0")
+        }
+
+        if (hints.extensions.isNotEmpty()) {
+            where.append(" AND f.is_directory = 0 AND f.extension IN (")
+            hints.extensions.forEachIndexed { idx, ext ->
+                if (idx > 0) where.append(',')
+                where.append('?')
+                args.add(ext)
+            }
+            where.append(')')
+        }
+
+        val cat = hints.category
+        if (cat != null && cat != FileCategory.ALL) {
+            where.append(" AND f.is_directory = 0")
+            when (cat) {
+                FileCategory.LARGE_FILES -> {
+                    where.append(" AND f.size_bytes >= ?")
+                    args.add(largeFileThresholdBytes.toString())
+                }
+                FileCategory.RECENT -> {
+                    where.append(" AND f.last_modified_millis >= ?")
+                    args.add(recentCutoffMillis.toString())
+                }
+                else -> {
+                    where.append(" AND f.category = ?")
+                    args.add(cat.name)
+                }
+            }
+        }
+
+        if (hints.minSizeBytes != null) {
+            where.append(" AND f.is_directory = 0 AND f.size_bytes >= ?")
+            args.add(hints.minSizeBytes.toString())
+        }
+        if (hints.maxSizeBytes != null) {
+            where.append(" AND f.is_directory = 0 AND f.size_bytes <= ?")
+            args.add(hints.maxSizeBytes.toString())
+        }
+        if (hints.modifiedAfterMillis != null) {
+            where.append(" AND f.last_modified_millis >= ?")
+            args.add(hints.modifiedAfterMillis.toString())
+        }
+        if (hints.modifiedBeforeMillis != null) {
+            where.append(" AND f.last_modified_millis <= ?")
+            args.add(hints.modifiedBeforeMillis.toString())
+        }
+        for (pathFragment in hints.pathContains) {
+            val escaped = escapeSqlLike(pathFragment)
+            where.append(" AND LOWER(f.path) LIKE ? ESCAPE '\\'")
+            args.add("%$escaped%")
+        }
+
+        val sql = """
+            SELECT f.path, f.name, f.is_directory, f.size_bytes, f.last_modified_millis,
+                   f.extension, f.mime_type, f.is_hidden, f.category
+            FROM indexed_files f
+            WHERE $where
+        """.trimIndent()
+
+        val scored = ArrayList<ScoredHit>(64)
+        var scanned = 0
+        runCatching {
+            db.rawQuery(sql, args.toTypedArray()).use { cursor ->
+                while (cursor.moveToNext()) {
+                    if ((scanned++ and 255) == 0 && isCancelled()) return emptyList()
+                    val path = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    val isDir = cursor.getInt(2) != 0
+                    val ext = cursor.getString(5) ?: ""
+                    val score = FileExplorerSearchEngine.scoreRawRow(
+                        path = path,
+                        name = name,
+                        isDirectory = isDir,
+                        extension = ext,
+                        compiled = compiled,
+                        cleanScopeRoot = cleanScope
+                    )
+                    if (score > 0) {
+                        scored.add(ScoredHit(cursor.toFileEntry(), score))
+                    }
+                }
+            }
+        }
+        if (scored.isEmpty()) return emptyList()
+        if (compiled.hasTextQuery) {
+            scored.sortWith(
+                compareByDescending<ScoredHit> { it.score }
+                    .thenBy { it.entry.name.length }
+                    .thenByDescending { it.entry.isDirectory }
+                    .thenByDescending { it.entry.lastModifiedMillis }
+            )
+        } else {
+            scored.sortWith(
+                compareByDescending<ScoredHit> { it.entry.isDirectory }
+                    .thenByDescending { it.entry.lastModifiedMillis }
+            )
+        }
+        val outLimit = if (maxResults <= 0 || maxResults == Int.MAX_VALUE) scored.size else minOf(maxResults, scored.size)
+        val out = ArrayList<FileEntry>(outLimit)
+        for (i in 0 until outLimit) {
+            out.add(scored[i].entry)
+        }
+        return out
     }
 
     /**
@@ -1259,11 +1439,11 @@ class FileExplorerDatabase(context: Context) :
         }
         for (pathFragment in hints.pathContains) {
             val escaped = escapeSqlLike(pathFragment)
-            where.append(" AND LOWER(f.path) LIKE ? ESCAPE '\'")
+            where.append(" AND LOWER(f.path) LIKE ? ESCAPE '\\'")
             args.add("%$escaped%")
         }
 
-        val limitClause = if (limit > 0) " LIMIT $limit" else ""
+        val limitClause = if (limit > 0 && limit < Int.MAX_VALUE) " LIMIT $limit" else ""
         val sql = """
             SELECT f.path, f.name, f.is_directory, f.size_bytes, f.last_modified_millis,
                    f.extension, f.mime_type, f.is_hidden, f.category
@@ -1274,7 +1454,7 @@ class FileExplorerDatabase(context: Context) :
 
         return runCatching {
             db.rawQuery(sql, args.toTypedArray()).use { cursor ->
-                val list = ArrayList<FileEntry>(cursor.count.coerceAtLeast(0))
+                val list = ArrayList<FileEntry>(256)
                 while (cursor.moveToNext()) {
                     list.add(cursor.toFileEntry())
                 }
@@ -1511,7 +1691,7 @@ class FileExplorerDatabase(context: Context) :
             recentCutoffMillis = recentCutoffMillis
         )
 
-        val limitClause = if (limit > 0) " LIMIT $limit" else ""
+        val limitClause = if (limit > 0 && limit < Int.MAX_VALUE) " LIMIT $limit" else ""
         val sql = """
             SELECT f.path, f.name, f.is_directory, f.size_bytes, f.last_modified_millis,
                    f.extension, f.mime_type, f.is_hidden, f.category,
@@ -1525,10 +1705,10 @@ class FileExplorerDatabase(context: Context) :
 
         return runCatching {
             db.rawQuery(sql, args.toTypedArray()).use { cursor ->
-                val list = ArrayList<FileContentMatch>(cursor.count.coerceAtLeast(0))
+                val list = ArrayList<FileContentMatch>(64)
                 while (cursor.moveToNext()) {
                     val entry = cursor.toFileEntry()
-                    val rawSnippet = cursor.getString(9).orEmpty().replace(Regex("\\s+"), " ").trim()
+                    val rawSnippet = WHITESPACE_REGEX.replace(cursor.getString(9).orEmpty(), " ").trim()
                     list.add(FileContentMatch(entry = entry, score = 700, snippet = rawSnippet))
                 }
                 list
@@ -1548,7 +1728,8 @@ class FileExplorerDatabase(context: Context) :
         compiled: FileExplorerSearchEngine.CompiledFileSearch,
         largeFileThresholdBytes: Long,
         recentCutoffMillis: Long,
-        limit: Int = Int.MAX_VALUE
+        limit: Int = Int.MAX_VALUE,
+        isCancelled: () -> Boolean = { false }
     ): List<FileContentMatch> {
         val db = readableDatabase
         if (!hasContentFtsTable(db)) return emptyList()
@@ -1581,13 +1762,16 @@ class FileExplorerDatabase(context: Context) :
         return runCatching {
             db.rawQuery(sql, args.toTypedArray()).use { cursor ->
                 val matches = ArrayList<FileContentMatch>(64)
+                val hasBoundedLimit = limit > 0 && limit < Int.MAX_VALUE
+                var scanned = 0
                 while (cursor.moveToNext()) {
+                    if ((scanned++ and 63) == 0 && isCancelled()) return emptyList()
                     val body = cursor.getString(9) ?: continue
                     val hit = FileExplorerSearchEngine.matchContentText(body, compiled) ?: continue
                     val entry = cursor.toFileEntry()
                     val snippet = FileContentSearchEngine.buildSnippet(body, hit.matchStart, hit.matchLength)
                     matches.add(FileContentMatch(entry = entry, score = hit.score, snippet = snippet))
-                    if (limit > 0 && matches.size >= limit) break
+                    if (hasBoundedLimit && matches.size >= limit) break
                 }
                 matches
             }
@@ -1659,7 +1843,7 @@ class FileExplorerDatabase(context: Context) :
         }
         for (pathFragment in hints.pathContains) {
             val escaped = escapeSqlLike(pathFragment)
-            where.append(" AND LOWER(f.path) LIKE ? ESCAPE '\'")
+            where.append(" AND LOWER(f.path) LIKE ? ESCAPE '\\'")
             args.add("%$escaped%")
         }
     }
@@ -1944,7 +2128,8 @@ class FileExplorerDatabase(context: Context) :
 
     companion object {
         const val DATABASE_NAME = "eye_file_explorer.db"
-        const val DATABASE_VERSION = 5
+        const val DATABASE_VERSION = 6
+        private val WHITESPACE_REGEX = Regex("\\s+")
 
         @Volatile
         private var instance: FileExplorerDatabase? = null

@@ -313,13 +313,14 @@ fun IndexingStatusScreen(
                 availableFolders = ocrAvailableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.ocr.isAllFolders
-                    val currentSelected = uiState.ocr.selectedFolders
+                    val availablePaths = ocrAvailableFolders.mapTo(HashSet()) { it.path }
+                    val currentSelected = uiState.ocr.selectedFolders.filterTo(HashSet()) { it in availablePaths }
                     if (isAll) {
                         viewModel.setOcrIndexingFolders(allFolders = false, folders = setOf(folderPath))
                     } else {
                         val next = if (folderPath in currentSelected) currentSelected - folderPath
                             else currentSelected + folderPath
-                        if (next.isEmpty() || next.size >= ocrAvailableFolders.size) {
+                        if (next.isEmpty() || (availablePaths.isNotEmpty() && next.size >= availablePaths.size)) {
                             viewModel.setOcrIndexingFolders(allFolders = true, folders = emptySet())
                         } else {
                             viewModel.setOcrIndexingFolders(allFolders = false, folders = next)
@@ -401,13 +402,14 @@ fun IndexingStatusScreen(
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.semantic.isAllFolders
-                    val currentSelected = uiState.semantic.selectedFolders
+                    val availablePaths = availableFolders.mapTo(HashSet()) { it.path }
+                    val currentSelected = uiState.semantic.selectedFolders.filterTo(HashSet()) { it in availablePaths }
                     if (isAll) {
                         viewModel.setSemanticIndexingFolders(allFolders = false, folders = setOf(folderPath))
                     } else {
                         val next = if (folderPath in currentSelected) currentSelected - folderPath
                             else currentSelected + folderPath
-                        if (next.isEmpty() || next.size >= availableFolders.size) {
+                        if (next.isEmpty() || (availablePaths.isNotEmpty() && next.size >= availablePaths.size)) {
                             viewModel.setSemanticIndexingFolders(allFolders = true, folders = emptySet())
                         } else {
                             viewModel.setSemanticIndexingFolders(allFolders = false, folders = next)
@@ -459,7 +461,8 @@ fun IndexingStatusScreen(
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.faceFinding.isAllFolders
-                    val currentSelected = uiState.faceFinding.selectedFolders
+                    val availablePaths = availableFolders.mapTo(HashSet()) { it.path }
+                    val currentSelected = uiState.faceFinding.selectedFolders.filterTo(HashSet()) { it in availablePaths }
                     if (isAll) {
                         viewModel.setFaceIndexingFolders(allFolders = false, folders = setOf(folderPath))
                     } else {
@@ -468,7 +471,7 @@ fun IndexingStatusScreen(
                         } else {
                             currentSelected + folderPath
                         }
-                        if (newSelected.isEmpty() || newSelected.size >= availableFolders.size) {
+                        if (newSelected.isEmpty() || (availablePaths.isNotEmpty() && newSelected.size >= availablePaths.size)) {
                             viewModel.setFaceIndexingFolders(allFolders = true, folders = emptySet())
                         } else {
                             viewModel.setFaceIndexingFolders(allFolders = false, folders = newSelected)
@@ -504,7 +507,7 @@ fun IndexingStatusScreen(
                 downloadTotalBytes = uiState.semantic.downloadTotalBytes,
                 downloadError = uiState.semantic.error,
                 onDownloadModel = viewModel::downloadSemanticModel,
-                onStopDownload = viewModel::stopSemanticIndexing,
+                onStopDownload = viewModel::stopSemanticModelDownload,
                 refreshTrigger = manualRefreshTick
             )
 

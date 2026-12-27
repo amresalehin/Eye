@@ -593,6 +593,7 @@ fun FaceRecognitionCard(
                         .fillMaxWidth()
                         .height(44.dp)
                 ) {
+                    val engineSwitchEnabled = !isScanningRunning && !isClusteringActive
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -602,6 +603,7 @@ fun FaceRecognitionCard(
                         FaceSegmentOption(
                             text = "Yolo V5",
                             isSelected = selectedOption == "yolo",
+                            enabled = engineSwitchEnabled,
                             onClick = { selectOption("yolo") },
                             modifier = Modifier
                                 .weight(1f)
@@ -616,6 +618,7 @@ fun FaceRecognitionCard(
                         FaceSegmentOption(
                             text = "Buffalo L",
                             isSelected = selectedOption == "buffalo",
+                            enabled = engineSwitchEnabled,
                             onClick = { selectOption("buffalo") },
                             modifier = Modifier
                                 .weight(1f)
@@ -642,17 +645,27 @@ fun FaceRecognitionCard(
                             )
                         )
 
+                        val foldersEnabled = !isScanningRunning && !isClusteringActive && !isDownloading
+                        val folderContentAlpha = if (foldersEnabled) 1f else 0.45f
                         // "All folders" toggle pill
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (currentFindingState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (currentFindingState.isAllFolders) {
+                                MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                             border = BorderStroke(
                                 1.dp,
-                                if (currentFindingState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                if (currentFindingState.isAllFolders) {
+                                    MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                }
                             ),
                             modifier = Modifier
                                 .height(36.dp)
-                                .clickable(onClick = onSelectAllFolders)
+                                .clickable(enabled = foldersEnabled, onClick = onSelectAllFolders)
                                 .testTag("face_folders_all_pill")
                         ) {
                             Box(
@@ -664,7 +677,7 @@ fun FaceRecognitionCard(
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (currentFindingState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (currentFindingState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                        color = (if (currentFindingState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface).copy(alpha = folderContentAlpha)
                                     )
                                 )
                             }
@@ -675,6 +688,7 @@ fun FaceRecognitionCard(
 
                     // Horizontally scrollable row of real device folders
                     if (availableFolders.isNotEmpty()) {
+                        val foldersEnabled = !isScanningRunning && !isClusteringActive && !isDownloading
                         CenteredScrollablePillRow(
                             rowModifier = Modifier.testTag("face_folders_horizontal_row"),
                             spacing = 8.dp
@@ -684,6 +698,7 @@ fun FaceRecognitionCard(
                                 FolderChip(
                                     label = folder.name,
                                     isSelected = isSelected,
+                                    enabled = foldersEnabled,
                                     onClick = { onToggleFolder(folder.path) },
                                     testTag = "face_folder_chip_${folder.name}"
                                 )
@@ -886,19 +901,21 @@ private fun FolderChip(
     label: String,
     isSelected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    enabled: Boolean = true
 ) {
+    val contentAlpha = if (enabled) 1f else 0.45f
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (enabled) 1f else 0.6f) else MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(
             1.dp,
-            if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            if (isSelected) MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (enabled) 1f else 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .height(38.dp)
             .defaultMinSize(minWidth = 72.dp)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
         Box(
@@ -910,7 +927,7 @@ private fun FolderChip(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                    color = (if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface).copy(alpha = contentAlpha)
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -924,12 +941,14 @@ private fun FaceSegmentOption(
     text: String,
     isSelected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
+    val contentAlpha = if (enabled) 1f else 0.45f
     if (isSelected) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.inverseSurface,
+            color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (enabled) 1f else 0.6f),
             modifier = modifier.fillMaxHeight()
         ) {
             Box(
@@ -941,7 +960,7 @@ private fun FaceSegmentOption(
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.inverseOnSurface
+                        color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = contentAlpha)
                     )
                 )
             }
@@ -952,14 +971,14 @@ private fun FaceSegmentOption(
             modifier = modifier
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
         ) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
                 )
             )
         }

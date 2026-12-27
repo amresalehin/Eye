@@ -359,7 +359,12 @@ fun KnowledgeVaultIndexingCard(
         scope.launch {
             val cleared = withContext(Dispatchers.IO) {
                 runCatching {
-                    UnifiedKnowledgeIndexer.clearKnowledgeIndex(context.applicationContext)
+                    val count = UnifiedKnowledgeIndexer.clearKnowledgeIndex(context.applicationContext)
+                    IndexingForegroundService.clearIdleTaskSnapshot(
+                        context.applicationContext,
+                        IndexingForegroundService.TASK_KNOWLEDGE
+                    )
+                    count
                 }.getOrDefault(0)
             }
             isClearingIndex = false
@@ -477,7 +482,7 @@ fun KnowledgeVaultIndexingCard(
                             else -> triggerIndexing(rescanAll = false)
                         }
                     },
-                    enabled = true,
+                    enabled = !isClearingIndex && (!effectiveModelInstalled || isDownloadingModel || isTaskActive || snapshot.totalFiles > 0),
                     shape = RoundedCornerShape(14.dp),
                     color = when {
                         isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -879,6 +884,7 @@ fun KnowledgeVaultIndexingCard(
                                     IndexingCardAction(
                                         label = "Re-index",
                                         leadingIcon = Icons.Outlined.Refresh,
+                                        enabled = !isTaskActive && !isDownloadingModel && !isClearingIndex,
                                         onClick = { triggerIndexing(rescanAll = true) },
                                         testTag = "knowledge_action_reindex"
                                     )

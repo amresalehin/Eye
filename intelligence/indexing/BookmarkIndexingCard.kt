@@ -306,7 +306,7 @@ fun BookmarkIndexingCard(
                 // Dynamic Corner Box matching sibling cards
                 Surface(
                     onClick = { startOrToggle() },
-                    enabled = !isAiReady || counts.totalBookmarks > 0 || isTaskActive,
+                    enabled = !isResetting && (isTaskActive || (if (!isAiReady) onOpenAiSettings != null else counts.totalBookmarks > 0)),
                     shape = RoundedCornerShape(14.dp),
                     color = when {
                         isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -485,6 +485,10 @@ fun BookmarkIndexingCard(
                         itemWordSingular = "bookmark",
                         itemWordPlural = "bookmarks",
                         failedVerb = "failed to enrich",
+                        primaryActionLabel = if (failedCount > 0 && isAiReady && !isTaskActive && !isResetting) "Retry" else null,
+                        onPrimaryAction = if (failedCount > 0 && isAiReady && !isTaskActive && !isResetting) {
+                            { IndexingForegroundService.startBookmarks(context, rescanAll = false) }
+                        } else null,
                         onDismiss = if (taskError != null) {
                             {
                                 dismissedBookmarkError = bookmarkTask?.error
@@ -529,6 +533,8 @@ fun BookmarkIndexingCard(
                                     spacing = 4.dp,
                                     outlinedRow = false
                                 ) {
+                                    val providerSwitchEnabled = !isTaskActive && !isResetting
+                                    val providerContentAlpha = if (providerSwitchEnabled) 1f else 0.45f
                                     configuredProviders.forEach { provider ->
                                         val selected = provider.id == selectedProviderId
                                         Surface(
@@ -539,9 +545,13 @@ fun BookmarkIndexingCard(
                                                     } catch (_: Exception) {}
                                                 }
                                             },
-                                            enabled = !isTaskActive,
+                                            enabled = providerSwitchEnabled,
                                             shape = RoundedCornerShape(20.dp),
-                                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (providerSwitchEnabled) 1f else 0.6f)
+                                            } else {
+                                                Color.Transparent
+                                            },
                                             modifier = Modifier
                                                 .height(38.dp)
                                                 .widthIn(min = 72.dp, max = 160.dp)
@@ -558,7 +568,7 @@ fun BookmarkIndexingCard(
                                                     style = MaterialTheme.typography.bodySmall.copy(
                                                         fontSize = 13.sp,
                                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                                        color = (if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface).copy(alpha = providerContentAlpha)
                                                     ),
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
@@ -593,7 +603,7 @@ fun BookmarkIndexingCard(
                                 IndexingCardAction(
                                     label = "Re-enrich",
                                     leadingIcon = Icons.Outlined.Refresh,
-                                    enabled = isAiReady && !isTaskActive && counts.totalBookmarks > 0,
+                                    enabled = isAiReady && !isTaskActive && !isResetting && counts.totalBookmarks > 0,
                                     onClick = {
                                         IndexingForegroundService.startBookmarks(context, rescanAll = true)
                                     },

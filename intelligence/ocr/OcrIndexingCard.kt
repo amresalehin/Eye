@@ -507,6 +507,8 @@ fun OcrIndexingCard(
                     itemWordSingular = if (ocrState.includeVideos) "item" else "photo",
                     itemWordPlural = if (ocrState.includeVideos) "items" else "photos",
                     failedVerb = "failed",
+                    primaryActionLabel = if (ocrState.failedCount > 0 && !ocrState.isRunning && downloadingLanguageCode == null) "Retry" else null,
+                    onPrimaryAction = if (ocrState.failedCount > 0 && !ocrState.isRunning && downloadingLanguageCode == null) onToggleOcr else null,
                     onDismiss = if (activeOcrError != null) {
                         {
                             downloadError = null
@@ -623,33 +625,38 @@ fun OcrIndexingCard(
                         spacing = 4.dp,
                         outlinedRow = false
                     ) {
+                        val engineSwitchEnabled = !ocrState.isRunning && downloadingLanguageCode == null
                         SegmentOption(
                             text = "Deep Read",
                             isSelected = selectedEngineOption == DeepReadOcrEngine.ENGINE_ID,
+                            enabled = engineSwitchEnabled,
                             onClick = {
-                                if (!ocrState.isRunning) onEngineChange(DeepReadOcrEngine.ENGINE_ID)
+                                if (engineSwitchEnabled) onEngineChange(DeepReadOcrEngine.ENGINE_ID)
                             },
                             modifier = Modifier.testTag("ocr_engine_deep_read")
                         )
                         SegmentOption(
                             text = "PP-OCRv5",
                             isSelected = selectedEngineOption == "pp_ocrv5",
+                            enabled = engineSwitchEnabled,
                             onClick = {
-                                if (!ocrState.isRunning) onEngineChange(PpOcrV5Engine.ENGINE_ID)
+                                if (engineSwitchEnabled) onEngineChange(PpOcrV5Engine.ENGINE_ID)
                             }
                         )
                         SegmentOption(
                             text = "ML Kit",
                             isSelected = selectedEngineOption == "mlkit",
+                            enabled = engineSwitchEnabled,
                             onClick = {
-                                if (!ocrState.isRunning) onEngineChange("google_mlkit")
+                                if (engineSwitchEnabled) onEngineChange("google_mlkit")
                             }
                         )
                         SegmentOption(
                             text = "Tess-Best",
                             isSelected = selectedEngineOption == "tess_best",
+                            enabled = engineSwitchEnabled,
                             onClick = {
-                                if (!ocrState.isRunning) {
+                                if (engineSwitchEnabled) {
                                     onEngineChange("tesseract")
                                     onModelChange("best")
                                 }
@@ -658,8 +665,9 @@ fun OcrIndexingCard(
                         SegmentOption(
                             text = "Tess-Fast",
                             isSelected = selectedEngineOption == "tess_fast",
+                            enabled = engineSwitchEnabled,
                             onClick = {
-                                if (!ocrState.isRunning) {
+                                if (engineSwitchEnabled) {
                                     onEngineChange("tesseract")
                                     onModelChange("fast")
                                 }
@@ -863,13 +871,15 @@ internal fun SegmentOption(
     text: String,
     isSelected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
+    val contentAlpha = if (enabled) 1f else 0.45f
     if (isSelected) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = colors.inverseSurface,
+            color = colors.inverseSurface.copy(alpha = if (enabled) 1f else 0.6f),
             modifier = modifier.fillMaxHeight()
         ) {
             Box(
@@ -885,7 +895,7 @@ internal fun SegmentOption(
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.inverseOnSurface
+                        color = colors.inverseOnSurface.copy(alpha = contentAlpha)
                     )
                 )
             }
@@ -896,7 +906,7 @@ internal fun SegmentOption(
             modifier = modifier
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
                 .padding(horizontal = 12.dp)
         ) {
             Text(
@@ -906,7 +916,7 @@ internal fun SegmentOption(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal,
-                    color = colors.onSurfaceVariant
+                    color = colors.onSurfaceVariant.copy(alpha = contentAlpha)
                 )
             )
         }

@@ -181,6 +181,11 @@ internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE = 0.15f
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS = 2048
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS = 0
 internal const val DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS = 6
+internal const val MIN_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS = 128
+internal const val MAX_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS = 32_768
+internal const val MIN_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS = 1_000
+internal const val MAX_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS = 100_000
+internal const val MAX_BOOKMARK_AI_ENRICHMENT_MAX_TAGS = 30
 
 internal fun normalizeBookmarkAiSettings(settings: WebClipperSettings): WebClipperSettings =
     settings.copy(
@@ -189,9 +194,16 @@ internal fun normalizeBookmarkAiSettings(settings: WebClipperSettings): WebClipp
             .takeIf { it.isFinite() }
             ?.coerceIn(0f, 2f)
             ?: DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE,
-        aiEnrichmentMaxTokens = settings.aiEnrichmentMaxTokens.coerceAtLeast(128),
-        aiEnrichmentMaxExcerptChars = settings.aiEnrichmentMaxExcerptChars.coerceAtLeast(0),
-        aiEnrichmentMaxTags = settings.aiEnrichmentMaxTags.coerceIn(1, 200)
+        aiEnrichmentMaxTokens = settings.aiEnrichmentMaxTokens.coerceIn(
+            MIN_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS,
+            MAX_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS
+        ),
+        aiEnrichmentMaxExcerptChars = settings.aiEnrichmentMaxExcerptChars
+            .let { if (it == 0) 0 else it.coerceIn(
+                MIN_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS,
+                MAX_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS
+            ) },
+        aiEnrichmentMaxTags = settings.aiEnrichmentMaxTags.coerceIn(1, MAX_BOOKMARK_AI_ENRICHMENT_MAX_TAGS)
     )
 
 internal fun normalizeBookmarkTag(raw: String): String? =

@@ -225,7 +225,7 @@ class EmrePolangLlmUpgradeTest {
         assertTrue(defaults.qaRollingCompactionEnabled)
         assertTrue(defaults.qaStreamingPacingEnabled)
         assertEquals("BALANCED", defaults.qaPrivacyPolicyMode)
-        assertEquals(64, defaults.qaMaxAgentIterations)
+        assertEquals(KnowledgeIndexingSettings.DEFAULT_QA_MAX_AGENT_ITERATIONS, defaults.qaMaxAgentIterations)
 
         KnowledgeIndexingSettings.saveAgentEngineSettings(
             context = appCtx,
@@ -245,7 +245,9 @@ class EmrePolangLlmUpgradeTest {
         assertEquals(12, updated.qaMaxAgentIterations)
 
         KnowledgeIndexingSettings.resetAgentEngineSettings(appCtx)
-        assertEquals("BALANCED", KnowledgeIndexingSettings.load(appCtx).qaPrivacyPolicyMode)
+        val reset = KnowledgeIndexingSettings.load(appCtx)
+        assertEquals("BALANCED", reset.qaPrivacyPolicyMode)
+        assertEquals(KnowledgeIndexingSettings.DEFAULT_QA_MAX_AGENT_ITERATIONS, reset.qaMaxAgentIterations)
     }
 
     // -------------------------------------------------------------------------

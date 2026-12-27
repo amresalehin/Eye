@@ -515,15 +515,40 @@ object EmreGalleryAgentTools {
         override val statusLabel = "Rendering chart…"
 
         override suspend fun execute(context: Context, args: JSONObject, scope: ToolExecutionScope): ToolExecutionResult {
-            val type = args.optString("type", "bar").trim().lowercase(Locale.US)
+            val type = args.optString("type")
+                .takeIf { it.isNotBlank() }
+                ?.trim()
+                ?.lowercase(Locale.US)
+                ?: args.optString("chart_type", "bar").trim().lowercase(Locale.US)
             val title = args.optString("title", "Chart").trim()
-            val labels = args.optString("labels", "")
-                .split(',')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            val values = args.optString("values", "")
-                .split(',')
-                .mapNotNull { it.trim().toFloatOrNull() }
+            val labelArray = args.optJSONArray("labels")
+            val labels = if (labelArray != null) {
+                buildList {
+                    for (index in 0 until labelArray.length()) {
+                        if (!labelArray.isNull(index)) {
+                            labelArray.optString(index).trim().takeIf { it.isNotEmpty() }?.let(::add)
+                        }
+                    }
+                }
+            } else {
+                args.optString("labels", "")
+                    .split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            }
+            val valueArray = args.optJSONArray("values")
+            val values = if (valueArray != null) {
+                buildList {
+                    for (index in 0 until valueArray.length()) {
+                        val value = valueArray.optDouble(index, Double.NaN)
+                        if (value.isFinite()) add(value.toFloat())
+                    }
+                }
+            } else {
+                args.optString("values", "")
+                    .split(',')
+                    .mapNotNull { it.trim().toFloatOrNull() }
+            }
             val unit = args.optString("unit", "").trim()
 
             if (labels.isEmpty() || values.isEmpty()) {

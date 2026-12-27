@@ -182,9 +182,32 @@ class BookmarkEnhancementPromptTest {
 
         assertEquals(15_000L, normalized.aiEnrichmentTimeoutMs)
         assertEquals(DEFAULT_BOOKMARK_AI_ENRICHMENT_TEMPERATURE, normalized.aiEnrichmentTemperature, 0.0001f)
-        assertEquals(32_768, normalized.aiEnrichmentMaxTokens)
-        assertEquals(1000, normalized.aiEnrichmentMaxExcerptChars)
+        assertEquals(MAX_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS, normalized.aiEnrichmentMaxTokens)
+        assertEquals(MIN_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS, normalized.aiEnrichmentMaxExcerptChars)
         assertEquals(1, normalized.aiEnrichmentMaxTags)
+    }
+
+    @Test
+    fun bookmarkAiSettings_preserveAutomaticExcerptAndClampBothEnds() {
+        val automatic = normalizeBookmarkAiSettings(
+            WebClipperSettings(
+                aiEnrichmentMaxTokens = 1,
+                aiEnrichmentMaxExcerptChars = 0,
+                aiEnrichmentMaxTags = 100
+            )
+        )
+        assertEquals(MIN_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS, automatic.aiEnrichmentMaxTokens)
+        assertEquals(0, automatic.aiEnrichmentMaxExcerptChars)
+        assertEquals(MAX_BOOKMARK_AI_ENRICHMENT_MAX_TAGS, automatic.aiEnrichmentMaxTags)
+
+        val upperBounded = normalizeBookmarkAiSettings(
+            WebClipperSettings(
+                aiEnrichmentMaxTokens = Int.MAX_VALUE,
+                aiEnrichmentMaxExcerptChars = Int.MAX_VALUE
+            )
+        )
+        assertEquals(MAX_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS, upperBounded.aiEnrichmentMaxTokens)
+        assertEquals(MAX_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS, upperBounded.aiEnrichmentMaxExcerptChars)
     }
 
     private fun assertNoPlaceholdersRemain(prompt: String) {

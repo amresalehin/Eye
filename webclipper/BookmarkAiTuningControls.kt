@@ -51,9 +51,13 @@ internal fun BookmarkAiTuningControls(
 
     val timeoutValue = timeoutSeconds.toLongOrNull()?.takeIf { it in 15L..600L }
     val temperatureValue = temperature.toFloatOrNull()?.takeIf { it.isFinite() && it in 0f..2f }
-    val tokenValue = maxTokens.toIntOrNull()?.takeIf { it >= 128 }
-    val excerptValue = excerptChars.toIntOrNull()?.takeIf { it == 0 || it >= 1000 }
-    val tagValue = maxTags.toIntOrNull()?.takeIf { it in 1..30 }
+    val tokenValue = maxTokens.toIntOrNull()?.takeIf {
+        it in MIN_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS..MAX_BOOKMARK_AI_ENRICHMENT_MAX_TOKENS
+    }
+    val excerptValue = excerptChars.toIntOrNull()?.takeIf {
+        it == 0 || it in MIN_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS..MAX_BOOKMARK_AI_ENRICHMENT_MAX_EXCERPT_CHARS
+    }
+    val tagValue = maxTags.toIntOrNull()?.takeIf { it in 1..MAX_BOOKMARK_AI_ENRICHMENT_MAX_TAGS }
     val allValid = timeoutValue != null && temperatureValue != null &&
         tokenValue != null && excerptValue != null && tagValue != null
     val hasChanges = timeoutValue?.times(1000L) != settings.aiEnrichmentTimeoutMs ||

@@ -57,7 +57,7 @@ class AskEmreRequestPayloadTest {
     }
 
     @Test
-    fun editablePromptProfilesAndDefaultSystemPrompt_areCompletelyEmptyByDefault() {
+    fun editablePromptProfilesAreEmptyByDefaultWhileRuntimeRulesRemainEnabled() {
         val config = KnowledgeIndexingConfig()
         assertEquals("", KnowledgeIndexingSettings.DEFAULT_QA_SYSTEM_PROMPT)
 
@@ -72,7 +72,11 @@ class AskEmreRequestPayloadTest {
             includeSourceContextInstructions = true,
             strictQueryMode = true
         )
-        assertEquals("", prompt)
+        assertTrue(prompt.contains("[Multi-Turn Refinement Rules]"))
+        assertTrue(prompt.contains("[Memory & Knowledge Graph Rules]"))
+        assertTrue(prompt.contains("[Grounded Citation Rules]"))
+        assertFalse(prompt.contains("[Tool Routing Policy]"))
+        assertFalse(prompt.contains("[Convergence Rules]"))
     }
 
     @Test

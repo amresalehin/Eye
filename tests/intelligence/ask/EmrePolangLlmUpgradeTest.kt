@@ -225,7 +225,7 @@ class EmrePolangLlmUpgradeTest {
         assertTrue(defaults.qaRollingCompactionEnabled)
         assertTrue(defaults.qaStreamingPacingEnabled)
         assertEquals("BALANCED", defaults.qaPrivacyPolicyMode)
-        assertEquals(64, defaults.qaMaxAgentIterations)
+        assertEquals(KnowledgeIndexingSettings.DEFAULT_QA_MAX_AGENT_ITERATIONS, defaults.qaMaxAgentIterations)
 
         KnowledgeIndexingSettings.saveAgentEngineSettings(
             context = appCtx,

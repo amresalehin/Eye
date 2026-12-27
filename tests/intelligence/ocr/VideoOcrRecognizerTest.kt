@@ -27,7 +27,7 @@ class VideoOcrRecognizerTest {
         assertTrue("Should avoid exact 0ms fade-in", tenSec.first() > 0L)
         assertTrue("Should avoid exact end fade-out", tenSec.last() < 10_000_000L)
 
-        val longVideo = VideoOcrFrameSamplingPolicy.sampleTimestampsMicros(600_000L)
+        val longVideo = VideoOcrFrameSamplingPolicy.sampleTimestampsMicros(1_200_000L)
         assertEquals(VideoOcrFrameSamplingPolicy.MAX_SAMPLED_FRAMES, longVideo.size)
 
         val deepReadBudget = VideoOcrFrameSamplingPolicy.sampleTimestampsMicros(

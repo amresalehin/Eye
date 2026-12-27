@@ -72,7 +72,10 @@ class AskEmreRequestPayloadTest {
             includeSourceContextInstructions = true,
             strictQueryMode = true
         )
-        assertEquals("", prompt)
+        assertEquals(
+            EmreChatPromptRules.render(includeTools = false, includeCitations = true),
+            prompt
+        )
     }
 
     @Test

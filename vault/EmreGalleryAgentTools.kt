@@ -515,13 +515,28 @@ object EmreGalleryAgentTools {
         override val statusLabel = "Rendering chart…"
 
         override suspend fun execute(context: Context, args: JSONObject, scope: ToolExecutionScope): ToolExecutionResult {
-            val type = args.optString("type", "bar").trim().lowercase(Locale.US)
+            val type = args.optString("type", "")
+                .ifBlank { args.optString("chart_type", "bar") }
+                .trim()
+                .lowercase(Locale.US)
             val title = args.optString("title", "Chart").trim()
-            val labels = args.optString("labels", "")
+            val labels = args.optJSONArray("labels")?.let { arr ->
+                (0 until arr.length()).mapNotNull { idx ->
+                    arr.optString(idx, "").trim().takeIf { it.isNotEmpty() }
+                }
+            } ?: args.optString("labels", "")
                 .split(',')
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
-            val values = args.optString("values", "")
+            val values = args.optJSONArray("values")?.let { arr ->
+                (0 until arr.length()).mapNotNull { idx ->
+                    when (val raw = arr.opt(idx)) {
+                        is Number -> raw.toFloat()
+                        is String -> raw.trim().toFloatOrNull()
+                        else -> null
+                    }
+                }
+            } ?: args.optString("values", "")
                 .split(',')
                 .mapNotNull { it.trim().toFloatOrNull() }
             val unit = args.optString("unit", "").trim()

@@ -1068,7 +1068,7 @@ class FileExplorerDatabase(context: Context) :
         val cleanRoot = rootPath.trimEnd('/').ifEmpty { "/" }
 
         val fromClause = if (ftsExpr != null) {
-            "indexed_files_fts fts INNER JOIN indexed_files f ON f.rowid = fts.rowid"
+            "indexed_files_fts INNER JOIN indexed_files f ON f.rowid = indexed_files_fts.rowid"
         } else {
             "indexed_files f"
         }
@@ -1077,7 +1077,7 @@ class FileExplorerDatabase(context: Context) :
         val args = ArrayList<String>(12).apply { add(rootPath) }
 
         if (ftsExpr != null) {
-            where.append(" AND fts MATCH ?")
+            where.append(" AND indexed_files_fts MATCH ?")
             args.add(ftsExpr)
         }
 

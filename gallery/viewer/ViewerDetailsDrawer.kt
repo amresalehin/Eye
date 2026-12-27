@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.location.Geocoder
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -1255,7 +1256,10 @@ fun ViewerDetailsDrawer(
                                     Text(
                                         text = if (isNamed) face.displayName else "Name this person",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                             }

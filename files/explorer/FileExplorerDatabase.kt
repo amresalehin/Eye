@@ -1969,8 +1969,15 @@ class FileExplorerDatabase(context: Context) :
                 val path = cursor.getString(0)
                 val label = cursor.getString(1)
                 val file = File(path)
-                if (file.exists() && file.isDirectory) {
-                    list.add(QuickBookmark(label = label.ifBlank { file.name.ifBlank { path } }, path = path, isCustom = true))
+                if (file.exists()) {
+                    list.add(
+                        QuickBookmark(
+                            label = label.ifBlank { file.name.ifBlank { path } },
+                            path = path,
+                            isCustom = true,
+                            isDirectory = file.isDirectory
+                        )
+                    )
                 }
             }
             list
@@ -2010,7 +2017,7 @@ class FileExplorerDatabase(context: Context) :
             val now = System.currentTimeMillis()
             for (path in paths) {
                 val file = File(path)
-                if (file.exists() && file.isDirectory) {
+                if (file.exists()) {
                     val cv = ContentValues().apply {
                         put("path", file.absolutePath)
                         put("label", file.name.ifBlank { file.absolutePath })

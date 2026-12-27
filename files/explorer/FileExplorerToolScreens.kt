@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.files.explorer
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.basicMarquee
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -251,7 +252,7 @@ internal fun <T> FileToolScrollableChoicePillRow(
                             },
                             maxLines = 1,
                             softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -396,7 +397,8 @@ internal fun FileToolFloatingTopBar(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         if (!subtitle.isNullOrBlank()) {
                             Text(
@@ -404,7 +406,8 @@ internal fun FileToolFloatingTopBar(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -624,14 +627,16 @@ fun FilesRecycleBinScreen(
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         Text(
                                             text = item.originalPath,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         val deletedLabel = if (item.deletedAtMillis > 0L) {
                                             dateFormatter.format(Date(item.deletedAtMillis))
@@ -799,9 +804,9 @@ fun StorageAccessScreen(
                                 Text(
                                     text = root.label,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false
                                 )
                                 TextButton(
                                     onClick = {
@@ -961,7 +966,8 @@ fun AppManagerScreen(
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         Text(
                                             text = "${app.packageName} · v${app.versionName.ifBlank { "?" }} · ${formatBytes(app.apkSizeBytes)}" +
@@ -969,7 +975,8 @@ fun AppManagerScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                     FilledTonalButton(

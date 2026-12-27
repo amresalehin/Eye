@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -302,7 +303,8 @@ private fun MetadataActionPill(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -325,12 +327,12 @@ private fun MetadataBadgePill(
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp).basicMarquee(iterations = Int.MAX_VALUE),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             color = contentColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
         )
     }
 }
@@ -402,7 +404,8 @@ fun MetadataExplorerBottomSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -450,7 +453,7 @@ fun MetadataExplorerBottomSheet(
                     FilterChip(
                         selected = selectedNamespace == ns,
                         onClick = { selectedNamespace = if (selectedNamespace == ns) null else ns },
-                        label = { Text("${ns.displayName} ($count)") }
+                        label = { Text("${ns.displayName} ($count)", maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) }
                     )
                 }
             }
@@ -485,7 +488,9 @@ fun MetadataExplorerBottomSheet(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp).basicMarquee(iterations = Int.MAX_VALUE),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     items(entries, key = { "${it.namespace}_${it.key}_${it.rawValue.hashCode()}" }) { entry ->
@@ -609,13 +614,19 @@ private fun MetadataTagRow(
                     text = if (showRawKey) entry.key else entry.displayName,
                     style = MaterialTheme.typography.labelMedium,
                     fontFamily = if (showRawKey) FontFamily.Monospace else FontFamily.Default,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (entry.source != MetadataSource.UNKNOWN) {
                     Text(
                         text = entry.source.displayName,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }

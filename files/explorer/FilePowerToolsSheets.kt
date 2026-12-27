@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -310,7 +311,8 @@ fun BatchRenameDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -326,8 +328,8 @@ fun BatchRenameDialog(
                                             else -> MaterialTheme.colorScheme.onSurface
                                         },
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        softWrap = false,
+                                        modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     if (item.hasConflict) {
                                         Icon(
@@ -372,8 +374,9 @@ fun MultiHashPropertiesDialog(
         title = {
             Text(
                 text = properties?.entry?.name ?: "Properties",
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         },
         text = {

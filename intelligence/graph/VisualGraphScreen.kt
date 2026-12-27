@@ -31,6 +31,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1222,7 +1223,7 @@ private fun VisualFloatingNavigationBar(
                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -1267,7 +1268,7 @@ private fun VisualChoicePill(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -1345,7 +1346,7 @@ private fun VisualNodeChipPill(
                 },
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -1415,14 +1416,16 @@ private fun VisualNodeInspectorCard(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     Text(
                         text = "${VisualKnowledgeGraphEngine.formatKindSingular(node.kind)} · ${neighbors.size} links",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
                 if (hasExpandableDetails) {
@@ -1586,8 +1589,9 @@ private fun VisualTypedManualLinkDialog(
                     text = "${sourceNode.label} → ${targetNode.label}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 FileToolScrollableChoicePillRow(
                     options = MANUAL_LINK_TYPES,
@@ -1941,9 +1945,9 @@ private fun VisualSuggestedLinksSheet(
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.clickable { onFocusNode(item.sourceId) }
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.clickable { onFocusNode(item.sourceId) }.basicMarquee(iterations = Int.MAX_VALUE)
                                             )
                                             Text(
                                                 text = "${VisualKnowledgeGraphEngine.formatRelationLabel(chosenType)} · $pct%",
@@ -3422,7 +3426,8 @@ private fun VisualPeerNodeRow(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
@@ -3430,7 +3435,8 @@ private fun VisualPeerNodeRow(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
             if (onAsk != null) {

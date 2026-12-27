@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.intelligence.ask
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -128,8 +129,8 @@ private fun PhotoGridArtifactContent(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                softWrap = false,
+                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
             )
             Surface(
                 shape = CircleShape,
@@ -151,7 +152,8 @@ private fun PhotoGridArtifactContent(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
 
@@ -218,8 +220,8 @@ private fun ChartArtifactContent(artifact: EmreChatArtifact.ChartCard) {
                 fontWeight = FontWeight.SemiBold,
                 color = primaryInk,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                softWrap = false,
+                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
             )
             if (artifact.unit.isNotBlank()) {
                 Text(
@@ -283,7 +285,8 @@ private fun ChartArtifactContent(artifact: EmreChatArtifact.ChartCard) {
                                     style = MaterialTheme.typography.labelSmall,
                                     color = primaryInk,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                         }
@@ -366,7 +369,8 @@ private fun ChartArtifactContent(artifact: EmreChatArtifact.ChartCard) {
                             style = MaterialTheme.typography.labelSmall,
                             color = mutedInk,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }

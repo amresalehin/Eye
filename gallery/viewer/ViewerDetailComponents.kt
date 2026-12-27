@@ -214,7 +214,8 @@ fun ViewerAction(
             style = MaterialTheme.typography.labelSmall.copy(shadow = labelShadow),
             fontWeight = FontWeight.Medium,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
         )
     }
 }
@@ -242,83 +243,6 @@ fun DetailCard(
     }
 }
 
-@Composable
-private fun MiddleEllipsisText(
-    text: String,
-    style: TextStyle,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val availableWidthPx = with(density) { maxWidth.roundToPx() }
-        val displayedText = remember(text, availableWidthPx, style, textMeasurer) {
-            middleEllipsizeToFit(
-                text = text,
-                maxWidthPx = availableWidthPx,
-                style = style,
-                textMeasurer = textMeasurer
-            )
-        }
-
-        Text(
-            text = displayedText,
-            style = style,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip
-        )
-    }
-}
-
-private fun middleEllipsizeToFit(
-    text: String,
-    maxWidthPx: Int,
-    style: TextStyle,
-    textMeasurer: androidx.compose.ui.text.TextMeasurer
-): String {
-    if (text.isEmpty() || maxWidthPx <= 0) return ""
-
-    val constraints = Constraints(maxWidth = maxWidthPx)
-    fun fits(candidate: String): Boolean {
-        return !textMeasurer.measure(
-            text = candidate,
-            style = style,
-            overflow = TextOverflow.Clip,
-            softWrap = false,
-            maxLines = 1,
-            constraints = constraints
-        ).hasVisualOverflow
-    }
-
-    if (fits(text)) return text
-
-    val ellipsis = "..."
-    if (!fits(ellipsis)) return ""
-
-    var retainedCharacters = 0
-    var upperBound = text.length
-    while (retainedCharacters < upperBound) {
-        val candidateCount = (retainedCharacters + upperBound + 1) / 2
-        val prefixCount = (candidateCount + 1) / 2
-        val suffixCount = candidateCount / 2
-        val candidate = text.take(prefixCount) + ellipsis + text.takeLast(suffixCount)
-
-        if (fits(candidate)) {
-            retainedCharacters = candidateCount
-        } else {
-            upperBound = candidateCount - 1
-        }
-    }
-
-    val prefixCount = (retainedCharacters + 1) / 2
-    val suffixCount = retainedCharacters / 2
-    return text.take(prefixCount) + ellipsis + text.takeLast(suffixCount)
-}
-
 /**
  * Top header displaying:
  * - Line 1: Filename
@@ -338,10 +262,15 @@ fun DetailDrawerHeader(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        MiddleEllipsisText(
+        Text(
             text = item.name,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .basicMarquee(iterations = Int.MAX_VALUE)
         )
         Spacer(Modifier.height(2.dp))
         Text(
@@ -349,7 +278,8 @@ fun DetailDrawerHeader(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
         )
         Spacer(Modifier.height(14.dp))
 
@@ -514,8 +444,8 @@ fun ViewerFaceContainer(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        softWrap = false,
+                        modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     TextButton(
                         onClick = onCancelScan,
@@ -1021,7 +951,10 @@ fun OverviewTabContent(
                                         text = album.name,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                             }
@@ -1204,8 +1137,8 @@ fun OverviewTabContent(
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.widthIn(max = 132.dp)
+                                            softWrap = false,
+                                            modifier = Modifier.widthIn(max = 132.dp).basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         Icon(
                                             imageVector = Icons.Outlined.ArrowDropDown,
@@ -1344,7 +1277,8 @@ fun OverviewTabContent(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 if (secondaryLocation.isNotBlank()) {
                                     Spacer(Modifier.height(2.dp))
@@ -1353,7 +1287,8 @@ fun OverviewTabContent(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                             }
@@ -1636,8 +1571,9 @@ fun OverviewFacePortrait(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                softWrap = false,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -2469,8 +2405,9 @@ fun ActionFacePortrait(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                softWrap = false,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
         Spacer(Modifier.height(2.dp))

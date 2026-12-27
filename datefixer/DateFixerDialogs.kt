@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.studio.datefixer
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -239,8 +240,8 @@ internal fun DateFixerPreviewDialog(
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
+                                            softWrap = false,
+                                            modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         Surface(
                                             shape = CircleShape,
@@ -263,7 +264,8 @@ internal fun DateFixerPreviewDialog(
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     if (item.matchedDetail.isNotBlank()) {
                                         Text(
@@ -271,7 +273,8 @@ internal fun DateFixerPreviewDialog(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                 }
@@ -341,7 +344,8 @@ private fun SingleFileDateEditDialog(
             Text(
                 text = item.displayName,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         },
         text = {
@@ -598,9 +602,9 @@ internal fun DateFixerFilenameConfigDialog(
                             Text(
                                 text = "${rule.name} (${rule.dateFormat})",
                                 style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                             IconButton(
                                 onClick = { onDeleteCustomPattern(rule.id) },
@@ -905,8 +909,9 @@ internal fun DateFixerArchivePickerDialog(
                     text = currentDir.absolutePath,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 Spacer(Modifier.height(8.dp))
                 val archiveListState = rememberLazyListState()
@@ -950,7 +955,8 @@ internal fun DateFixerArchivePickerDialog(
                                 text = entry.name,
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -1054,7 +1060,7 @@ internal fun DateFixerChoicePill(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
             if (trailingIcon != null) {
                 Icon(trailingIcon, contentDescription = null, modifier = Modifier.size(14.dp))

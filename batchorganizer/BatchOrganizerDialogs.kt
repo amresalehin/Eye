@@ -7,6 +7,7 @@ import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -280,8 +281,8 @@ internal fun BatchPresetEditorDialog(
                                         text = path.removePrefix(defaultRoot).ifBlank { "/" },
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        softWrap = false,
+                                        modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     IconButton(
                                         onClick = { sourceFolders = sourceFolders - path },
@@ -979,7 +980,8 @@ internal fun BatchPreviewDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     Text(
                                         text = "→ ${item.targetName}",
@@ -987,7 +989,8 @@ internal fun BatchPreviewDialog(
                                         fontWeight = if (item.willChange) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (item.hasConflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     Text(
                                         text = item.warning ?: item.actionSummary,
@@ -1333,7 +1336,9 @@ internal fun WorkflowEditorDialog(
                         Text(
                             "${idx + 1}. ${preset?.name ?: "Missing preset"}",
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE),
+                            maxLines = 1,
+                            softWrap = false
                         )
                         if (idx > 0) {
                             IconButton(
@@ -1856,7 +1861,7 @@ internal fun BatchChoicePill(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }

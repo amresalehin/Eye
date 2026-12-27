@@ -6,6 +6,7 @@ import android.net.Uri
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -439,14 +440,16 @@ internal fun WebClipReaderOverlay(
                             fontWeight = FontWeight.SemiBold,
                             color = palette.onBackground,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         Text(
                             text = "${clip.readingMinutes} min • ${(liveProgress * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.secondaryText,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                     if (isSpeaking) {
@@ -592,7 +595,8 @@ internal fun WebClipReaderOverlay(
                     style = MaterialTheme.typography.labelMedium,
                     color = palette.secondaryText,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
 
                 Text(

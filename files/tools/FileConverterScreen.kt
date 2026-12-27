@@ -706,7 +706,8 @@ fun FileConverterScreen(
                                                 text = f.name,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                             )
                                             Text(
                                                 text = "${FileConverterEngine.extensionOf(filePath).uppercase(Locale.ROOT)} · ${formatBytes(f.length())}",
@@ -891,7 +892,8 @@ fun FileConverterScreen(
                                                 text = entry.name,
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                             )
                                             Text(
                                                 text = "${entry.extension.uppercase(Locale.ROOT)} · ${formatBytes(entry.sizeBytes)}",
@@ -1050,8 +1052,8 @@ private fun ConverterCategoryListCard(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                softWrap = false,
+                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
             )
             if (badgeText != null) {
                 Surface(
@@ -1179,8 +1181,8 @@ private fun ConverterFloatingBottomBar(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            softWrap = false,
+                            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         Text(
                             text = "${progress?.completedFiles ?: 0}/${progress?.totalFiles ?: queuedPaths.size}",
@@ -1227,8 +1229,8 @@ private fun ConverterFloatingBottomBar(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 4.dp)
+                                softWrap = false,
+                                modifier = Modifier.padding(start = 4.dp).basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         } else if (firstPath != null) {
                             val firstFile = File(firstPath)
@@ -1250,7 +1252,8 @@ private fun ConverterFloatingBottomBar(
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Spacer(Modifier.height(2.dp))
                                 Row(
@@ -1476,7 +1479,8 @@ private fun ConverterQueuePage(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                             Spacer(Modifier.height(3.dp))
                             Row(
@@ -1549,7 +1553,8 @@ private fun ConverterQueuePage(
                                     text = entry.name,
                                     style = MaterialTheme.typography.bodyMedium,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Text(
                                     text = "${entry.extension.uppercase(Locale.ROOT)} · ${formatBytes(entry.sizeBytes)}",
@@ -1727,7 +1732,8 @@ private fun ConverterResultsPage(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                             Text(
                                 text = if (item.success) {
@@ -1738,7 +1744,8 @@ private fun ConverterResultsPage(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                         if (item.success && item.outputPaths.isNotEmpty()) {
@@ -2459,8 +2466,8 @@ private fun ConverterPickerListRow(
                     fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    softWrap = false,
+                    modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (compactMetric.isNotBlank()) {
                     Text(
@@ -2482,8 +2489,8 @@ private fun ConverterPickerListRow(
                             fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            softWrap = false,
+                            modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         if (!entry.isDirectory && !entry.isImage && !entry.isVideo && entry.extension.isNotBlank()) {
                             Surface(
@@ -2505,7 +2512,8 @@ private fun ConverterPickerListRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }
@@ -2665,7 +2673,8 @@ private fun ConverterPickerGridCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }

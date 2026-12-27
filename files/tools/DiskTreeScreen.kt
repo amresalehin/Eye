@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -365,7 +366,7 @@ fun DiskTreeScreen(
                             ) {
                                 localVolumes.forEach { vol ->
                                     DropdownMenuItem(
-                                        text = { Text(vol.name) },
+                                        text = { Text(vol.name, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) },
                                         trailingIcon = if (activeRootPath == vol.rootPath) {
                                             { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
                                         } else null,
@@ -662,8 +663,9 @@ fun DiskTreeScreen(
             title = {
                 Text(
                     text = node.name,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             },
             text = {
@@ -671,7 +673,10 @@ fun DiskTreeScreen(
                     Text(
                         text = node.path,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     Text(
                         text = "Size: ${formatBytes(node.sizeBytes)} · Allocated: ${formatBytes(node.allocatedBytes)}",
@@ -801,7 +806,9 @@ private fun TreeHierarchyContent(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .combinedClickable(onClick = { onNavigateToDir(crumb.path) })
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp).basicMarquee(iterations = Int.MAX_VALUE),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1111,7 +1118,9 @@ private fun TreeFullMapContent(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .combinedClickable(onClick = { onNavigateToDir(crumb.path) })
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp).basicMarquee(iterations = Int.MAX_VALUE),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1146,7 +1155,8 @@ private fun TreeFullMapContent(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
 
@@ -1239,7 +1249,8 @@ private fun DiskTreeRowItem(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (node.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     val meta = if (showParentPath) {
                         node.parentPath
@@ -1253,7 +1264,8 @@ private fun DiskTreeRowItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -1397,10 +1409,10 @@ private fun SquarifiedTreemapCanvas(
                         lineHeight = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
                         modifier = Modifier
                             .padding(start = xDp + 4.dp, top = yDp + 3.dp)
-                            .width((wDp - 8.dp).coerceAtLeast(1.dp))
+                            .width((wDp - 8.dp).coerceAtLeast(1.dp)).basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             } else if (wDp >= 56.dp && hDp >= 26.dp) {
@@ -1420,7 +1432,8 @@ private fun SquarifiedTreemapCanvas(
                             lineHeight = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         if (hDp >= 40.dp) {
                             Text(
@@ -1429,7 +1442,8 @@ private fun SquarifiedTreemapCanvas(
                                 fontSize = 8.5.sp,
                                 lineHeight = 10.sp,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -1561,7 +1575,7 @@ private fun TreeBottomNavigationBar(
                             },
                             maxLines = 1,
                             softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -1803,8 +1817,9 @@ private fun DiskTreeViewOptionsSheet(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                softWrap = false,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -1861,9 +1876,10 @@ private fun DiskTreeViewOptionsSheet(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                softWrap = false,
                                 color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -1914,8 +1930,9 @@ private fun DiskTreeViewOptionsSheet(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                    softWrap = false,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                         }
@@ -2177,7 +2194,8 @@ private fun DiskTreeViewModeOptionTile(
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (selected) {
                     Spacer(Modifier.width(3.dp))

@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -206,7 +207,8 @@ fun BraveShieldsPanelDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -475,7 +477,10 @@ fun BraveBrowserSettingsScreen(
                     Text(
                         text = currentRoute.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 },
                 navigationIcon = {
@@ -958,8 +963,8 @@ private fun BraveSettingsHubContent(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                softWrap = false,
+                                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -1139,7 +1144,9 @@ private fun BraveShieldsAndPrivacyContent(
                     Text(
                         text = host,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE),
+                        maxLines = 1,
+                        softWrap = false
                     )
                     IconButton(
                         onClick = { onRemoveDisabledHost(host) },
@@ -1558,16 +1565,18 @@ private fun BraveSettingsNavRow(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
             if (value.isNotBlank()) {
                 Text(
                     text = value,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
             Icon(

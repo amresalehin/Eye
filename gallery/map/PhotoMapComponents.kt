@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.MotionEvent
 import android.view.View
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -186,8 +187,8 @@ fun PhotoMapTopBar(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("custom_place_editor_title")
+                    softWrap = false,
+                    modifier = Modifier.testTag("custom_place_editor_title").basicMarquee(iterations = Int.MAX_VALUE)
                 )
             } else {
                 // Centered Tab Switcher Pill (Explore / Places / Timeline)
@@ -229,7 +230,8 @@ fun PhotoMapTopBar(
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     if (tab == PhotoMapTab.TIMELINE && hasTimelineBackgroundActivity && !isSelected) {
                                         Box(
@@ -1635,7 +1637,8 @@ private fun MapPlaceCoverCard(
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 Spacer(Modifier.height(1.dp))
                 Text(
@@ -1643,7 +1646,8 @@ private fun MapPlaceCoverCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.86f),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
         }
@@ -1737,14 +1741,17 @@ fun CustomPlaceEditorCard(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     if (!areaLabel.isNullOrBlank()) {
                         Text(
                             text = coordsText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -2223,7 +2230,8 @@ fun TimelineImportDialog(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
                 if (!isLoading && !isApplying) {
@@ -2662,14 +2670,16 @@ fun TimelineImportDialog(
                                                             style = MaterialTheme.typography.labelSmall,
                                                             fontWeight = FontWeight.Medium,
                                                             maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                            softWrap = false,
+                                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                         )
                                                         Text(
                                                             text = subLine,
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                             maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                            softWrap = false,
+                                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                         )
                                                     }
                                                     Spacer(Modifier.width(6.dp))
@@ -3165,7 +3175,8 @@ fun PhotoMapTimelineTabContent(
                                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                                     color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
-                                                    softWrap = false
+                                                    softWrap = false,
+                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                 )
                                             }
                                         }
@@ -3556,7 +3567,7 @@ fun PhotoMapTimelineTabContent(
                                                                 color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                                                 maxLines = 1,
                                                                 softWrap = false,
-                                                                overflow = TextOverflow.Ellipsis
+                                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                             )
                                                         }
                                                     }
@@ -3632,7 +3643,7 @@ fun PhotoMapTimelineTabContent(
                                                         color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
                                                         softWrap = false,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                     )
                                                 }
                                             }

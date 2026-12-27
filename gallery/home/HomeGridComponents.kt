@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.compose.animation.core.*
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -102,7 +103,6 @@ import kotlin.math.roundToInt
 import com.amresalehin.emregallery.core.media.ThumbnailBoundsTracker
 import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.core.media.trackThumbnailBounds
-import com.amresalehin.emregallery.core.ui.MiddleEllipsizedText
 import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 
 val LocalPhotoStackCounts = androidx.compose.runtime.compositionLocalOf<Map<String, Int>> { emptyMap() }
@@ -2003,10 +2003,10 @@ private fun BoxScope.FastScrollbarMilestoneLabels(
         ) {
             Text(
                 text = section.label,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp).basicMarquee(iterations = Int.MAX_VALUE),
                 style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
         }
     }
@@ -2059,7 +2059,7 @@ private fun BoxScope.FastScrollbarPreviewPill(
     ) {
         Text(
             text = previewSection.label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).basicMarquee(iterations = Int.MAX_VALUE),
             style = MaterialTheme.typography.labelLarge.copy(
                 fontSize = 15.sp,
                 lineHeight = 20.sp
@@ -2067,7 +2067,7 @@ private fun BoxScope.FastScrollbarPreviewPill(
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false
         )
     }
 }
@@ -2445,8 +2445,8 @@ fun SectionSelectAllHeader(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            softWrap = false,
+            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -2496,12 +2496,16 @@ fun HomeGroupHeader(
             )
             Spacer(Modifier.width(6.dp))
         }
-        MiddleEllipsizedText(
+        Text(
             text = group.dayLabel,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .weight(1f)
+                .basicMarquee(iterations = Int.MAX_VALUE)
         )
         Spacer(Modifier.width(8.dp))
         Text(

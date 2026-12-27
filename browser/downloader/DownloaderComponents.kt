@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1154,9 +1155,9 @@ fun SavedStackPreviewCard(
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    modifier = Modifier.padding(horizontal = 4.dp).basicMarquee(iterations = Int.MAX_VALUE)
                 )
 
                 Spacer(Modifier.height(2.dp))
@@ -1176,8 +1177,8 @@ fun SavedStackPreviewCard(
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 4.dp).basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
         }
@@ -1428,9 +1429,9 @@ fun DownloaderResultsPage(
                                     fontWeight = FontWeight.Normal,
                                     fontSize = 15.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.fillMaxWidth().testTag("downloader_results_address_display"),
+                                    modifier = Modifier.fillMaxWidth().testTag("downloader_results_address_display").basicMarquee(iterations = Int.MAX_VALUE),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false
                                 )
                             } else {
                                 BasicTextField(
@@ -2697,8 +2698,9 @@ fun DownloaderSettingsBottomSheet(
                                 Text(
                                     text = q.label,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    maxLines = 1
+                                    modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         )
@@ -2824,8 +2826,9 @@ fun DownloaderSettingsBottomSheet(
                                 Text(
                                     text = engine.label,
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    maxLines = 1
+                                    modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         )
@@ -3163,7 +3166,8 @@ fun DownloaderMediaCard(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
 
                 Row(
@@ -3176,14 +3180,18 @@ fun DownloaderMediaCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     Text(
                         text = categoryText,
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }

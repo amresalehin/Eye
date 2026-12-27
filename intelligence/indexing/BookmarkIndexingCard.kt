@@ -571,7 +571,8 @@ fun BookmarkIndexingCard(
                                                         color = (if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface).copy(alpha = providerContentAlpha)
                                                     ),
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    softWrap = false,
+                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                 )
                                             }
                                         }

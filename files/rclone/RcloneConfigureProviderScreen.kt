@@ -9,6 +9,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -614,7 +615,7 @@ private fun RcloneConfigureFormBottomBar(
                 )
                 Spacer(Modifier.width(10.dp))
             }
-            Text(primaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(primaryLabel, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
         }
         if (preset.requiresOAuth) {
             OutlinedButton(
@@ -630,7 +631,7 @@ private fun RcloneConfigureFormBottomBar(
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(secondaryLabel, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
             }
         }
     }
@@ -732,11 +733,14 @@ private fun RcloneConfigureFormContent(
                 }
             }
             Column(Modifier.weight(1f)) {
-                Text(preset.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(preset.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                 Text(
                     text = if (preset.requiresOAuth) "${preset.category} · Authenticates via browser" else "${preset.category} · Type: ${preset.type}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
         }
@@ -845,7 +849,8 @@ private fun RcloneConfigureFormContent(
                                             else -> "Save Credentials"
                                         },
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                             }
@@ -1012,7 +1017,8 @@ private fun RcloneWizardStepContent(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (selected) MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                             }

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.snapshotFlow
 import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
@@ -955,10 +956,10 @@ private fun PeopleGridView(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = 8.dp).basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 } else {
                     val focusInputAndShowKeyboard: () -> Unit = {
@@ -1458,8 +1459,9 @@ private fun PeopleGridView(
                                 fontWeight = if (person.isNamed || person.isMe) FontWeight.Medium else FontWeight.Normal,
                                 color = if (person.isNamed || person.isMe) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
+                                softWrap = false,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                             Text(
                                 text = "${person.faceCount}",
@@ -1826,7 +1828,8 @@ private fun PersonDetailView(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     val petBadge = if (person.isPet) {
                         val sp = person.petSpecies.replaceFirstChar { it.uppercase() }
@@ -1838,7 +1841,8 @@ private fun PersonDetailView(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
                 IconButton(
@@ -2573,7 +2577,8 @@ private fun PersonDetailView(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -2750,7 +2755,8 @@ private fun PersonDetailMediaTile(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     val isCurrentCover = detailTab == PersonDetailTab.FACES &&
                         person.portraitUri == face.mediaUri &&
@@ -2766,7 +2772,8 @@ private fun PersonDetailMediaTile(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -3069,8 +3076,9 @@ private fun PeopleViewOptionsBottomSheet(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                softWrap = false,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -3196,7 +3204,8 @@ private fun SuggestionAvatar(person: PersonSummary) {
             text = person.displayName.ifBlank { "Unnamed" },
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
         )
         Text(
             text = "${person.faceCount}",

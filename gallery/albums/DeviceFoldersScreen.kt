@@ -8,6 +8,7 @@ import android.os.Environment
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,7 +81,6 @@ import com.amresalehin.emregallery.core.catalog.isGalleryFolderHidden
 import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.core.media.hasAllFilesAccess
 import com.amresalehin.emregallery.core.media.requestAllFilesAccess
-import com.amresalehin.emregallery.core.ui.MiddleEllipsizedText
 import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.gallery.home.FastScrollSection
 import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
@@ -734,10 +734,10 @@ fun DeviceFoldersScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        softWrap = false,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(top = 12.dp, bottom = 4.dp)
+                                            .padding(top = 12.dp, bottom = 4.dp).basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                             }
@@ -1000,7 +1000,8 @@ private fun DeviceFoldersNavigationItem(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -1056,12 +1057,16 @@ private fun DeviceFolderListCard(
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                    MiddleEllipsizedText(
+                    Text(
                         text = folder.name,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
                 Text(
@@ -1069,7 +1074,8 @@ private fun DeviceFolderListCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (folder.items.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
@@ -1184,12 +1190,16 @@ private fun DeviceFolderGridCard(
                         modifier = Modifier.size(12.dp)
                     )
                 }
-                MiddleEllipsizedText(
+                Text(
                     text = folder.name,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
             Text(
@@ -1197,7 +1207,8 @@ private fun DeviceFolderGridCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }

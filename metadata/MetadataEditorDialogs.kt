@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.studio.metadata
 import android.location.Geocoder
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -201,7 +202,10 @@ fun MetadataEditorBottomSheet(
                         Text(
                             text = items.first().name,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -264,7 +268,7 @@ fun MetadataEditorBottomSheet(
                                                 keywordsText = preset.keywords.joinToString(", ")
                                             }
                                         },
-                                        label = { Text(preset.name) }
+                                        label = { Text(preset.name, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) }
                                     )
                                 }
                             }

@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -627,7 +628,8 @@ internal fun EmreResearchHubContent(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
@@ -1021,8 +1023,8 @@ private fun ResearchChoicePill(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp).basicMarquee(iterations = Int.MAX_VALUE)
         )
     }
 }
@@ -1379,7 +1381,10 @@ private fun ResearchTabContent(
             Text(
                 text = activeAgent.name,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
 
             if (starterPrompts.isNotEmpty()) {
@@ -1737,7 +1742,9 @@ private fun AgentsTabContent(
                                 text = agent.name,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE),
+                                maxLines = 1,
+                                softWrap = false
                             )
                             IconButton(onClick = { onEditAgent(agent) }, modifier = Modifier.size(36.dp)) {
                                 Icon(Icons.Outlined.Edit, contentDescription = "Edit agent", modifier = Modifier.size(18.dp))
@@ -1933,7 +1940,10 @@ private fun AutomationsTabContent(
                                 Text(
                                     text = auto.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

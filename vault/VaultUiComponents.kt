@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.pkm.vault
 import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -230,7 +231,8 @@ fun FileSidecarEditorDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
         },
@@ -345,7 +347,8 @@ fun FileSidecarEditorDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                             Switch(
@@ -844,7 +847,7 @@ internal fun VaultWorkspaceEditorDialog(
                                 ) {
                                     unattached.forEach { libDoc ->
                                         DropdownMenuItem(
-                                            text = { Text(libDoc.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            text = { Text(libDoc.title, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) },
                                             onClick = {
                                                 showAddDocMenu = false
                                                 scope.launch {
@@ -884,8 +887,8 @@ internal fun VaultWorkspaceEditorDialog(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
+                                            softWrap = false,
+                                            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         Surface(
                                             shape = CircleShape,
@@ -1012,7 +1015,8 @@ internal fun VaultWorkspaceEditorDialog(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
@@ -1145,7 +1149,8 @@ internal fun VaultChatHistoryDialog(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     Text(
                                         text = "${thread.turnCount} ${if (thread.turnCount == 1) "turn" else "turns"}",

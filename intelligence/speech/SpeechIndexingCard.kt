@@ -1053,7 +1053,7 @@ fun SpeechIndexingCard(
                                             ),
                                             maxLines = 1,
                                             softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                 }

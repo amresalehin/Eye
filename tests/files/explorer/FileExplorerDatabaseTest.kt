@@ -132,11 +132,17 @@ class FileExplorerDatabaseTest {
         assertEquals(2, recents.size)
         assertTrue(recents.containsAll(listOf(folderA.absolutePath, folderB.absolutePath)))
 
-        // Custom bookmarks
+        // Custom bookmarks (folders and files)
+        val pinnedFile = tempFolder.newFile("pinned_notes.pdf")
         assertTrue(db.toggleCustomBookmark(folderA.absolutePath))
+        assertTrue(db.toggleCustomBookmark(pinnedFile.absolutePath))
         assertTrue(db.hasAnyCustomBookmarks())
-        assertEquals(listOf(folderA.absolutePath), db.loadCustomBookmarks().map { it.path })
+        val loadedBookmarks = db.loadCustomBookmarks().associateBy { it.path }
+        assertEquals(2, loadedBookmarks.size)
+        assertEquals(true, loadedBookmarks[folderA.absolutePath]?.isDirectory)
+        assertEquals(false, loadedBookmarks[pinnedFile.absolutePath]?.isDirectory)
         assertFalse(db.toggleCustomBookmark(folderA.absolutePath))
+        assertFalse(db.toggleCustomBookmark(pinnedFile.absolutePath))
         assertFalse(db.hasAnyCustomBookmarks())
 
         // Per-folder / per-category display overrides

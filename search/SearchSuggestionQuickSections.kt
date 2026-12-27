@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,18 +26,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.Notes
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.AutoAwesomeOff
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Refresh
@@ -63,12 +56,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
 import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.core.catalog.NamedColorFilter
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
 import com.amresalehin.emregallery.pkm.vault.KnowledgeUri
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeHit
 import java.io.File
@@ -80,79 +70,11 @@ import kotlin.math.abs
 import kotlin.random.Random
 import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
 
-data class DiscoverLibraryStats(
-    val documentsCount: Int = 0,
-    val screenshotsCount: Int = 0,
-    val videosCount: Int = 0,
-    val gifsCount: Int = 0,
-    val rawCount: Int = 0,
-    val aiAnalyzedCount: Int = 0,
-    val notAiAnalyzedCount: Int = 0,
-    val noLocationCount: Int = 0
-)
-
 data class SearchRediscoverItem(
     val media: MediaItem,
     val badge: String,
     val isOnThisDay: Boolean
 )
-
-private val RAW_EXTENSIONS = setOf("dng", "raw", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf")
-
-internal fun computeDiscoverLibraryStats(
-    context: Context,
-    visibleMedia: List<MediaItem>
-): DiscoverLibraryStats {
-    if (visibleMedia.isEmpty()) return DiscoverLibraryStats()
-    val appCtx = context.applicationContext
-    val visibleUris = visibleMedia.mapTo(HashSet(visibleMedia.size)) { it.uri }
-
-    var screenshots = 0
-    var videos = 0
-    var gifs = 0
-    var raw = 0
-    for (item in visibleMedia) {
-        if (item.isVideo) videos++
-        if (item.mimeType.equals("image/gif", ignoreCase = true) ||
-            item.name.endsWith(".gif", ignoreCase = true)
-        ) {
-            gifs++
-        }
-        val lowerPath = "${item.relativePath}/${item.name}".lowercase(Locale.ROOT)
-        if ("screenshot" in lowerPath) screenshots++
-        val ext = item.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (ext in RAW_EXTENSIONS) raw++
-    }
-
-    val docsCount = runCatching {
-        TesseractOcr.countCachedResults(appCtx, visibleUris)
-    }.getOrDefault(0)
-
-    val aiCompleted = runCatching {
-        AiMetadataStore.getInstance(appCtx).getCompletedUris()
-    }.getOrDefault(emptySet())
-    val aiAnalyzedCount = visibleUris.count { it in aiCompleted }
-    val notAiAnalyzedCount = (visibleMedia.size - aiAnalyzedCount).coerceAtLeast(0)
-
-    val locatedUris = runCatching {
-        PhotoMapLocationCache.getInstance(appCtx)
-            .loadAll()
-            .filterValues { it.point != null }
-            .keys
-    }.getOrDefault(emptySet())
-    val noLocationCount = visibleUris.count { it !in locatedUris }
-
-    return DiscoverLibraryStats(
-        documentsCount = docsCount,
-        screenshotsCount = screenshots,
-        videosCount = videos,
-        gifsCount = gifs,
-        rawCount = raw,
-        aiAnalyzedCount = aiAnalyzedCount,
-        notAiAnalyzedCount = notAiAnalyzedCount,
-        noLocationCount = noLocationCount
-    )
-}
 
 internal fun computeRediscoverItems(
     visibleMedia: List<MediaItem>,
@@ -228,9 +150,11 @@ internal fun SearchRediscoverSection(
     val hasOnThisDay = items.any { it.isOnThisDay }
     val allMediaList = remember(items) { items.map { it.media } }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -266,7 +190,8 @@ internal fun SearchRediscoverSection(
 
         LazyRow(
             flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             items(items, key = { it.media.uri }) { entry ->
@@ -305,146 +230,12 @@ internal fun SearchRediscoverSection(
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            softWrap = false,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
+                                .fillMaxWidth()
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class MediaTypeUtilityTile(
-    val id: String,
-    val label: String,
-    val count: Int,
-    val icon: ImageVector,
-    val filter: SearchFilterState,
-    val query: String = ""
-)
-
-@Composable
-internal fun SearchMediaTypesSection(
-    stats: DiscoverLibraryStats,
-    onOpenSearchFilter: (SearchFilterState, String) -> Unit,
-    isDark: Boolean = false
-) {
-    val textColor = searchPrimaryTextColor(isDark)
-    val secondaryText = searchSecondaryTextColor(isDark)
-    val cardSurface = searchCardSurfaceColor(isDark)
-    val dividerCol = searchDividerColor(isDark)
-
-    val tiles = remember(stats) {
-        listOf(
-            MediaTypeUtilityTile(
-                id = "documents",
-                label = "Documents",
-                count = stats.documentsCount,
-                icon = Icons.Default.TextFields,
-                filter = SearchFilterState(ocrTextFilter = OcrTextFilter.HAS_TEXT)
-            ),
-            MediaTypeUtilityTile(
-                id = "screenshots",
-                label = "Screenshots",
-                count = stats.screenshotsCount,
-                icon = Icons.Default.Image,
-                filter = SearchFilterState(),
-                query = "screenshot"
-            ),
-            MediaTypeUtilityTile(
-                id = "videos",
-                label = "Videos",
-                count = stats.videosCount,
-                icon = Icons.Default.Videocam,
-                filter = SearchFilterState(mediaType = MediaTypeFilter.VIDEOS)
-            ),
-            MediaTypeUtilityTile(
-                id = "gifs",
-                label = "GIFs",
-                count = stats.gifsCount,
-                icon = Icons.Default.Gif,
-                filter = SearchFilterState(mediaType = MediaTypeFilter.GIFS)
-            ),
-            MediaTypeUtilityTile(
-                id = "raw",
-                label = "RAW / DNG",
-                count = stats.rawCount,
-                icon = Icons.Default.CameraAlt,
-                filter = SearchFilterState(),
-                query = ".dng"
-            ),
-            MediaTypeUtilityTile(
-                id = "ai_analyzed",
-                label = "AI analyzed",
-                count = stats.aiAnalyzedCount,
-                icon = Icons.Outlined.AutoAwesome,
-                filter = SearchFilterState(aiFilter = AiFilter.AI_ANALYZED)
-            ),
-            MediaTypeUtilityTile(
-                id = "not_analyzed",
-                label = "Not analyzed",
-                count = stats.notAiAnalyzedCount,
-                icon = Icons.Outlined.AutoAwesomeOff,
-                filter = SearchFilterState(aiFilter = AiFilter.NOT_ANALYZED)
-            ),
-            MediaTypeUtilityTile(
-                id = "no_location",
-                label = "No location",
-                count = stats.noLocationCount,
-                icon = Icons.Default.LocationOff,
-                filter = SearchFilterState(gpsFilter = GpsFilter.NO_GPS)
-            )
-        ).filter { it.count > 0 }
-    }
-    if (tiles.isEmpty()) return
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "Media Types",
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            ),
-            color = textColor
-        )
-        LazyRow(
-            flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            items(tiles, key = { it.id }) { tile ->
-                Surface(
-                    shape = CircleShape,
-                    color = cardSurface,
-                    border = BorderStroke(1.dp, dividerCol),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .clickable { onOpenSearchFilter(tile.filter, tile.query) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = tile.icon,
-                            contentDescription = tile.label,
-                            tint = secondaryText,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = tile.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = textColor
-                        )
-                        Text(
-                            text = "${tile.count}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = secondaryText
+                                .basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -469,10 +260,12 @@ internal fun SearchColorsSection(
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
             ),
-            color = textColor
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 14.dp)
         )
         LazyRow(
             flingBehavior = rememberGalleryFlingBehavior(),
+            contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -505,138 +298,6 @@ internal fun SearchColorsSection(
     }
 }
 
-@Composable
-internal fun SearchLibraryHealthSection(
-    stats: DiscoverLibraryStats,
-    onOpenUnanalyzed: () -> Unit,
-    onOpenNoLocation: () -> Unit,
-    onOpenIndexingStatus: () -> Unit,
-    onOpenFiles: () -> Unit,
-    isDark: Boolean = false
-) {
-    val textColor = searchPrimaryTextColor(isDark)
-    val secondaryText = searchSecondaryTextColor(isDark)
-    val cardSurface = searchCardSurfaceColor(isDark)
-    val dividerCol = searchDividerColor(isDark)
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            text = "Library Health",
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
-            ),
-            color = textColor
-        )
-        LazyRow(
-            flingBehavior = rememberGalleryFlingBehavior(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (stats.notAiAnalyzedCount > 0) {
-                item(key = "health_unanalyzed") {
-                    LibraryHealthPill(
-                        label = "Not analyzed",
-                        count = "${stats.notAiAnalyzedCount}",
-                        icon = Icons.Outlined.AutoAwesomeOff,
-                        textColor = textColor,
-                        secondaryText = secondaryText,
-                        cardSurface = cardSurface,
-                        dividerCol = dividerCol,
-                        onClick = onOpenUnanalyzed
-                    )
-                }
-            }
-            if (stats.noLocationCount > 0) {
-                item(key = "health_no_location") {
-                    LibraryHealthPill(
-                        label = "No location",
-                        count = "${stats.noLocationCount}",
-                        icon = Icons.Default.LocationOff,
-                        textColor = textColor,
-                        secondaryText = secondaryText,
-                        cardSurface = cardSurface,
-                        dividerCol = dividerCol,
-                        onClick = onOpenNoLocation
-                    )
-                }
-            }
-            item(key = "health_indexing") {
-                LibraryHealthPill(
-                    label = "Indexing hub",
-                    count = null,
-                    icon = Icons.Outlined.Tune,
-                    textColor = textColor,
-                    secondaryText = secondaryText,
-                    cardSurface = cardSurface,
-                    dividerCol = dividerCol,
-                    onClick = onOpenIndexingStatus
-                )
-            }
-            item(key = "health_storage") {
-                LibraryHealthPill(
-                    label = "Storage & tools",
-                    count = null,
-                    icon = Icons.Default.Storage,
-                    textColor = textColor,
-                    secondaryText = secondaryText,
-                    cardSurface = cardSurface,
-                    dividerCol = dividerCol,
-                    onClick = onOpenFiles
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibraryHealthPill(
-    label: String,
-    count: String?,
-    icon: ImageVector,
-    textColor: Color,
-    secondaryText: Color,
-    cardSurface: Color,
-    dividerCol: Color,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = CircleShape,
-        color = cardSurface,
-        border = BorderStroke(1.dp, dividerCol),
-        modifier = Modifier
-            .height(34.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = secondaryText,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = textColor
-            )
-            if (count != null) {
-                Text(
-                    text = count,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                    color = secondaryText
-                )
-            }
-        }
-    }
-}
-
-
 /**
  * Sections shown on the Search screen before typing (State A pre-typing suggestions),
  * supporting user reordering and show/hide.
@@ -650,9 +311,7 @@ enum class SearchSuggestionSectionId(val label: String) {
     PLACES("Places"),
     ALBUMS("Albums"),
     FOLDERS("Folders"),
-    TAGS("Tags"),
-    MEDIA_TYPES("Media Types"),
-    LIBRARY_HEALTH("Library Health");
+    TAGS("Tags");
 
     companion object {
         val defaultOrder: List<SearchSuggestionSectionId> = entries.toList()
@@ -685,15 +344,13 @@ object SearchSuggestionLayoutPrefs {
         val previousDefaultOrder = listOf(
             SearchSuggestionSectionId.RECENT_SEARCHES,
             SearchSuggestionSectionId.MEMORIES_SERENDIPITY,
-            SearchSuggestionSectionId.MEDIA_TYPES,
             SearchSuggestionSectionId.CATEGORIES,
             SearchSuggestionSectionId.COLORS,
             SearchSuggestionSectionId.PEOPLE,
             SearchSuggestionSectionId.PLACES,
             SearchSuggestionSectionId.ALBUMS,
             SearchSuggestionSectionId.FOLDERS,
-            SearchSuggestionSectionId.TAGS,
-            SearchSuggestionSectionId.LIBRARY_HEALTH
+            SearchSuggestionSectionId.TAGS
         )
         val effectiveOrder = if (parsedOrder == previousDefaultOrder) {
             SearchSuggestionSectionId.defaultOrder

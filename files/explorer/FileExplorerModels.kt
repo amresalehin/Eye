@@ -253,7 +253,8 @@ data class FileOperationResult(
 data class QuickBookmark(
     val label: String,
     val path: String,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val isDirectory: Boolean = true
 )
 
 @Immutable

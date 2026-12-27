@@ -1329,7 +1329,8 @@ fun FilesScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         LinearProgressIndicator(
                             progress = {
@@ -1414,7 +1415,8 @@ fun FilesScreen(
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                             if (activeFolderMeta.description.isNotBlank()) {
@@ -1714,7 +1716,18 @@ fun FilesScreen(
                                     trashCount = trashCount,
                                     onSelectVolume = { vol -> navigateToPath(vol.rootPath, vol.rootPath) },
                                     onSelectCategory = { cat -> updateActiveTab { it.copy(activeCategory = cat) } },
-                                    onSelectBookmark = { bm -> navigateToPath(bm.path) },
+                                    onSelectBookmark = { bm ->
+                                        if (bm.isDirectory) {
+                                            navigateToPath(bm.path)
+                                        } else {
+                                            val targetFile = File(bm.path)
+                                            if (targetFile.exists() && targetFile.isFile) {
+                                                openEntry(FileExplorerEngine.toFileEntry(targetFile, computeChildCount = false))
+                                            } else {
+                                                onShowMessage("Pinned file not found")
+                                            }
+                                        }
+                                    },
                                     onOpenScanTool = { mode ->
                                         activeScanMode = mode
                                         activeToolScreen = FileExplorerToolScreen.DUPLICATES
@@ -2991,14 +3004,16 @@ private fun FilesRootDashboard(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     Text(
                                         text = "${formatBytes(vol.freeBytes)} free of ${formatBytes(vol.totalBytes)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                                 Icon(
@@ -3116,8 +3131,8 @@ private fun FilesRootDashboard(
                         rowItems.forEach { bm ->
                             CollectionTile(
                                 title = bm.label,
-                                count = "Pinned folder",
-                                icon = Icons.Outlined.Star,
+                                count = if (bm.isDirectory) "Pinned folder" else "Pinned file",
+                                icon = if (bm.isDirectory) Icons.Outlined.Star else Icons.Outlined.Description,
                                 iconTint = MaterialTheme.colorScheme.onSurface,
                                 iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onSelectBookmark(bm) },
@@ -3337,12 +3352,12 @@ private fun FileItemOptionsMenu(
                     leadingIcon = { Icon(Icons.Outlined.FolderCopy, contentDescription = null) },
                     onClick = { onDismiss(); onAction(SingleFileAction.TOGGLE_KNOWLEDGE_INDEX) }
                 )
-                DropdownMenuItem(
-                    text = { Text("Pin / Unpin folder") },
-                    leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
-                    onClick = { onDismiss(); onAction(SingleFileAction.BOOKMARK) }
-                )
             }
+            DropdownMenuItem(
+                text = { Text(if (entry.isDirectory) "Pin / Unpin folder" else "Pin / Unpin file") },
+                leadingIcon = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
+                onClick = { onDismiss(); onAction(SingleFileAction.BOOKMARK) }
+            )
             DropdownMenuItem(
                 text = { Text(if (entry.isDirectory) "Folder Tags & Note" else "Tags & Note") },
                 leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
@@ -3464,8 +3479,8 @@ private fun FileListRow(
                     fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal,
                     color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    softWrap = false,
+                    modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (compactMetric.isNotBlank()) {
                     Text(
@@ -3487,8 +3502,8 @@ private fun FileListRow(
                             fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (entry.isHidden) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            softWrap = false,
+                            modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         if (!entry.isDirectory && !entry.isImage && !entry.isVideo && entry.extension.isNotBlank()) {
                             val (_, tint, _) = resolveFileVisualStyle(entry)
@@ -3501,7 +3516,8 @@ private fun FileListRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     if (!contentSnippet.isNullOrBlank()) {
                         Spacer(Modifier.height(2.dp))
@@ -3699,7 +3715,8 @@ private fun FileGridCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }

@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.gallery.albums
 import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Image as ComposeImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -703,9 +704,9 @@ fun AlbumsScreen(
                                             fontWeight = FontWeight.Medium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.fillMaxWidth()
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.fillMaxWidth().basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                 }
@@ -1190,7 +1191,8 @@ private fun FolderCardItem(
                             fontWeight = FontWeight.Bold,
                             color = palette.textColor,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                     if (menuOpen) {
@@ -1356,7 +1358,8 @@ private fun AlbumCardItem(
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textColor,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                         if (album.parentPath.isNotBlank()) {
@@ -1365,7 +1368,8 @@ private fun AlbumCardItem(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.textColor.copy(alpha = 0.72f),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }

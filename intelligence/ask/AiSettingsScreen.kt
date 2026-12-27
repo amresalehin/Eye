@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -469,8 +470,8 @@ internal fun AiScreenScaffold(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
 
@@ -614,7 +615,7 @@ private fun AiBottomNavigationBar(
                             },
                             maxLines = 1,
                             softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -691,8 +692,8 @@ internal fun AiCollapsibleCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    softWrap = false,
+                    modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (!summary.isNullOrBlank()) {
                     Surface(
@@ -705,8 +706,8 @@ internal fun AiCollapsibleCard(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp).basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -796,8 +797,8 @@ internal fun AiSwitchRow(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            softWrap = false,
+            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
@@ -828,8 +829,8 @@ internal fun AiNavRow(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            softWrap = false,
+            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
         )
         if (!trailingValue.isNullOrBlank()) {
             Text(
@@ -838,7 +839,8 @@ internal fun AiNavRow(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
         Icon(

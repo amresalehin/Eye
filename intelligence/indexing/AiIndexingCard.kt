@@ -639,7 +639,8 @@ fun AiIndexingCard(
                                                                 .copy(alpha = pillAlpha)
                                                         ),
                                                         maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        softWrap = false,
+                                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                     )
                                                 }
                                             }
@@ -691,7 +692,8 @@ fun AiIndexingCard(
                                                                 color = MaterialTheme.colorScheme.primary
                                                             ),
                                                             maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                            softWrap = false,
+                                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                         )
                                                         Spacer(Modifier.width(5.dp))
                                                         Icon(
@@ -716,7 +718,8 @@ fun AiIndexingCard(
                                                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = downloadContentAlpha)
                                                             ),
                                                             maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                            softWrap = false,
+                                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                         )
                                                     }
                                                 }
@@ -822,7 +825,8 @@ private fun AiFolderChip(
                         .copy(alpha = contentAlpha)
                 ),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }

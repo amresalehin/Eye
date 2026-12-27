@@ -601,7 +601,8 @@ fun KnowledgeGraphIndexingCard(
                                             color = MaterialTheme.colorScheme.onSurface
                                         ),
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                 }
                             }
@@ -635,7 +636,8 @@ fun KnowledgeGraphIndexingCard(
                                                     color = MaterialTheme.colorScheme.onSurface
                                                 ),
                                                 maxLines = 1,
-                                                softWrap = false
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                             )
                                         }
                                     }

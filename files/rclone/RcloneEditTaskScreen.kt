@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.files.rclone
 import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -163,7 +164,8 @@ internal fun RcloneEditTaskScreen(
                                 else -> "No Changes"
                             },
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                     Button(
@@ -181,7 +183,8 @@ internal fun RcloneEditTaskScreen(
                         Text(
                             if (existingTask != null && !hasTaskChanges) "Run Task" else "Save & Run",
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }

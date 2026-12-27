@@ -18,6 +18,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -546,9 +547,9 @@ internal fun DocumentViewerContent(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (item.place > 0) MaterialTheme.colorScheme.onSurface
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                             )
                             if (!isBook && item.place > 0) {
                                 Spacer(Modifier.width(12.dp))
@@ -622,12 +623,15 @@ internal fun DocumentViewerContent(
         AlertDialog(
             onDismissRequest = { pendingLinkOffer = null },
             icon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
-            title = { Text("Open link?") },
+            title = { Text("Open link?", maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) },
             text = {
                 Text(
                     text = address,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             },
             confirmButton = {

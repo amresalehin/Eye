@@ -810,7 +810,7 @@ class SearchEngine(private val context: Context) {
             categories.add(
                 DiscoveryCategory(
                     id = "cat_docs",
-                    title = "Documents",
+                    title = "Text in photos",
                     itemCount = documentItems.size,
                     sampleUris = documentItems.take(3).map { it.uri },
                     filterAction = SearchFilterState(ocrTextFilter = OcrTextFilter.HAS_TEXT)

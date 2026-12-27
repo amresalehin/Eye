@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.search
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Place
@@ -58,7 +60,6 @@ import androidx.compose.material.icons.outlined.Tune
 import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
 import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.MiddleEllipsizedText
 import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
 import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emregallery.gallery.home.GroupSelectAllCheckbox
@@ -197,10 +198,10 @@ fun SearchBarCapsule(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.inverseOnSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        softWrap = false,
                         modifier = Modifier
                             .widthIn(max = 148.dp)
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 10.dp, vertical = 5.dp).basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }
@@ -319,7 +320,7 @@ fun SearchBarCapsule(
                     .testTag("search_view_options_button")
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.Tune,
+                    imageVector = Icons.Outlined.MoreVert,
                     contentDescription = "Search options",
                     tint = textColor,
                     modifier = Modifier.size(20.dp)
@@ -398,7 +399,9 @@ fun SearchFilterChipsRow(
                         text = colorLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = textColor,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     Icon(
                         imageVector = Icons.Outlined.Close,
@@ -895,7 +898,8 @@ fun SearchResultsHeader(
                 ),
                 color = textColor,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
 
             val summaryParts = mutableListOf<String>()
@@ -919,7 +923,8 @@ fun SearchResultsHeader(
                 style = MaterialTheme.typography.bodySmall,
                 color = secondaryText,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -1014,7 +1019,8 @@ fun SearchSuggestionRow(
                     ),
                     color = textColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (!suggestion.subtitle.isNullOrBlank()) {
                     Text(
@@ -1022,7 +1028,8 @@ fun SearchSuggestionRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = secondaryText,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }
@@ -1078,14 +1085,18 @@ fun SearchDateGroupHeader(
             )
             Spacer(Modifier.width(6.dp))
         }
-        MiddleEllipsizedText(
+        Text(
             text = label,
             style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
             ),
             color = textColor,
-            modifier = Modifier.weight(1f)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .weight(1f)
+                .basicMarquee(iterations = Int.MAX_VALUE)
         )
         Spacer(Modifier.width(8.dp))
         Text(

@@ -7,6 +7,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -63,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -196,16 +198,10 @@ fun SearchScreen(
     }
     var showCustomizeSuggestionsDialog by remember { mutableStateOf(false) }
     var rediscoverShuffleSeed by remember { mutableIntStateOf(0) }
-    var discoverStats by remember { mutableStateOf(DiscoverLibraryStats()) }
     var activeSuggestionNoteFile by remember { mutableStateOf<java.io.File?>(null) }
 
     val rediscoverItems = remember(allMedia, rediscoverShuffleSeed) {
         computeRediscoverItems(allMedia, shuffleSeed = rediscoverShuffleSeed)
-    }
-    LaunchedEffect(allMedia.size) {
-        discoverStats = withContext(Dispatchers.IO) {
-            computeDiscoverLibraryStats(context.applicationContext, allMedia)
-        }
     }
 
     // Search & Filter State
@@ -579,7 +575,7 @@ fun SearchScreen(
                 ?: filterState.selectedAlbumId?.removePrefix("folder:")?.substringAfterLast('/')
             filterState.gpsFilter == GpsFilter.HAS_GPS -> "With Location"
             filterState.gpsFilter == GpsFilter.NO_GPS -> "Without Location"
-            filterState.ocrTextFilter == OcrTextFilter.HAS_TEXT -> "Documents"
+            filterState.ocrTextFilter == OcrTextFilter.HAS_TEXT -> "Text in photos"
             filterState.ocrTextFilter == OcrTextFilter.NO_TEXT -> "Without Text"
             filterState.faceFilter == FaceFilter.HAS_FACE -> "With People"
             filterState.faceFilter == FaceFilter.NO_FACE -> "Without People"
@@ -938,17 +934,6 @@ fun SearchScreen(
                             rediscoverItems = rediscoverItems,
                             onShuffleRediscover = { rediscoverShuffleSeed++ },
                             onOpenMedia = onOpenMedia,
-                            discoverStats = discoverStats,
-                            onApplyQuickFilter = { newFilter, q ->
-                                selectedDiscoveryLabel = null
-                                applyFilter(newFilter)
-                                onQueryChange(q)
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                                onSubmitSearch(q)
-                            },
-                            onOpenIndexingStatus = onOpenIndexingStatus,
-                            onOpenFiles = onOpenFiles,
                             onOpenCustomizeSuggestions = { showCustomizeSuggestionsDialog = true },
                             isDark = isDark
                         )
@@ -1037,11 +1022,6 @@ private fun DiscoveryContent(
     rediscoverItems: List<SearchRediscoverItem> = emptyList(),
     onShuffleRediscover: () -> Unit = {},
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit = { _, _ -> },
-    discoverStats: DiscoverLibraryStats = DiscoverLibraryStats(),
-    onApplyQuickFilter: (SearchFilterState, String) -> Unit = { _, _ -> },
-    onOpenAskEmre: () -> Unit = {},
-    onOpenIndexingStatus: () -> Unit = {},
-    onOpenFiles: () -> Unit = {},
     onOpenCustomizeSuggestions: () -> Unit = {},
     isDark: Boolean = false
 ) {
@@ -1054,7 +1034,8 @@ private fun DiscoveryContent(
     val keyboardController = LocalSoftwareKeyboardController.current
     val discoveryListState = rememberLazyListState()
     var expandedDiscoverySections by remember { mutableStateOf<Set<SearchSuggestionSectionId>>(emptySet()) }
-    val sectionDividerColor = dividerCol.copy(alpha = if (isDark) 0.45f else 0.65f)
+    val sectionCardColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val sectionBorderColor = dividerCol.copy(alpha = if (isDark) 0.55f else 0.72f)
 
     LaunchedEffect(discoveryListState.isScrollInProgress) {
         if (discoveryListState.isScrollInProgress) {
@@ -1067,73 +1048,88 @@ private fun DiscoveryContent(
         state = discoveryListState,
         flingBehavior = rememberGalleryFlingBehavior(),
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
     ) {
         layoutConfig.visibleSections.forEach { section ->
             when (section) {
                 SearchSuggestionSectionId.RECENT_SEARCHES -> {
-        // 1. Recent Searches (Only if non-empty!)
+        // 1. Recent Searches (Separated 20.dp pill card)
         if (recentSearches.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Recent Searches",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            ),
-                            color = textColor
-                        )
-                        Text(
-                            text = "Clear all",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = secondaryText,
+            item(key = "discovery_section_recent") {
+                DiscoverySectionCard(
+                    cornerRadius = 20.dp,
+                    containerColor = sectionCardColor,
+                    borderColor = sectionBorderColor,
+                    verticalPadding = 14.dp
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable(onClick = onClearRecent)
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                                .testTag("recent_search_clear_all")
-                        )
-                    }
-
-                    LazyRow(
-                        flingBehavior = rememberGalleryFlingBehavior(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(recentSearches, key = { it }) { recentQuery ->
-                            Surface(
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Recent Searches",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                ),
+                                color = textColor
+                            )
+                            Text(
+                                text = "Clear all",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = secondaryText,
                                 modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(CircleShape)
-                                    .clickable { onSelectRecent(recentQuery) }
-                                    .testTag("recent_chip_$recentQuery"),
-                                shape = CircleShape,
-                                color = cardSurface,
-                                border = BorderStroke(1.dp, dividerCol)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onClearRecent)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("recent_search_clear_all")
+                            )
+                        }
+
+                        LazyRow(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(recentSearches, key = { it }) { recentQuery ->
+                                Surface(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onSelectRecent(recentQuery) }
+                                        .testTag("recent_chip_$recentQuery"),
+                                    shape = CircleShape,
+                                    color = cardSurface,
+                                    border = BorderStroke(1.dp, dividerCol)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.History,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = secondaryText
-                                    )
-                                    Text(
-                                        text = recentQuery,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                        color = textColor
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.History,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = secondaryText
+                                        )
+                                        Text(
+                                            text = recentQuery,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                            color = textColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .widthIn(max = 180.dp)
+                                                .basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1146,29 +1142,34 @@ private fun DiscoveryContent(
                 SearchSuggestionSectionId.MEMORIES_SERENDIPITY -> {
                     if (rediscoverItems.isNotEmpty()) {
                         item(key = "search_suggest_rediscover") {
-                            SearchRediscoverSection(
-                                items = rediscoverItems,
-                                onShuffle = onShuffleRediscover,
-                                onOpenMedia = onOpenMedia,
-                                isDark = isDark
-                            )
+                            DiscoverySectionCard(
+                                cornerRadius = 22.dp,
+                                containerColor = sectionCardColor,
+                                borderColor = sectionBorderColor,
+                                verticalPadding = 14.dp
+                            ) {
+                                SearchRediscoverSection(
+                                    items = rediscoverItems,
+                                    onShuffle = onShuffleRediscover,
+                                    onOpenMedia = onOpenMedia,
+                                    isDark = isDark
+                                )
+                            }
                         }
                     }
                 }
-                SearchSuggestionSectionId.MEDIA_TYPES -> {
-                    item(key = "search_suggest_media_types") {
-                        SearchMediaTypesSection(
-                            stats = discoverStats,
-                            onOpenSearchFilter = onApplyQuickFilter,
-                            isDark = isDark
-                        )
-                    }
-                }
                 SearchSuggestionSectionId.CATEGORIES -> {
-        // 2. Search by Category (Photos, Videos, Documents, Favorites - only if non-empty)
+        // 2. Search by Category (Separated 24.dp grid card)
         if (discoveryData != null && discoveryData.categories.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "discovery_section_categories") {
+                DiscoverySectionCard(
+                    cornerRadius = 24.dp,
+                    containerColor = sectionCardColor,
+                    borderColor = sectionBorderColor,
+                    horizontalPadding = 14.dp,
+                    verticalPadding = 15.dp
+                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Categories",
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -1183,7 +1184,7 @@ private fun DiscoveryContent(
                     chunkedCats.forEach { rowCategories ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowCategories.forEach { category ->
                                 Surface(
@@ -1209,6 +1210,7 @@ private fun DiscoveryContent(
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Row(
+                                                modifier = Modifier.weight(1f),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
@@ -1224,7 +1226,12 @@ private fun DiscoveryContent(
                                                 Text(
                                                     text = category.title,
                                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                    color = textColor
+                                                    color = textColor,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier
+                                                        .weight(1f, fill = false)
+                                                        .basicMarquee(iterations = Int.MAX_VALUE)
                                                 )
                                             }
                                             Icon(
@@ -1267,16 +1274,24 @@ private fun DiscoveryContent(
                         }
                     }
                 }
+                }
             }
         }
 
                 }
                 SearchSuggestionSectionId.COLORS -> {
                     item(key = "search_suggest_colors") {
-                        SearchColorsSection(
-                            onSelectColor = onSelectColor,
-                            isDark = isDark
-                        )
+                        DiscoverySectionCard(
+                            cornerRadius = 20.dp,
+                            containerColor = sectionCardColor,
+                            borderColor = sectionBorderColor,
+                            verticalPadding = 14.dp
+                        ) {
+                            SearchColorsSection(
+                                onSelectColor = onSelectColor,
+                                isDark = isDark
+                            )
+                        }
                     }
                 }
                 SearchSuggestionSectionId.PEOPLE -> {
@@ -1284,8 +1299,13 @@ private fun DiscoveryContent(
         if (discoveryData != null && discoveryData.people.isNotEmpty()) {
             val isPeopleExpanded = SearchSuggestionSectionId.PEOPLE in expandedDiscoverySections
             item(key = "discovery_section_people") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                DiscoverySectionCard(
+                    cornerRadius = 22.dp,
+                    containerColor = sectionCardColor,
+                    borderColor = sectionBorderColor,
+                    verticalPadding = 14.dp
+                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DiscoverySectionHeader(
                         title = "People",
                         totalCount = discoveryData.people.size,
@@ -1359,8 +1379,12 @@ private fun DiscoveryContent(
                                     text = person.title,
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                                     color = textColor,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                             if (!person.subtitle.isNullOrBlank()) {
@@ -1368,14 +1392,22 @@ private fun DiscoveryContent(
                                     text = person.subtitle,
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                     color = secondaryText,
-                                    maxLines = 1
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                         }
                     }
 
                     if (isPeopleExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
                             discoveryData.people.chunked(4).forEach { rowPeople ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1393,6 +1425,7 @@ private fun DiscoveryContent(
                     } else {
                         LazyRow(
                             flingBehavior = rememberGalleryFlingBehavior(),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1401,6 +1434,7 @@ private fun DiscoveryContent(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1411,8 +1445,13 @@ private fun DiscoveryContent(
         if (discoveryData != null && discoveryData.places.isNotEmpty()) {
             val isPlacesExpanded = SearchSuggestionSectionId.PLACES in expandedDiscoverySections
             item(key = "discovery_section_places") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                DiscoverySectionCard(
+                    cornerRadius = 22.dp,
+                    containerColor = sectionCardColor,
+                    borderColor = sectionBorderColor,
+                    verticalPadding = 14.dp
+                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DiscoverySectionHeader(
                         title = "Places",
                         totalCount = discoveryData.places.size,
@@ -1463,20 +1502,27 @@ private fun DiscoveryContent(
                                         Icon(Icons.Outlined.Place, null, tint = secondaryText)
                                     }
                                 }
-                                Column(Modifier.padding(8.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(8.dp)) {
                                     Text(
                                         text = place.title,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = textColor,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     if (!place.subtitle.isNullOrBlank()) {
                                         Text(
                                             text = place.subtitle,
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                             color = secondaryText,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                 }
@@ -1485,7 +1531,10 @@ private fun DiscoveryContent(
                     }
 
                     if (isPlacesExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             discoveryData.places.chunked(3).forEach { rowPlaces ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1503,7 +1552,8 @@ private fun DiscoveryContent(
                     } else {
                         LazyRow(
                             flingBehavior = rememberGalleryFlingBehavior(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(discoveryData.places, key = { it.id }) { place ->
@@ -1511,6 +1561,7 @@ private fun DiscoveryContent(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1521,8 +1572,13 @@ private fun DiscoveryContent(
         if (discoveryData != null && discoveryData.albums.isNotEmpty()) {
             val isAlbumsExpanded = SearchSuggestionSectionId.ALBUMS in expandedDiscoverySections
             item(key = "discovery_section_albums") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                DiscoverySectionCard(
+                    cornerRadius = 22.dp,
+                    containerColor = sectionCardColor,
+                    borderColor = sectionBorderColor,
+                    verticalPadding = 14.dp
+                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DiscoverySectionHeader(
                         title = "Albums",
                         totalCount = discoveryData.albums.size,
@@ -1573,20 +1629,27 @@ private fun DiscoveryContent(
                                         Icon(Icons.Outlined.PhotoAlbum, null, tint = secondaryText)
                                     }
                                 }
-                                Column(Modifier.padding(8.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(8.dp)) {
                                     Text(
                                         text = album.title,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = textColor,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     if (!album.subtitle.isNullOrBlank()) {
                                         Text(
                                             text = album.subtitle,
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                             color = secondaryText,
-                                            maxLines = 1
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                 }
@@ -1595,7 +1658,10 @@ private fun DiscoveryContent(
                     }
 
                     if (isAlbumsExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             discoveryData.albums.chunked(3).forEach { rowAlbums ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1613,7 +1679,8 @@ private fun DiscoveryContent(
                     } else {
                         LazyRow(
                             flingBehavior = rememberGalleryFlingBehavior(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(discoveryData.albums, key = { it.id }) { album ->
@@ -1621,6 +1688,7 @@ private fun DiscoveryContent(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1631,8 +1699,13 @@ private fun DiscoveryContent(
         if (discoveryData != null && discoveryData.folders.isNotEmpty()) {
             val isFoldersExpanded = SearchSuggestionSectionId.FOLDERS in expandedDiscoverySections
             item(key = "discovery_section_folders") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
+                DiscoverySectionCard(
+                    cornerRadius = 22.dp,
+                    containerColor = sectionCardColor,
+                    borderColor = sectionBorderColor,
+                    verticalPadding = 14.dp
+                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     DiscoverySectionHeader(
                         title = "Folders",
                         totalCount = discoveryData.folders.size,
@@ -1683,21 +1756,27 @@ private fun DiscoveryContent(
                                         Icon(Icons.Outlined.Folder, null, tint = secondaryText)
                                     }
                                 }
-                                Column(Modifier.padding(8.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(8.dp)) {
                                     Text(
                                         text = folder.title,
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = textColor,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(iterations = Int.MAX_VALUE)
                                     )
                                     if (!folder.subtitle.isNullOrBlank()) {
                                         Text(
                                             text = folder.subtitle,
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                             color = secondaryText,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                 }
@@ -1706,7 +1785,10 @@ private fun DiscoveryContent(
                     }
 
                     if (isFoldersExpanded) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             discoveryData.folders.chunked(3).forEach { rowFolders ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1724,7 +1806,8 @@ private fun DiscoveryContent(
                     } else {
                         LazyRow(
                             flingBehavior = rememberGalleryFlingBehavior(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(discoveryData.folders, key = { it.id }) { folder ->
@@ -1732,6 +1815,7 @@ private fun DiscoveryContent(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1742,8 +1826,13 @@ private fun DiscoveryContent(
         if (discoveryData != null && discoveryData.tags.isNotEmpty()) {
             val isTagsExpanded = SearchSuggestionSectionId.TAGS in expandedDiscoverySections
             item(key = "discovery_section_tags") {
+                DiscoverySectionCard(
+                    cornerRadius = 20.dp,
+                    containerColor = sectionCardColor,
+                    borderColor = sectionBorderColor,
+                    verticalPadding = 14.dp
+                ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HorizontalDivider(thickness = 0.5.dp, color = sectionDividerColor)
                     DiscoverySectionHeader(
                         title = "Tags",
                         totalCount = discoveryData.tags.size,
@@ -1778,9 +1867,24 @@ private fun DiscoveryContent(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(Icons.Default.Tag, null, modifier = Modifier.size(15.dp), tint = secondaryText)
-                                Text(text = tag.title, style = MaterialTheme.typography.labelMedium, color = textColor)
+                                Text(
+                                    text = tag.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = textColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .widthIn(max = 180.dp)
+                                        .basicMarquee(iterations = Int.MAX_VALUE)
+                                )
                                 if (!tag.subtitle.isNullOrBlank()) {
-                                    Text(text = tag.subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp), color = secondaryText)
+                                    Text(
+                                        text = tag.subtitle,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                        color = secondaryText,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }
@@ -1788,7 +1892,9 @@ private fun DiscoveryContent(
 
                     if (isTagsExpanded) {
                         FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -1799,6 +1905,7 @@ private fun DiscoveryContent(
                     } else {
                         LazyRow(
                             flingBehavior = rememberGalleryFlingBehavior(),
+                            contentPadding = PaddingValues(horizontal = 14.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -1808,30 +1915,9 @@ private fun DiscoveryContent(
                         }
                     }
                 }
+                }
             }
         }
-                }
-                SearchSuggestionSectionId.LIBRARY_HEALTH -> {
-                    item(key = "search_suggest_library_health") {
-                        SearchLibraryHealthSection(
-                            stats = discoverStats,
-                            onOpenUnanalyzed = {
-                                onApplyQuickFilter(
-                                    SearchFilterState(aiFilter = AiFilter.NOT_ANALYZED),
-                                    ""
-                                )
-                            },
-                            onOpenNoLocation = {
-                                onApplyQuickFilter(
-                                    SearchFilterState(gpsFilter = GpsFilter.NO_GPS),
-                                    ""
-                                )
-                            },
-                            onOpenIndexingStatus = onOpenIndexingStatus,
-                            onOpenFiles = onOpenFiles,
-                            isDark = isDark
-                        )
-                    }
                 }
             }
         }
@@ -1841,6 +1927,31 @@ private fun DiscoveryContent(
                 onClick = onOpenCustomizeSuggestions,
                 isDark = isDark
             )
+        }
+    }
+}
+
+@Composable
+private fun DiscoverySectionCard(
+    cornerRadius: Dp,
+    containerColor: Color,
+    borderColor: Color,
+    horizontalPadding: Dp = 0.dp,
+    verticalPadding: Dp = 14.dp,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(cornerRadius),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding)
+        ) {
+            content()
         }
     }
 }
@@ -1857,7 +1968,9 @@ private fun DiscoverySectionHeader(
     seeAllTestTag: String
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -1969,7 +2082,8 @@ private fun TypingLiveSuggestionsContent(
                             ),
                             color = textColor,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         val parsedHint = remember(query) {
                             SearchQueryParser.parse(query).formatSummary()
@@ -2729,7 +2843,8 @@ private fun CompactMediaListRow(
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = textColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 val badgeSummary = remember(matchCategories) {
                     if (matchCategories.isEmpty()) null
@@ -2744,7 +2859,8 @@ private fun CompactMediaListRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = secondaryText,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 if (!ocrSnippet.isNullOrBlank()) {
                     Text(
@@ -2752,7 +2868,8 @@ private fun CompactMediaListRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = textColor.copy(alpha = 0.8f),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
             }

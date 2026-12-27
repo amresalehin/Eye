@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1345,7 +1346,7 @@ private fun PersonalizeAiConfigCard(
                         ) {
                             availableModels.forEach { model ->
                                 DropdownMenuItem(
-                                    text = { Text(model, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+                                    text = { Text(model, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) },
                                     onClick = {
                                         modelId = model
                                         isModelMenuExpanded = false

@@ -4,6 +4,7 @@ import com.amresalehin.emregallery.core.ui.EmreTextField
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -425,7 +426,9 @@ fun AlbumCatalogScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp)
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp).basicMarquee(iterations = Int.MAX_VALUE),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -790,10 +793,10 @@ private fun AlbumCatalogListCard(
                             modifier = Modifier.size(14.dp)
                         )
                     }
-                    Text(album.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(album.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                 }
                 if (album.parentPath.isNotBlank()) {
-                    Text(album.parentPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(album.parentPath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(formatItemCount(count), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -876,7 +879,7 @@ private fun AlbumCatalogGridCard(
                                 modifier = Modifier.size(12.dp)
                             )
                         }
-                        Text(album.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(album.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                     }
                     Text(formatItemCount(count), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

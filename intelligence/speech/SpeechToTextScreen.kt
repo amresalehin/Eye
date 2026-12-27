@@ -20,6 +20,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -1207,8 +1208,8 @@ fun SpeechToTextScreen(
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp).basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                     }
                                 }
@@ -1367,8 +1368,8 @@ fun SpeechToTextScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
+                                            softWrap = false,
+                                            modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         IconButton(
                                             onClick = { transcribeJob?.cancel() },
@@ -1933,7 +1934,8 @@ fun SpeechToTextScreen(
                                                         fontWeight = FontWeight.Medium,
                                                         color = MaterialTheme.colorScheme.onSurface,
                                                         maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        softWrap = false,
+                                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                     )
                                                     Text(
                                                         text = rec.text.replace('\n', ' '),
@@ -2836,7 +2838,7 @@ private fun SpeechFloatingNavigationBar(
                             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -2884,7 +2886,9 @@ private fun SttCompactPill(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }
@@ -2936,7 +2940,9 @@ private fun SttActionPill(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
         }
     }

@@ -6,6 +6,7 @@ import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -145,7 +146,8 @@ internal fun AiFeatureProviderSelector(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     val modelSubtitle = assignedProvider?.modelId
                         ?: defaultProvider?.let { "${it.name} · ${it.modelId}" }
@@ -156,7 +158,8 @@ internal fun AiFeatureProviderSelector(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
                 }
@@ -176,7 +179,8 @@ internal fun AiFeatureProviderSelector(
                         Text(
                             text = defaultProvider?.let { "$defaultOptionPrefix (${it.name})" } ?: defaultOptionPrefix,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     },
                     trailingIcon = if (assignedProvider == null) {
@@ -193,7 +197,8 @@ internal fun AiFeatureProviderSelector(
                             Text(
                                 text = "${provider.name} · ${provider.modelId}",
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         },
                         trailingIcon = if (assignedProvider?.id == provider.id) {
@@ -1089,7 +1094,7 @@ internal fun AiAskEmreScreen(
                 EmreTextField(
                     value = promptInput,
                     onValueChange = { promptInput = it; promptFeedback = null },
-                    label = { Text(selectedProfile.title) },
+                    label = { Text(selectedProfile.title, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) },
                     minLines = 5,
                     maxLines = 12,
                     modifier = Modifier
@@ -2033,7 +2038,8 @@ internal fun AiKnowledgeIndexingScreen(
                             text = OnDeviceReranker.MODEL_NAME,
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         Text(
                             text = when {
@@ -2159,7 +2165,8 @@ internal fun AiKnowledgeIndexingScreen(
                                 text = doc.title,
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                             Text(
                                 text = "${doc.chunkCount} chunks",
@@ -2183,7 +2190,7 @@ internal fun AiKnowledgeIndexingScreen(
                                 ) {
                                     workspaces.forEach { ws ->
                                         DropdownMenuItem(
-                                            text = { Text(ws.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                            text = { Text(ws.name, maxLines = 1, softWrap = false, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)) },
                                             onClick = {
                                                 attachMenuExpanded = false
                                                 scope.launch {

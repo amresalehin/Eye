@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.intelligence.ask
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -233,7 +234,8 @@ internal fun AiProvidersScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                         if (defaultProvider != null) {
                             Text(
@@ -242,7 +244,8 @@ internal fun AiProvidersScreen(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -263,7 +266,8 @@ internal fun AiProvidersScreen(
                                 Text(
                                     text = "${provider.name} · ${provider.modelId}",
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             },
                             trailingIcon = if (provider.id == defaultProvider?.id) {
@@ -318,7 +322,8 @@ internal fun AiProvidersScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Text(
                                     text = buildString {
@@ -337,7 +342,8 @@ internal fun AiProvidersScreen(
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    softWrap = false,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                             IconButton(
@@ -598,8 +604,8 @@ internal fun AiProvidersScreen(
                                                 fontWeight = if (isCurrentModel) FontWeight.SemiBold else FontWeight.Normal,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
+                                                softWrap = false,
+                                                modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                                             )
                                             if (isCurrentModel) {
                                                 Icon(

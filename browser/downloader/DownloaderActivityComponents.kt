@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.browser.downloader
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -469,7 +470,9 @@ fun DownloaderActivityPage(
                                     MaterialTheme.colorScheme.onSurface
                                 },
                                 fontSize = 13.5.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -937,7 +940,8 @@ private fun ActiveDownloadRow(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
 
             if (item.isRetrying) {
@@ -1099,7 +1103,8 @@ private fun FailedDownloadRow(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
 
             if (item.isRetrying && item.nextRetryTimestampMillis != null) {
@@ -1111,7 +1116,8 @@ private fun FailedDownloadRow(
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.5.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             } else {
                 val durationText = item.durationMillis?.takeIf { it > 0L }?.let { formatDuration(it) }
@@ -1130,8 +1136,8 @@ private fun FailedDownloadRow(
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 11.5.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { showErrorDetails = true }
+                    softWrap = false,
+                    modifier = Modifier.clickable { showErrorDetails = true }.basicMarquee(iterations = Int.MAX_VALUE)
                 )
             }
         }
@@ -1233,7 +1239,8 @@ private fun FinishedDownloadRow(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
 
             val sizeStr = DownloadActivityManager.formatBytes(item.bytesRead)

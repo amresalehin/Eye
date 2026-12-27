@@ -448,6 +448,7 @@ private fun ShareReceiverScreen(
                 DownloaderResultsPage(
                     targetUrl = url,
                     onBack = onDismiss,
+                    applyStatusBarsPadding = false,
                     onOpenBrowser = { browserUrl ->
                         runCatching {
                             context.startActivity(BrowserTabIntent.create(context, browserUrl))

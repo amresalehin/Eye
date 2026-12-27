@@ -721,24 +721,37 @@ def _select_best_ytdlp_formats(formats, max_height=None, sdk_int=None):
             return False
         return True
 
-    muxed = [
+    _AUDIO_ONLY_EXTS = ("m4a", "mp3", "opus", "ogg", "wav", "flac", "aac", "weba")
+
+    muxed_known = [
         f for f in formats
         if f.get("vcodec") not in (None, "none")
         and f.get("acodec") not in (None, "none")
         and _height_ok(f)
     ]
+    # Many HLS/m3u8, social, and generic extractors leave vcodec and/or acodec as None (unknown, not absent).
+    # Treat formats that do not explicitly exclude video or audio as muxed candidates when known muxed streams are absent.
+    muxed_unknown = [
+        f for f in formats
+        if f.get("vcodec") != "none"
+        and f.get("acodec") != "none"
+        and (f.get("ext") or "").lower() not in _AUDIO_ONLY_EXTS
+        and (f.get("vcodec") is None or f.get("acodec") is None)
+        and _height_ok(f)
+    ]
+    muxed = muxed_known or muxed_unknown
 
     video_only = [
         f for f in formats
         if f.get("vcodec") not in (None, "none")
-        and f.get("acodec") in (None, "none")
+        and f.get("acodec") == "none"
         and _height_ok(f)
     ]
 
     audio_only = [
         f for f in formats
         if f.get("acodec") not in (None, "none")
-        and f.get("vcodec") in (None, "none")
+        and f.get("vcodec") == "none"
     ]
 
     # 1. MP4 Family (MUXER_OUTPUT_MPEG_4): AVC, HEVC, MP4V, plus AV1 on Android 14+ (API 34+)
@@ -900,11 +913,32 @@ def extract_yt_dlp(url, options_json="{}"):
             "no_warnings": True,
             "skip_download": True,
             "socket_timeout": 20,
+            "nocheckcertificate": True,
+            "geo_bypass": True,
+            "retries": 5,
+            "fragment_retries": 5,
+            "hls_prefer_native": True,
+            "noplaylist": True,
             "user_agent": user_agent,
             "http_headers": http_headers
         }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(clean_url, download=False)
+        info = None
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(clean_url, download=False)
+        except Exception as first_err:
+            if _is_youtube_url(clean_url):
+                yt_fallback_opts = {
+                    **ydl_opts,
+                    "extractor_args": _merge_extractor_args(
+                        ydl_opts.get("extractor_args"),
+                        {"youtube": {"player_client": ["android_vr", "ios", "tv_embedded", "web"]}}
+                    )
+                }
+                with yt_dlp.YoutubeDL(yt_fallback_opts) as ydl_yt:
+                    info = ydl_yt.extract_info(clean_url, download=False)
+            else:
+                raise first_err
             if info:
                 entries = info.get("entries") or [info]
                 for entry in entries:
@@ -1365,6 +1399,8 @@ def _validate_media_file_payload(file_path):
         or raw_prefix.startswith(b"fLaC")
         or raw_prefix.startswith(b"OggS")
         or raw_prefix.startswith((b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"))
+        or raw_prefix.startswith(b"FLV")
+        or (len(raw_prefix) >= 189 and raw_prefix[0] == 0x47 and raw_prefix[188] == 0x47)
     ):
         return True, None
 
@@ -1735,6 +1771,27 @@ def _generic_hls_query_extractor_args(media_url):
     }
 
 
+def _is_youtube_url(url):
+    low = (url or "").lower()
+    return any(host in low for host in ("youtube.com/", "youtu.be/", "music.youtube.com/"))
+
+
+def _merge_extractor_args(base_args, extra_args):
+    merged = {}
+    if isinstance(base_args, dict):
+        for k, v in base_args.items():
+            merged[k] = dict(v) if isinstance(v, dict) else v
+    if isinstance(extra_args, dict):
+        for k, v in extra_args.items():
+            if isinstance(v, dict) and isinstance(merged.get(k), dict):
+                combined = dict(merged[k])
+                combined.update(v)
+                merged[k] = combined
+            else:
+                merged[k] = dict(v) if isinstance(v, dict) else v
+    return merged
+
+
 def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=None, progress_callback=None, max_height=0, audio_only=False):
     """
     Downloads a video/audio/stream with yt-dlp, ensuring audio is always preserved:
@@ -1751,16 +1808,26 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
     probe_url = referer if ("v.redd.it/" in media_url.lower() and referer and ("reddit.com" in referer.lower() or "redd.it" in referer.lower())) else media_url
 
     manifest_args = _generic_hls_query_extractor_args(probe_url)
+    common_resilient_opts = {
+        "nocheckcertificate": True,
+        "geo_bypass": True,
+        "retries": 5,
+        "fragment_retries": 5,
+        "hls_prefer_native": True,
+        "noplaylist": True,
+    }
     probe_opts = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "socket_timeout": 25,
         "http_headers": http_headers,
+        **common_resilient_opts,
         **manifest_args
     }
 
     info = None
+    active_extra_args = manifest_args
     try:
         with yt_dlp.YoutubeDL(probe_opts) as ydl:
             extracted = ydl.extract_info(probe_url, download=False)
@@ -1770,6 +1837,23 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
     except Exception:
         info = None
 
+    if info is None and _is_youtube_url(probe_url):
+        yt_extractor_args = _merge_extractor_args(
+            manifest_args.get("extractor_args"),
+            {"youtube": {"player_client": ["android_vr", "ios", "tv_embedded", "web"]}}
+        )
+        yt_probe_opts = {**probe_opts, "extractor_args": yt_extractor_args}
+        try:
+            with yt_dlp.YoutubeDL(yt_probe_opts) as ydl_yt:
+                extracted = ydl_yt.extract_info(probe_url, download=False)
+                if extracted:
+                    entries = extracted.get("entries") or [extracted]
+                    info = next((e for e in entries if isinstance(e, dict)), None)
+                    if info is not None:
+                        active_extra_args = {"extractor_args": yt_extractor_args}
+        except Exception:
+            info = None
+
     formats = (info or {}).get("formats") or []
     try:
         if audio_only:
@@ -1778,10 +1862,12 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
                 "quiet": True,
                 "no_warnings": True,
                 "continuedl": True,
+                "overwrites": True,
                 "format": "bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best",
                 "socket_timeout": 30,
                 "http_headers": http_headers,
-                **manifest_args,
+                **common_resilient_opts,
+                **active_extra_args,
                 "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.0, 1.0)]
             }
             with yt_dlp.YoutubeDL(a_opts) as ydl_a:
@@ -1817,10 +1903,12 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
                     "quiet": True,
                     "no_warnings": True,
                     "continuedl": True,
+                    "overwrites": True,
                     "format": f"{video_fmt_id}/{v_fallback}",
                     "socket_timeout": 30,
                     "http_headers": http_headers,
-                    **manifest_args,
+                    **common_resilient_opts,
+                    **active_extra_args,
                     "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.0, 0.78)]
                 }
                 with yt_dlp.YoutubeDL(v_opts) as ydl_v:
@@ -1832,10 +1920,12 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
                     "quiet": True,
                     "no_warnings": True,
                     "continuedl": True,
+                    "overwrites": True,
                     "format": f"{audio_fmt_id}/{a_fallback}",
                     "socket_timeout": 30,
                     "http_headers": http_headers,
-                    **manifest_args,
+                    **common_resilient_opts,
+                    **active_extra_args,
                     "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.78, 0.20)]
                 }
                 with yt_dlp.YoutubeDL(a_opts) as ydl_a:
@@ -1856,28 +1946,42 @@ def _download_with_ytdlp_and_mux(media_url, target_path, http_headers, referer=N
                     except Exception:
                         pass
 
-        # Case B: Pre-muxed stream with both video and audio (never bare /best unless server has no audio at all)
-        has_any_audio = any(f.get("acodec") not in (None, "none") for f in formats)
+        # Case B: Prefer pre-muxed video+audio, always ending with /b/best fallback so sites with
+        # unreported/unknown codecs (HLS, social, generic extractors) never fail with 'Requested format is not available'.
         if mode == "muxed" and primary_fmt and primary_fmt.get("format_id"):
-            fmt_spec = f"{primary_fmt['format_id']}/b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
-        elif has_any_audio:
-            fmt_spec = "b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]"
+            fmt_spec = f"{primary_fmt['format_id']}/b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/b/best"
         else:
-            fmt_spec = "b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/best"
+            fmt_spec = "b[vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/b/best"
 
         ydl_opts = {
             "outtmpl": target_path.replace("%", "%%"),
             "quiet": True,
             "no_warnings": True,
             "continuedl": True,
+            "overwrites": True,
             "format": fmt_spec,
             "socket_timeout": 30,
             "http_headers": http_headers,
-            **manifest_args,
+            **common_resilient_opts,
+            **active_extra_args,
             "progress_hooks": [_make_ydl_progress_hook(progress_callback, 0.0, 1.0)]
         }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([probe_url])
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([probe_url])
+        except Exception as dl_err:
+            if _is_youtube_url(probe_url) and "youtube" not in (ydl_opts.get("extractor_args") or {}):
+                yt_dl_opts = {
+                    **ydl_opts,
+                    "extractor_args": _merge_extractor_args(
+                        ydl_opts.get("extractor_args"),
+                        {"youtube": {"player_client": ["android_vr", "ios", "tv_embedded", "web"]}}
+                    )
+                }
+                with yt_dlp.YoutubeDL(yt_dl_opts) as ydl_yt:
+                    ydl_yt.download([probe_url])
+            else:
+                raise dl_err
 
         valid, v_err = _validate_media_file_payload(target_path)
         if valid:
@@ -2006,6 +2110,28 @@ def download_media_file_detailed(media_url, target_path, referer=None, user_agen
                 last_err = err
             if retry_after is not None:
                 last_retry = retry_after
+
+    # Final fallback: if a direct/captured CDN media_url failed (403/410/expired/unsupported),
+    # retry yt-dlp against the source page referer URL so yt-dlp can freshly extract video + audio.
+    clean_referer = (referer or "").strip()
+    if (
+        YTDLP_AVAILABLE
+        and not is_image_ext
+        and clean_referer.lower().startswith(("http://", "https://"))
+        and clean_referer != media_url.strip()
+    ):
+        ok, code, err, retry_after = _download_with_ytdlp_and_mux(
+            clean_referer, target_path, http_headers, referer=clean_referer,
+            progress_callback=progress_callback, max_height=max_height, audio_only=audio_only
+        )
+        if ok:
+            return _result_json(True, 200, None, None, "yt-dlp")
+        if code != -1:
+            last_code = code
+        if err:
+            last_err = err
+        if retry_after is not None:
+            last_retry = retry_after
 
     return _result_json(False, last_code, last_err, last_retry, engine_used)
 

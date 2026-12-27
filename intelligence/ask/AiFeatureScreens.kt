@@ -1823,7 +1823,7 @@ internal fun AiKnowledgeIndexingScreen(
                 defaultProvider = defaultProvider,
                 prefs = prefs,
                 sectionLabel = "Graph",
-                defaultOptionPrefix = "Ask Emre"
+                defaultOptionPrefix = "Default"
             )
         }
         AiCollapsibleCard(
@@ -2438,7 +2438,7 @@ internal fun AiVisualGraphScreen(
             defaultProvider = defaultProvider,
             prefs = prefs,
             sectionLabel = "Model",
-            defaultOptionPrefix = "Ask Emre"
+            defaultOptionPrefix = "Default"
         )
 
         AiCollapsibleCard(
@@ -2608,7 +2608,7 @@ internal fun AiSpeechScreen(
             defaultProvider = defaultProvider,
             prefs = prefs,
             sectionLabel = "Model",
-            defaultOptionPrefix = "Ask Emre"
+            defaultOptionPrefix = "Default"
         )
 
         AiSectionLabel("Engine")

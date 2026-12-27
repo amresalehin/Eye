@@ -374,7 +374,9 @@ fun ViewerScreen(
 
     var isClosing by remember { mutableStateOf(false) }
     LaunchedEffect(item.uri) {
-        ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
+        // Keep the standard centered scale + fade opening animation (matching People screen)
+        // across all entry points without hiding underlying grid thumbnails.
+        ThumbnailBoundsTracker.clearActiveViewer(viewerBoundsOwner)
         transitionProgress.animateTo(
             targetValue = 1f,
             animationSpec = spring(
@@ -943,7 +945,7 @@ fun ViewerScreen(
             }
         }
 
-        val targetBounds = ThumbnailBoundsTracker.getBounds(item.uri)
+        val targetBounds: androidx.compose.ui.geometry.Rect? = null
         val bgThemeColor = MaterialTheme.colorScheme.background
 
         Box(
@@ -990,7 +992,7 @@ fun ViewerScreen(
                 val activeList = if (isStoryMode) currentStoryItems else items
                 val currentItem = activeList.getOrNull(pageIndex) ?: item
                 val isCurrent = pageIndex == pagerState.currentPage
-                val currentBounds = if (isCurrent) (targetBounds ?: ThumbnailBoundsTracker.getBounds(currentItem.uri)) else null
+                val currentBounds: androidx.compose.ui.geometry.Rect? = targetBounds
 
                 val isCurrentAudio = com.amresalehin.emregallery.core.media.MediaClassifier.isAudioMimeOrUri(
                     currentItem.mimeType,

@@ -473,12 +473,8 @@ class AiPreferencesManager(private val context: Context) {
     fun configFor(slot: AiFeatureSlot): Flow<AiConfig> = context.galleryDataStore.data.map { prefs ->
         val profiles = profilesOf(prefs)
         val assignments = decodeFeatureAssignments(prefs[aiFeatureAssignmentsKey])
+        // Each feature slot resolves strictly independently: explicit slot assignment -> global default -> first profile.
         val assignedId = assignments[slot]
-            ?: if (slot == AiFeatureSlot.RESEARCH || slot == AiFeatureSlot.VISUAL_GRAPH || slot == AiFeatureSlot.SPEECH_TRANSCRIPTION) {
-                assignments[AiFeatureSlot.ASK_EMRE]
-            } else {
-                null
-            }
         val defaultId = prefs[aiActiveProfileIdKey]
         val selected = profiles.firstOrNull { it.id == assignedId }
             ?: profiles.firstOrNull { it.id == defaultId }

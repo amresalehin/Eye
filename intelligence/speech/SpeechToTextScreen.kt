@@ -1150,15 +1150,7 @@ fun SpeechToTextScreen(
             },
             modifier = Modifier.fillMaxSize(),
             state = sttPullRefreshState,
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = sttPullRefreshState,
-                    isRefreshing = isRefreshing,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = statusBarTop + 68.dp)
-                )
-            }
+            indicator = {}
         ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

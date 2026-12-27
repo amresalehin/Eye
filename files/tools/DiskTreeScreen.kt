@@ -544,13 +544,7 @@ fun DiskTreeScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                     state = diskTreePullRefreshState,
-                    indicator = {
-                        PullToRefreshDefaults.Indicator(
-                            state = diskTreePullRefreshState,
-                            isRefreshing = isScanning,
-                            modifier = Modifier.align(Alignment.TopCenter)
-                        )
-                    }
+                    indicator = {}
                 ) {
                 when (viewMode) {
                     DiskTreeViewMode.TREE -> {

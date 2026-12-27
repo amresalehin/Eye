@@ -265,15 +265,7 @@ fun StorageAndDataScreen(
             },
             modifier = Modifier.fillMaxSize(),
             state = storagePullRefreshState,
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = storagePullRefreshState,
-                    isRefreshing = isScanning,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = statusBarTop + 68.dp)
-                )
-            }
+            indicator = {}
         ) {
         LazyColumn(
             flingBehavior = rememberGalleryFlingBehavior(),

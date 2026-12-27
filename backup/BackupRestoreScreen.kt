@@ -204,15 +204,7 @@ fun BackupRestoreScreen(
             },
             modifier = Modifier.fillMaxSize(),
             state = backupPullRefreshState,
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = backupPullRefreshState,
-                    isRefreshing = uiState.isRefreshingSummary,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = statusBarTop + 68.dp)
-                )
-            }
+            indicator = {}
         ) {
         LazyColumn(
             flingBehavior = rememberGalleryFlingBehavior(),

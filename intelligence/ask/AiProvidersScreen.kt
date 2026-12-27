@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.ask
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,11 +38,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -489,23 +491,15 @@ internal fun AiProvidersScreen(
                         label = "ai_model_dropdown_chevron"
                     )
 
-                    ExposedDropdownMenuBox(
-                        expanded = isModelDropdownOpen,
-                        onExpandedChange = { next ->
-                            if (availableModels.isNotEmpty()) {
-                                modelMenuExpanded = next
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         EmreTextField(
                             value = modelInput,
                             onValueChange = {
                                 modelInput = it
                                 errorMessage = null
-                                if (availableModels.isNotEmpty()) {
-                                    modelMenuExpanded = true
-                                }
                             },
                             label = { Text("Model") },
                             singleLine = true,
@@ -515,7 +509,10 @@ internal fun AiProvidersScreen(
                                     modifier = Modifier.padding(end = 4.dp)
                                 ) {
                                     IconButton(
-                                        onClick = fetchModelsAction,
+                                        onClick = {
+                                            keyboardController?.hide()
+                                            fetchModelsAction()
+                                        },
                                         enabled = !isFetchingModels && baseUrlInput.isNotBlank(),
                                         modifier = Modifier
                                             .size(36.dp)
@@ -536,6 +533,7 @@ internal fun AiProvidersScreen(
                                     }
                                     IconButton(
                                         onClick = {
+                                            keyboardController?.hide()
                                             if (availableModels.isNotEmpty()) {
                                                 modelMenuExpanded = !modelMenuExpanded
                                             } else {
@@ -559,42 +557,66 @@ internal fun AiProvidersScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .menuAnchor(MenuAnchorType.PrimaryEditable, enabled = true)
                                 .testTag("ai_model_id_input")
                         )
-                        ExposedDropdownMenu(
-                            expanded = isModelDropdownOpen,
-                            onDismissRequest = { modelMenuExpanded = false },
-                            shape = RoundedCornerShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.heightIn(max = 280.dp)
-                        ) {
-                            filteredModels.forEach { m ->
-                                val isCurrentModel = m.equals(modelInput.trim(), ignoreCase = true)
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = m,
-                                            fontWeight = if (isCurrentModel) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    trailingIcon = if (isCurrentModel) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Check,
-                                                contentDescription = "Selected",
-                                                modifier = Modifier.size(16.dp)
+
+                        AnimatedVisibility(visible = isModelDropdownOpen) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    filteredModels.forEachIndexed { idx, m ->
+                                        val isCurrentModel = m.equals(modelInput.trim(), ignoreCase = true)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    modelInput = m
+                                                    modelMenuExpanded = false
+                                                    errorMessage = null
+                                                    keyboardController?.hide()
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = m,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isCurrentModel) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isCurrentModel) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        if (idx < filteredModels.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                                             )
                                         }
-                                    } else null,
-                                    onClick = {
-                                        modelInput = m
-                                        modelMenuExpanded = false
-                                        errorMessage = null
                                     }
-                                )
+                                }
                             }
                         }
                     }

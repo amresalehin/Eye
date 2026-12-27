@@ -212,16 +212,7 @@ fun IndexingStatusScreen(
             },
             modifier = Modifier.fillMaxSize(),
             state = indexingPullRefreshState,
-            indicator = {
-                PullToRefreshDefaults.Indicator(
-                    state = indexingPullRefreshState,
-                    isRefreshing = isRefreshingIndexing,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 56.dp)
-                )
-            }
+            indicator = {}
         ) {
         Column(
             modifier = Modifier

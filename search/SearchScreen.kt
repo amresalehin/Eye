@@ -441,18 +441,12 @@ fun SearchScreen(
         }
     }
 
-    // Reliably focus and open the keyboard on fresh Discovery entry (after the first layout frame
-    // so BasicTextField is attached), and dismiss it whenever showing results or an active filter.
+    // Dismiss focus/keyboard whenever showing results or an active filter.
+    // Never auto-focus or pop the keyboard on Discovery entry; let the user tap the search input explicitly.
     LaunchedEffect(stage, isResultsScreen, initialFilter) {
         if (isResultsScreen || initialFilter != null) {
             focusManager.clearFocus()
             keyboardController?.hide()
-        } else if (stage == SearchStage.DISCOVERY) {
-            withFrameNanos { }
-            runCatching {
-                focusRequester.requestFocus()
-                keyboardController?.show()
-            }
         }
     }
 
@@ -663,8 +657,6 @@ fun SearchScreen(
                 },
                 onClearQuery = {
                     onQueryChange("")
-                    runCatching { focusRequester.requestFocus() }
-                    keyboardController?.show()
                 },
                 onBack = {
                     focusManager.clearFocus()

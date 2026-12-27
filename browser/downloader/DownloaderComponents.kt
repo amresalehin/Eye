@@ -1196,6 +1196,7 @@ fun DownloaderResultsPage(
     onBack: () -> Unit,
     onOpenBrowser: ((String) -> Unit)? = null,
     showBrowserActions: Boolean = true,
+    applyStatusBarsPadding: Boolean = true,
     onDownloadComplete: (Int) -> Unit,
     onViewSavedLibrary: () -> Unit,
     modifier: Modifier = Modifier
@@ -1357,8 +1358,13 @@ fun DownloaderResultsPage(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .then(if (applyStatusBarsPadding) Modifier.statusBarsPadding() else Modifier)
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (applyStatusBarsPadding) 8.dp else 2.dp,
+                        bottom = 8.dp
+                    )
             ) {
                 Surface(
                     shape = RoundedCornerShape(26.dp),

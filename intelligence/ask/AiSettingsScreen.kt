@@ -153,11 +153,6 @@ fun AiSettingsScreen(
     val defaultProvider = remember(configuredProviders, config.providerId) {
         configuredProviders.firstOrNull { it.id == config.providerId } ?: configuredProviders.firstOrNull()
     }
-    val graphFallbackProvider = remember(configuredProviders, featureAssignments, defaultProvider) {
-        featureAssignments[AiFeatureSlot.ASK_EMRE]
-            ?.let { id -> configuredProviders.firstOrNull { it.id == id } }
-            ?: defaultProvider
-    }
     val graphAssignedProvider = remember(configuredProviders, featureAssignments) {
         featureAssignments[AiFeatureSlot.VISUAL_GRAPH]
             ?.let { id -> configuredProviders.firstOrNull { it.id == id } }
@@ -219,7 +214,7 @@ fun AiSettingsScreen(
                     AiNavRow(
                         icon = Icons.Outlined.Folder,
                         title = "Knowledge Indexing",
-                        trailingValue = graphAssignedProvider?.name ?: graphFallbackProvider?.name,
+                        trailingValue = graphAssignedProvider?.name ?: defaultProvider?.name,
                         onClick = { destination = AiSettingsDestination.KNOWLEDGE_INDEXING },
                         modifier = Modifier.testTag("ai_nav_knowledge_indexing")
                     )
@@ -275,7 +270,7 @@ fun AiSettingsScreen(
                     AiNavRow(
                         icon = Icons.Outlined.Layers,
                         title = "Graph",
-                        trailingValue = assignedName(AiFeatureSlot.VISUAL_GRAPH, graphFallbackProvider),
+                        trailingValue = assignedName(AiFeatureSlot.VISUAL_GRAPH),
                         onClick = { destination = AiSettingsDestination.GRAPH },
                         modifier = Modifier.testTag("ai_nav_graph")
                     )
@@ -283,7 +278,7 @@ fun AiSettingsScreen(
                     AiNavRow(
                         icon = Icons.Outlined.Audiotrack,
                         title = "Speech",
-                        trailingValue = assignedName(AiFeatureSlot.SPEECH_TRANSCRIPTION, graphFallbackProvider),
+                        trailingValue = assignedName(AiFeatureSlot.SPEECH_TRANSCRIPTION),
                         onClick = { destination = AiSettingsDestination.SPEECH },
                         modifier = Modifier.testTag("ai_nav_speech")
                     )
@@ -359,7 +354,7 @@ fun AiSettingsScreen(
         AiSettingsDestination.GRAPH -> AiVisualGraphScreen(
             configuredProviders = configuredProviders,
             assignedProviderId = featureAssignments[AiFeatureSlot.VISUAL_GRAPH],
-            defaultProvider = graphFallbackProvider,
+            defaultProvider = defaultProvider,
             prefs = prefs,
             onBack = navigateBack,
             bottomBar = topLevelBottomBar
@@ -368,7 +363,7 @@ fun AiSettingsScreen(
         AiSettingsDestination.SPEECH -> AiSpeechScreen(
             configuredProviders = configuredProviders,
             assignedProviderId = featureAssignments[AiFeatureSlot.SPEECH_TRANSCRIPTION],
-            defaultProvider = graphFallbackProvider,
+            defaultProvider = defaultProvider,
             prefs = prefs,
             onBack = navigateBack,
             bottomBar = topLevelBottomBar
@@ -377,7 +372,7 @@ fun AiSettingsScreen(
         AiSettingsDestination.KNOWLEDGE_INDEXING -> AiKnowledgeIndexingScreen(
             configuredProviders = configuredProviders,
             assignedProviderId = featureAssignments[AiFeatureSlot.VISUAL_GRAPH],
-            defaultProvider = graphFallbackProvider,
+            defaultProvider = defaultProvider,
             prefs = prefs,
             onBack = navigateBack,
             bottomBar = null

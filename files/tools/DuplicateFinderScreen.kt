@@ -721,13 +721,7 @@ fun DuplicateFinderScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                     state = dupPullRefreshState,
-                    indicator = {
-                        PullToRefreshDefaults.Indicator(
-                            state = dupPullRefreshState,
-                            isRefreshing = scanning,
-                            modifier = Modifier.align(Alignment.TopCenter)
-                        )
-                    }
+                    indicator = {}
                 ) {
                 when {
                     !hasStartedScan && !scanning -> {

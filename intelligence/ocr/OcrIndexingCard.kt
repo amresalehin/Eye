@@ -497,8 +497,9 @@ fun OcrIndexingCard(
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
-                val activeOcrError = downloadError ?: ocrState.error?.takeIf { it != dismissedOcrError }
-                val hasOcrIssue = ocrState.failedCount > 0 || !activeOcrError.isNullOrBlank()
+                val activeOcrError = (downloadError ?: ocrState.error?.takeIf { it != dismissedOcrError })
+                    ?.takeIf { it.isNotBlank() && it != "Cancelled" }
+                val hasOcrIssue = ocrState.failedCount > 0 || activeOcrError != null
                 IndexingCardIssuesSection(
                     failedCount = ocrState.failedCount,
                     errorMessage = activeOcrError,

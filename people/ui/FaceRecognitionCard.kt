@@ -547,7 +547,7 @@ fun FaceRecognitionCard(
                 IndexingCardIssuesSection(
                     failedCount = currentFindingState.failedCount,
                     errorMessage = faceIssueError,
-                    isRunning = currentFindingState.isRunning || isDownloading,
+                    isRunning = currentFindingState.isRunning || isClusteringActive || isDownloading,
                     numberFormat = numberFormat,
                     itemWordSingular = "photo",
                     itemWordPlural = "photos",
@@ -555,12 +555,18 @@ fun FaceRecognitionCard(
                     primaryActionLabel = if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null && isModelInstalled) {
                         "Retry (${numberFormat.format(currentFindingState.failedCount)})"
                     } else null,
-                    primaryActionEnabled = !currentFindingState.isRunning && !isDownloading,
+                    primaryActionEnabled = !currentFindingState.isRunning && !isClusteringActive && !isDownloading,
                     onPrimaryAction = if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null && isModelInstalled) {
                         { onRetryFailedFaces.invoke(selectedEngineId) }
                     } else null,
                     onDismiss = if (faceIssueError != null) {
-                        { dismissedFaceError = currentFindingState.error }
+                        {
+                            dismissedFaceError = currentFindingState.error
+                            com.amresalehin.emregallery.IndexingForegroundService.clearIdleTaskSnapshot(
+                                context.applicationContext,
+                                com.amresalehin.emregallery.IndexingForegroundService.TASK_FACE
+                            )
+                        }
                     } else null,
                     sectionTestTag = "face_error_section",
                     countTestTag = "face_error_count_text",

@@ -24,7 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import com.amresalehin.emregallery.IndexingForegroundService
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -123,6 +125,7 @@ fun SemanticIndexingCard(
     val animatedProgress by animateFloatAsState(targetValue = effectiveProgress, label = "semantic_progress")
     val percent = (effectiveProgress * 100f).roundToInt()
 
+    val context = LocalContext.current
     val isDownloading = semanticState.isDownloadingModel
     var expanded by rememberSaveable { mutableStateOf(false) }
     var dismissedSemanticError by remember { mutableStateOf<String?>(null) }
@@ -454,7 +457,17 @@ fun SemanticIndexingCard(
                     } else null,
                     onDismiss = {
                         if (visibleSkippedCount > 0) dismissedSkippedCount = semanticState.failedCount
-                        if (activeSemanticError != null) dismissedSemanticError = semanticState.error
+                        if (activeSemanticError != null) {
+                            dismissedSemanticError = semanticState.error
+                            IndexingForegroundService.clearIdleTaskSnapshot(
+                                context.applicationContext,
+                                IndexingForegroundService.TASK_SEMANTIC
+                            )
+                            IndexingForegroundService.clearIdleTaskSnapshot(
+                                context.applicationContext,
+                                IndexingForegroundService.TASK_SEMANTIC_MODEL
+                            )
+                        }
                     },
                     sectionTestTag = "semantic_error_section",
                     countTestTag = "semantic_error_count_text",
@@ -477,16 +490,26 @@ fun SemanticIndexingCard(
                             )
                         )
 
+                        val foldersEnabled = !semanticState.isRunning
+                        val folderAlpha = if (foldersEnabled) 1f else 0.45f
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (semanticState.isAllFolders) {
+                                MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                             border = BorderStroke(
                                 1.dp,
-                                if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                if (semanticState.isAllFolders) {
+                                    MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (foldersEnabled) 1f else 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                }
                             ),
                             modifier = Modifier
                                 .height(36.dp)
-                                .clickable(enabled = !semanticState.isRunning, onClick = onSelectAllFolders)
+                                .clickable(enabled = foldersEnabled, onClick = onSelectAllFolders)
                                 .testTag("semantic_folders_all_pill")
                         ) {
                             Box(
@@ -498,7 +521,7 @@ fun SemanticIndexingCard(
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (semanticState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                        color = (if (semanticState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface).copy(alpha = folderAlpha)
                                     )
                                 )
                             }

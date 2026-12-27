@@ -162,6 +162,10 @@ fun KnowledgeVaultIndexingCard(
     var isCleaning by remember { mutableStateOf(false) }
     var isClearingIndex by remember { mutableStateOf(false) }
     var lastError by remember { mutableStateOf<String?>(null) }
+    var dismissedDownloadError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(downloadError, isDownloadingModel) {
+        if (isDownloadingModel || downloadError.isNullOrBlank()) dismissedDownloadError = null
+    }
 
     LaunchedEffect(knowledgeTask?.running, knowledgeTask?.processed) {
         if (knowledgeTask?.running == false) {
@@ -691,21 +695,31 @@ fun KnowledgeVaultIndexingCard(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val activeVaultError = lastError ?: downloadError?.takeIf { !effectiveModelInstalled }
+                    val activeVaultError = lastError?.takeIf { it.isNotBlank() && it != "Cancelled" }
+                        ?: downloadError?.takeIf { !effectiveModelInstalled && it.isNotBlank() && it != "Cancelled" && it != dismissedDownloadError }
                     IndexingCardIssuesSection(
                         failedCount = liveFailed,
                         errorMessage = activeVaultError,
-                        isRunning = isTaskActive,
+                        isRunning = isTaskActive || isDownloadingModel,
                         numberFormat = numberFormat,
                         itemWordSingular = "file",
                         itemWordPlural = "files",
                         failedVerb = "failed to index",
-                        onDismiss = if (!activeVaultError.isNullOrBlank()) {
+                        primaryActionLabel = if (liveFailed > 0 && effectiveModelInstalled && !isTaskActive && !isDownloadingModel && !isClearingIndex) "Retry" else null,
+                        onPrimaryAction = if (liveFailed > 0 && effectiveModelInstalled && !isTaskActive && !isDownloadingModel && !isClearingIndex) {
+                            { triggerIndexing(rescanAll = false) }
+                        } else null,
+                        onDismiss = if (activeVaultError != null) {
                             {
                                 lastError = null
+                                dismissedDownloadError = downloadError
                                 IndexingForegroundService.clearIdleTaskSnapshot(
                                     context.applicationContext,
                                     IndexingForegroundService.TASK_KNOWLEDGE
+                                )
+                                IndexingForegroundService.clearIdleTaskSnapshot(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_SEMANTIC_MODEL
                                 )
                             }
                         } else null,

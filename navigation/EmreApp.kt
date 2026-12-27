@@ -122,6 +122,11 @@ fun EmreApp(
     val modalState = rememberEmreModalState()
     val snackbarHostState = remember { SnackbarHostState() }
     val viewerTransitionProgress = remember { Animatable(0f) }
+    LaunchedEffect(navState.destination) {
+        if (navState.destination != Destination.VIEWER && viewerTransitionProgress.value != 0f) {
+            viewerTransitionProgress.snapTo(0f)
+        }
+    }
     val viewerSaveableStateHolder = rememberSaveableStateHolder()
 
     val hasCompletedWelcome = generalPrefs.hasCompletedWelcomeFlow || LaunchState.welcomeCompleted
@@ -214,7 +219,6 @@ fun EmreApp(
             centerIndex = targetIndex,
             radius = 0
         )
-        scope.launch { viewerTransitionProgress.snapTo(0f) }
         viewModel.navigation.openMediaInViewer(item, list)
     }
 
@@ -222,7 +226,7 @@ fun EmreApp(
         val leavingViewer = viewModel.navigation.current.let {
             it.destination == Destination.VIEWER && !it.showDetails && !it.showSidePanel && it.homeSelectedUris.isEmpty()
         }
-        if (leavingViewer) {
+        if (leavingViewer && viewerTransitionProgress.value > 0.01f) {
             scope.launch { viewerTransitionProgress.snapTo(0f) }
         }
         viewModel.performBackNavigation()

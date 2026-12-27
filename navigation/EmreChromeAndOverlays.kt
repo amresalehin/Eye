@@ -131,7 +131,7 @@ fun BoxScope.GalleryChromeAndOverlays(
     }
 
     val showSearchBar = baseDestination in setOf(Destination.HOME, Destination.ALBUMS) &&
-        destination != Destination.VIEWER &&
+        showEdgeBlurs &&
         activeCollectionMediaType == null
     if (showSearchBar) {
         Box(
@@ -179,7 +179,7 @@ fun BoxScope.GalleryChromeAndOverlays(
         (baseDestination != Destination.FILES || navState.showFilesGlobalNavigation) &&
         (baseDestination != Destination.ASK_EMRE || (navState.showAskEmreGlobalNavigation && !isImeVisible))
     val showBottomBarContainer = ((shouldShowMainNavigation && navState.albumFilter == null) ||
-        navState.homeSelectedUris.isNotEmpty()) && destination != Destination.VIEWER
+        navState.homeSelectedUris.isNotEmpty()) && showEdgeBlurs
 
     if (showBottomBarContainer) {
         Box(

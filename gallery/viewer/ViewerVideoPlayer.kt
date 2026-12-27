@@ -1600,9 +1600,20 @@ class ViewerVideoState(
         }
         if (!media3Released) {
             media3Released = true
-            player?.removeListener(media3Listener)
-            runCatching { player?.stop() }
-            runCatching { player?.release() }
+            val exo = player
+            if (exo != null) {
+                exo.removeListener(media3Listener)
+                runCatching {
+                    exo.playWhenReady = false
+                    exo.pause()
+                    exo.clearVideoSurface()
+                }
+                // Defer blocking codec/audio teardown to the next frame so viewer close stays fluid.
+                mainHandler.post {
+                    runCatching { exo.stop() }
+                    runCatching { exo.release() }
+                }
+            }
         }
         releaseLibVlc()
     }
@@ -1739,6 +1750,7 @@ fun rememberViewerVideoState(
     sessionPlayIntent: Boolean = true,
     initialDurationMs: Long = 0L,
     trackProgress: Boolean = false,
+    canInitializePlayer: Boolean = true,
     onPlayIntentChange: (Boolean) -> Unit = {}
 ): ViewerVideoState {
     val context = LocalContext.current
@@ -1750,8 +1762,8 @@ fun rememberViewerVideoState(
     }
 
     val appContext = remember(context) { context.applicationContext }
-    val media3Player = remember(uri, isVideo, isAudio, mimeType, prefersLibVlc) {
-        if ((isVideo || isAudio) && !prefersLibVlc) {
+    val media3Player = remember(uri, isVideo, isAudio, mimeType, prefersLibVlc, canInitializePlayer) {
+        if (canInitializePlayer && (isVideo || isAudio) && !prefersLibVlc) {
             runCatching {
                 val isLocal = PlaybackSourceResolver.isLocalMediaUri(uri)
                 val loadControl = DefaultLoadControl.Builder()
@@ -1814,7 +1826,11 @@ fun rememberViewerVideoState(
             mediaUri = uri,
             initialDurationMs = initialDurationMs,
             player = media3Player,
-            initialEngine = if (media3Player != null) PlaybackEngine.MEDIA3 else PlaybackEngine.LIBVLC
+            initialEngine = if (media3Player != null || (!canInitializePlayer && !prefersLibVlc)) {
+                PlaybackEngine.MEDIA3
+            } else {
+                PlaybackEngine.LIBVLC
+            }
         )
     }
 
@@ -1834,8 +1850,8 @@ fun rememberViewerVideoState(
         }
     }
 
-    LaunchedEffect(state, uri, isVideo, isAudio) {
-        if (isVideo || isAudio) state.startPlayback()
+    LaunchedEffect(state, uri, isVideo, isAudio, canInitializePlayer) {
+        if (canInitializePlayer && (isVideo || isAudio)) state.startPlayback()
     }
 
     DisposableEffect(state) {

@@ -217,7 +217,9 @@ object ThumbnailUtils {
             builder.setParameter(PARAM_IS_PREFETCH, true, memoryCacheKey = null)
         }
         if (cacheVersion.isNotBlank()) {
-            builder.setParameter(PARAM_CACHE_VERSION, cacheVersion, memoryCacheKey = cacheVersion)
+            // mediaThumbnailKey() already encodes cacheVersion into the primary key string;
+            // keep extras empty so placeholderMemoryCacheKey(gridThumbKey) hits RAM cache cleanly.
+            builder.setParameter(PARAM_CACHE_VERSION, cacheVersion, memoryCacheKey = null)
         }
         // On Android 9+ allow Coil's HARDWARE bitmap path (avoiding software decode + GPU upload);
         // keep explicit RGB_565 only on older API levels.
@@ -249,7 +251,7 @@ object ThumbnailUtils {
                 .diskCachePolicy(CachePolicy.DISABLED)
                 .memoryCacheKey(gridThumbKey)
             if (cacheVersion.isNotBlank()) {
-                builder.setParameter(PARAM_CACHE_VERSION, cacheVersion, memoryCacheKey = cacheVersion)
+                builder.setParameter(PARAM_CACHE_VERSION, cacheVersion, memoryCacheKey = null)
             }
         } else if (isGif) {
             val isRemote = uri.startsWith("http://", ignoreCase = true) || uri.startsWith("https://", ignoreCase = true)

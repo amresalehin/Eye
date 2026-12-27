@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.*
@@ -1194,19 +1193,8 @@ private fun FolderCardItem(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Box {
-                        IconButton(
-                            onClick = { menuOpen = true },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MoreVert,
-                                contentDescription = "Folder options",
-                                tint = palette.textColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (menuOpen) {
+                    if (menuOpen) {
+                        Box {
                         DropdownMenu(
                             expanded = true,
                             onDismissRequest = { menuOpen = false }
@@ -1381,19 +1369,8 @@ private fun AlbumCardItem(
                             )
                         }
                     }
-                    Box {
-                        IconButton(
-                            onClick = { menuOpen = true },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MoreVert,
-                                contentDescription = "Album options",
-                                tint = palette.textColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (menuOpen) {
+                    if (menuOpen) {
+                        Box {
                         DropdownMenu(
                             expanded = true,
                             onDismissRequest = { menuOpen = false }

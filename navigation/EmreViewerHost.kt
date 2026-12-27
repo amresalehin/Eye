@@ -40,8 +40,11 @@ fun EmreViewerHost(
     val ocr by viewModel.prefsSlices.ocr.collectAsStateWithLifecycle()
     val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
     val isItemBinned = activeViewerMedia.isTrashed || activeViewerMedia.uri in collections.inBin
-    val itemsForViewer = remember(navState.viewerMediaList, activeViewerMedia) {
-        if (navState.viewerMediaList.any { it.uri == activeViewerMedia.uri }) {
+    val viewerMediaUriSet = remember(navState.viewerMediaList) {
+        navState.viewerMediaList.mapTo(HashSet(navState.viewerMediaList.size)) { it.uri }
+    }
+    val itemsForViewer = remember(navState.viewerMediaList, viewerMediaUriSet, activeViewerMedia.uri) {
+        if (activeViewerMedia.uri in viewerMediaUriSet) {
             navState.viewerMediaList
         } else {
             listOf(activeViewerMedia)

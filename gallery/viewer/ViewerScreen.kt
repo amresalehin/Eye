@@ -204,6 +204,19 @@ fun ViewerScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    var isClosing by remember { mutableStateOf(false) }
+    val isTransitionSettled by remember(transitionProgress) {
+        derivedStateOf { transitionProgress.value >= 0.96f }
+    }
+    var hasCompletedEnterTransition by remember {
+        mutableStateOf(transitionProgress.value >= 0.96f)
+    }
+    LaunchedEffect(isTransitionSettled) {
+        if (isTransitionSettled) {
+            hasCompletedEnterTransition = true
+        }
+    }
+
     val viewerPrefsRepo = remember(context) {
         com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context.applicationContext)
     }
@@ -215,7 +228,8 @@ fun ViewerScreen(
     var viewerStackVisualSignals by remember {
         mutableStateOf(com.amresalehin.emregallery.gallery.collections.PhotoStackSignalStore.peekCachedSignals())
     }
-    LaunchedEffect(viewerPhotoStacksEnabled, items, localBinnedStackUris, storyGroups) {
+    LaunchedEffect(hasCompletedEnterTransition, viewerPhotoStacksEnabled, items, localBinnedStackUris, storyGroups) {
+        if (!hasCompletedEnterTransition) return@LaunchedEffect
         val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
         if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
             return@LaunchedEffect
@@ -227,7 +241,9 @@ fun ViewerScreen(
         )
         viewerStackVisualSignals = loaded
     }
-    val viewerStackProjection = remember(
+    val viewerStackProjection by produceState(
+        initialValue = com.amresalehin.emregallery.gallery.collections.StackedMediaProjection(items, emptyMap(), emptyMap()),
+        hasCompletedEnterTransition,
         items,
         localBinnedStackUris,
         viewerPhotoStacksEnabled,
@@ -237,17 +253,20 @@ fun ViewerScreen(
         storyGroups,
         viewerStackVisualSignals
     ) {
-        val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
-        if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
-            com.amresalehin.emregallery.gallery.collections.StackedMediaProjection(eligibleItems, emptyMap(), emptyMap())
-        } else {
-            com.amresalehin.emregallery.gallery.collections.PhotoStackEngine.project(
-                sortedMedia = eligibleItems,
-                unstackedIds = viewerUnstackedStackIds,
-                customTopPicks = viewerStackTopPicks,
-                favourites = viewerFavourites,
-                visualSignals = viewerStackVisualSignals
-            )
+        if (!hasCompletedEnterTransition) return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
+            if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
+                com.amresalehin.emregallery.gallery.collections.StackedMediaProjection(eligibleItems, emptyMap(), emptyMap())
+            } else {
+                com.amresalehin.emregallery.gallery.collections.PhotoStackEngine.project(
+                    sortedMedia = eligibleItems,
+                    unstackedIds = viewerUnstackedStackIds,
+                    customTopPicks = viewerStackTopPicks,
+                    favourites = viewerFavourites,
+                    visualSignals = viewerStackVisualSignals
+                )
+            }
         }
     }
     val activeViewerStack = remember(viewerStackProjection, item.uri) {
@@ -281,6 +300,7 @@ fun ViewerScreen(
         sessionPlayIntent = sessionPlayIntent,
         initialDurationMs = item.durationMillis,
         trackProgress = isStoryMode,
+        canInitializePlayer = hasCompletedEnterTransition,
         onPlayIntentChange = { sessionPlayIntent = it }
     )
 
@@ -330,37 +350,43 @@ fun ViewerScreen(
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
+    var wasInFullscreen by remember(activity) { mutableStateOf(false) }
     DisposableEffect(
         videoState.isFullscreen,
         activity,
-        item.uri,
-        item.width,
-        item.height,
-        prefersPortraitFullscreen
+        if (videoState.isFullscreen) prefersPortraitFullscreen else false
     ) {
-        val window = activity?.window
-        val insetsController = window?.let {
-            WindowCompat.getInsetsController(it, it.decorView)
-        }
-        if (videoState.isFullscreen) {
-            isFullscreenPortrait = prefersPortraitFullscreen
-            activity?.requestedOrientation = if (prefersPortraitFullscreen) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-            insetsController?.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+        val enteringFullscreen = videoState.isFullscreen
+        if (!enteringFullscreen && !wasInFullscreen) {
+            onDispose { }
         } else {
-            isFullscreenPortrait = false
-            activity?.requestedOrientation = originalRequestedOrientation
-            insetsController?.show(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            insetsController?.show(WindowInsetsCompat.Type.systemBars())
-            if (videoState.isFullscreen) {
+            val window = activity?.window
+            val insetsController = window?.let {
+                WindowCompat.getInsetsController(it, it.decorView)
+            }
+            if (enteringFullscreen) {
+                wasInFullscreen = true
+                isFullscreenPortrait = prefersPortraitFullscreen
+                activity?.requestedOrientation = if (prefersPortraitFullscreen) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+                insetsController?.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                wasInFullscreen = false
+                isFullscreenPortrait = false
                 activity?.requestedOrientation = originalRequestedOrientation
+                insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose {
+                if (enteringFullscreen) {
+                    wasInFullscreen = false
+                    insetsController?.show(WindowInsetsCompat.Type.systemBars())
+                    activity?.requestedOrientation = originalRequestedOrientation
+                }
             }
         }
     }
@@ -372,18 +398,20 @@ fun ViewerScreen(
         }
     }
 
-    var isClosing by remember { mutableStateOf(false) }
-    LaunchedEffect(item.uri) {
-        // Keep the standard centered scale + fade opening animation (matching People screen)
-        // across all entry points without hiding underlying grid thumbnails.
+    LaunchedEffect(Unit) {
+        // Run the centered scale + fade opening animation once on viewer mount (not on every swipe)
+        // without hiding underlying grid thumbnails.
         ThumbnailBoundsTracker.clearActiveViewer(viewerBoundsOwner)
-        transitionProgress.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 500f
+        if (transitionProgress.value < 0.99f && !isClosing) {
+            transitionProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 750f,
+                    visibilityThreshold = 0.005f
+                )
             )
-        )
+        }
     }
 
     // "More" bottom sheet state
@@ -395,18 +423,6 @@ fun ViewerScreen(
 
     // Zoom state of current active image
     var isCurrentZoomed by remember { mutableStateOf(false) }
-
-    val isTransitionSettled by remember(transitionProgress) {
-        derivedStateOf { transitionProgress.value >= 0.99f }
-    }
-    var hasCompletedEnterTransition by remember(item.uri) {
-        mutableStateOf(transitionProgress.value >= 0.99f)
-    }
-    LaunchedEffect(isTransitionSettled) {
-        if (isTransitionSettled) {
-            hasCompletedEnterTransition = true
-        }
-    }
 
     // Smart dynamic on-photo OCR text selection overlay state
     var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emregallery.intelligence.ocr.OcrTextBox>>(emptyList()) }
@@ -658,7 +674,6 @@ fun ViewerScreen(
             val targetItem = currentStoryItems.getOrNull(targetPage)
             if (targetItem != null && targetItem.uri != item.uri) {
                 onOpenNeighbor(targetItem)
-                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, targetItem.uri)
             }
         }
     }
@@ -680,7 +695,6 @@ fun ViewerScreen(
             isProgrammaticPageSync = true
             try {
                 pagerState.scrollToPage(targetIdx)
-                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
             } finally {
                 isProgrammaticPageSync = false
             }
@@ -696,7 +710,6 @@ fun ViewerScreen(
             val current = activeList.getOrNull(settledPage)
             if (current != null && current.uri != selectedItemUri) {
                 currentOnOpenNeighbor(current)
-                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, current.uri)
             }
         }
     }
@@ -801,16 +814,6 @@ fun ViewerScreen(
         }
     }
 
-    // Scroll to target page if parent changes selected media (non-story mode only)
-    LaunchedEffect(item.uri) {
-        if (!isStoryMode && !pagerState.isScrollInProgress) {
-            val targetIndex = items.indexOfFirst { it.uri == item.uri }
-            if (targetIndex >= 0 && targetIndex != pagerState.currentPage && targetIndex != pagerState.settledPage) {
-                pagerState.scrollToPage(targetIndex)
-            }
-        }
-    }
-
     val shareMedia: () -> Unit = {
         if (isRemoteStream) {
             coroutineScope.launch {
@@ -828,7 +831,8 @@ fun ViewerScreen(
         val ReturnSpringSpec = remember {
             spring<Float>(
                 dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 650f
+                stiffness = 750f,
+                visibilityThreshold = 0.005f
             )
         }
 
@@ -836,11 +840,13 @@ fun ViewerScreen(
         val initiateClose: () -> Unit = {
             if (!isClosing) {
                 isClosing = true
+                if (isPlayableMedia) {
+                    videoState.pauseForLifecycle()
+                }
                 coroutineScope.launch {
                     if (showDetails) {
                         onToggleDetails()
                     }
-                    ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
                     transitionProgress.animateTo(
                         targetValue = 0f,
                         animationSpec = ReturnSpringSpec
@@ -916,12 +922,14 @@ fun ViewerScreen(
             }
             var gestureCommitted = false
             try {
-                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
                 progressFlow.collect { backEvent ->
                     transitionProgress.snapTo((1f - backEvent.progress).coerceIn(0f, 1f))
                 }
                 gestureCommitted = true
                 isClosing = true
+                if (isPlayableMedia) {
+                    videoState.pauseForLifecycle()
+                }
                 transitionProgress.animateTo(
                     targetValue = 0f,
                     animationSpec = ReturnSpringSpec
@@ -1064,13 +1072,23 @@ fun ViewerScreen(
                                     )
                                 }
                             } else if (shouldDismiss) {
+                                isClosing = true
+                                if (isPlayableMedia) {
+                                    videoState.pauseForLifecycle()
+                                }
                                 coroutineScope.launch {
-                                    isClosing = true
-                                    ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, item.uri)
-                                    // Keep the release velocity moving the viewer toward its source thumbnail.
                                     val progressVelocity = if (screenHeightPx > 0f) {
                                         -(velocityDown / (screenHeightPx * 0.45f)).coerceIn(0f, 15f)
                                     } else 0f
+                                    val exitTargetY = (dismissOffsetY.value + screenHeightPx * 0.22f)
+                                        .coerceAtMost(screenHeightPx * 0.65f)
+                                    launch {
+                                        dismissOffsetY.animateTo(
+                                            targetValue = exitTargetY,
+                                            initialVelocity = velocityDown.coerceAtLeast(0f),
+                                            animationSpec = ReturnSpringSpec
+                                        )
+                                    }
                                     transitionProgress.animateTo(
                                         targetValue = 0f,
                                         initialVelocity = progressVelocity,
@@ -1106,7 +1124,7 @@ fun ViewerScreen(
                     transitionProgressProvider = { transitionProgress.value },
                     targetBounds = currentBounds,
                     dismissOffsetYProvider = { dismissOffsetY.value },
-                    isVideoSurfaceReady = !isClosing && (!videoState.isUsingLibVlc || hasCompletedEnterTransition)
+                    isVideoSurfaceReady = !isClosing && hasCompletedEnterTransition
                 )
             }
 
@@ -1133,27 +1151,32 @@ fun ViewerScreen(
                             modifier = Modifier.graphicsLayer {
                                 val p = transitionProgress.value
                                 translationY = -(80.dp.toPx()) * (1f - p)
-                                alpha = if (isClosing) ((p - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
+                                alpha = ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
                             }
                         )
                     }
-                } else if (showControls) {
-                    ViewerTopAppBar(
-                        isFavourite = favourite,
-                        onBack = { initiateClose() },
-                        onShare = shareMedia,
-                        onToggleFavourite = onFavourite,
-                        onMore = { showMore = true },
-                        showFavourite = !isRemoteStream,
-                        showMore = !isRemoteStream,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .graphicsLayer {
+                } else {
+                    AnimatedVisibility(
+                        visible = showControls && !isClosing,
+                        enter = fadeIn(animationSpec = tween(140)),
+                        exit = fadeOut(animationSpec = tween(120)),
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    ) {
+                        ViewerTopAppBar(
+                            isFavourite = favourite,
+                            onBack = { initiateClose() },
+                            onShare = shareMedia,
+                            onToggleFavourite = onFavourite,
+                            onMore = { showMore = true },
+                            showFavourite = !isRemoteStream,
+                            showMore = !isRemoteStream,
+                            modifier = Modifier.graphicsLayer {
                                 val p = transitionProgress.value
                                 translationY = -(80.dp.toPx()) * (1f - p)
-                                alpha = if (isClosing) ((p - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
+                                alpha = ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
                             }
-                    )
+                        )
+                    }
                 }
             }
 
@@ -1185,16 +1208,22 @@ fun ViewerScreen(
             }
 
             // Coordinated bottom controls cluster: Video Player Controls Bar stacked cleanly above ViewerBottomActionBar.
-            if (showControls) {
+            AnimatedVisibility(
+                visible = showControls && !isClosing,
+                enter = fadeIn(animationSpec = tween(140)),
+                exit = fadeOut(animationSpec = tween(120)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .then(if (videoState.isFullscreen) Modifier else Modifier.navigationBarsPadding())
                         .graphicsLayer {
                             val p = transitionProgress.value
                             translationY = (80.dp.toPx()) * (1f - p)
-                            alpha = if (isClosing) ((p - 0.35f) / 0.65f).coerceIn(0f, 1f) else 1f
+                            alpha = ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1417,7 +1446,6 @@ fun ViewerScreen(
                                 val targetItem = activeList[targetIdx]
                                 if (showDetails) onToggleDetails()
                                 onOpenNeighbor(targetItem)
-                                ThumbnailBoundsTracker.setActiveViewer(viewerBoundsOwner, targetItem.uri)
                                 coroutineScope.launch { pagerState.scrollToPage(targetIdx) }
                             }
                         }
@@ -2057,7 +2085,7 @@ private fun ZoomableMediaItem(
                                             lastTapSeekDirection = 0
                                         } else {
                                             val isDoubleTap = lastTapTime > 0L &&
-                                                now - lastTapTime < 280L &&
+                                                now - lastTapTime < 190L &&
                                                 lastTapSeekDirection == tapSeekDirection &&
                                                 (down.position - lastTapPos).getDistance() < activeTouchSlop * 3f
                                             if (isDoubleTap) {
@@ -2077,7 +2105,7 @@ private fun ZoomableMediaItem(
                                                 lastTapPos = down.position
                                                 lastTapSeekDirection = tapSeekDirection
                                                 launch {
-                                                    delay(280L)
+                                                    delay(190L)
                                                     if (lastTapTime == now) {
                                                         lastTapTime = 0L
                                                         lastTapSeekDirection = 0
@@ -2088,7 +2116,7 @@ private fun ZoomableMediaItem(
                                         }
                                     } else {
                                         val isDoubleTap = lastTapTime > 0L &&
-                                            now - lastTapTime < 280L &&
+                                            now - lastTapTime < 190L &&
                                             (down.position - lastTapPos).getDistance() < activeTouchSlop * 3f
                                         if (isDoubleTap) {
                                             lastTapTime = 0L
@@ -2130,7 +2158,7 @@ private fun ZoomableMediaItem(
                                             lastTapTime = now
                                             lastTapPos = down.position
                                             launch {
-                                                delay(280L)
+                                                delay(190L)
                                                 if (lastTapTime == now) {
                                                     lastTapTime = 0L
                                                     latestOnToggleControls.value()
@@ -2262,14 +2290,9 @@ private fun ZoomableMediaItem(
                                 clip = p < 0.999f
                                 shape = SharedElementClipShape(clipRect, currentLocalCornerRadiusPx)
                             } else {
-                                val currentScale = 0.85f + 0.15f * p
-                                val exitY = if (currentDismissY > 0f) {
-                                    currentDismissY + (1f - p) * (containerHeight * 0.35f)
-                                } else {
-                                    0f
-                                }
+                                val currentScale = 0.88f + 0.12f * p
                                 translationX = 0f
-                                translationY = exitY
+                                translationY = currentDismissY
                                 scaleX = currentScale
                                 scaleY = currentScale
                                 alpha = if (isCurrentPage) p.coerceIn(0f, 1f) else if (p < 0.99f) 0f else 1f

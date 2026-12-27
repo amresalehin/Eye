@@ -4,6 +4,7 @@ import com.amresalehin.emregallery.core.ui.EmreTextField
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -564,7 +565,8 @@ fun FileSearchIdlePanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (recentSearches.isNotEmpty()) {
@@ -612,20 +614,59 @@ fun FileSearchIdlePanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             val quickPresets = listOf(
+                Triple("Today", Icons.Outlined.DateRange) {
+                    onApplyQuickPreset("", baseFilter.copy(modifiedAfterMillis = System.currentTimeMillis() - 24L * 60L * 60L * 1000L))
+                },
+                Triple("Last 7 days", Icons.Default.History) {
+                    onApplyQuickPreset("", baseFilter.copy(modifiedAfterMillis = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L))
+                },
                 Triple("Large > 50 MB", Icons.Default.Storage) {
                     onApplyQuickPreset("", baseFilter.copy(minSizeBytes = 50L * 1024L * 1024L, maxSizeBytes = null, foldersOnly = false))
                 },
-                Triple("Last 7 days", Icons.Outlined.DateRange) {
-                    onApplyQuickPreset("", baseFilter.copy(modifiedAfterMillis = System.currentTimeMillis() - 7L * 24L * 60L * 60L * 1000L))
+                Triple("Huge > 200 MB", Icons.Default.Storage) {
+                    onApplyQuickPreset("", baseFilter.copy(minSizeBytes = 200L * 1024L * 1024L, maxSizeBytes = null, foldersOnly = false))
+                },
+                Triple("Downloads", Icons.Default.Download) {
+                    onApplyQuickPreset("in:download", baseFilter)
+                },
+                Triple("WhatsApp", Icons.Default.Search) {
+                    onApplyQuickPreset("in:whatsapp", baseFilter)
                 },
                 Triple("PDFs", Icons.Default.Description) {
                     onApplyQuickPreset("ext:pdf", baseFilter)
+                },
+                Triple("Office Docs", Icons.Default.Description) {
+                    onApplyQuickPreset("ext:doc,docx,xls,xlsx,ppt,pptx", baseFilter)
+                },
+                Triple("Notes & Text", Icons.Default.TextFields) {
+                    onApplyQuickPreset("ext:md,txt,json,csv", baseFilter)
+                },
+                Triple("Photos", Icons.Default.Image) {
+                    onApplyQuickPreset("", baseFilter.copy(category = FileCategory.IMAGES, foldersOnly = false))
+                },
+                Triple("Videos", Icons.Default.Videocam) {
+                    onApplyQuickPreset("", baseFilter.copy(category = FileCategory.VIDEOS, foldersOnly = false))
+                },
+                Triple("Audio", Icons.Default.Audiotrack) {
+                    onApplyQuickPreset("", baseFilter.copy(category = FileCategory.AUDIO, foldersOnly = false))
+                },
+                Triple("Archives", Icons.Outlined.Archive) {
+                    onApplyQuickPreset("", baseFilter.copy(category = FileCategory.ARCHIVES, foldersOnly = false))
                 },
                 Triple("APKs", Icons.Default.Apps) {
                     onApplyQuickPreset("", baseFilter.copy(category = FileCategory.APKS, foldersOnly = false))
                 },
                 Triple("Folders", Icons.Outlined.Folder) {
                     onApplyQuickPreset("", baseFilter.copy(foldersOnly = true, category = null))
+                },
+                Triple("Screenshots", Icons.Default.Image) {
+                    onApplyQuickPreset("in:screenshots", baseFilter)
+                },
+                Triple("Code", Icons.Default.TextFields) {
+                    onApplyQuickPreset("ext:kt,java,py,js,ts,c,cpp,json,xml,sh", baseFilter)
+                },
+                Triple("Encrypted", Icons.Outlined.Lock) {
+                    onApplyQuickPreset("ext:emreenc", baseFilter)
                 }
             )
             Column(

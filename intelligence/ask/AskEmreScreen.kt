@@ -852,8 +852,8 @@ fun AskEmreScreen(
                                         CustomAiClient.shared.streamChat(
                                             config = cfg,
                                             systemPrompt = "You are a concise session state compactor. Output strict JSON only.",
-                                            userMessage = compactionPrompt,
-                                            temperature = 0.1f,
+                                            messages = listOf(AiChatMessage(role = "user", content = compactionPrompt)),
+                                            temperature = 0.1,
                                             maxTokens = 600,
                                             onDelta = { sb.append(it) }
                                         )
@@ -2562,6 +2562,7 @@ private fun AskEmreChatTurnItem(
                 }
 
                 if (turn.answer.artifacts.isNotEmpty()) {
+                    val artifactContext = LocalContext.current
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -2576,9 +2577,9 @@ private fun AskEmreChatTurnItem(
                                             setDataAndType(parsed, "image/*")
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        context.startActivity(intent)
+                                        artifactContext.startActivity(intent)
                                     }.onFailure {
-                                        Toast.makeText(context, "Unable to open media item", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(artifactContext, "Couldn't open image", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             )

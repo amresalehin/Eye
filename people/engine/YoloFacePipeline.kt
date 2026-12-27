@@ -42,8 +42,9 @@ object YoloFaceConstants {
     const val MIN_QUALITY_FACE_SCORE = 0.80f
     const val LAPLACIAN_HARD_THRESHOLD = 10.0f
     const val REMOVE_SIDE_COLUMNS = 56
-    const val DEFAULT_RECOGNITION_DISTANCE = 0.24f
-    const val CONSERVATIVE_RECOGNITION_DISTANCE = 0.16f
+    const val MIN_FACE_SIZE_PX = 24f
+    const val DEFAULT_RECOGNITION_DISTANCE = 0.55f
+    const val CONSERVATIVE_RECOGNITION_DISTANCE = 0.44f
     const val DEFAULT_MIN_GROUP_FACES = 2
 
     val IDEAL_5_LANDMARKS = arrayOf(
@@ -297,11 +298,22 @@ class YoloFacePipeline(context: Context) : FaceEngine {
         detections: List<RawFaceDetection>
     ): List<RawFaceDetection> {
         if (detections.isEmpty()) return emptyList()
-        val decoded = FaceImageDecoder.decodeOrientedImage(appContext, imageUri, maxDimension = 1280)
+        val decoded = FaceImageDecoder.decodeOrientedImage(appContext, imageUri, maxDimension = 1600)
             ?: return detections
         return try {
             detections.map { det ->
-                val emb = embedManualCrop(decoded.bitmap, det.box)
+                val emb = if (det.landmarks.size == 5) {
+                    val aligned = alignFace(decoded.bitmap, det)
+                    if (aligned != null) {
+                        try {
+                            embedAlignedFace(aligned)
+                        } finally {
+                            if (aligned !== decoded.bitmap && !aligned.isRecycled) aligned.recycle()
+                        }
+                    } else embedManualCrop(decoded.bitmap, det.box)
+                } else {
+                    embedManualCrop(decoded.bitmap, det.box)
+                }
                 if (emb != null && emb.isNotEmpty()) det.copy(embedding = emb) else det
             }
         } finally {
@@ -357,7 +369,9 @@ class YoloFacePipeline(context: Context) : FaceEngine {
                     val ct = (((cy - h / 2f) - padY) / scale / bitmap.height).coerceIn(0f, 1f)
                     val cr = (((cx + w / 2f) - padX) / scale / bitmap.width).coerceIn(0f, 1f)
                     val cb = (((cy + h / 2f) - padY) / scale / bitmap.height).coerceIn(0f, 1f)
-                    if (cr - cl <= 0.01f || cb - ct <= 0.01f) continue
+                    val faceWpx = (cr - cl) * bitmap.width
+                    val faceHpx = (cb - ct) * bitmap.height
+                    if (faceWpx < YoloFaceConstants.MIN_FACE_SIZE_PX || faceHpx < YoloFaceConstants.MIN_FACE_SIZE_PX) continue
 
                     val landmarks = List(5) { k ->
                         val lx = ((raw[base + 5 + k * 2] - padX) / scale / bitmap.width).coerceIn(0f, 1f)
@@ -382,17 +396,17 @@ class YoloFacePipeline(context: Context) : FaceEngine {
         if (embedderIsNchw) {
             for (i in 0 until plane) {
                 val px = pixels[i]
-                input[i] = (((px ushr 16) and 0xFF) - 127.5f) / 127.5f
-                input[plane + i] = (((px ushr 8) and 0xFF) - 127.5f) / 127.5f
-                input[2 * plane + i] = ((px and 0xFF) - 127.5f) / 127.5f
+                input[i] = (((px ushr 16) and 0xFF) - 127.5f) / 128.0f
+                input[plane + i] = (((px ushr 8) and 0xFF) - 127.5f) / 128.0f
+                input[2 * plane + i] = ((px and 0xFF) - 127.5f) / 128.0f
             }
         } else {
             for (i in 0 until plane) {
                 val px = pixels[i]
                 val base = i * 3
-                input[base] = (((px ushr 16) and 0xFF) - 127.5f) / 127.5f
-                input[base + 1] = (((px ushr 8) and 0xFF) - 127.5f) / 127.5f
-                input[base + 2] = ((px and 0xFF) - 127.5f) / 127.5f
+                input[base] = (((px ushr 16) and 0xFF) - 127.5f) / 128.0f
+                input[base + 1] = (((px ushr 8) and 0xFF) - 127.5f) / 128.0f
+                input[base + 2] = ((px and 0xFF) - 127.5f) / 128.0f
             }
         }
         val shape = if (embedderIsNchw) {
@@ -434,6 +448,7 @@ class YoloFacePipeline(context: Context) : FaceEngine {
             val matrix = estimateSimilarityMatrix(src, YoloFaceConstants.IDEAL_5_LANDMARKS) ?: return null
             val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
+            canvas.drawColor(Color.BLACK)
             canvas.drawBitmap(source, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             return out
         }
@@ -549,6 +564,21 @@ class YoloFacePipeline(context: Context) : FaceEngine {
             val areaB = max(0f, b.right - b.left) * max(0f, b.bottom - b.top)
             val union = areaA + areaB - inter
             return if (union > 0f) inter / union else 0f
+        }
+
+        fun computeContinuousQuality(
+            score: Float,
+            blurValue: Float,
+            isSideways: Boolean,
+            boxWidthNorm: Float = 0.20f,
+            boxHeightNorm: Float = 0.25f
+        ): Float {
+            val safeConf = if (score.isFinite()) score.coerceIn(0f, 1f) else 0.5f
+            val blurScore = if (blurValue.isFinite()) (blurValue / 400.0f).coerceIn(0.05f, 1.0f) else 0.5f
+            val poseScore = if (isSideways) 0.45f else 0.90f
+            val sizeRatio = (boxWidthNorm.coerceAtLeast(0f) * boxHeightNorm.coerceAtLeast(0f)).coerceIn(0.0001f, 1.0f)
+            return (safeConf * 0.35f + blurScore * 0.35f + poseScore * 0.20f + min(sizeRatio * 10f, 0.10f))
+                .coerceIn(0.05f, 1.0f)
         }
 
         fun l2Normalize(vec: FloatArray): FloatArray {

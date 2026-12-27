@@ -96,11 +96,22 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
         detections: List<RawFaceDetection>
     ): List<RawFaceDetection> {
         if (detections.isEmpty()) return emptyList()
-        val decoded = FaceImageDecoder.decodeOrientedImage(appContext, imageUri, maxDimension = 1280)
+        val decoded = FaceImageDecoder.decodeOrientedImage(appContext, imageUri, maxDimension = 1600)
             ?: return detections
         return try {
             detections.map { det ->
-                val emb = embedManualCrop(decoded.bitmap, det.box)
+                val emb = if (det.landmarks.size == 5) {
+                    val aligned = YoloFacePipeline.alignFace(decoded.bitmap, det)
+                    if (aligned != null) {
+                        try {
+                            inferEmbedding(aligned)
+                        } finally {
+                            if (aligned !== decoded.bitmap && !aligned.isRecycled) aligned.recycle()
+                        }
+                    } else embedManualCrop(decoded.bitmap, det.box)
+                } else {
+                    embedManualCrop(decoded.bitmap, det.box)
+                }
                 if (emb != null && emb.isNotEmpty()) det.copy(embedding = emb) else det
             }
         } finally {
@@ -162,7 +173,9 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
                 val t = ((cy - boxes[bo + 1] * stride) / scale / bitmap.height).coerceIn(0f, 1f)
                 val r = ((cx + boxes[bo + 2] * stride) / scale / bitmap.width).coerceIn(0f, 1f)
                 val b = ((cy + boxes[bo + 3] * stride) / scale / bitmap.height).coerceIn(0f, 1f)
-                if (r - l <= 0.01f || b - t <= 0.01f) continue
+                val faceWpx = (r - l) * bitmap.width
+                val faceHpx = (b - t) * bitmap.height
+                if (faceWpx < MIN_FACE_SIZE_PX || faceHpx < MIN_FACE_SIZE_PX) continue
 
                 val landmarks = if (kps != null && i * 10 + 9 < kps.size) {
                     val ko = i * 10
@@ -216,9 +229,10 @@ class BuffaloLFaceEngine(context: Context) : FaceEngine {
         const val DISPLAY_NAME = "Buffalo L"
         const val MODEL_VERSION = "w600k_r50"
         const val EMBEDDING_DIMENSION = 512
-        const val DEFAULT_DETECTION_CONFIDENCE = 0.50f
-        const val DEFAULT_RECOGNITION_DISTANCE = 0.45f
+        const val DEFAULT_DETECTION_CONFIDENCE = 0.70f
+        const val DEFAULT_RECOGNITION_DISTANCE = 0.60f
 
+        private const val MIN_FACE_SIZE_PX = 24f
         private const val DETECT_SIZE = 640
         private const val RECOGNITION_SIZE = 112
         private const val NMS_THRESHOLD = 0.4f

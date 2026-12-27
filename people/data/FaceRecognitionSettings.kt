@@ -32,6 +32,7 @@ object FaceRecognitionSettings {
     private const val KEY_PET_ENABLED = "pet_recognition_enabled_v2"
     private const val KEY_INDEX_ALL_FOLDERS = "index_all_folders"
     private const val KEY_SELECTED_FOLDERS = "selected_folders"
+    private const val KEY_THRESHOLD_MIGRATED_V2 = "face_threshold_migrated_v2"
 
     const val LOW_DETECTION_CONFIDENCE_THRESHOLD = 0.35f
     const val COMPARISON_IOU_THRESHOLD = 0.50f
@@ -69,8 +70,9 @@ object FaceRecognitionSettings {
                 val yoloInstalled = runCatching { YoloFaceModelManager.isInstalled(appCtx) }.getOrDefault(false)
                 val buffaloInstalled = runCatching { BuffaloLFaceEngine.isModelInstalled(appCtx) }.getOrDefault(false)
                 when {
-                    buffaloInstalled && !yoloInstalled -> BuffaloLFaceEngine.ENGINE_ID
-                    else -> YoloFaceConstants.ENGINE_ID
+                    buffaloInstalled -> BuffaloLFaceEngine.ENGINE_ID
+                    yoloInstalled -> YoloFaceConstants.ENGINE_ID
+                    else -> BuffaloLFaceEngine.ENGINE_ID
                 }
             }
             _activeEngine.value = saved
@@ -217,16 +219,37 @@ object FaceRecognitionSettings {
         prefs(context).edit().putFloat(key, value.coerceIn(0.30f, 0.90f)).apply()
     }
 
+    private fun maybeMigrateLegacyThresholds(context: Context) {
+        val p = prefs(context)
+        if (p.getBoolean(KEY_THRESHOLD_MIGRATED_V2, false)) return
+        val editor = p.edit()
+        if (p.contains("yolo_recognition_distance")) {
+            val oldYolo = p.getFloat("yolo_recognition_distance", YoloFaceConstants.DEFAULT_RECOGNITION_DISTANCE)
+            if (oldYolo <= 0.30f) {
+                editor.putFloat("yolo_recognition_distance", YoloFaceConstants.DEFAULT_RECOGNITION_DISTANCE)
+            }
+        }
+        if (p.contains("buffalo_recognition_distance")) {
+            val oldBuffalo = p.getFloat("buffalo_recognition_distance", BuffaloLFaceEngine.DEFAULT_RECOGNITION_DISTANCE)
+            if (kotlin.math.abs(oldBuffalo - 0.45f) < 0.01f) {
+                editor.putFloat("buffalo_recognition_distance", BuffaloLFaceEngine.DEFAULT_RECOGNITION_DISTANCE)
+            }
+        }
+        editor.putBoolean(KEY_THRESHOLD_MIGRATED_V2, true).apply()
+    }
+
     fun recognitionDistance(context: Context, engineId: String = getActiveEngine(context)): Float {
+        maybeMigrateLegacyThresholds(context)
         val key = "${keyPrefix(engineId)}_recognition_distance"
-        val maxBound = if (normalizeEngineId(engineId) == BuffaloLFaceEngine.ENGINE_ID) 0.70f else 0.45f
-        return prefs(context).getFloat(key, defaultRecognitionDistance(engineId)).coerceIn(0.12f, maxBound)
+        return prefs(context).getFloat(key, defaultRecognitionDistance(engineId)).coerceIn(0.25f, 0.75f)
     }
 
     fun setRecognitionDistance(context: Context, engineId: String = getActiveEngine(context), value: Float) {
         val key = "${keyPrefix(engineId)}_recognition_distance"
-        val maxBound = if (normalizeEngineId(engineId) == BuffaloLFaceEngine.ENGINE_ID) 0.70f else 0.45f
-        prefs(context).edit().putFloat(key, value.coerceIn(0.12f, maxBound)).apply()
+        prefs(context).edit()
+            .putFloat(key, value.coerceIn(0.25f, 0.75f))
+            .putBoolean(KEY_THRESHOLD_MIGRATED_V2, true)
+            .apply()
     }
 
     fun minGroupFaces(context: Context, engineId: String = getActiveEngine(context)): Int {

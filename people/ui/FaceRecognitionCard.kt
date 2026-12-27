@@ -796,7 +796,7 @@ fun FaceRecognitionCard(
             mutableIntStateOf(currentClusteringState.minGroupFaces.coerceIn(1, 10))
         }
         var distanceDraft by remember(selectedEngineId, currentClusteringState.clusterDistance) {
-            mutableFloatStateOf(currentClusteringState.clusterDistance.coerceIn(0.30f, 0.90f))
+            mutableFloatStateOf(currentClusteringState.clusterDistance.coerceIn(0.25f, 0.75f))
         }
         AlertDialog(
             onDismissRequest = { showTuningDialog = false },
@@ -837,7 +837,7 @@ fun FaceRecognitionCard(
                         Slider(
                             value = distanceDraft,
                             onValueChange = { distanceDraft = it },
-                            valueRange = 0.30f..0.90f
+                            valueRange = 0.25f..0.75f
                         )
                     }
                 }

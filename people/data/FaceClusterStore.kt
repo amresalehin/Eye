@@ -9,7 +9,9 @@ import com.amresalehin.emregallery.people.engine.FaceClustering
 import com.amresalehin.emregallery.people.engine.RawFaceDetection
 import com.amresalehin.emregallery.people.engine.PetDetection
 import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
+import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.engine.YoloFacePipeline
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -819,7 +821,7 @@ class FaceClusterStore private constructor(context: Context) :
         db.beginTransaction()
         try {
             if (clearExisting) {
-                db.execSQL("UPDATE people SET cover_face_id = NULL WHERE engine_id = ?", arrayOf(engineId))
+                db.execSQL("UPDATE people SET cover_face_id = NULL WHERE engine_id = ? AND COALESCE(display_name, '') = '' AND COALESCE(is_hidden, 0) = 0 AND COALESCE(is_pinned, 0) = 0 AND COALESCE(is_me, 0) = 0", arrayOf(engineId))
                 db.delete("face_clusters", "engine_id = ?", arrayOf(engineId))
                 db.delete("cluster_summary", "engine_id = ?", arrayOf(engineId))
                 db.delete("cluster_person", "engine_id = ?", arrayOf(engineId))
@@ -846,7 +848,8 @@ class FaceClusterStore private constructor(context: Context) :
             for (cid in allClusters) {
                 val existingPerson = querySingleString(db, "SELECT person_id FROM cluster_person WHERE cluster_id = ?", arrayOf(cid))
                 if (existingPerson == null) {
-                    val pid = "person_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+                    val preservedPersonId = result.clusterToPersonId[cid]
+                    val pid = preservedPersonId ?: "person_${UUID.randomUUID().toString().replace("-", "").take(16)}"
                     db.insertWithOnConflict(
                         "people",
                         null,
@@ -875,6 +878,8 @@ class FaceClusterStore private constructor(context: Context) :
             if (clearExisting) {
                 db.execSQL(
                     "DELETE FROM people WHERE engine_id = ? AND COALESCE(auto_detected_pet, 0) = 0 " +
+                        "AND COALESCE(display_name, '') = '' AND COALESCE(is_hidden, 0) = 0 " +
+                        "AND COALESCE(is_pinned, 0) = 0 AND COALESCE(is_me, 0) = 0 " +
                         "AND person_id NOT IN (SELECT person_id FROM cluster_person WHERE engine_id = ?) " +
                         "AND person_id NOT IN (SELECT person_id FROM pet_detections WHERE engine_id = ?)",
                     arrayOf(engineId, engineId, engineId)
@@ -3641,11 +3646,30 @@ class FaceClusterStore private constructor(context: Context) :
                 rejected.getOrPut(c.getString(0)) { HashSet() }.add(c.getString(1))
             }
         }
+        val lockedPeople = HashSet<String>()
+        readableDatabase.rawQuery(
+            """
+            SELECT person_id FROM people
+            WHERE engine_id = ?
+              AND (COALESCE(display_name, '') != '' OR COALESCE(is_hidden, 0) = 1
+                   OR COALESCE(is_pinned, 0) = 1 OR COALESCE(is_me, 0) = 1)
+            """.trimIndent(),
+            arrayOf(engineId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                c.getString(0)?.takeIf { it.isNotBlank() }?.let { lockedPeople.add(it) }
+            }
+        }
+        val cachedLocations = runCatching {
+            PhotoMapLocationCache.getInstance(appContext).loadAll()
+        }.getOrDefault(emptyMap())
         val nodes = ArrayList<FaceClustering.FaceNode>()
         val sql = """
-            SELECT f.face_id, f.embedding, f.creation_time, fc.cluster_id, f.score, f.blur, f.is_sideways
+            SELECT f.face_id, f.embedding, f.creation_time, fc.cluster_id, f.score, f.blur, f.is_sideways,
+                   f.media_uri, f.box_left, f.box_top, f.box_right, f.box_bottom, cp.person_id
             FROM faces f
             LEFT JOIN face_clusters fc ON f.face_id = fc.face_id
+            LEFT JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
             WHERE f.engine_id = ?
         """.trimIndent()
         readableDatabase.rawQuery(sql, arrayOf(engineId)).use { c ->
@@ -3658,9 +3682,21 @@ class FaceClusterStore private constructor(context: Context) :
                 val score = c.getFloat(4)
                 val blur = c.getFloat(5)
                 val sideways = c.getInt(6) != 0
+                val mediaUri = c.getString(7)
+                val boxW = (c.getFloat(10) - c.getFloat(8)).coerceAtLeast(0f)
+                val boxH = (c.getFloat(11) - c.getFloat(9)).coerceAtLeast(0f)
+                val priorPersonId = c.getString(12)
                 val bad = blur < YoloFaceConstants.LAPLACIAN_HARD_THRESHOLD ||
                     score < YoloFaceConstants.MIN_QUALITY_FACE_SCORE ||
                     sideways
+                val quality = YoloFacePipeline.computeContinuousQuality(
+                    score = score,
+                    blurValue = blur,
+                    isSideways = sideways,
+                    boxWidthNorm = boxW,
+                    boxHeightNorm = boxH
+                )
+                val locPoint = if (!mediaUri.isNullOrBlank()) cachedLocations[mediaUri]?.point else null
                 nodes.add(
                     FaceClustering.FaceNode(
                         faceId = fid,
@@ -3668,7 +3704,13 @@ class FaceClusterStore private constructor(context: Context) :
                         creationTime = time,
                         clusterId = cid,
                         bad = bad,
-                        rejectedClusterIds = rejected[fid].orEmpty()
+                        rejectedClusterIds = rejected[fid].orEmpty(),
+                        mediaUri = mediaUri,
+                        quality = quality,
+                        lockedPersonId = if (priorPersonId != null && priorPersonId in lockedPeople) priorPersonId else null,
+                        priorPersonId = priorPersonId,
+                        latitude = locPoint?.latitude,
+                        longitude = locPoint?.longitude
                     )
                 )
             }

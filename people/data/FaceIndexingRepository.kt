@@ -76,7 +76,7 @@ class FaceIndexingRepository(
                 val detections = if (isVideo) {
                     detectFacesInVideo(engine, Uri.parse(mediaUri), detectionThreshold, recognitionDistance.toDouble())
                 } else {
-                    val decoded = FaceImageDecoder.decodeOrientedImage(appContext, Uri.parse(mediaUri), maxDimension = 1280)
+                    val decoded = FaceImageDecoder.decodeOrientedImage(appContext, Uri.parse(mediaUri), maxDimension = 1600)
                         ?: error("Unable to decode image")
                     try {
                         engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
@@ -191,7 +191,7 @@ class FaceIndexingRepository(
                         activeStore.replaceFacesForMedia(
                             mediaUri = item.uri,
                             detections = detections,
-                            creationTimeMs = item.dateAddedSeconds * 1000L,
+                            creationTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L),
                             engineId = engineId,
                             modelVersion = engine.modelVersion
                         )
@@ -204,7 +204,7 @@ class FaceIndexingRepository(
                         val decoded = FaceImageDecoder.decodeOrientedImage(
                             appContext,
                             Uri.parse(item.uri),
-                            maxDimension = 1280
+                            maxDimension = 1600
                         )
                         if (decoded == null) {
                             activeStore.markMediaFailed(item.uri, engineId, "Decode failed")
@@ -215,7 +215,7 @@ class FaceIndexingRepository(
                                 activeStore.replaceFacesForMedia(
                                     mediaUri = item.uri,
                                     detections = detections,
-                                    creationTimeMs = item.dateAddedSeconds * 1000L,
+                                    creationTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L),
                                     engineId = engineId,
                                     modelVersion = engine.modelVersion
                                 )

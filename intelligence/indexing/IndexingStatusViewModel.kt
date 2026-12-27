@@ -23,7 +23,9 @@ import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
 import com.amresalehin.emregallery.people.engine.FaceProcessingOperation
 import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
 import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
+import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import kotlinx.coroutines.CancellationException
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
 import com.amresalehin.emregallery.intelligence.ocr.OcrIndexingSettings
@@ -178,7 +180,14 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             }
         }
         viewModelScope.launch {
-            aiPrefs.aiConfig.collect { cfg ->
+            kotlinx.coroutines.flow.combine(
+                aiPrefs.configFor(AiFeatureSlot.MEDIA_ANALYSIS),
+                com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.modelInventoryVersion,
+                com.amresalehin.emregallery.core.storage.StorageSyncEvents.modelInventoryVersion
+            ) { _, _, _ -> Unit }.collect {
+                val cfg = withContext(Dispatchers.IO) {
+                    aiPrefs.currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS)
+                }
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
@@ -300,6 +309,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     private var ocrCountsJob: kotlinx.coroutines.Job? = null
     private var refreshCountsJob: kotlinx.coroutines.Job? = null
+    private var localVlmDownloadJob: kotlinx.coroutines.Job? = null
 
     /**
      * Synchronously aligns UI state with current navigation/OCR prefs and live foreground service
@@ -339,7 +349,10 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 ai = state.ai.copy(
                     isRunning = aiSnap?.running ?: state.ai.isRunning,
                     isPaused = if (aiSnap?.running == true) aiSnap.paused else false,
-                    processed = if (aiSnap?.running == true && aiSnap.total > 0) aiSnap.processed else state.ai.processed
+                    processed = if (aiSnap?.running == true && aiSnap.total > 0) aiSnap.processed else state.ai.processed,
+                    failedCount = if (aiSnap?.running == true && aiSnap.failed >= 0) aiSnap.failed else state.ai.failedCount,
+                    scopedTotalPhotos = if (aiSnap?.running == true && aiSnap.total > 0) aiSnap.total else state.ai.scopedTotalPhotos,
+                    error = aiSnap?.error?.takeIf { it != "Cancelled" }
                 ),
                 semantic = state.semantic.copy(
                     isRunning = semanticSnap?.running ?: state.semantic.isRunning,
@@ -673,7 +686,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         Triple(
                             aiStore.getCompletedCount(aiPhotoUris),
                             aiStore.getFailedItems(aiPhotoUris),
-                            aiPrefs.currentConfig()
+                            aiPrefs.currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS)
                         )
                     }
                     val semanticDeferred = async {
@@ -711,7 +724,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         yoloSnap.failedCount, eSummaries, yoloSnap.failedMedia,
                         lProcessed, lLocated,
                         aiProcessed, aiFailedItems.size, aiFailedItems,
-                        aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost,
+                        aiConfig.isConfigured, aiConfig.modelId, aiConfig.endpointHost, aiConfig.providerId,
                         semanticProcessed, semanticInstalled, semanticFailed,
                         0, 0, 0, 0, 0, 0,
                         false, "", ""
@@ -736,14 +749,15 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     ),
                     ai = state.ai.copy(
                         processed = if (state.ai.isRunning) state.ai.processed else result.aiProcessed.coerceIn(0, aiPhotos.size),
-                        failedCount = result.aiFailedCount,
+                        failedCount = if (state.ai.isRunning) state.ai.failedCount else result.aiFailedCount,
                         failedItems = result.aiFailedItems,
                         hasApiKey = result.aiConfigured,
                         modelId = result.aiModelId,
                         endpointLabel = result.aiEndpointLabel,
+                        selectedProviderId = result.aiProviderId,
                         isAllFolders = aiIsAllFolders,
                         selectedFolders = aiSelectedFolders,
-                        scopedTotalPhotos = aiPhotos.size
+                        scopedTotalPhotos = if (state.ai.isRunning && state.ai.scopedTotalPhotos > 0) state.ai.scopedTotalPhotos else aiPhotos.size
                     ),
                     semantic = state.semantic.copy(
                         processed = if (state.semantic.isRunning) state.semantic.processed else result.semanticProcessed.coerceIn(0, semanticMedia.size),
@@ -860,6 +874,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         val aiConfigured: Boolean,
         val aiModelId: String,
         val aiEndpointLabel: String,
+        val aiProviderId: String,
         val semanticProcessed: Int,
         val semanticInstalled: Boolean,
         val semanticFailedCount: Int,
@@ -944,6 +959,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                                 isPaused = if (snap.running) snap.paused else false,
                                 processed = if (snap.running && snap.total > 0) snap.processed else newAi.processed,
                                 failedCount = if (snap.running && snap.failed >= 0) snap.failed else newAi.failedCount,
+                                scopedTotalPhotos = if (snap.running && snap.total > 0) snap.total else newAi.scopedTotalPhotos,
                                 currentItemName = if (snap.running) snap.currentItemName else "",
                                 error = snap.error?.takeIf { it != "Cancelled" },
                                 itemsPerMinute = ipm
@@ -1177,8 +1193,21 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun setAiIndexingFolders(allFolders: Boolean, folders: Set<String>) {
         if (_uiState.value.ai.isRunning) return
+        val normalizedFolders = if (allFolders) emptySet() else folders.mapTo(HashSet()) { AiIndexingSettings.normalizeFolderPath(it) }
         AiIndexingSettings.setIndexAllFolders(context, allFolders)
-        AiIndexingSettings.setSelectedFolders(context, folders)
+        AiIndexingSettings.setSelectedFolders(context, normalizedFolders)
+        val scopedCount = AiIndexingSettings.filterMediaForAiIndexing(context, currentPhotos) { it.relativePath }.size
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_AI)
+        _uiState.update { state ->
+            state.copy(
+                ai = state.ai.copy(
+                    isAllFolders = allFolders,
+                    selectedFolders = normalizedFolders,
+                    scopedTotalPhotos = scopedCount,
+                    error = null
+                )
+            )
+        }
         refreshCounts()
     }
 
@@ -1721,20 +1750,37 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    // Select which configured provider/model the AI Vision indexer will use.
+    // Select which configured provider/model the AI Vision indexer (MEDIA_ANALYSIS slot) will use.
     fun selectAiProvider(providerId: String) {
-        if (_uiState.value.ai.isRunning) return
+        val ai = _uiState.value.ai
+        if (ai.isRunning || ai.downloadingLocalVlmId != null) return
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_AI)
+        _uiState.update { state ->
+            state.copy(
+                ai = state.ai.copy(
+                    selectedProviderId = providerId,
+                    error = null
+                )
+            )
+        }
         viewModelScope.launch {
-            runCatching { aiPrefs.selectProvider(providerId) }
+            runCatching {
+                aiPrefs.setFeatureProvider(AiFeatureSlot.MEDIA_ANALYSIS, providerId)
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(ai = state.ai.copy(error = err.localizedMessage ?: err.message ?: "Unable to select provider."))
+                }
+            }
         }
     }
 
-    // Download a general-vision GGUF model directly from the Vision Card Model Pill and select it once ready.
+    // Download a general-vision GGUF model directly from the Vision Card Model Pill and route MEDIA_ANALYSIS to it.
     fun downloadLocalVlmForVision(
         model: com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel = com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
     ) {
         val ai = _uiState.value.ai
-        if (ai.downloadingLocalVlmId != null || model.id in ai.installedLocalVlmIds) return
+        if (ai.isRunning || ai.downloadingLocalVlmId != null || model.id in ai.installedLocalVlmIds) return
+        IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_AI)
         _uiState.update { state ->
             state.copy(
                 ai = state.ai.copy(
@@ -1744,8 +1790,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 )
             )
         }
-        viewModelScope.launch {
-            runCatching {
+        localVlmDownloadJob?.cancel()
+        localVlmDownloadJob = viewModelScope.launch {
+            try {
                 withContext(Dispatchers.IO) {
                     com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModelManager.downloadModel(
                         context = context,
@@ -1758,8 +1805,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                     }
                 }
                 val providerId = com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(model)
-                aiPrefs.selectProvider(providerId)
-            }.onSuccess {
+                aiPrefs.setFeatureProvider(AiFeatureSlot.MEDIA_ANALYSIS, providerId)
                 val localProfiles = withContext(Dispatchers.IO) {
                     com.amresalehin.emregallery.intelligence.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
                 }
@@ -1773,6 +1819,8 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         ai = state.ai.copy(
                             configuredProviders = mergedProviders,
                             installedLocalVlmIds = state.ai.installedLocalVlmIds + model.id,
+                            selectedProviderId = providerId,
+                            hasApiKey = true,
                             downloadingLocalVlmId = null,
                             localVlmDownloadProgress = 1f,
                             error = null
@@ -1782,7 +1830,16 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                 com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.refreshModelInventory(context)
                 com.amresalehin.emregallery.intelligence.ocr.OcrSyncEvents.notifyModelInventoryChanged()
                 refreshCounts()
-            }.onFailure { err ->
+            } catch (_: CancellationException) {
+                _uiState.update { state ->
+                    state.copy(
+                        ai = state.ai.copy(
+                            downloadingLocalVlmId = null,
+                            localVlmDownloadProgress = 0f
+                        )
+                    )
+                }
+            } catch (err: Throwable) {
                 _uiState.update { state ->
                     state.copy(
                         ai = state.ai.copy(
@@ -1792,11 +1849,32 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
                         )
                     )
                 }
+            } finally {
+                localVlmDownloadJob = null
             }
         }
     }
 
+    fun cancelLocalVlmDownloadForVision() {
+        localVlmDownloadJob?.cancel()
+        localVlmDownloadJob = null
+        _uiState.update { state ->
+            state.copy(
+                ai = state.ai.copy(
+                    downloadingLocalVlmId = null,
+                    localVlmDownloadProgress = 0f
+                )
+            )
+        }
+    }
+
     // --- AI Vision Actions ---
+
+    private fun effectiveAiScopedTotal(state: IndexingStatusUiState): Int {
+        if (state.ai.scopedTotalPhotos > 0) return state.ai.scopedTotalPhotos
+        if (currentPhotos.isEmpty()) return 0
+        return AiIndexingSettings.filterMediaForAiIndexing(context, currentPhotos) { it.relativePath }.size
+    }
 
     fun toggleAiIndexing() {
         val state = _uiState.value
@@ -1806,13 +1884,23 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
             if (paused) IndexingForegroundService.pause(context, IndexingForegroundService.TASK_AI) else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_AI)
             return
         }
-        if (state.ai.scopedTotalPhotos <= 0 || !state.ai.hasApiKey) return
+        val scopedTotal = effectiveAiScopedTotal(state)
+        if (scopedTotal <= 0 || !state.ai.hasApiKey || state.ai.downloadingLocalVlmId != null) return
         // AI Vision can run concurrently with OCR, Face Scan, and Location.
-        if (state.ai.processed >= state.ai.scopedTotalPhotos) return
+        if (state.ai.processed >= scopedTotal) return
 
         aiStartTimeMillis = System.currentTimeMillis()
         aiStartProcessed = state.ai.processed
-        _uiState.update { it.copy(ai = it.ai.copy(isRunning = true, isPaused = false, error = null)) }
+        _uiState.update {
+            it.copy(
+                ai = it.ai.copy(
+                    isRunning = true,
+                    isPaused = false,
+                    scopedTotalPhotos = scopedTotal,
+                    error = null
+                )
+            )
+        }
         optimisticGuardUntilByTask[IndexingForegroundService.TASK_AI] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startAi(context, rescanAll = false, retryFailedOnly = false)
     }
@@ -1826,19 +1914,32 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearAndReindexAi() {
         val state = _uiState.value
-        if (state.ai.isRunning || !state.ai.hasApiKey || state.ai.scopedTotalPhotos <= 0) return
+        val scopedTotal = effectiveAiScopedTotal(state)
+        if (state.ai.isRunning || state.ai.downloadingLocalVlmId != null || !state.ai.hasApiKey || scopedTotal <= 0) return
         // AI Vision can run concurrently with OCR, Face Scan, and Location.
         IndexingStatusCountsCache.clear(context)
         aiStartTimeMillis = System.currentTimeMillis()
         aiStartProcessed = 0
-        _uiState.update { it.copy(ai = it.ai.copy(isRunning = true, isPaused = false, processed = 0, failedCount = 0, error = null)) }
+        _uiState.update {
+            it.copy(
+                ai = it.ai.copy(
+                    isRunning = true,
+                    isPaused = false,
+                    processed = 0,
+                    failedCount = 0,
+                    failedItems = emptyList(),
+                    scopedTotalPhotos = scopedTotal,
+                    error = null
+                )
+            )
+        }
         optimisticGuardUntilByTask[IndexingForegroundService.TASK_AI] = System.currentTimeMillis() + 1_500L
         IndexingForegroundService.startAi(context, rescanAll = true, retryFailedOnly = false)
     }
 
     fun retryFailedAi() {
         val state = _uiState.value
-        if (!state.ai.hasApiKey || state.ai.isRunning) return
+        if (!state.ai.hasApiKey || state.ai.isRunning || state.ai.downloadingLocalVlmId != null) return
         // AI Vision can run concurrently with OCR, Face Scan, and Location.
         aiStartTimeMillis = System.currentTimeMillis()
         aiStartProcessed = state.ai.processed
@@ -1847,11 +1948,44 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         IndexingForegroundService.startAi(context, rescanAll = false, retryFailedOnly = true)
     }
 
-    fun clearAiCache() {
+    fun dismissAiError(clearFailed: Boolean = true) {
         if (_uiState.value.ai.isRunning) return
+        _uiState.update { state ->
+            state.copy(
+                ai = state.ai.copy(
+                    error = null,
+                    failedCount = if (clearFailed) 0 else state.ai.failedCount,
+                    failedItems = if (clearFailed) emptyList() else state.ai.failedItems
+                )
+            )
+        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                aiStore.clearSearchIndexCache()
+                if (clearFailed) {
+                    aiStore.clearFailed()
+                }
+                IndexingStatusCountsCache.clear(context)
+                IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_AI)
+            }
+            refreshCounts()
+        }
+    }
+
+    fun clearAiCache() {
+        if (_uiState.value.ai.isRunning || _uiState.value.ai.downloadingLocalVlmId != null) return
+        _uiState.update { state ->
+            state.copy(
+                ai = state.ai.copy(
+                    processed = 0,
+                    failedCount = 0,
+                    failedItems = emptyList(),
+                    error = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                aiStore.clearAll()
                 IndexingStatusCountsCache.clear(context)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_AI)
             }

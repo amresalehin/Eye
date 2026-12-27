@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.indexing
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -18,35 +19,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.NumberFormat
-import kotlin.math.roundToInt
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Settings
 import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
 import com.amresalehin.emregallery.people.ui.IndexingCardAction
 import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
+import java.text.NumberFormat
+import kotlin.math.roundToInt
 
 @Composable
 private fun VisionIcon(
@@ -100,6 +100,8 @@ fun AiIndexingCard(
     onClearCache: () -> Unit,
     onSelectProvider: (String) -> Unit = {},
     onDownloadLocalVlm: (com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel) -> Unit = {},
+    onCancelLocalVlmDownload: () -> Unit = {},
+    onDismissError: () -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     availableFolders: List<FaceFolderInfo> = emptyList(),
     onToggleFolder: (String) -> Unit = {},
@@ -124,8 +126,11 @@ fun AiIndexingCard(
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isRunning = aiState.isRunning && !aiState.isPaused
     val isPaused = aiState.isRunning && aiState.isPaused
+    val isDownloadingVlm = aiState.downloadingLocalVlmId != null
     val isCompleted = aiState.hasApiKey && aiTotalPhotos > 0 && aiState.processed >= aiTotalPhotos
-
+    val normalizedSelectedFolders = remember(aiState.selectedFolders) {
+        aiState.selectedFolders.mapTo(HashSet()) { AiIndexingSettings.normalizeFolderPath(it) }
+    }
 
     Card(
         shape = RoundedCornerShape(26.dp),
@@ -138,6 +143,9 @@ fun AiIndexingCard(
         val hasOnlyFailuresLeft = aiState.hasApiKey && !aiState.isRunning && !isCompleted &&
             aiTotalPhotos > 0 && aiState.failedCount > 0 &&
             (aiState.processed + aiState.failedCount) >= aiTotalPhotos
+        val normalizedError = aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
+        val showErrorSection = aiState.failedCount > 0 || (!aiState.isRunning && normalizedError != null)
+
         val aiSubtitle = when {
             isPaused -> buildString {
                 append("Paused")
@@ -154,7 +162,7 @@ fun AiIndexingCard(
                     append(" failed")
                 }
             }
-            !aiState.hasApiKey -> "AI not configured"
+            !aiState.isRunning && !aiState.hasApiKey -> "AI not configured"
             !countsReady && !aiState.isRunning && aiTotalPhotos <= 0 -> "Loading…"
             aiTotalPhotos <= 0 -> "No photos in scope"
             else -> buildString {
@@ -239,6 +247,13 @@ fun AiIndexingCard(
                 }
 
                 Box {
+                    val cornerEnabled = when {
+                        isRunning || isPaused -> true
+                        !aiState.hasApiKey -> onOpenAiSettings != null
+                        isDownloadingVlm -> false
+                        hasOnlyFailuresLeft -> true
+                        else -> countsReady && aiTotalPhotos > 0
+                    }
                     Surface(
                         onClick = {
                             when {
@@ -246,10 +261,10 @@ fun AiIndexingCard(
                                 !aiState.hasApiKey -> onOpenAiSettings?.invoke()
                                 hasOnlyFailuresLeft -> onRetryFailedAi()
                                 isCompleted -> onReindexAi()
-                                aiTotalPhotos > 0 -> onToggleAi()
+                                countsReady && aiTotalPhotos > 0 -> onToggleAi()
                             }
                         },
-                        enabled = !aiState.hasApiKey || aiTotalPhotos > 0 || aiState.isRunning,
+                        enabled = cornerEnabled,
                         shape = RoundedCornerShape(14.dp),
                         color = when {
                             isRunning -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
@@ -261,7 +276,7 @@ fun AiIndexingCard(
                             when {
                                 isRunning -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                                 isPaused -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-                                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (cornerEnabled) 0.5f else 0.25f)
                             }
                         ),
                         modifier = Modifier
@@ -274,23 +289,8 @@ fun AiIndexingCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
+                            val idleContentAlpha = if (cornerEnabled) 1f else 0.38f
                             when {
-                                !aiState.hasApiKey -> {
-                                    Icon(
-                                        Icons.Default.Key,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "Configure",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    )
-                                }
                                 isRunning -> {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(13.dp),
@@ -329,11 +329,27 @@ fun AiIndexingCard(
                                         )
                                     )
                                 }
+                                !aiState.hasApiKey -> {
+                                    Icon(
+                                        Icons.Default.Key,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = idleContentAlpha),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Configure",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = idleContentAlpha)
+                                        )
+                                    )
+                                }
                                 hasOnlyFailuresLeft -> {
                                     Icon(
                                         Icons.Outlined.Refresh,
                                         contentDescription = "Retry failed",
-                                        tint = MaterialTheme.colorScheme.error,
+                                        tint = MaterialTheme.colorScheme.error.copy(alpha = idleContentAlpha),
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
@@ -341,7 +357,7 @@ fun AiIndexingCard(
                                         text = "Retry (${aiState.failedCount})",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.error
+                                            color = MaterialTheme.colorScheme.error.copy(alpha = idleContentAlpha)
                                         )
                                     )
                                 }
@@ -349,7 +365,7 @@ fun AiIndexingCard(
                                     Icon(
                                         Icons.Outlined.Refresh,
                                         contentDescription = "Rerun",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = idleContentAlpha),
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
@@ -357,7 +373,7 @@ fun AiIndexingCard(
                                         text = "Rerun",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = idleContentAlpha)
                                         )
                                     )
                                 }
@@ -365,7 +381,7 @@ fun AiIndexingCard(
                                     Icon(
                                         Icons.Outlined.PlayArrow,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = idleContentAlpha),
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
@@ -373,14 +389,13 @@ fun AiIndexingCard(
                                         text = if (aiState.processed > 0) "Start ($percent%)" else "Start",
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = idleContentAlpha)
                                         )
                                     )
                                 }
                             }
                         }
                     }
-
                 }
 
                 Spacer(Modifier.width(4.dp))
@@ -425,138 +440,172 @@ fun AiIndexingCard(
                 }
             }
 
-            // Unified Minimal Body: Active Endpoint & Model + Action Pills
+            // Unified Minimal Body: Dynamic Issues Section + Folders + Model + Actions
             AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (availableFolders.isNotEmpty()) {
-                    // Folder selector follows the Face Recognition card's selection UI.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Folders",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Dedicated dynamic Error / Issues section directly below the progress line
+                    AnimatedVisibility(visible = showErrorSection) {
+                        AiIndexingIssuesSection(
+                            failedCount = aiState.failedCount,
+                            errorMessage = normalizedError,
+                            isRunning = aiState.isRunning,
+                            isDownloadingVlm = isDownloadingVlm,
+                            hasApiKey = aiState.hasApiKey,
+                            numberFormat = numberFormat,
+                            onRetryFailed = onRetryFailedAi,
+                            onDismissError = onDismissError,
+                            onOpenAiSettings = onOpenAiSettings
                         )
+                    }
 
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                1.dp,
-                                if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clickable(enabled = !aiState.isRunning, onClick = onSelectAllFolders)
-                                .testTag("ai_folders_all_pill")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp)
+                    if (availableFolders.isNotEmpty()) {
+                        val folderSelectionEnabled = !aiState.isRunning
+                        val allPillAlpha = if (folderSelectionEnabled) 1f else 0.38f
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Folder selector follows the Face Recognition card's selection UI.
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "All folders",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = if (aiState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                    text = "Folders",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 )
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (aiState.isAllFolders) {
+                                        MaterialTheme.colorScheme.inverseSurface.copy(alpha = allPillAlpha)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (aiState.isAllFolders) {
+                                            MaterialTheme.colorScheme.inverseSurface.copy(alpha = allPillAlpha)
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (folderSelectionEnabled) 0.35f else 0.2f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable(enabled = folderSelectionEnabled, onClick = onSelectAllFolders)
+                                        .testTag("ai_folders_all_pill")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            text = "All folders",
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = if (aiState.isAllFolders) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = (if (aiState.isAllFolders) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface)
+                                                    .copy(alpha = allPillAlpha)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            CenteredScrollablePillRow(
+                                rowModifier = Modifier.testTag("ai_folders_horizontal_row"),
+                                spacing = 8.dp
+                            ) {
+                                availableFolders.forEach { folder ->
+                                    val normalizedPath = AiIndexingSettings.normalizeFolderPath(folder.path)
+                                    val selected = !aiState.isAllFolders && normalizedPath in normalizedSelectedFolders
+                                    AiFolderChip(
+                                        label = folder.name,
+                                        isSelected = selected,
+                                        enabled = folderSelectionEnabled,
+                                        onClick = { onToggleFolder(normalizedPath) },
+                                        testTag = "ai_folder_chip_${folder.path.hashCode()}"
+                                    )
+                                }
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(8.dp))
-
-                    CenteredScrollablePillRow(
-                        rowModifier = Modifier.testTag("ai_folders_horizontal_row"),
-                        spacing = 8.dp
-                    ) {
-                        availableFolders.forEach { folder ->
-                            val selected = !aiState.isAllFolders && folder.path in aiState.selectedFolders
-                            AiFolderChip(
-                                label = folder.name,
-                                isSelected = selected,
-                                enabled = !aiState.isRunning,
-                                onClick = { onToggleFolder(folder.path) },
-                                testTag = "ai_folder_chip_${folder.path.hashCode()}"
+                    val unconfiguredLocalVlms = com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
+                        .filter { it.id !in aiState.installedLocalVlmIds }
+                    if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty() || unconfiguredLocalVlms.isNotEmpty()) {
+                        val providerSelectionEnabled = !aiState.isRunning && !isDownloadingVlm
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Model",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             )
-                        }
-                    }
-                }
-
-                val unconfiguredLocalVlms = com.amresalehin.emregallery.intelligence.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
-                    .filter { it.id !in aiState.installedLocalVlmIds }
-                if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty() || unconfiguredLocalVlms.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Model",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(44.dp)
-                        ) {
-                            if (!aiState.providersLoaded) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(3.dp)
-                                        .testTag("ai_vision_model_selector_skeleton"),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    listOf(76.dp, 94.dp, 68.dp).forEachIndexed { index, width ->
-                                        Box(
-                                            modifier = Modifier
-                                                .width(width)
-                                                .fillMaxHeight()
-                                                .clip(RoundedCornerShape(20.dp))
-                                                .background(
-                                                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = skeletonAlpha)
-                                                )
-                                                .testTag("ai_vision_model_skeleton_$index")
-                                        )
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                            ) {
+                                if (!aiState.providersLoaded) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(3.dp)
+                                            .testTag("ai_vision_model_selector_skeleton"),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf(76.dp, 94.dp, 68.dp).forEachIndexed { index, width ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(width)
+                                                    .fillMaxHeight()
+                                                    .clip(RoundedCornerShape(20.dp))
+                                                    .background(
+                                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = skeletonAlpha)
+                                                    )
+                                                    .testTag("ai_vision_model_skeleton_$index")
+                                            )
+                                        }
                                     }
-                                }
-                            } else {
-                                CenteredScrollablePillRow(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(3.dp),
-                                    rowModifier = Modifier.fillMaxHeight(),
-                                    spacing = 4.dp,
-                                    outlinedRow = false
-                                ) {
-                                    aiState.configuredProviders.forEach { provider ->
-                                        val selected = provider.id == aiState.selectedProviderId
+                                } else {
+                                    CenteredScrollablePillRow(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(3.dp),
+                                        rowModifier = Modifier.fillMaxHeight(),
+                                        spacing = 4.dp,
+                                        outlinedRow = false
+                                    ) {
+                                        aiState.configuredProviders.forEach { provider ->
+                                            val selected = provider.id == aiState.selectedProviderId
+                                            val pillAlpha = if (providerSelectionEnabled) 1f else 0.38f
                                             Surface(
                                                 onClick = { onSelectProvider(provider.id) },
-                                                enabled = !aiState.isRunning,
+                                                enabled = providerSelectionEnabled,
                                                 shape = RoundedCornerShape(20.dp),
-                                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.inverseSurface.copy(alpha = pillAlpha)
+                                                } else {
+                                                    Color.Transparent
+                                                },
                                                 modifier = Modifier
                                                     .height(38.dp)
                                                     .widthIn(min = 72.dp, max = 160.dp)
@@ -573,7 +622,8 @@ fun AiIndexingCard(
                                                         style = MaterialTheme.typography.bodySmall.copy(
                                                             fontSize = 13.sp,
                                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                            color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                                            color = (if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface)
+                                                                .copy(alpha = pillAlpha)
                                                         ),
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
@@ -581,16 +631,28 @@ fun AiIndexingCard(
                                                 }
                                             }
                                         }
-                                    unconfiguredLocalVlms.forEach { localModel ->
+                                        unconfiguredLocalVlms.forEach { localModel ->
                                             val isThisDownloading = aiState.downloadingLocalVlmId == localModel.id
+                                            val downloadPillEnabled = if (isThisDownloading) true else !aiState.isRunning && !isDownloadingVlm
+                                            val downloadContentAlpha = if (downloadPillEnabled) 1f else 0.38f
                                             Surface(
-                                                onClick = { onDownloadLocalVlm(localModel) },
-                                                enabled = !aiState.isRunning && aiState.downloadingLocalVlmId == null,
+                                                onClick = {
+                                                    if (isThisDownloading) {
+                                                        onCancelLocalVlmDownload()
+                                                    } else {
+                                                        onDownloadLocalVlm(localModel)
+                                                    }
+                                                },
+                                                enabled = downloadPillEnabled,
                                                 shape = RoundedCornerShape(20.dp),
-                                                color = Color.Transparent,
+                                                color = if (isThisDownloading) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                                } else {
+                                                    Color.Transparent
+                                                },
                                                 modifier = Modifier
                                                     .height(38.dp)
-                                                    .widthIn(min = 104.dp, max = 190.dp)
+                                                    .widthIn(min = 104.dp, max = 196.dp)
                                                     .testTag("ai_vision_download_${localModel.id}")
                                             ) {
                                                 Row(
@@ -618,11 +680,18 @@ fun AiIndexingCard(
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Close,
+                                                            contentDescription = "Cancel download",
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
                                                     } else {
                                                         Icon(
                                                             imageVector = Icons.Default.Download,
                                                             contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.onSurface,
+                                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = downloadContentAlpha),
                                                             modifier = Modifier.size(14.dp)
                                                         )
                                                         Spacer(Modifier.width(5.dp))
@@ -631,7 +700,7 @@ fun AiIndexingCard(
                                                             style = MaterialTheme.typography.bodySmall.copy(
                                                                 fontSize = 13.sp,
                                                                 fontWeight = FontWeight.Normal,
-                                                                color = MaterialTheme.colorScheme.onSurface
+                                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = downloadContentAlpha)
                                                             ),
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
@@ -640,137 +709,269 @@ fun AiIndexingCard(
                                                 }
                                             }
                                         }
+                                    }
                                 }
                             }
                         }
                     }
+
+                    IndexingCardActionButtonGrid(
+                        actions = buildList {
+                            if (aiState.isRunning) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Stop",
+                                        leadingIcon = Icons.Default.Stop,
+                                        isDestructive = true,
+                                        onClick = onStopAi,
+                                        testTag = "ai_action_stop"
+                                    )
+                                )
+                            }
+                            add(
+                                IndexingCardAction(
+                                    label = "Re-analyze",
+                                    leadingIcon = Icons.Outlined.Refresh,
+                                    enabled = !aiState.isRunning && !isDownloadingVlm && aiState.hasApiKey && countsReady && aiTotalPhotos > 0,
+                                    onClick = onReindexAi,
+                                    testTag = "ai_action_reindex"
+                                )
+                            )
+                            add(
+                                IndexingCardAction(
+                                    label = "Clear Cache",
+                                    leadingIcon = Icons.Outlined.DeleteOutline,
+                                    enabled = !aiState.isRunning && !isDownloadingVlm,
+                                    isDestructive = true,
+                                    onClick = onClearCache,
+                                    testTag = "ai_action_clear_cache"
+                                )
+                            )
+                            if (onOpenAiSettings != null) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Settings",
+                                        leadingIcon = Icons.Outlined.Settings,
+                                        onClick = onOpenAiSettings,
+                                        testTag = "ai_action_settings"
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiIndexingIssuesSection(
+    failedCount: Int,
+    errorMessage: String?,
+    isRunning: Boolean,
+    isDownloadingVlm: Boolean,
+    hasApiKey: Boolean,
+    numberFormat: NumberFormat,
+    onRetryFailed: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenAiSettings: (() -> Unit)?
+) {
+    val sectionTitle = if (failedCount > 0) "Issues" else "Error"
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ai_error_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = sectionTitle,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                )
+            }
+
+            if (!isRunning) {
+                IconButton(
+                    onClick = onDismissError,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag("ai_error_dismiss_icon")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Dismiss",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.32f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (failedCount > 0) {
+                        val photoWord = if (failedCount == 1) "photo" else "photos"
+                        Text(
+                            text = "${numberFormat.format(failedCount)} $photoWord failed to analyze",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(iterations = Int.MAX_VALUE)
+                                .testTag("ai_error_count_text")
+                        )
+                    }
+                    if (!errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(iterations = Int.MAX_VALUE)
+                                .testTag("ai_error_message")
+                        )
+                    }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                if (!isRunning) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (aiState.failedCount > 0 && !aiState.isRunning) {
-                            AiHeaderPill(
-                                label = "Retry (${numberFormat.format(aiState.failedCount)})",
-                                isActive = false,
-                                onClick = onRetryFailedAi,
+                        if (failedCount > 0 && hasApiKey) {
+                            AiIssueActionPill(
+                                label = "Retry (${numberFormat.format(failedCount)})",
+                                leadingIcon = Icons.Outlined.Refresh,
+                                emphasized = true,
+                                enabled = !isDownloadingVlm,
+                                onClick = onRetryFailed,
                                 testTag = "ai_retry_failed_button"
                             )
-                        }
-                    }
-                }
-
-                val visibleError = when {
-                    aiState.failedCount > 0 -> {
-                        val suffix = aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
-                            ?.let { " · $it" }.orEmpty()
-                        "${numberFormat.format(aiState.failedCount)} failed$suffix"
-                    }
-                    !aiState.isRunning -> {
-                        aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
-                    }
-                    else -> null
-                }
-                visibleError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                val indexingContext = LocalContext.current
-                val indexingPrefs = remember(indexingContext) {
-                    com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(indexingContext.applicationContext)
-                }
-                val visionAiConfig by indexingPrefs
-                    .aiConfigFor(com.amresalehin.emregallery.core.preferences.AiFeatureSlot.MEDIA_ANALYSIS)
-                    .collectAsStateWithLifecycle(initialValue = com.amresalehin.emregallery.core.preferences.AiConfig())
-                if (aiState.hasApiKey) {
-                    val sentFields = buildList {
-                        if (visionAiConfig.includeMetadataContext) {
-                            if (visionAiConfig.includeFileNameInPrompt) add("file")
-                            if (visionAiConfig.includeLocalPathInPrompt) add("path")
-                            if (visionAiConfig.includeDateTimeInPrompt) add("date")
-                            if (visionAiConfig.includeLocationInPrompt) add("GPS")
-                            if (visionAiConfig.includePeopleInPrompt) add("people")
-                        }
-                    }
-                    val payloadLabel = if (sentFields.isEmpty()) "Photo only (no metadata)" else "Photo + ${sentFields.joinToString(", ")}"
-                    val strictLabel = if (visionAiConfig.strictLocalOnly) " · Strict Local Only" else ""
-                    Text(
-                        text = "Sends: $payloadLabel · ${visionAiConfig.analysisImageMaxDimension}px · max ${visionAiConfig.analysisMaxTokens} tok$strictLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("ai_indexing_privacy_summary")
-                    )
-                }
-
-                IndexingCardActionButtonGrid(
-                    actions = buildList {
-                        if (aiState.isRunning) {
-                            add(
-                                IndexingCardAction(
-                                    label = "Stop",
-                                    leadingIcon = Icons.Default.Stop,
-                                    isDestructive = true,
-                                    onClick = onStopAi,
-                                    testTag = "ai_action_stop"
-                                )
+                        } else if (!hasApiKey && onOpenAiSettings != null) {
+                            AiIssueActionPill(
+                                label = "Configure",
+                                leadingIcon = Icons.Default.Key,
+                                emphasized = true,
+                                enabled = true,
+                                onClick = onOpenAiSettings,
+                                testTag = "ai_error_configure_button"
                             )
                         }
-                        add(
-                            IndexingCardAction(
-                                label = "Re-analyze",
-                                leadingIcon = Icons.Outlined.Refresh,
-                                enabled = aiState.hasApiKey && aiTotalPhotos > 0,
-                                onClick = onReindexAi,
-                                testTag = "ai_action_reindex"
-                            )
+
+                        AiIssueActionPill(
+                            label = if (failedCount > 0) "Clear" else "Dismiss",
+                            leadingIcon = Icons.Outlined.Close,
+                            emphasized = false,
+                            enabled = true,
+                            onClick = onDismissError,
+                            testTag = "ai_error_clear_button"
                         )
-                        if (aiState.failedCount > 0) {
-                            add(
-                                IndexingCardAction(
-                                    label = "Retry (${aiState.failedCount})",
-                                    leadingIcon = Icons.Outlined.Refresh,
-                                    enabled = !aiState.isRunning,
-                                    onClick = onRetryFailedAi,
-                                    testTag = "ai_action_retry_failed"
-                                )
-                            )
-                        }
-                        add(
-                            IndexingCardAction(
-                                label = "Clear Cache",
-                                leadingIcon = Icons.Outlined.DeleteOutline,
-                                enabled = !aiState.isRunning,
-                                isDestructive = true,
-                                onClick = onClearCache,
-                                testTag = "ai_action_clear_cache"
-                            )
-                        )
-                        if (onOpenAiSettings != null) {
-                            add(
-                                IndexingCardAction(
-                                    label = "Settings",
-                                    leadingIcon = Icons.Outlined.Settings,
-                                    onClick = onOpenAiSettings,
-                                    testTag = "ai_action_settings"
-                                )
-                            )
-                        }
                     }
-                )
+                }
             }
-            }
+        }
+    }
+}
+
+@Composable
+private fun AiIssueActionPill(
+    label: String,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    emphasized: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val contentAlpha = if (enabled) 1f else 0.38f
+    val containerColor = if (emphasized) {
+        MaterialTheme.colorScheme.inverseSurface.copy(alpha = contentAlpha)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = if (emphasized) {
+        MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = contentAlpha)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+    }
+    val borderColor = if (emphasized) {
+        MaterialTheme.colorScheme.inverseSurface.copy(alpha = contentAlpha)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.45f else 0.25f)
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .height(34.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        ) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                    color = contentColor
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -783,16 +984,26 @@ private fun AiFolderChip(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val contentAlpha = if (enabled) 1f else 0.38f
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.inverseSurface.copy(alpha = contentAlpha)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
         border = BorderStroke(
             1.dp,
-            if (isSelected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            if (isSelected) {
+                MaterialTheme.colorScheme.inverseSurface.copy(alpha = contentAlpha)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.35f else 0.2f)
+            }
         ),
         modifier = Modifier
             .height(38.dp)
             .defaultMinSize(minWidth = 72.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
@@ -805,49 +1016,11 @@ private fun AiFolderChip(
                 style = MaterialTheme.typography.bodySmall.copy(
                     fontSize = 13.sp,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                    color = (if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface)
+                        .copy(alpha = contentAlpha)
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun AiHeaderPill(
-    label: String,
-    isActive: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val activeBg = MaterialTheme.colorScheme.inverseSurface
-    val activeText = MaterialTheme.colorScheme.inverseOnSurface
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (isActive) activeBg else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            1.dp,
-            if (isActive) activeBg else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        ),
-        modifier = Modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 12.sp,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isActive) activeText else MaterialTheme.colorScheme.onSurface
-                )
             )
         }
     }

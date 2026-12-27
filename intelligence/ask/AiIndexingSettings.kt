@@ -23,20 +23,22 @@ object AiIndexingSettings {
 
     fun getSelectedFolders(context: Context): Set<String> {
         val selected = preferences(context).getStringSet(KEY_SELECTED_FOLDERS, null)
-        return selected?.let { HashSet(it) } ?: emptySet()
+        return selected?.mapTo(HashSet()) { normalizeFolderPath(it) } ?: emptySet()
     }
 
     fun setSelectedFolders(context: Context, folders: Set<String>) {
-        preferences(context).edit().putStringSet(KEY_SELECTED_FOLDERS, HashSet(folders)).apply()
+        val normalized = folders.mapTo(HashSet()) { normalizeFolderPath(it) }
+        preferences(context).edit().putStringSet(KEY_SELECTED_FOLDERS, normalized).apply()
     }
 
     fun getExcludedFolders(context: Context): Set<String> {
         val excluded = preferences(context).getStringSet(KEY_EXCLUDED_FOLDERS, null)
-        return excluded?.let { HashSet(it) } ?: emptySet()
+        return excluded?.mapTo(HashSet()) { normalizeFolderPath(it) } ?: emptySet()
     }
 
     fun setExcludedFolders(context: Context, folders: Set<String>) {
-        preferences(context).edit().putStringSet(KEY_EXCLUDED_FOLDERS, HashSet(folders)).apply()
+        val normalized = folders.mapTo(HashSet()) { normalizeFolderPath(it) }
+        preferences(context).edit().putStringSet(KEY_EXCLUDED_FOLDERS, normalized).apply()
     }
 
     fun isFolderExcluded(context: Context, relativePath: String): Boolean {
@@ -45,7 +47,7 @@ object AiIndexingSettings {
     }
 
     fun normalizeFolderPath(relativePath: String): String =
-        relativePath.trim().trim('/').ifBlank { "Internal storage" }
+        relativePath.trim().replace('\\', '/').trim('/').ifBlank { "Internal storage" }
 
     fun <T> filterMediaForAiIndexing(
         context: Context,

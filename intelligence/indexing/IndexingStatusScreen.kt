@@ -347,20 +347,31 @@ fun IndexingStatusScreen(
                 onClearCache = viewModel::clearAiCache,
                 onSelectProvider = viewModel::selectAiProvider,
                 onDownloadLocalVlm = viewModel::downloadLocalVlmForVision,
+                onCancelLocalVlmDownload = viewModel::cancelLocalVlmDownloadForVision,
+                onDismissError = { viewModel.dismissAiError(clearFailed = true) },
                 onOpenAiSettings = onOpenAiSettings,
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
+                    val availablePaths = availableFolders
+                        .mapTo(HashSet()) { com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings.normalizeFolderPath(it.path) }
+                    val normalizedTarget = com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings.normalizeFolderPath(folderPath)
                     val isAll = uiState.ai.isAllFolders
                     val currentSelected = uiState.ai.selectedFolders
+                        .map { com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings.normalizeFolderPath(it) }
+                        .filterTo(HashSet()) { it in availablePaths }
                     if (isAll) {
-                        viewModel.setAiIndexingFolders(allFolders = false, folders = setOf(folderPath))
-                    } else {
-                        val newSelected = if (folderPath in currentSelected) {
-                            currentSelected - folderPath
+                        if (availablePaths.size <= 1) {
+                            viewModel.setAiIndexingFolders(allFolders = true, folders = emptySet())
                         } else {
-                            currentSelected + folderPath
+                            viewModel.setAiIndexingFolders(allFolders = false, folders = setOf(normalizedTarget))
                         }
-                        if (newSelected.isEmpty() || newSelected.size >= availableFolders.size) {
+                    } else {
+                        val newSelected = if (normalizedTarget in currentSelected) {
+                            currentSelected - normalizedTarget
+                        } else {
+                            currentSelected + normalizedTarget
+                        }
+                        if (newSelected.isEmpty() || newSelected.size >= availablePaths.size) {
                             viewModel.setAiIndexingFolders(allFolders = true, folders = emptySet())
                         } else {
                             viewModel.setAiIndexingFolders(allFolders = false, folders = newSelected)

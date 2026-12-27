@@ -1710,6 +1710,27 @@ private fun TypingLiveSuggestionsContent(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val suggestionsListState = rememberLazyListState()
+    var expandedTypes by remember(query) { mutableStateOf<Set<SuggestionType>>(emptySet()) }
+    val groupedSections = remember(suggestions) {
+        val sectionOrder = listOf(
+            SuggestionType.OPERATOR,
+            SuggestionType.RECENT,
+            SuggestionType.PERSON,
+            SuggestionType.PLACE,
+            SuggestionType.ALBUM,
+            SuggestionType.TAG,
+            SuggestionType.FILE,
+            SuggestionType.DOCUMENT,
+            SuggestionType.AI_MEDIA
+        )
+        val byType = suggestions.groupBy { it.type }
+        sectionOrder.mapNotNull { type ->
+            val items = byType[type]
+            if (items.isNullOrEmpty()) null else type to items
+        }
+    }
+    val defaultVisiblePerSection = 4
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.55f)
 
     LaunchedEffect(suggestionsListState.isScrollInProgress) {
         if (suggestionsListState.isScrollInProgress) {
@@ -1779,14 +1800,85 @@ private fun TypingLiveSuggestionsContent(
             }
         }
 
-        // Live Suggestion Rows (Grouped or ordered cleanly, max 1-2 per category)
-        items(suggestions, key = { it.id }) { suggestion ->
-            SearchSuggestionRow(
-                suggestion = suggestion,
-                onClick = { onSelectSuggestion(suggestion) },
-                onFillQuery = { onFillSuggestion(suggestion) },
-                isDark = isDark
-            )
+        // Grouped Live Suggestion Sections with dividers and per-type "See all"
+        groupedSections.forEachIndexed { sectionIndex, (type, sectionItems) ->
+            val isExpanded = type in expandedTypes
+            val hasMore = sectionItems.size > defaultVisiblePerSection
+            val visibleItems = if (isExpanded || !hasMore) {
+                sectionItems
+            } else {
+                sectionItems.take(defaultVisiblePerSection)
+            }
+            val sectionTitle = when (type) {
+                SuggestionType.OPERATOR -> "Filters & operators"
+                SuggestionType.RECENT -> "Recent searches"
+                SuggestionType.PERSON -> "People"
+                SuggestionType.PLACE -> "Places"
+                SuggestionType.ALBUM -> "Albums & folders"
+                SuggestionType.TAG -> "Tags"
+                SuggestionType.FILE -> "Files"
+                SuggestionType.DOCUMENT -> "Text in photos"
+                SuggestionType.AI_MEDIA -> "AI insights"
+            }
+
+            item(key = "suggestion_divider_${type.name}") {
+                HorizontalDivider(
+                    modifier = Modifier.padding(
+                        top = if (sectionIndex == 0) 4.dp else 8.dp,
+                        bottom = 6.dp
+                    ),
+                    thickness = 0.5.dp,
+                    color = dividerColor
+                )
+            }
+
+            item(key = "suggestion_header_${type.name}") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = sectionTitle,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.2.sp
+                        ),
+                        color = secondaryText
+                    )
+                    if (hasMore) {
+                        Text(
+                            text = if (isExpanded) "Show less" else "See all (${sectionItems.size})",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = textColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    expandedTypes = if (isExpanded) {
+                                        expandedTypes - type
+                                    } else {
+                                        expandedTypes + type
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("suggestion_see_all_${type.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            items(visibleItems, key = { it.id }) { suggestion ->
+                SearchSuggestionRow(
+                    suggestion = suggestion,
+                    onClick = { onSelectSuggestion(suggestion) },
+                    onFillQuery = { onFillSuggestion(suggestion) },
+                    isDark = isDark
+                )
+            }
         }
     }
 }

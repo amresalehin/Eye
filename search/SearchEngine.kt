@@ -865,7 +865,7 @@ class SearchEngine(private val context: Context) {
 
     /**
      * Computes live suggestions (State B) while actively typing.
-     * Rule: at most 1–2 suggestions per category, and only categories that have real matches.
+     * Returns rich per-category matches (grouped in the UI with section dividers and "See all").
      */
     suspend fun getLiveSuggestions(
         query: String,
@@ -917,7 +917,7 @@ class SearchEngine(private val context: Context) {
 
         if (completion != null && !completion.hasColon) {
             suggestions.addAll(
-                buildOperatorKeySuggestions(completion).take(2)
+                buildOperatorKeySuggestions(completion).take(6)
             )
         }
 
@@ -933,10 +933,10 @@ class SearchEngine(private val context: Context) {
                     .filter { it.allowSearch }
             }.getOrDefault(emptyList()) }
             val ocr = async { runCatchingNonCancellation {
-                TesseractOcr.searchCachedResults(context, effectiveQuery, limit = 2, allowFuzzy = false)
+                TesseractOcr.searchCachedResults(context, effectiveQuery, limit = 10, allowFuzzy = false)
             }.getOrDefault(emptySet()) }
             val ai = async { runCatchingNonCancellation {
-                aiStore.searchCompleted(effectiveQuery, limit = 8, allowFuzzy = false)
+                aiStore.searchCompleted(effectiveQuery, limit = 16, allowFuzzy = false)
             }.getOrDefault(emptyMap()) }
             LiveSuggestionIndexHits(
                 people = people.await(),
@@ -954,7 +954,7 @@ class SearchEngine(private val context: Context) {
             }
             .sortedByDescending { it.second }
             .map { it.first }
-            .take(2)
+            .take(8)
         for (recent in matchingRecents) {
             suggestions.add(
                 SearchSuggestion(
@@ -1016,7 +1016,7 @@ class SearchEngine(private val context: Context) {
                 compareByDescending<Pair<Triple<PersonSummary, PersonMediaIndex, String>, Int>> { it.second }
                     .thenByDescending { it.first.second.faceCount }
                     .thenBy { it.first.first.displayName.lowercase(Locale.ROOT) }
-            ).map { it.first }.take(2)
+            ).map { it.first }.take(12)
         }
 
         for ((person, index, sampleUri) in matchingPeople) {
@@ -1037,11 +1037,11 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // Custom people suggestions fill remaining person slots (max 2 total per category).
-        if (matchingPeople.size < 2) {
+        // Custom people suggestions fill remaining person slots (up to 12 total).
+        if (matchingPeople.size < 12) {
             val peopleUris = customPeopleMap.keys.filter { mediaLookup[it]?.isVideo == false }
             val peopleNames = customPeopleMap.values.asSequence().flatten()
-            val remainingSlots = (2 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
+            val remainingSlots = (12 - suggestions.count { it.type == SuggestionType.PERSON }).coerceAtLeast(0)
             peopleNames.distinct()
                 .mapNotNull { name ->
                     val s = FuzzySearchMatcher.score(name, effectiveQuery)
@@ -1082,7 +1082,7 @@ class SearchEngine(private val context: Context) {
         if (matchedCustomPlaces.isNotEmpty()) {
             val allLocs = runCatchingNonCancellation { locationCache.loadAll() }.getOrDefault(emptyMap())
             for (cp in matchedCustomPlaces) {
-                if (placeSuggestionCount >= 4) break
+                if (placeSuggestionCount >= 12) break
                 if (!suggestedCustomIds.add(cp.id)) continue
                 val items = allLocs.entries.mapNotNull { (uri, cached) ->
                     val pt = cached.point ?: return@mapNotNull null
@@ -1104,7 +1104,7 @@ class SearchEngine(private val context: Context) {
         }
         val matchingPlaces = PlaceLocationResolver.searchCachedPlaces(effectiveQuery)
         for ((placeName, uris) in matchingPlaces.entries) {
-            if (placeSuggestionCount >= 4) break
+            if (placeSuggestionCount >= 12) break
             if (!suggestedGeoKeys.add(placeName.lowercase(Locale.ROOT))) continue
             val items = uris.mapNotNull(mediaLookup::get)
             if (items.isEmpty()) continue
@@ -1131,7 +1131,7 @@ class SearchEngine(private val context: Context) {
             }
             .sortedByDescending { it.second }
             .map { it.first }
-            .take(2)
+            .take(8)
         for (album in matchingAlbums) {
             suggestions.add(
                 SearchSuggestion(
@@ -1146,9 +1146,9 @@ class SearchEngine(private val context: Context) {
             )
         }
 
-        // 4b. Matching Device Folders (respects max-2 per category alongside custom albums)
-        val remainingAlbumSlots = (2 - matchingAlbums.size).coerceAtLeast(0)
-        val matchingFolders = if (remainingAlbumSlots == 0) emptyList() else {
+        // 4b. Matching Device Folders (up to 8 alongside custom albums)
+        val remainingAlbumSlots = 8
+        val matchingFolders = run {
             nonTrashMedia.asSequence()
                 .groupBy { it.relativePath.trim().trim('/') }
                 .entries
@@ -1189,7 +1189,7 @@ class SearchEngine(private val context: Context) {
             }
             .sortedByDescending { it.second }
             .map { it.first }
-            .take(2)
+            .take(12)
             .toList()
         for (file in matchingFiles) {
             val dateStr = formatItemDate(file)
@@ -1215,7 +1215,7 @@ class SearchEngine(private val context: Context) {
             }
             .sortedByDescending { it.second }
             .map { it.first }
-            .take(2)
+            .take(12)
             .toList()
         for (tag in matchingTags) {
             val matchingUris = tagUris.filter { uri ->
@@ -1264,7 +1264,7 @@ class SearchEngine(private val context: Context) {
         if (aiMatches.isNotEmpty()) {
             var aiTitleCount = 0
             for ((uri, analysis) in aiMatches) {
-                if (aiTitleCount >= 2) break
+                if (aiTitleCount >= 10) break
                 val item = mediaLookup[uri] ?: continue
                 // The FTS query already matched title, description, tags, or
                 // collections. Do not discard matches just because the title itself

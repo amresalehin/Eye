@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.ocr
 
+import com.amresalehin.emregallery.intelligence.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -103,6 +104,10 @@ fun OcrIndexingCard(
 
     val appContext = remember(context) { context.applicationContext ?: context }
     var downloadError by remember { mutableStateOf<String?>(null) }
+    var dismissedOcrError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(ocrState.error, ocrState.isRunning) {
+        if (ocrState.isRunning || ocrState.error.isNullOrBlank()) dismissedOcrError = null
+    }
     val ocrInventory by remember(appContext) {
         OcrSyncEvents.modelInventoryFlow(appContext)
     }.collectAsState()
@@ -492,6 +497,35 @@ fun OcrIndexingCard(
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
+                val activeOcrError = downloadError ?: ocrState.error?.takeIf { it != dismissedOcrError }
+                val hasOcrIssue = ocrState.failedCount > 0 || !activeOcrError.isNullOrBlank()
+                IndexingCardIssuesSection(
+                    failedCount = ocrState.failedCount,
+                    errorMessage = activeOcrError,
+                    isRunning = ocrState.isRunning,
+                    numberFormat = numberFormat,
+                    itemWordSingular = if (ocrState.includeVideos) "item" else "photo",
+                    itemWordPlural = if (ocrState.includeVideos) "items" else "photos",
+                    failedVerb = "failed",
+                    onDismiss = if (activeOcrError != null) {
+                        {
+                            downloadError = null
+                            dismissedOcrError = ocrState.error
+                            com.amresalehin.emregallery.IndexingForegroundService.clearIdleTaskSnapshot(
+                                context.applicationContext,
+                                com.amresalehin.emregallery.IndexingForegroundService.TASK_OCR
+                            )
+                        }
+                    } else null,
+                    sectionTestTag = "ocr_error_section",
+                    countTestTag = "ocr_error_count_text",
+                    messageTestTag = "ocr_error_text",
+                    dismissActionTestTag = "ocr_error_dismiss_button",
+                    dismissIconTestTag = "ocr_error_dismiss_icon"
+                )
+                if (hasOcrIssue) {
+                    Spacer(Modifier.height(12.dp))
+                }
                 if (availableFolders.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -778,17 +812,6 @@ fun OcrIndexingCard(
                             )
                         }
                     }
-                }
-
-                val visibleError = downloadError ?: ocrState.error
-                if (!visibleError.isNullOrBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = visibleError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("ocr_error_text")
-                    )
                 }
 
                 Spacer(Modifier.height(14.dp))

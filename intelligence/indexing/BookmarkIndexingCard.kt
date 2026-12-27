@@ -174,7 +174,11 @@ fun BookmarkIndexingCard(
         else -> (rawProgress * 100f).roundToInt().coerceIn(0, 99)
     }
     val isCompleted = isAiReady && !isTaskActive && counts.totalBookmarks > 0 && counts.enrichedBookmarks >= counts.totalBookmarks
-    val taskError = bookmarkTask?.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
+    var dismissedBookmarkError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(bookmarkTask?.error, isTaskActive) {
+        if (isTaskActive || bookmarkTask?.error.isNullOrBlank()) dismissedBookmarkError = null
+    }
+    val taskError = bookmarkTask?.error?.takeIf { it.isNotBlank() && it != "Cancelled" && it != dismissedBookmarkError }
 
     fun startOrToggle() {
         when {
@@ -473,6 +477,29 @@ fun BookmarkIndexingCard(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    IndexingCardIssuesSection(
+                        failedCount = failedCount,
+                        errorMessage = taskError,
+                        isRunning = isTaskActive,
+                        numberFormat = numberFormat,
+                        itemWordSingular = "bookmark",
+                        itemWordPlural = "bookmarks",
+                        failedVerb = "failed to enrich",
+                        onDismiss = if (taskError != null) {
+                            {
+                                dismissedBookmarkError = bookmarkTask?.error
+                                IndexingForegroundService.clearIdleTaskSnapshot(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_BOOKMARKS
+                                )
+                            }
+                        } else null,
+                        sectionTestTag = "bookmark_error_section",
+                        countTestTag = "bookmark_error_count_text",
+                        messageTestTag = "bookmark_error_message",
+                        dismissActionTestTag = "bookmark_error_dismiss_button",
+                        dismissIconTestTag = "bookmark_error_dismiss_icon"
+                    )
                     if (configuredProviders.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
@@ -542,16 +569,6 @@ fun BookmarkIndexingCard(
                                 }
                             }
                         }
-                    }
-
-                    if (taskError != null) {
-                        Text(
-                            text = taskError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
 
                     IndexingCardActionButtonGrid(

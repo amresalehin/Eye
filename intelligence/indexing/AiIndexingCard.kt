@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Pause
@@ -144,7 +143,6 @@ fun AiIndexingCard(
             aiTotalPhotos > 0 && aiState.failedCount > 0 &&
             (aiState.processed + aiState.failedCount) >= aiTotalPhotos
         val normalizedError = aiState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
-        val showErrorSection = aiState.failedCount > 0 || (!aiState.isRunning && normalizedError != null)
 
         val aiSubtitle = when {
             isPaused -> buildString {
@@ -449,19 +447,34 @@ fun AiIndexingCard(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Dedicated dynamic Error / Issues section directly below the progress line
-                    AnimatedVisibility(visible = showErrorSection) {
-                        AiIndexingIssuesSection(
-                            failedCount = aiState.failedCount,
-                            errorMessage = normalizedError,
-                            isRunning = aiState.isRunning,
-                            isDownloadingVlm = isDownloadingVlm,
-                            hasApiKey = aiState.hasApiKey,
-                            numberFormat = numberFormat,
-                            onRetryFailed = onRetryFailedAi,
-                            onDismissError = onDismissError,
-                            onOpenAiSettings = onOpenAiSettings
-                        )
-                    }
+                    IndexingCardIssuesSection(
+                        failedCount = aiState.failedCount,
+                        errorMessage = normalizedError,
+                        isRunning = aiState.isRunning,
+                        numberFormat = numberFormat,
+                        itemWordSingular = "photo",
+                        itemWordPlural = "photos",
+                        failedVerb = "failed to analyze",
+                        primaryActionLabel = when {
+                            aiState.failedCount > 0 && aiState.hasApiKey -> "Retry (${numberFormat.format(aiState.failedCount)})"
+                            !aiState.hasApiKey && onOpenAiSettings != null -> "Configure"
+                            else -> null
+                        },
+                        primaryActionIcon = if (aiState.failedCount > 0 && aiState.hasApiKey) Icons.Outlined.Refresh else Icons.Default.Key,
+                        primaryActionEnabled = if (aiState.failedCount > 0 && aiState.hasApiKey) !isDownloadingVlm else true,
+                        onPrimaryAction = when {
+                            aiState.failedCount > 0 && aiState.hasApiKey -> onRetryFailedAi
+                            !aiState.hasApiKey && onOpenAiSettings != null -> onOpenAiSettings
+                            else -> null
+                        },
+                        onDismiss = onDismissError,
+                        sectionTestTag = "ai_error_section",
+                        countTestTag = "ai_error_count_text",
+                        messageTestTag = "ai_error_message",
+                        primaryActionTestTag = if (aiState.failedCount > 0 && aiState.hasApiKey) "ai_retry_failed_button" else "ai_error_configure_button",
+                        dismissActionTestTag = "ai_error_clear_button",
+                        dismissIconTestTag = "ai_error_dismiss_icon"
+                    )
 
                     if (availableFolders.isNotEmpty()) {
                         val folderSelectionEnabled = !aiState.isRunning
@@ -761,217 +774,6 @@ fun AiIndexingCard(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AiIndexingIssuesSection(
-    failedCount: Int,
-    errorMessage: String?,
-    isRunning: Boolean,
-    isDownloadingVlm: Boolean,
-    hasApiKey: Boolean,
-    numberFormat: NumberFormat,
-    onRetryFailed: () -> Unit,
-    onDismissError: () -> Unit,
-    onOpenAiSettings: (() -> Unit)?
-) {
-    val sectionTitle = if (failedCount > 0) "Issues" else "Error"
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("ai_error_section"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = sectionTitle,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                )
-            }
-
-            if (!isRunning) {
-                IconButton(
-                    onClick = onDismissError,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .testTag("ai_error_dismiss_icon")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Dismiss",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.32f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (failedCount > 0) {
-                        val photoWord = if (failedCount == 1) "photo" else "photos"
-                        Text(
-                            text = "${numberFormat.format(failedCount)} $photoWord failed to analyze",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.error
-                            ),
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .basicMarquee(iterations = Int.MAX_VALUE)
-                                .testTag("ai_error_count_text")
-                        )
-                    }
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 12.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .basicMarquee(iterations = Int.MAX_VALUE)
-                                .testTag("ai_error_message")
-                        )
-                    }
-                }
-
-                if (!isRunning) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (failedCount > 0 && hasApiKey) {
-                            AiIssueActionPill(
-                                label = "Retry (${numberFormat.format(failedCount)})",
-                                leadingIcon = Icons.Outlined.Refresh,
-                                emphasized = true,
-                                enabled = !isDownloadingVlm,
-                                onClick = onRetryFailed,
-                                testTag = "ai_retry_failed_button"
-                            )
-                        } else if (!hasApiKey && onOpenAiSettings != null) {
-                            AiIssueActionPill(
-                                label = "Configure",
-                                leadingIcon = Icons.Default.Key,
-                                emphasized = true,
-                                enabled = true,
-                                onClick = onOpenAiSettings,
-                                testTag = "ai_error_configure_button"
-                            )
-                        }
-
-                        AiIssueActionPill(
-                            label = if (failedCount > 0) "Clear" else "Dismiss",
-                            leadingIcon = Icons.Outlined.Close,
-                            emphasized = false,
-                            enabled = true,
-                            onClick = onDismissError,
-                            testTag = "ai_error_clear_button"
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AiIssueActionPill(
-    label: String,
-    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
-    emphasized: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    val contentAlpha = if (enabled) 1f else 0.38f
-    val containerColor = if (emphasized) {
-        MaterialTheme.colorScheme.inverseSurface.copy(alpha = contentAlpha)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val contentColor = if (emphasized) {
-        MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = contentAlpha)
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
-    }
-    val borderColor = if (emphasized) {
-        MaterialTheme.colorScheme.inverseSurface.copy(alpha = contentAlpha)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (enabled) 0.45f else 0.25f)
-    }
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(14.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
-            .height(34.dp)
-            .testTag(testTag)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 12.dp)
-        ) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 12.5.sp,
-                    fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
-                    color = contentColor
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

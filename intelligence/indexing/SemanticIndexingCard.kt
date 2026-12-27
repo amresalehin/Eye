@@ -125,6 +125,14 @@ fun SemanticIndexingCard(
 
     val isDownloading = semanticState.isDownloadingModel
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var dismissedSemanticError by remember { mutableStateOf<String?>(null) }
+    var dismissedSkippedCount by remember { mutableIntStateOf(0) }
+    LaunchedEffect(semanticState.error, semanticState.isRunning) {
+        if (semanticState.isRunning || semanticState.error.isNullOrBlank()) dismissedSemanticError = null
+    }
+    LaunchedEffect(semanticState.failedCount, semanticState.isRunning) {
+        if (semanticState.isRunning || semanticState.failedCount == 0) dismissedSkippedCount = 0
+    }
     val isRunning = semanticState.isRunning && !semanticState.isPaused
     val isPaused = semanticState.isRunning && semanticState.isPaused
     val isCompleted = semanticState.isModelInstalled && scopedTotal > 0 && semanticState.processed >= scopedTotal
@@ -430,6 +438,30 @@ fun SemanticIndexingCard(
                     .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val visibleSkippedCount = if (semanticState.failedCount > 0 && semanticState.failedCount != dismissedSkippedCount) {
+                    semanticState.failedCount
+                } else {
+                    0
+                }
+                val activeSemanticError = semanticState.error?.takeIf { it.isNotBlank() && it != dismissedSemanticError }
+                IndexingCardIssuesSection(
+                    failedCount = visibleSkippedCount,
+                    errorMessage = activeSemanticError,
+                    isRunning = semanticState.isRunning || isDownloading,
+                    numberFormat = numberFormat,
+                    failedSummaryText = if (visibleSkippedCount > 0) {
+                        "${numberFormat.format(visibleSkippedCount)} item${if (visibleSkippedCount == 1) "" else "s"} skipped (unreadable or failed to embed)"
+                    } else null,
+                    onDismiss = {
+                        if (visibleSkippedCount > 0) dismissedSkippedCount = semanticState.failedCount
+                        if (activeSemanticError != null) dismissedSemanticError = semanticState.error
+                    },
+                    sectionTestTag = "semantic_error_section",
+                    countTestTag = "semantic_error_count_text",
+                    messageTestTag = "semantic_error_message",
+                    dismissActionTestTag = "semantic_error_dismiss_button",
+                    dismissIconTestTag = "semantic_error_dismiss_icon"
+                )
                 if (availableFolders.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -555,26 +587,6 @@ fun SemanticIndexingCard(
                     }
                 }
 
-                if (semanticState.failedCount > 0) {
-                    Text(
-                        text = "${semanticState.failedCount} item${if (semanticState.failedCount == 1) "" else "s"} skipped (unreadable or failed to embed)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                semanticState.error?.takeIf { it.isNotBlank() }?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
                 IndexingCardActionButtonGrid(
                     actions = buildList {
                         if (semanticState.isRunning || isDownloading) {
@@ -604,7 +616,7 @@ fun SemanticIndexingCard(
                                 IndexingCardAction(
                                     label = "Re-index",
                                     leadingIcon = Icons.Outlined.Refresh,
-                                    enabled = scopedTotal > 0 && !isDownloading,
+                                    enabled = !semanticState.isRunning && !isDownloading && scopedTotal > 0,
                                     onClick = onReindexSemantic,
                                     testTag = "semantic_action_reindex"
                                 )

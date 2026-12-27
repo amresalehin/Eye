@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.people.ui
 
+import com.amresalehin.emregallery.intelligence.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -117,6 +118,10 @@ fun FaceRecognitionCard(
     val isDownloading = currentDownloadState.isDownloading
     val isClusteringActive = currentClusteringState.isClusteringRunning || currentFindingState.clusteringStage.state == StageState.RUNNING
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var dismissedFaceError by remember(selectedEngineId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentFindingState.error, currentFindingState.isRunning) {
+        if (currentFindingState.isRunning || currentFindingState.error.isNullOrBlank()) dismissedFaceError = null
+    }
     val isScanningRunning = currentFindingState.isRunning && !currentFindingState.isPaused && !isClusteringActive
     val isScanningPaused = currentFindingState.isRunning && currentFindingState.isPaused
 
@@ -535,6 +540,38 @@ fun FaceRecognitionCard(
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
+                val faceIssueError = currentFindingState.error?.takeIf {
+                    it.isNotBlank() && it != "Cancelled" && it != dismissedFaceError
+                }
+                val hasFaceIssue = currentFindingState.failedCount > 0 || faceIssueError != null
+                IndexingCardIssuesSection(
+                    failedCount = currentFindingState.failedCount,
+                    errorMessage = faceIssueError,
+                    isRunning = currentFindingState.isRunning || isDownloading,
+                    numberFormat = numberFormat,
+                    itemWordSingular = "photo",
+                    itemWordPlural = "photos",
+                    failedVerb = "failed to scan",
+                    primaryActionLabel = if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null && isModelInstalled) {
+                        "Retry (${numberFormat.format(currentFindingState.failedCount)})"
+                    } else null,
+                    primaryActionEnabled = !currentFindingState.isRunning && !isDownloading,
+                    onPrimaryAction = if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null && isModelInstalled) {
+                        { onRetryFailedFaces.invoke(selectedEngineId) }
+                    } else null,
+                    onDismiss = if (faceIssueError != null) {
+                        { dismissedFaceError = currentFindingState.error }
+                    } else null,
+                    sectionTestTag = "face_error_section",
+                    countTestTag = "face_error_count_text",
+                    messageTestTag = "face_error_text",
+                    primaryActionTestTag = "face_action_retry_failed",
+                    dismissActionTestTag = "face_error_dismiss_button",
+                    dismissIconTestTag = "face_error_dismiss_icon"
+                )
+                if (hasFaceIssue) {
+                    Spacer(Modifier.height(12.dp))
+                }
                 // Engine Label (No explanatory text)
                 Text(
                     text = "Engine",
@@ -655,28 +692,20 @@ fun FaceRecognitionCard(
                     }
                 }
 
-                val faceVisibleError = currentFindingState.error?.takeIf { it.isNotBlank() && it != "Cancelled" }
                 val faceVisibleStatus = currentClusteringState.statusMessage?.takeIf { it.isNotBlank() }
                     ?: currentFindingState.groupingStatus.takeIf { it.isNotBlank() }
-                if (faceVisibleError != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = faceVisibleError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("face_error_text")
-                    )
-                } else if (faceVisibleStatus != null) {
+                if (faceVisibleStatus != null) {
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = faceVisibleStatus,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("face_status_message")
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                            .testTag("face_status_message")
                     )
                 }
 
@@ -721,22 +750,11 @@ fun FaceRecognitionCard(
                             IndexingCardAction(
                                 label = "Rescan",
                                 leadingIcon = Icons.Outlined.Refresh,
-                                enabled = isModelInstalled && !isDownloading,
+                                enabled = isModelInstalled && !isDownloading && !currentFindingState.isRunning && !isClusteringActive,
                                 onClick = { onRescanRequested(selectedEngineId) },
                                 testTag = "face_action_rescan"
                             )
                         )
-                        if (currentFindingState.failedCount > 0 && onRetryFailedFaces != null) {
-                            add(
-                                IndexingCardAction(
-                                    label = "Retry (${currentFindingState.failedCount})",
-                                    leadingIcon = Icons.Outlined.Refresh,
-                                    enabled = !currentFindingState.isRunning && !isDownloading,
-                                    onClick = { onRetryFailedFaces.invoke(selectedEngineId) },
-                                    testTag = "face_action_retry_failed"
-                                )
-                            )
-                        }
                         add(
                             IndexingCardAction(
                                 label = if (currentClusteringState.summaries.isNotEmpty()) "Re-cluster" else "Cluster",

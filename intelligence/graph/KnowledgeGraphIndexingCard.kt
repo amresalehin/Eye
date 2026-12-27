@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.graph
 
+import com.amresalehin.emregallery.intelligence.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -538,6 +539,29 @@ fun KnowledgeGraphIndexingCard(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    IndexingCardIssuesSection(
+                        failedCount = failedCount,
+                        errorMessage = lastError,
+                        isRunning = isTaskActive,
+                        numberFormat = numberFormat,
+                        itemWordSingular = "item",
+                        itemWordPlural = "items",
+                        failedVerb = "failed",
+                        onDismiss = if (!lastError.isNullOrBlank()) {
+                            {
+                                lastError = null
+                                IndexingForegroundService.clearIdleTaskSnapshot(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_VISUAL_GRAPH
+                                )
+                            }
+                        } else null,
+                        sectionTestTag = "knowledge_graph_error_section",
+                        countTestTag = "knowledge_graph_error_count_text",
+                        messageTestTag = "knowledge_graph_error_message",
+                        dismissActionTestTag = "knowledge_graph_error_dismiss_button",
+                        dismissIconTestTag = "knowledge_graph_error_dismiss_icon"
+                    )
                     val nonZeroKinds = remember(stats.countsByKind) {
                         GraphNodeKind.entries.filter { (stats.countsByKind[it] ?: 0) > 0 }
                     }
@@ -620,15 +644,7 @@ fun KnowledgeGraphIndexingCard(
                         }
                     }
 
-                    if (!lastError.isNullOrBlank()) {
-                        Text(
-                            text = lastError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (!statusMessage.isNullOrBlank()) {
+                    if (!statusMessage.isNullOrBlank()) {
                         Text(
                             text = statusMessage.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,

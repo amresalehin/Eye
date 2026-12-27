@@ -686,6 +686,30 @@ fun KnowledgeVaultIndexingCard(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val activeVaultError = lastError ?: downloadError?.takeIf { !effectiveModelInstalled }
+                    IndexingCardIssuesSection(
+                        failedCount = liveFailed,
+                        errorMessage = activeVaultError,
+                        isRunning = isTaskActive,
+                        numberFormat = numberFormat,
+                        itemWordSingular = "file",
+                        itemWordPlural = "files",
+                        failedVerb = "failed to index",
+                        onDismiss = if (!activeVaultError.isNullOrBlank()) {
+                            {
+                                lastError = null
+                                IndexingForegroundService.clearIdleTaskSnapshot(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_KNOWLEDGE
+                                )
+                            }
+                        } else null,
+                        sectionTestTag = "knowledge_error_section",
+                        countTestTag = "knowledge_error_count_text",
+                        messageTestTag = "knowledge_error_message",
+                        dismissActionTestTag = "knowledge_error_dismiss_button",
+                        dismissIconTestTag = "knowledge_error_dismiss_icon"
+                    )
                     val quickStorageFolders = snapshot.availableFolders
                     val indexedFolderPaths = remember(snapshot.extraFolders, refreshTick) {
                         KnowledgeVaultManager.getIndexedFolders(context.applicationContext)
@@ -829,15 +853,6 @@ fun KnowledgeVaultIndexingCard(
                                 }
                             }
                         }
-                    }
-
-                    val activeError = lastError ?: downloadError?.takeIf { !effectiveModelInstalled }
-                    if (!activeError.isNullOrBlank()) {
-                        Text(
-                            text = activeError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
                     }
 
                     Spacer(Modifier.height(2.dp))

@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.intelligence.speech
 
+import com.amresalehin.emregallery.intelligence.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -841,6 +842,37 @@ fun SpeechIndexingCard(
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    IndexingCardIssuesSection(
+                        failedCount = if (speechIsActive) (speechTask?.failed ?: 0) else failedAudioFiles.size,
+                        errorMessage = lastError,
+                        isRunning = isTaskActive,
+                        numberFormat = speechNumberFormat,
+                        itemWordSingular = "file",
+                        itemWordPlural = "files",
+                        failedVerb = "failed to transcribe",
+                        primaryActionLabel = if (failedAudioFiles.isNotEmpty() && engineReady) {
+                            "Retry (${speechNumberFormat.format(failedAudioFiles.size)})"
+                        } else null,
+                        primaryActionEnabled = !isTaskActive && engineReady,
+                        onPrimaryAction = if (failedAudioFiles.isNotEmpty() && engineReady) {
+                            { retryFailedAudio() }
+                        } else null,
+                        onDismiss = if (!lastError.isNullOrBlank()) {
+                            {
+                                lastError = null
+                                IndexingForegroundService.clearIdleTaskSnapshot(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_SPEECH
+                                )
+                            }
+                        } else null,
+                        sectionTestTag = "speech_error_section",
+                        countTestTag = "speech_error_count_text",
+                        messageTestTag = "speech_error_message",
+                        primaryActionTestTag = "speech_error_retry_button",
+                        dismissActionTestTag = "speech_error_dismiss_button",
+                        dismissIconTestTag = "speech_error_dismiss_icon"
+                    )
                     Text(
                         text = "Engine",
                         style = MaterialTheme.typography.bodyMedium.copy(
@@ -1013,15 +1045,7 @@ fun SpeechIndexingCard(
                         }
                     }
 
-                    if (!lastError.isNullOrBlank()) {
-                        Text(
-                            text = lastError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (!statusMessage.isNullOrBlank()) {
+                    if (!statusMessage.isNullOrBlank()) {
                         Text(
                             text = statusMessage.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
@@ -1044,17 +1068,6 @@ fun SpeechIndexingCard(
                                         isDestructive = true,
                                         leadingIcon = if (isDownloadingModel) Icons.Outlined.Close else Icons.Default.Stop,
                                         testTag = "speech_action_stop"
-                                    )
-                                )
-                            }
-                            if (failedAudioFiles.isNotEmpty()) {
-                                add(
-                                    IndexingCardAction(
-                                        label = "Retry (${failedAudioFiles.size})",
-                                        onClick = { retryFailedAudio() },
-                                        enabled = !isTaskActive && engineReady,
-                                        leadingIcon = Icons.Outlined.Refresh,
-                                        testTag = "speech_action_retry"
                                     )
                                 )
                             }

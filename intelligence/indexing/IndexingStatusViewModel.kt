@@ -1798,12 +1798,17 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
 
     fun clearOcrCache() {
         if (_uiState.value.ocr.isRunning) return
+        // Cancel any in-flight full or OCR-only count refresh started before the clear
+        // so a stale pre-clear snapshot cannot overwrite the cleared OCR counts.
+        refreshCountsJob?.cancel()
+        ocrCountsJob?.cancel()
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 TesseractOcr.clearCachedResults(context)
                 IndexingStatusCountsCache.clear(context)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_OCR)
             }
+            refreshCountsJob?.cancel()
             _uiState.update {
                 it.copy(ocr = it.ocr.copy(processed = 0, cachedCount = 0, failedCount = 0, error = null))
             }

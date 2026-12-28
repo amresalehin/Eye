@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_search"
+        android:icon="@drawable/ic_search"
+        android:title="@string/search_in_document"
+        android:visible="false"
+        app:showAsAction="ifRoom" />
+    <!-- Contents, hidden until the page sends a list: a PDF's outline, a Word document's
+         headings or a book's own, shown full screen by ContentsList.kt. Issues #50 and #79.
+         Then Text size, a book's and a text file's. -->
+    <item
+        android:id="@+id/action_contents"
+        android:title="@string/contents"
+        android:visible="false"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_text_size"
+        android:title="@string/text_size"
+        android:visible="false"
+        app:showAsAction="never" />
+    <!-- Hidden until pdf.html says how many pages there are, the way the search item
+         waits for something searchable. It is also the route a screen reader takes to
+         this, since the pill it sits beside can be faded out. -->
+    <item
+        android:id="@+id/action_go_to_page"
+        android:title="@string/go_to_page"
+        android:visible="false"
+        app:showAsAction="never" />
+    <!-- Turns a document's pages over for reading in the dark: a PDF's since issue #19, a
+         Word document's since #47. Hidden for every other format. -->
+    <item
+        android:id="@+id/action_night_mode"
+        android:checkable="true"
+        android:title="@string/night_mode"
+        android:visible="false"
+        app:showAsAction="never" />
+    <!-- A Markdown file or a web page, shown as the text it is written in, and back. -->
+    <item
+        android:id="@+id/action_show_as_text"
+        android:checkable="true"
+        android:title="@string/show_as_text"
+        android:visible="false"
+        app:showAsAction="never" />
+    <!-- The files either side of this one in its folder, for a document opened from a folder
+         added in Gander, in the order the folder is listed in; greyed at either end. A video or a
+         track has the player's own buttons for this instead. Issue #87. -->
+    <item
+        android:id="@+id/action_next_file"
+        android:title="@string/next_file"
+        android:visible="false"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_previous_file"
+        android:title="@string/previous_file"
+        android:visible="false"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_share"
+        android:icon="@drawable/ic_share"
+        android:title="@string/share_file"
+        app:showAsAction="ifRoom" />
+    <!-- While photos are being picked to delete together, the one on screen is picked or let go
+         here, and Delete after it then asks about all of them. Issue #75. -->
+    <item
+        android:id="@+id/action_pick"
+        android:icon="@drawable/ic_pick_off"
+        android:title="@string/select_photo"
+        android:visible="false"
+        app:showAsAction="ifRoom" />
+    <!-- A photo in a folder added in Gander, from Android 11, where Android moves it to its trash
+         after its own prompt. The bin is the one the home screen's swipe uncovers, tinted here as
+         the share icon is. Issue #75. -->
+    <item
+        android:id="@+id/action_delete"
+        android:icon="@drawable/ic_delete"
+        android:title="@string/delete_photo"
+        android:visible="false"
+        app:iconTint="?attr/colorOnSurface"
+        app:showAsAction="ifRoom" />
+    <!-- A photo the tiling view draws, turned a quarter turn clockwise for each tap, to look at.
+         Issue #71. After Share and Delete, which photo viewers keep a tap away, so on a phone's
+         bar, with room for two buttons beside the menu, it goes into the menu among a folder's
+         photos, where Delete is there too. -->
+    <item
+        android:id="@+id/action_rotate"
+        android:icon="@drawable/ic_rotate"
+        android:title="@string/rotate_photo"
+        android:visible="false"
+        app:showAsAction="ifRoom" />
+    <!-- Among a folder's photos that can be deleted, where there is more than one: turns the
+         title bar over to picking them. -->
+    <item
+        android:id="@+id/action_select"
+        android:title="@string/select_photos"
+        android:visible="false"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/action_save_copy"
+        android:title="@string/save_copy"
+        app:showAsAction="never" />
+    <!-- A PDF and the paper documents, on a phone that can print: see printRoute -->
+    <item
+        android:id="@+id/action_print"
+        android:title="@string/print"
+        android:visible="false"
+        app:showAsAction="never" />
+    <!-- A zip's list only, and only where some of its names had no code page of their own and
+         one had to be guessed: everywhere else choosing one would change nothing. -->
+    <item
+        android:id="@+id/action_name_encoding"
+        android:title="@string/name_encoding"
+        android:visible="false"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_open_folder"
+        android:title="@string/show_in_file_manager"
+        android:visible="false"
+        app:showAsAction="never" />
+</menu>

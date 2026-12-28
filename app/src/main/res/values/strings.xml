@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Emre</string>
+    <string name="share_download_label">Download Media</string>
+    <string name="share_webclip_label">Webclip to Vault</string>
+    <string name="welcome_tap_to_continue">Tap to continue</string>
+    <string name="share_ask_emre_label">Ask Emre</string>
+    <string name="process_text_ask_emre_label">Ask Emre</string>
+    <string name="assist_service_label">Emre Assistant</string>
+</resources>

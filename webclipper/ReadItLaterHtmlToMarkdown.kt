@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.pkm.webclipper
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import java.util.Locale
 
 /**
  * Recursive Jsoup DOM-to-Markdown renderer preserving headings, paragraphs, links,

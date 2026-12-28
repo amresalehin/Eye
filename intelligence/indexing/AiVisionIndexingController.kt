@@ -2,14 +2,14 @@ package com.amresalehin.emregallery.intelligence.indexing
 
 import android.content.Context
 import com.amresalehin.emregallery.IndexingForegroundService
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
+import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Manages AI Vision indexing lifecycle, folder scoping, provider selection,

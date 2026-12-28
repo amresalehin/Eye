@@ -2,21 +2,22 @@ package com.amresalehin.emregallery.intelligence.indexing
 
 import android.content.Context
 import com.amresalehin.emregallery.IndexingForegroundService
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emregallery.people.engine.FaceClustering
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.data.FaceStoreEvents
 import com.amresalehin.emregallery.people.data.StageProgress
 import com.amresalehin.emregallery.people.data.StageState
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.FaceClustering
 import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
 import com.amresalehin.emregallery.people.engine.FaceProcessingOperation
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Manages face-finding lifecycle, model downloads, manual face clustering/reset,

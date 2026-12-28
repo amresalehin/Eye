@@ -3,7 +3,9 @@ package com.amresalehin.emregallery.pkm.webclipper
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.util.Locale
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Jsoup DOM Readability scoring, boilerplate noise pruning, StackExchange Q&A extraction,

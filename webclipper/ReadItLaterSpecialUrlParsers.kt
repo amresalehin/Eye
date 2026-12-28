@@ -1,11 +1,15 @@
 package com.amresalehin.emregallery.pkm.webclipper
 
 import android.content.Context
+import com.amresalehin.emregallery.core.media.MediaClassifier
+import com.amresalehin.emregallery.core.storage.OkHttpDownloader
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
+import java.util.Locale
 
 /**
  * Site-specific URL parsers (YouTube oEmbed, Reddit JSON, GitHub API/README, and direct PDF URLs).

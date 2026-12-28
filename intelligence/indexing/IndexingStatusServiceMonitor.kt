@@ -2,15 +2,17 @@ package com.amresalehin.emregallery.intelligence.indexing
 
 import android.content.Context
 import com.amresalehin.emregallery.IndexingForegroundService
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.data.FaceStoreEvents
+import com.amresalehin.emregallery.people.data.StageProgress
+import com.amresalehin.emregallery.people.data.StageState
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.data.FaceStoreEvents
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Subscribes to foreground-service task snapshots, model inventory/store update events,

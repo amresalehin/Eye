@@ -2,13 +2,13 @@ package com.amresalehin.emregallery.intelligence.indexing
 
 import android.content.Context
 import com.amresalehin.emregallery.IndexingForegroundService
-import com.amresalehin.emregallery.intelligence.ocr.OcrIndexingSettings
 import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
-import kotlinx.coroutines.CoroutineScope
+import com.amresalehin.emregallery.intelligence.ocr.OcrIndexingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Manages OCR engine/model/language/folder configuration, OCR indexing & cache clearing,

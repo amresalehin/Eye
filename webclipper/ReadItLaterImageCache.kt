@@ -6,7 +6,9 @@ import com.amresalehin.emregallery.core.storage.OkHttpDownloader
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.util.Locale
 import kotlin.math.min
+import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 
 /**
  * Downloads and caches hero and inline Markdown images locally under `<VaultRoot>/clips/assets/<id>/`.

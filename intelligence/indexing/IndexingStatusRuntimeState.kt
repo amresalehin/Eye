@@ -2,21 +2,21 @@ package com.amresalehin.emregallery.intelligence.indexing
 
 import android.content.Context
 import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
+import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.intelligence.ask.AiMetadataStore
+import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
+import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import com.amresalehin.emregallery.intelligence.ocr.OcrIndexingSettings
 import com.amresalehin.emregallery.intelligence.semantic.MediaKnowledgeStore
 import com.amresalehin.emregallery.intelligence.semantic.SemanticEmbeddingStore
 import com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shared internal runtime state, store accessors, throughput trackers, optimistic task guards,

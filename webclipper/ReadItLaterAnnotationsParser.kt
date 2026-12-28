@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.pkm.webclipper
 
 import java.io.File
+import java.util.Locale
 
 /**
  * Lossless parsing, insertion, extraction, and refresh-safe merging of user-authored

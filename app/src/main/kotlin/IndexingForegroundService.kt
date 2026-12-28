@@ -11,6 +11,7 @@ import com.amresalehin.emregallery.intelligence.indexing.service.IndexingResumeC
 import com.amresalehin.emregallery.intelligence.indexing.service.IndexingStateStore
 import com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 
 /**

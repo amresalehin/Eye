@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import com.amresalehin.emregallery.intelligence.indexing.service.IndexingStateStore
 import com.amresalehin.emregallery.intelligence.ocr.MlKitLanguage
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull

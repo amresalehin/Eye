@@ -1,28 +1,30 @@
 package com.amresalehin.emregallery.intelligence.indexing
 
 import android.content.Context
+import android.net.Uri
 import com.amresalehin.emregallery.IndexingForegroundService
 import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
-import com.amresalehin.emregallery.intelligence.ocr.OcrIndexingSettings
-import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
-import com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings
-import com.amresalehin.emregallery.intelligence.semantic.SemanticModelManager
-import com.amresalehin.emregallery.people.data.FaceIndexingRepository
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
 import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
 import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory
-import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
-import kotlinx.coroutines.CoroutineScope
+import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
+import com.amresalehin.emregallery.people.data.FaceIndexingRepository
+import com.amresalehin.emregallery.intelligence.ask.AiIndexingSettings
+import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
+import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emregallery.intelligence.ocr.TesseractOcr
+import com.amresalehin.emregallery.intelligence.ocr.OcrIndexingSettings
+import com.amresalehin.emregallery.intelligence.semantic.SemanticIndexingSettings
+import com.amresalehin.emregallery.intelligence.semantic.SemanticModelManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Coordinates immediate Frame-0 snapshots, media scoping, engine availability status,

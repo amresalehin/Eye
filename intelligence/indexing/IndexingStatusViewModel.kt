@@ -4,8 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.intelligence.semantic.SemanticModelProfile
 import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emregallery.intelligence.semantic.SemanticModelProfile
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 

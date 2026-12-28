@@ -12,6 +12,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.min
 
+/**
  * Structured user highlight stored inside a clip's `## Highlights` section.
  */
 data class ClipHighlight(

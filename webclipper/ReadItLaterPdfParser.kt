@@ -6,14 +6,17 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import java.io.FileOutputStream
+import com.amresalehin.emregallery.core.storage.OkHttpDownloader
 import com.amresalehin.emregallery.files.explorer.FileContentSearchEngine
-import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
-import com.amresalehin.emregallery.pkm.vault.PdfOcrExtractor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
-import java.io.FileOutputStream
+import java.util.Locale
+import kotlin.math.max
 import kotlin.math.min
+import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
+import com.amresalehin.emregallery.pkm.vault.PdfOcrExtractor
 
 /**
  * Direct PDF download, text/OCR extraction, first-page thumbnail rendering,

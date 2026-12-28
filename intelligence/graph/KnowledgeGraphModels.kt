@@ -1,0 +1,240 @@
+package com.amresalehin.emregallery.intelligence.graph
+
+import android.database.sqlite.SQLiteDatabase
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.time.LocalDate
+import java.util.Locale
+import kotlin.math.max
+
+enum class GraphNodeKind(val wire: String) {
+    PHOTO("photo"),
+    NOTE("note"),
+    PERSON("person"),
+    LOCATION("location"),
+    DATE("date"),
+    CAMERA("camera"),
+    EVENT("event"),
+    CONCEPT("concept"),
+    TAG("tag"),
+    WEB_CLIP("web_clip"),
+    FILE("file");
+
+    companion object {
+        fun fromWire(value: String?): GraphNodeKind =
+            entries.firstOrNull { it.wire == value } ?: CONCEPT
+    }
+}
+
+enum class GraphRelationType(val wire: String) {
+    TAKEN_ON("taken_on"),
+    TAKEN_AT("taken_at"),
+    CAPTURED_WITH("captured_with"),
+    FEATURES_PERSON("features_person"),
+    APPEARS_IN("appears_in"),
+    WIKILINK("wikilink"),
+    MEDIA_EMBED("media_embed"),
+    MENTIONS_DATE("mentions_date"),
+    TAGGED_WITH("tagged_with"),
+    CO_OCCURS("co_occurs"),
+    PART_OF("part_of"),
+    CAUSES("causes"),
+    RELATES_TO("relates_to"),
+    AUTHORED_BY("authored_by"),
+    CONTRADICTS("contradicts"),
+    DEPENDS_ON("depends_on"),
+    SUPPORTS("supports"),
+    SUPERSEDES("supersedes"),
+    SIMILAR_TO("similar_to");
+
+    companion object {
+        fun fromWire(value: String?): GraphRelationType =
+            entries.firstOrNull { it.wire == value } ?: APPEARS_IN
+    }
+}
+
+data class GraphEntity(
+    val id: String,
+    val kind: GraphNodeKind,
+    val label: String,
+    val normalizedKey: String,
+    val description: String = "",
+    val sourceUri: String = "",
+    val timestampMillis: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class GraphRelation(
+    val sourceId: String,
+    val targetId: String,
+    val relationType: GraphRelationType,
+    val weight: Float = 1f,
+    val description: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class GraphNeighborHit(
+    val entity: GraphEntity,
+    val relation: GraphRelation,
+    val hopDepth: Int
+)
+
+data class KnowledgeGraphStats(
+    val totalEntities: Int,
+    val totalRelations: Int,
+    val countsByKind: Map<GraphNodeKind, Int>
+)
+
+object KnowledgeGraphEvents {
+    private val _version = MutableStateFlow(0L)
+    val version: StateFlow<Long> = _version.asStateFlow()
+
+    fun notifyChanged() {
+        _version.update { it + 1L }
+    }
+}
+
+internal object KnowledgeGraphSchema {
+    const val DB_NAME = "emre_knowledge_graph.db"
+    const val DB_VERSION = 1
+    const val TABLE_ENTITIES = "kg_entities"
+    const val TABLE_RELATIONS = "kg_relations"
+    const val TABLE_PINNED_POSITIONS = "kg_pinned_positions"
+    const val TABLE_SUGGESTED_LINKS = "kg_suggested_links"
+    const val TABLE_DISMISSED_LINKS = "kg_dismissed_links"
+
+    private val ABBREVS = mapOf(
+        "st" to "saint",
+        "mt" to "mount",
+        "ft" to "fort",
+        "rd" to "road",
+        "ave" to "avenue",
+        "blvd" to "boulevard",
+        "dr" to "drive",
+        "ny" to "new york",
+        "nyc" to "new york city",
+        "sf" to "san francisco",
+        "la" to "los angeles",
+        "uk" to "united kingdom",
+        "usa" to "united states"
+    )
+
+    fun canonicalPairKey(a: String, b: String): String {
+        val ca = a.trim()
+        val cb = b.trim()
+        return if (ca <= cb) "$ca|$cb" else "$cb|$ca"
+    }
+
+    fun dateNodeId(date: LocalDate): String = "date://$date"
+
+    fun normalizeForMatching(raw: String): String {
+        val cleaned = raw.lowercase(Locale.ROOT)
+            .replace(Regex("[.\\-,/]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return ""
+        return cleaned.split(' ').joinToString(" ") { token -> ABBREVS[token] ?: token }
+    }
+
+    fun diceCoefficient(a: String, b: String): Double {
+        if (a == b) return 1.0
+        if (a.length < 2 || b.length < 2) return 0.0
+        val aBigrams = HashMap<String, Int>()
+        for (i in 0 until a.length - 1) {
+            val bg = a.substring(i, i + 2)
+            aBigrams[bg] = (aBigrams[bg] ?: 0) + 1
+        }
+        var intersection = 0
+        for (i in 0 until b.length - 1) {
+            val bg = b.substring(i, i + 2)
+            val count = aBigrams[bg] ?: 0
+            if (count > 0) {
+                intersection++
+                aBigrams[bg] = count - 1
+            }
+        }
+        val total = max(1, (a.length - 1) + (b.length - 1))
+        return (2.0 * intersection) / total.toDouble()
+    }
+
+    fun createAllTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_ENTITIES (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                label TEXT NOT NULL,
+                normalized_key TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                source_uri TEXT NOT NULL DEFAULT '',
+                timestamp_millis INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_RELATIONS (
+                source_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                relation_type TEXT NOT NULL,
+                weight REAL NOT NULL DEFAULT 1.0,
+                description TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (source_id, target_id, relation_type)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_kind_norm ON $TABLE_ENTITIES(kind, normalized_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_source ON $TABLE_ENTITIES(source_uri)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_ts ON $TABLE_ENTITIES(timestamp_millis)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_source ON $TABLE_RELATIONS(source_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_target ON $TABLE_RELATIONS(target_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_type ON $TABLE_RELATIONS(relation_type)")
+        ensurePinnedPositionsTable(db)
+        ensureIntelligentLinkTables(db)
+    }
+
+    fun ensurePinnedPositionsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_PINNED_POSITIONS (
+                entity_id TEXT NOT NULL,
+                layout_key TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (entity_id, layout_key)
+            )
+            """.trimIndent()
+        )
+    }
+
+    fun ensureIntelligentLinkTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_SUGGESTED_LINKS (
+                source_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                relation_type TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 0.8,
+                reason TEXT NOT NULL DEFAULT '',
+                method TEXT NOT NULL DEFAULT 'embedding_bridge',
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (source_id, target_id)
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_DISMISSED_LINKS (
+                pair_key TEXT PRIMARY KEY,
+                dismissed_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_sugg_conf ON $TABLE_SUGGESTED_LINKS(confidence DESC)")
+    }
+}

@@ -1,106 +1,35 @@
 package com.amresalehin.emre.navigation
 
+import com.amresalehin.emre.ai.settings.AiSettingsDestination
+import com.amresalehin.emre.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emre.browser.downloader.DownloaderViewMode
 import com.amresalehin.emre.browser.downloader.MediaInboxStack
 import com.amresalehin.emre.core.catalog.MediaItem
-import com.amresalehin.emre.search.SearchFilterState
 import com.amresalehin.emre.core.catalog.StoryGroup
-import com.amresalehin.emre.files.explorer.FileEntry
-import com.amresalehin.emre.video.VideoEditorRequest
-import com.amresalehin.emre.batchorganizer.BatchOrganizerRequest
 import com.amresalehin.emre.datefixer.DateFixerRequest
-import com.amresalehin.emre.imagestudio.ImageStudioRequest
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.files.explorer.FileViewerMode
 import com.amresalehin.emre.imagestudio.ImageStudioTool
+import com.amresalehin.emre.navigation.state.NavCoreTransitions
+import com.amresalehin.emre.navigation.state.NavShortcutAndSearchTransitions
+import com.amresalehin.emre.navigation.state.NavViewerAndMediaTransitions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import com.amresalehin.emre.browser.downloader.DownloaderViewMode
-import com.amresalehin.emre.files.explorer.FileViewerMode
-import com.amresalehin.emre.files.explorer.FileViewerRequest
-import com.amresalehin.emre.ai.settings.AiSettingsDestination
 
 /**
- * Pure Kotlin state machine managing app navigation, back stack, viewer context,
+ * Pure Kotlin state machine coordinator managing app navigation, back stack, viewer context,
  * collection/folder scoping, search stage, and browser visibility.
+ *
+ * Delegates pure state transitions to focused reducers under
+ * [com.amresalehin.emre.navigation.state].
  */
 class EmreNavigationController {
     private val _state = MutableStateFlow(EmreNavigationState())
     val state: StateFlow<EmreNavigationState> = _state.asStateFlow()
 
     val current: EmreNavigationState get() = _state.value
-
-    private fun applyNavigation(
-        s: EmreNavigationState,
-        dest: Destination,
-        rememberPrevious: Boolean = true,
-        newSelectedMedia: MediaItem? = s.selectedMedia,
-        newMapFocusItem: MediaItem? = s.mapFocusItem,
-        newViewerMediaList: List<MediaItem> = s.viewerMediaList,
-        newViewerStoryTitle: String? = if (dest == Destination.VIEWER) s.viewerStoryTitle else null,
-        newViewerStories: List<StoryGroup> = if (dest == Destination.VIEWER) s.viewerStories else emptyList(),
-        newCurrentStoryIndex: Int = if (dest == Destination.VIEWER) s.currentStoryIndex else 0,
-        newInboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
-        newInboxInitialStack: MediaInboxStack? = null,
-        newFileViewerRequest: FileViewerRequest? = if (dest == Destination.FILE_VIEWER) s.fileViewerRequest else null,
-        newImageStudioRequest: ImageStudioRequest? = if (dest == Destination.IMAGE_STUDIO) s.imageStudioRequest else null,
-        newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null,
-        newBatchOrganizerRequest: BatchOrganizerRequest? = if (dest == Destination.BATCH_ORGANIZER) s.batchOrganizerRequest else null,
-        newDateFixerRequest: DateFixerRequest? = if (dest == Destination.DATE_FIXER) s.dateFixerRequest else null
-    ): EmreNavigationState {
-        val updatedBackStack = if (rememberPrevious && s.destination != dest) {
-            s.backStack + NavBackStackEntry(
-                destination = s.destination,
-                selectedMedia = s.selectedMedia,
-                viewerMediaList = s.viewerMediaList,
-                viewerStoryTitle = s.viewerStoryTitle,
-                viewerStories = s.viewerStories,
-                currentStoryIndex = s.currentStoryIndex,
-                mapFocusItem = s.mapFocusItem,
-                albumFilter = s.albumFilter,
-                albumFilterReturnDestination = s.albumFilterReturnDestination,
-                inboxInitialViewMode = s.inboxInitialViewMode,
-                inboxInitialStack = s.inboxInitialStack,
-                isDeviceFolderCollection = s.isDeviceFolderCollection,
-                fileViewerRequest = s.fileViewerRequest,
-                imageStudioRequest = s.imageStudioRequest,
-                videoEditorRequest = s.videoEditorRequest,
-                batchOrganizerRequest = s.batchOrganizerRequest,
-                dateFixerRequest = s.dateFixerRequest
-            )
-        } else {
-            s.backStack
-        }
-        val updatedPrevious = if (rememberPrevious && s.destination != dest) {
-            s.destination
-        } else {
-            s.previousDestination
-        }
-        return s.copy(
-            hasOpenedPeopleScreen = s.hasOpenedPeopleScreen || dest == Destination.PEOPLE,
-            hasOpenedAlbumsScreen = s.hasOpenedAlbumsScreen || dest == Destination.ALBUMS,
-            hasOpenedFilesScreen = s.hasOpenedFilesScreen || dest == Destination.FILES,
-            showFilesGlobalNavigation = if (dest == Destination.FILES) true else s.showFilesGlobalNavigation,
-            showInboxGlobalNavigation = if (dest == Destination.MEDIA_INBOX) true else s.showInboxGlobalNavigation,
-            isLockedFolderUnlocked = if (dest != Destination.LOCKED_FOLDER && dest != Destination.VIEWER) false else s.isLockedFolderUnlocked,
-            homeSelectedUris = emptySet(),
-            backStack = updatedBackStack,
-            previousDestination = updatedPrevious,
-            destination = dest,
-            selectedMedia = newSelectedMedia,
-            mapFocusItem = newMapFocusItem,
-            viewerMediaList = newViewerMediaList,
-            viewerStoryTitle = newViewerStoryTitle,
-            viewerStories = newViewerStories,
-            currentStoryIndex = newCurrentStoryIndex,
-            inboxInitialViewMode = newInboxInitialViewMode,
-            inboxInitialStack = newInboxInitialStack,
-            fileViewerRequest = newFileViewerRequest,
-            imageStudioRequest = newImageStudioRequest,
-            videoEditorRequest = newVideoEditorRequest,
-            batchOrganizerRequest = newBatchOrganizerRequest,
-            dateFixerRequest = newDateFixerRequest
-        )
-    }
 
     fun navigateTo(
         dest: Destination,
@@ -115,7 +44,7 @@ class EmreNavigationController {
         newInboxInitialStack: MediaInboxStack? = null
     ) {
         _state.update { s ->
-            applyNavigation(
+            NavCoreTransitions.applyNavigation(
                 s = s,
                 dest = dest,
                 rememberPrevious = rememberPrevious,
@@ -132,52 +61,19 @@ class EmreNavigationController {
     }
 
     fun openCollection(filter: String, returnDestination: Destination) {
-        _state.update { s ->
-            applyNavigation(s = s, dest = Destination.HOME).copy(
-                collectionOpenGeneration = s.collectionOpenGeneration + 1,
-                albumFilterReturnDestination = returnDestination,
-                albumFilter = filter,
-                isDeviceFolderCollection = false
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openCollection(it, filter, returnDestination) }
     }
 
     fun openDeviceFolder(normalizedPath: String, returnDestination: Destination) {
-        _state.update { s ->
-            applyNavigation(s = s, dest = Destination.HOME).copy(
-                folderOpenGeneration = s.folderOpenGeneration + 1,
-                albumFilterReturnDestination = returnDestination,
-                albumFilter = normalizedPath,
-                isDeviceFolderCollection = true
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openDeviceFolder(it, normalizedPath, returnDestination) }
     }
 
     fun openMediaInViewer(item: MediaItem, list: List<MediaItem>) {
-        val safeList = if (list.any { it.uri == item.uri }) list else listOf(item)
-        _state.update { s ->
-            applyNavigation(
-                s = s.copy(showViewerControls = false, showDetails = false),
-                dest = Destination.VIEWER,
-                rememberPrevious = true,
-                newSelectedMedia = item,
-                newViewerMediaList = safeList,
-                newViewerStoryTitle = null,
-                newViewerStories = emptyList(),
-                newCurrentStoryIndex = 0
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openMediaInViewer(it, item, list) }
     }
 
     fun openFileInViewer(entry: FileEntry, mode: FileViewerMode) {
-        _state.update { s ->
-            applyNavigation(
-                s = s,
-                dest = Destination.FILE_VIEWER,
-                rememberPrevious = true,
-                newFileViewerRequest = FileViewerRequest(entry = entry, mode = mode)
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openFileInViewer(it, entry, mode) }
     }
 
     fun openImageStudio(
@@ -185,17 +81,8 @@ class EmreNavigationController {
         initialTool: ImageStudioTool? = null,
         returnToViewerOnSave: Boolean = false
     ) {
-        _state.update { s ->
-            applyNavigation(
-                s = s,
-                dest = Destination.IMAGE_STUDIO,
-                rememberPrevious = true,
-                newImageStudioRequest = ImageStudioRequest(
-                    items = items,
-                    initialTool = initialTool,
-                    returnToViewerOnSave = returnToViewerOnSave
-                )
-            )
+        _state.update {
+            NavViewerAndMediaTransitions.openImageStudio(it, items, initialTool, returnToViewerOnSave)
         }
     }
 
@@ -203,39 +90,15 @@ class EmreNavigationController {
         items: List<MediaItem> = emptyList(),
         returnToViewerOnSave: Boolean = false
     ) {
-        _state.update { s ->
-            applyNavigation(
-                s = s,
-                dest = Destination.VIDEO_EDITOR,
-                rememberPrevious = true,
-                newVideoEditorRequest = VideoEditorRequest(
-                    items = items,
-                    returnToViewerOnSave = returnToViewerOnSave
-                )
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openVideoEditor(it, items, returnToViewerOnSave) }
     }
 
     fun openBatchOrganizer(request: BatchOrganizerRequest = BatchOrganizerRequest()) {
-        _state.update { s ->
-            applyNavigation(
-                s = s,
-                dest = Destination.BATCH_ORGANIZER,
-                rememberPrevious = true,
-                newBatchOrganizerRequest = request
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openBatchOrganizer(it, request) }
     }
 
     fun openDateFixer(request: DateFixerRequest = DateFixerRequest()) {
-        _state.update { s ->
-            applyNavigation(
-                s = s,
-                dest = Destination.DATE_FIXER,
-                rememberPrevious = true,
-                newDateFixerRequest = request
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openDateFixer(it, request) }
     }
 
     fun notifyFilesChanged() {
@@ -261,200 +124,19 @@ class EmreNavigationController {
     }
 
     fun performBackNavigation(onInvalidateDeviceFolderScan: () -> Unit = {}) {
-        val s = _state.value
-        if (s.homeSelectedUris.isNotEmpty()) {
-            _state.update { it.copy(homeSelectedUris = emptySet()) }
-            return
-        }
-        val lockedClearedState = if (s.destination == Destination.LOCKED_FOLDER) {
-            s.copy(isLockedFolderUnlocked = false, showHomeViewOptionsSheet = false)
-        } else {
-            s
-        }
-        when {
-            lockedClearedState.showSidePanel -> {
-                _state.value = lockedClearedState.copy(showSidePanel = false)
-            }
-            lockedClearedState.destination == Destination.VIEWER && lockedClearedState.showDetails -> {
-                _state.value = lockedClearedState.copy(showDetails = false)
-            }
-            lockedClearedState.backStack.isNotEmpty() -> {
-                val entry = lockedClearedState.backStack.last()
-                val remaining = lockedClearedState.backStack.dropLast(1)
-                if (lockedClearedState.isDeviceFolderCollection && !entry.isDeviceFolderCollection) {
-                    onInvalidateDeviceFolderScan()
-                }
-                _state.value = lockedClearedState.copy(
-                    backStack = remaining,
-                    destination = entry.destination,
-                    selectedMedia = entry.selectedMedia,
-                    viewerMediaList = entry.viewerMediaList,
-                    viewerStoryTitle = entry.viewerStoryTitle,
-                    viewerStories = entry.viewerStories,
-                    currentStoryIndex = entry.currentStoryIndex,
-                    mapFocusItem = entry.mapFocusItem,
-                    albumFilter = entry.albumFilter,
-                    albumFilterReturnDestination = entry.albumFilterReturnDestination,
-                    inboxInitialViewMode = entry.inboxInitialViewMode,
-                    inboxInitialStack = entry.inboxInitialStack,
-                    isDeviceFolderCollection = entry.isDeviceFolderCollection,
-                    fileViewerRequest = entry.fileViewerRequest,
-                    imageStudioRequest = entry.imageStudioRequest,
-                    videoEditorRequest = entry.videoEditorRequest,
-                    batchOrganizerRequest = entry.batchOrganizerRequest,
-                    dateFixerRequest = entry.dateFixerRequest,
-                    previousDestination = remaining.lastOrNull()?.destination ?: Destination.HOME
-                )
-            }
-            lockedClearedState.albumFilter != null -> {
-                onInvalidateDeviceFolderScan()
-                _state.value = lockedClearedState.copy(
-                    albumFilter = null,
-                    isDeviceFolderCollection = false,
-                    destination = lockedClearedState.albumFilterReturnDestination,
-                    viewerStoryTitle = null
-                )
-            }
-            lockedClearedState.destination == Destination.HIDDEN_FOLDERS -> {
-                _state.value = lockedClearedState.copy(
-                    destination = Destination.DEVICE_FOLDERS,
-                    showHomeViewOptionsSheet = false
-                )
-            }
-            lockedClearedState.destination in ALBUM_SUB_DESTINATIONS -> {
-                _state.value = lockedClearedState.copy(
-                    destination = Destination.ALBUMS,
-                    mapFocusItem = null,
-                    viewerStoryTitle = null
-                )
-            }
-            lockedClearedState.destination in SETTINGS_SUB_DESTINATIONS -> {
-                _state.value = lockedClearedState.copy(
-                    destination = Destination.SETTINGS,
-                    viewerStoryTitle = null
-                )
-            }
-            lockedClearedState.destination == Destination.FILE_VIEWER -> {
-                _state.value = lockedClearedState.copy(
-                    destination = Destination.FILES,
-                    fileViewerRequest = null
-                )
-            }
-            lockedClearedState.destination == Destination.MEDIA_INBOX ||
-                lockedClearedState.destination == Destination.FILES ||
-                lockedClearedState.destination == Destination.ASK_EMRE -> {
-                _state.value = lockedClearedState.copy(
-                    destination = Destination.HOME,
-                    mapFocusItem = null,
-                    selectedMedia = null,
-                    viewerStoryTitle = null
-                )
-            }
-            lockedClearedState.destination == Destination.VIEWER -> {
-                val targetDest = lockedClearedState.previousDestination.takeIf { it != Destination.VIEWER } ?: Destination.HOME
-                _state.value = lockedClearedState.copy(
-                    destination = targetDest,
-                    selectedMedia = null,
-                    viewerMediaList = emptyList(),
-                    viewerStoryTitle = null
-                )
-            }
-            else -> {
-                _state.value = lockedClearedState.copy(
-                    destination = Destination.HOME,
-                    mapFocusItem = null,
-                    selectedMedia = null,
-                    viewerStoryTitle = null
-                )
-            }
-        }
+        _state.value = NavCoreTransitions.performBackNavigation(_state.value, onInvalidateDeviceFolderScan)
     }
 
     fun selectBottomNavDestination(dest: Destination) {
-        _state.update { s ->
-            val reset = s.copy(
-                backStack = emptyList(),
-                albumFilter = null,
-                isDeviceFolderCollection = false,
-                homeSelectedUris = emptySet(),
-                inboxInitialViewMode = if (dest == Destination.MEDIA_INBOX) DownloaderViewMode.SEARCH_PAGE else s.inboxInitialViewMode,
-                inboxInitialStack = if (dest == Destination.MEDIA_INBOX) null else s.inboxInitialStack
-            )
-            applyNavigation(
-                s = reset,
-                dest = dest,
-                rememberPrevious = false,
-                newSelectedMedia = null,
-                newMapFocusItem = null,
-                newInboxInitialViewMode = reset.inboxInitialViewMode,
-                newInboxInitialStack = reset.inboxInitialStack
-            )
-        }
+        _state.update { NavCoreTransitions.selectBottomNavDestination(it, dest) }
     }
 
     fun navigateFromDrawer(dest: Destination) {
-        _state.update { s ->
-            val closed = s.copy(isAlbumBrowserVisible = false, showSidePanel = false)
-            if (dest in TOP_LEVEL_DESTINATIONS) {
-                applyNavigation(
-                    s = closed.copy(backStack = emptyList(), albumFilter = null, isDeviceFolderCollection = false),
-                    dest = dest,
-                    rememberPrevious = false,
-                    newSelectedMedia = null,
-                    newMapFocusItem = null
-                )
-            } else {
-                val focusItem = if (dest == Destination.MAP) null else closed.mapFocusItem
-                applyNavigation(
-                    s = closed.copy(albumFilter = null, isDeviceFolderCollection = false),
-                    dest = dest,
-                    rememberPrevious = true,
-                    newMapFocusItem = focusItem
-                )
-            }
-        }
+        _state.update { NavCoreTransitions.navigateFromDrawer(it, dest) }
     }
 
     fun openAlbumsFilterShortcut(filter: String) {
-        _state.update { s ->
-            when (filter) {
-                "Map" -> applyNavigation(s, Destination.MAP, rememberPrevious = true, newMapFocusItem = null)
-                "Folders" -> applyNavigation(s, Destination.DEVICE_FOLDERS)
-                "Hidden Folders" -> applyNavigation(s, Destination.HIDDEN_FOLDERS)
-                "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
-                "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
-                "3D Gallery", "Constellation" -> applyNavigation(s, Destination.GALLERY_3D)
-                "Connections", "Knowledge Graph", "Visual" -> applyNavigation(s, Destination.CONNECTIONS)
-                "Bookmarks" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BOOKMARKS)
-                "Image Studio" -> applyNavigation(s, Destination.IMAGE_STUDIO, newImageStudioRequest = ImageStudioRequest())
-                "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
-                "Batch Organizer" -> applyNavigation(s, Destination.BATCH_ORGANIZER, newBatchOrganizerRequest = BatchOrganizerRequest())
-                "Date Fixer" -> applyNavigation(s, Destination.DATE_FIXER, newDateFixerRequest = DateFixerRequest())
-                "Favourites" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.FAVOURITES)
-                "Bin" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BIN)
-                "Videos" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.VIDEOS)
-                "Recently added" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.RECENTLY_ADDED)
-                "Hidden", "Locked folder" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.LOCKED_FOLDER)
-                "Archive" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.ARCHIVE)
-                "People" -> applyNavigation(
-                    s.copy(albumFilter = null, isDeviceFolderCollection = false, activePersonId = null),
-                    Destination.PEOPLE
-                )
-                "Saved", "Saved Media Library", "Saved Library" -> applyNavigation(
-                    s = s.copy(albumFilter = null, isDeviceFolderCollection = false),
-                    dest = Destination.MEDIA_INBOX,
-                    rememberPrevious = true,
-                    newInboxInitialViewMode = DownloaderViewMode.SAVED_LIBRARY
-                )
-                "Media Downloader", "Media Inbox", "Inbox" -> applyNavigation(
-                    s = s.copy(albumFilter = null, isDeviceFolderCollection = false),
-                    dest = Destination.MEDIA_INBOX,
-                    rememberPrevious = true,
-                    newInboxInitialViewMode = DownloaderViewMode.SEARCH_PAGE
-                )
-                else -> s
-            }
-        }
+        _state.update { NavShortcutAndSearchTransitions.openAlbumsFilterShortcut(it, filter) }
     }
 
     fun clearAlbumFilter() {
@@ -462,23 +144,7 @@ class EmreNavigationController {
     }
 
     fun openBrowser(url: String? = null) {
-        _state.update { s ->
-            if (url != null) {
-                s.copy(
-                    albumBrowserInitialUrl = url,
-                    albumBrowserNavigationRequestId = s.albumBrowserNavigationRequestId + 1,
-                    hasOpenedAlbumBrowser = true,
-                    isAlbumBrowserVisible = true,
-                    showSidePanel = false
-                )
-            } else {
-                s.copy(
-                    hasOpenedAlbumBrowser = true,
-                    isAlbumBrowserVisible = true,
-                    showSidePanel = false
-                )
-            }
-        }
+        _state.update { NavShortcutAndSearchTransitions.openBrowser(it, url) }
     }
 
     fun closeBrowser() {
@@ -486,26 +152,12 @@ class EmreNavigationController {
     }
 
     fun openSearchFromPill() {
-        _state.update {
-            it.copy(
-                returnToViewerOnSearchFilterBack = false,
-                searchStage = SearchStage.DISCOVERY,
-                searchQuery = "",
-                pendingSearchFilter = null
-            )
-        }
+        _state.update { NavShortcutAndSearchTransitions.prepareSearchFromPill(it) }
         navigateTo(Destination.SEARCH)
     }
 
     fun openSearchTagFromViewer(tag: String) {
-        _state.update {
-            it.copy(
-                returnToViewerOnSearchFilterBack = true,
-                searchQuery = "",
-                searchStage = SearchStage.DISCOVERY,
-                pendingSearchFilter = SearchFilterState(selectedTag = tag)
-            )
-        }
+        _state.update { NavShortcutAndSearchTransitions.prepareSearchTagFromViewer(it, tag) }
         navigateTo(Destination.SEARCH, rememberPrevious = true, newSelectedMedia = null)
     }
 
@@ -541,32 +193,15 @@ class EmreNavigationController {
     }
 
     fun updateSearchQuery(query: String) {
-        _state.update {
-            it.copy(
-                searchQuery = query,
-                searchStage = if (query.isBlank()) SearchStage.DISCOVERY else SearchStage.TYPING
-            )
-        }
+        _state.update { NavShortcutAndSearchTransitions.updateSearchQuery(it, query) }
     }
 
     fun submitSearch(query: String) {
-        _state.update {
-            it.copy(
-                searchQuery = query,
-                searchStage = SearchStage.RESULTS
-            )
-        }
+        _state.update { NavShortcutAndSearchTransitions.submitSearch(it, query) }
     }
 
     fun resetSearchState() {
-        _state.update {
-            it.copy(
-                returnToViewerOnSearchFilterBack = false,
-                searchQuery = "",
-                searchStage = SearchStage.DISCOVERY,
-                pendingSearchFilter = null
-            )
-        }
+        _state.update { NavShortcutAndSearchTransitions.resetSearchState(it) }
     }
 
     fun consumeInitialSearchFilter() {
@@ -586,41 +221,7 @@ class EmreNavigationController {
     }
 
     fun openRelatedViewerMedia(item: MediaItem, mediaList: List<MediaItem>) {
-        _state.update { s ->
-            val updatedBackStack = if (s.destination == Destination.VIEWER && s.selectedMedia?.uri != item.uri) {
-                s.backStack + NavBackStackEntry(
-                    destination = s.destination,
-                    selectedMedia = s.selectedMedia,
-                    viewerMediaList = s.viewerMediaList,
-                    viewerStoryTitle = s.viewerStoryTitle,
-                    viewerStories = s.viewerStories,
-                    currentStoryIndex = s.currentStoryIndex,
-                    mapFocusItem = s.mapFocusItem,
-                    albumFilter = s.albumFilter,
-                    albumFilterReturnDestination = s.albumFilterReturnDestination,
-                    inboxInitialViewMode = s.inboxInitialViewMode,
-                    inboxInitialStack = s.inboxInitialStack,
-                    isDeviceFolderCollection = s.isDeviceFolderCollection,
-                    fileViewerRequest = s.fileViewerRequest,
-                    imageStudioRequest = s.imageStudioRequest,
-                    videoEditorRequest = s.videoEditorRequest,
-                    batchOrganizerRequest = s.batchOrganizerRequest,
-                    dateFixerRequest = s.dateFixerRequest
-                )
-            } else {
-                s.backStack
-            }
-            s.copy(
-                backStack = updatedBackStack,
-                destination = Destination.VIEWER,
-                selectedMedia = item,
-                viewerMediaList = mediaList.ifEmpty { listOf(item) },
-                viewerStoryTitle = null,
-                viewerStories = emptyList(),
-                currentStoryIndex = 0,
-                showDetails = false
-            )
-        }
+        _state.update { NavViewerAndMediaTransitions.openRelatedViewerMedia(it, item, mediaList) }
     }
 
     fun setSidePanelVisible(visible: Boolean) {
@@ -658,48 +259,5 @@ class EmreNavigationController {
 
     fun setAskEmreGlobalNavigation(visible: Boolean) {
         _state.update { it.copy(showAskEmreGlobalNavigation = visible) }
-    }
-
-    private companion object {
-        val TOP_LEVEL_DESTINATIONS = setOf(
-            Destination.HOME,
-            Destination.ALBUMS,
-            Destination.FILES,
-            Destination.SETTINGS
-        )
-
-        val ALBUM_SUB_DESTINATIONS = setOf(
-            Destination.DEVICE_FOLDERS,
-            Destination.HIDDEN_FOLDERS,
-            Destination.ALBUM_CATALOG,
-            Destination.TAG_TREE,
-            Destination.FAVOURITES,
-            Destination.BIN,
-            Destination.VIDEOS,
-            Destination.RECENTLY_ADDED,
-            Destination.LOCKED_FOLDER,
-            Destination.ARCHIVE,
-            Destination.PEOPLE,
-            Destination.MAP,
-            Destination.GALLERY_3D,
-            Destination.CONNECTIONS,
-            Destination.IMAGE_STUDIO,
-            Destination.VIDEO_EDITOR,
-            Destination.BATCH_ORGANIZER,
-            Destination.DATE_FIXER
-        )
-
-        val SETTINGS_SUB_DESTINATIONS = setOf(
-            Destination.LIBRARY_OVERVIEW,
-            Destination.INDEXING_STATUS,
-            Destination.OCR_SETTINGS,
-            Destination.AI_SETTINGS,
-            Destination.BACKUP_RESTORE,
-            Destination.STORAGE_DATA,
-            Destination.METADATA_SETTINGS,
-            Destination.SEARCH_SETTINGS,
-            Destination.SPEECH_TO_TEXT,
-            Destination.ABOUT
-        )
     }
 }

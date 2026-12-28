@@ -60,6 +60,10 @@ import com.amresalehin.emre.ai.settings.AiMetadataStore
 import com.amresalehin.emre.ai.settings.AiStoreEvents
 import com.amresalehin.emre.core.catalog.CustomAlbum
 import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.metadata.MetadataActionsSection
+import com.amresalehin.emre.metadata.ProvenanceActionsSection
+import com.amresalehin.emre.metadata.hasProvenanceSignals
+import com.amresalehin.emre.metadata.rememberUnifiedMediaMetadata
 import com.amresalehin.emre.people.data.DetectedMediaFace
 import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
 import com.amresalehin.emre.people.engine.YoloFaceConstants
@@ -863,6 +867,16 @@ fun OverviewTabContent(
         AiStoreEvents.updates.collect { updatedUri ->
             if (updatedUri.isBlank() || updatedUri == item.uri) loadTitle()
         }
+    }
+
+    val showMetadataActions = onOpenMetadataExplorer != null ||
+        onOpenMetadataEditor != null ||
+        onOpenMetadataUndoHistory != null ||
+        onPrivacyShare != null
+    val unifiedMetadata = if (showMetadataActions) {
+        rememberUnifiedMediaMetadata(item)
+    } else {
+        null
     }
 
     LazyColumn(
@@ -1695,6 +1709,7 @@ fun ActionsTabContent(
     onAddPersonClick: (() -> Unit)? = null,
     allMediaByUri: Map<String, MediaItem> = emptyMap(),
     onOpenMetadataExplorer: ((com.amresalehin.emre.metadata.UnifiedMediaMetadata) -> Unit)? = null,
+    onOpenProvenanceExplorer: ((com.amresalehin.emre.metadata.UnifiedMediaMetadata) -> Unit)? = onOpenMetadataExplorer,
     onOpenMetadataEditor: ((com.amresalehin.emre.metadata.UnifiedMediaMetadata) -> Unit)? = null,
     onOpenMetadataUndoHistory: (() -> Unit)? = null,
     onPrivacyShare: (() -> Unit)? = null,
@@ -1848,6 +1863,28 @@ fun ActionsTabContent(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // 2. Metadata & Provenance Actions
+        if (showMetadataActions) {
+            item(key = "actions_metadata") {
+                MetadataActionsSection(
+                    item = item,
+                    meta = unifiedMetadata,
+                    onOpenExplorer = { meta -> onOpenMetadataExplorer?.invoke(meta) },
+                    onOpenEditor = { meta -> onOpenMetadataEditor?.invoke(meta) },
+                    onOpenUndoHistory = { onOpenMetadataUndoHistory?.invoke() },
+                    onPrivacyShare = { onPrivacyShare?.invoke() }
+                )
+            }
+            if (hasProvenanceSignals(unifiedMetadata)) {
+                item(key = "actions_provenance") {
+                    ProvenanceActionsSection(
+                        meta = unifiedMetadata,
+                        onOpenProvenanceExplorer = onOpenProvenanceExplorer ?: onOpenMetadataExplorer
+                    )
                 }
             }
         }

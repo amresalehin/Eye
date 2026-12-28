@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +79,9 @@ fun MetadataActionsSection(
     var isExportingSidecar by remember(item.uri) { mutableStateOf(false) }
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("viewer_metadata_actions_section"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -110,18 +113,21 @@ fun MetadataActionsSection(
         ) {
             MetadataActionPill(
                 label = "Explorer",
+                tag = "metadata_action_explorer",
                 icon = Icons.Default.Explore,
                 enabled = meta != null,
                 onClick = { meta?.let(onOpenExplorer) }
             )
             MetadataActionPill(
                 label = "Edit",
+                tag = "metadata_action_edit",
                 icon = Icons.Outlined.Edit,
                 enabled = meta != null,
                 onClick = { meta?.let(onOpenEditor) }
             )
             MetadataActionPill(
                 label = if (isExportingSidecar) "Saving..." else "Sync .xmp",
+                tag = "metadata_action_sync_xmp",
                 icon = Icons.Default.InsertDriveFile,
                 enabled = !isExportingSidecar,
                 onClick = {
@@ -142,12 +148,14 @@ fun MetadataActionsSection(
             )
             MetadataActionPill(
                 label = "Private Share",
+                tag = "metadata_action_privacy_share",
                 icon = Icons.Default.Shield,
                 enabled = true,
                 onClick = onPrivacyShare
             )
             MetadataActionPill(
                 label = "Undo",
+                tag = "metadata_action_undo",
                 icon = Icons.Default.History,
                 enabled = true,
                 onClick = onOpenUndoHistory
@@ -160,13 +168,8 @@ fun MetadataActionsSection(
  * Provenance section in ViewerDetailsDrawer's Actions tab, separated from Metadata actions.
  * Matches the icon-free titleMedium header and clean pill treatment of sibling sections.
  */
-@Composable
-fun ProvenanceActionsSection(
-    meta: UnifiedMediaMetadata?,
-    onOpenProvenanceExplorer: ((UnifiedMediaMetadata) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val hasSignals = meta != null && (
+fun hasProvenanceSignals(meta: UnifiedMediaMetadata?): Boolean =
+    meta != null && (
         meta.captureDateSource != MetadataSource.UNKNOWN ||
             meta.c2pa.present ||
             meta.hasSidecarXmp ||
@@ -176,10 +179,28 @@ fun ProvenanceActionsSection(
             meta.computational.isMotionPhoto ||
             meta.hasConflict
         )
-    if (!hasSignals || meta == null) return
+
+fun resolveProvenanceInitialNamespace(meta: UnifiedMediaMetadata): MetadataNamespace? = when {
+    meta.hasConflict || meta.allTags.any { it.namespace == MetadataNamespace.PROVENANCE } -> MetadataNamespace.PROVENANCE
+    meta.c2pa.present -> MetadataNamespace.C2PA
+    meta.hasSidecarXmp || meta.hasTakeoutJson -> MetadataNamespace.SIDECAR
+    meta.computational.isUltraHdr || meta.computational.isMotionPhoto -> MetadataNamespace.COMPUTATIONAL
+    meta.video?.isHdr == true -> MetadataNamespace.VIDEO
+    else -> null
+}
+
+@Composable
+fun ProvenanceActionsSection(
+    meta: UnifiedMediaMetadata?,
+    onOpenProvenanceExplorer: ((UnifiedMediaMetadata) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    if (!hasProvenanceSignals(meta) || meta == null) return
 
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("viewer_provenance_actions_section"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -275,13 +296,15 @@ private fun MetadataActionPill(
     label: String,
     icon: ImageVector,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    tag: String? = null
 ) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)

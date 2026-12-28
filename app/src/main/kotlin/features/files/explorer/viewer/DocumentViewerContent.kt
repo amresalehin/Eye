@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
@@ -126,6 +127,7 @@ internal fun DocumentViewerContent(
     var showContentsSheet by remember { mutableStateOf(false) }
     var showGoToPageDialog by remember { mutableStateOf(false) }
     var showOcrSheet by remember(entry.path) { mutableStateOf(false) }
+    var showTranscribeSheet by remember(entry.path) { mutableStateOf(false) }
 
     val resolvedUri = remember(entry.path, directUri) { directUri ?: DocumentViewerBridge.resolveDocumentUri(context, entry) }
     val ext = remember(entry.name, entry.extension) {
@@ -135,6 +137,13 @@ internal fun DocumentViewerContent(
     }
     val isPdf = remember(ext, entry.mimeType) {
         ext == "pdf" || entry.mimeType.equals("application/pdf", ignoreCase = true)
+    }
+    val isAudio = remember(ext, entry.name, entry.mimeType) {
+        AudioTranscriptionHelper.isTranscribableAudioFile(
+            fileName = entry.name,
+            extension = ext,
+            mimeType = entry.mimeType
+        )
     }
 
     val controller = remember(entry.path, reloadNonce) {
@@ -208,8 +217,9 @@ internal fun DocumentViewerContent(
         }
     }
 
-    BackHandler(enabled = showSearchBar || showContentsSheet || showOcrSheet || pageCovered) {
+    BackHandler(enabled = showSearchBar || showContentsSheet || showOcrSheet || showTranscribeSheet || pageCovered) {
         when {
+            showTranscribeSheet -> showTranscribeSheet = false
             showOcrSheet -> showOcrSheet = false
             showContentsSheet -> showContentsSheet = false
             showSearchBar -> {
@@ -262,6 +272,18 @@ internal fun DocumentViewerContent(
                     Icon(
                         Icons.Outlined.Description,
                         contentDescription = "Extract text (OCR)",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            if (isAudio) {
+                IconButton(
+                    onClick = { showTranscribeSheet = true },
+                    modifier = Modifier.size(38.dp).testTag("document_viewer_transcribe_button")
+                ) {
+                    Icon(
+                        Icons.Default.ClosedCaption,
+                        contentDescription = "Transcribe audio",
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -330,6 +352,16 @@ internal fun DocumentViewerContent(
                             onClick = {
                                 showOverflowMenu = false
                                 showOcrSheet = true
+                            }
+                        )
+                    }
+                    if (isAudio) {
+                        DropdownMenuItem(
+                            text = { Text("Transcribe audio") },
+                            leadingIcon = { Icon(Icons.Default.ClosedCaption, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showTranscribeSheet = true
                             }
                         )
                     }
@@ -608,6 +640,14 @@ internal fun DocumentViewerContent(
         PdfOcrExtractBottomSheet(
             entry = entry,
             onDismiss = { showOcrSheet = false },
+            onShowMessage = onShowMessage
+        )
+    }
+
+    if (showTranscribeSheet) {
+        AudioTranscribeBottomSheet(
+            entry = entry,
+            onDismiss = { showTranscribeSheet = false },
             onShowMessage = onShowMessage
         )
     }

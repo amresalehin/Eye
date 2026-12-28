@@ -465,6 +465,7 @@ fun FilesScreen(
     var compressTargets by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var multiPropertiesTargets by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var passphraseTarget by remember { mutableStateOf<Pair<FileEntry, Boolean>?>(null) }
+    var transcribeTarget by remember { mutableStateOf<FileEntry?>(null) }
 
     // Properties & multi-hash state
     var propertiesTarget by remember { mutableStateOf<FileEntry?>(null) }
@@ -1629,6 +1630,7 @@ fun FilesScreen(
                         fallbackDirPath = currentPath,
                         onOpen = { openEntry(entry) },
                         onOpenDocumentView = { onOpenFileInViewer(entry, FileViewerMode.DOCUMENT) },
+                        onTranscribeAudio = { transcribeTarget = entry },
                         onInspectHex = { onOpenFileInViewer(entry, FileViewerMode.HEX) },
                         onOpenInNewTab = { openNewTab(path = entry.path) },
                         onAnalyzeTree = {
@@ -2320,6 +2322,14 @@ fun FilesScreen(
 
     // --- Dialogs & Sheets ---
 
+    transcribeTarget?.let { target ->
+        AudioTranscribeBottomSheet(
+            entry = target,
+            onDismiss = { transcribeTarget = null },
+            onShowMessage = onShowMessage
+        )
+    }
+
     if (showSortSheet) {
         FileSortAndViewSheet(
             sortOrder = sortOrder,
@@ -2664,7 +2674,7 @@ fun FilesScreen(
 }
 
 private enum class SingleFileAction {
-    OPEN, OPEN_IN_DOCUMENT_VIEWER, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, TOGGLE_KNOWLEDGE_INDEX, TAGS_AND_NOTE, PROPERTIES, DELETE
+    OPEN, OPEN_IN_DOCUMENT_VIEWER, TRANSCRIBE_AUDIO, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, TOGGLE_KNOWLEDGE_INDEX, TAGS_AND_NOTE, PROPERTIES, DELETE
 }
 
 private fun handleSingleFileAction(
@@ -2675,6 +2685,7 @@ private fun handleSingleFileAction(
     fallbackDirPath: String,
     onOpen: () -> Unit,
     onOpenDocumentView: () -> Unit,
+    onTranscribeAudio: () -> Unit,
     onInspectHex: () -> Unit,
     onOpenInNewTab: () -> Unit,
     onAnalyzeTree: () -> Unit,
@@ -2696,6 +2707,7 @@ private fun handleSingleFileAction(
     when (action) {
         SingleFileAction.OPEN -> onOpen()
         SingleFileAction.OPEN_IN_DOCUMENT_VIEWER -> onOpenDocumentView()
+        SingleFileAction.TRANSCRIBE_AUDIO -> onTranscribeAudio()
         SingleFileAction.OPEN_WITH -> {
             if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
                 onMessage("No app found to open ${entry.name}")
@@ -3365,6 +3377,9 @@ private fun FileItemOptionsMenu(
         !entry.isDirectory && entry.name.lowercase(Locale.ROOT).endsWith(FileExplorerToolsEngine.ENCRYPTED_EXTENSION)
     }
     val isSaf = remember(entry.path) { SafStorageBridge.isSafPath(entry.path) }
+    val isTranscribableAudio = remember(entry.path, entry.name, entry.extension, entry.category, entry.mimeType, entry.isDirectory) {
+        AudioTranscriptionHelper.isTranscribableAudio(entry)
+    }
 
     DropdownMenu(
         expanded = expanded,
@@ -3394,6 +3409,13 @@ private fun FileItemOptionsMenu(
                 leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
                 onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_DOCUMENT_VIEWER) }
             )
+            if (!isSaf && isTranscribableAudio) {
+                DropdownMenuItem(
+                    text = { Text("Transcribe audio") },
+                    leadingIcon = { Icon(Icons.Default.ClosedCaption, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.TRANSCRIBE_AUDIO) }
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Open with…") },
                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Audiotrack
@@ -168,7 +169,8 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onShare = shareFile,
-            onOpenExternal = openExternal
+            onOpenExternal = openExternal,
+            onShowMessage = onShowMessage
         )
 
         FileViewerMode.ZIP -> ZipBrowserContent(
@@ -813,9 +815,11 @@ private fun AudioPlayerContent(
     entry: FileEntry,
     onBack: () -> Unit,
     onShare: () -> Unit,
-    onOpenExternal: () -> Unit
+    onOpenExternal: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     var metadata by remember(entry.path) { mutableStateOf<AudioFileMetadata?>(null) }
+    var showTranscribeSheet by remember(entry.path) { mutableStateOf(false) }
     var mediaPlayer by remember(entry.path) { mutableStateOf<MediaPlayer?>(null) }
     var isPrepared by remember(entry.path) { mutableStateOf(false) }
     var isPlaying by remember(entry.path) { mutableStateOf(false) }
@@ -908,6 +912,12 @@ private fun AudioPlayerContent(
         subtitle = techParts,
         onBack = onBack,
         topActions = {
+            IconButton(
+                onClick = { showTranscribeSheet = true },
+                modifier = Modifier.size(40.dp).testTag("audio_viewer_transcribe_button")
+            ) {
+                Icon(Icons.Default.ClosedCaption, contentDescription = "Transcribe audio", modifier = Modifier.size(20.dp))
+            }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.Share, contentDescription = "Share audio", modifier = Modifier.size(20.dp))
             }
@@ -1088,7 +1098,52 @@ private fun AudioPlayerContent(
                     }
                 }
             }
+
+            Spacer(Modifier.height(18.dp))
+
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .clickable { showTranscribeSheet = true }
+                    .testTag("audio_viewer_transcribe_pill")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ClosedCaption,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Transcribe audio",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
         }
+    }
+
+    if (showTranscribeSheet) {
+        AudioTranscribeBottomSheet(
+            entry = entry,
+            durationSeconds = (effectiveDuration / 1000L).toInt().coerceAtLeast(0),
+            onDismiss = { showTranscribeSheet = false },
+            onShowMessage = onShowMessage,
+            onSeekToMs = { targetMs ->
+                val clamped = targetMs.coerceIn(0L, effectiveDuration.coerceAtLeast(targetMs))
+                runCatching { mediaPlayer?.seekTo(clamped.toInt()) }
+                positionMs = clamped
+                seekSliderValue = clamped.toFloat()
+            }
+        )
     }
 }
 

@@ -71,7 +71,7 @@ internal object AdBlockStatsTracker {
         if (urlOrHost.isNullOrBlank()) return ""
         val trimmed = urlOrHost.trim()
         val host = if (trimmed.contains("://")) {
-            extractHostFast(trimmed.lowercase(Locale.ROOT)).orEmpty()
+            AdBlockUrlSanitizer.extractHostFast(trimmed.lowercase(Locale.ROOT)).orEmpty()
         } else {
             trimmed.lowercase(Locale.ROOT)
                 .substringBefore('/')

@@ -3,6 +3,10 @@ package com.amresalehin.emregallery.core.preferences
 import android.content.Context
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
+import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** Manages AI provider profiles, per-feature provider assignments, and resolved [AiConfig] flows. */
 internal class AiProviderProfilesStore(private val context: Context) {

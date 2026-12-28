@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 import com.amresalehin.emregallery.navigation.Destination
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 
 /**
  * Handles presentation option updates and OCR language toggles against [PreferencesRepository].

@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.core.preferences
 
 import android.content.Context
+import androidx.datastore.preferences.core.edit
 
 /** Manages AI analysis toggle, prompt templates, privacy flags, and request tuning parameters. */
 internal class AiAnalysisSettingsStore(private val context: Context) {

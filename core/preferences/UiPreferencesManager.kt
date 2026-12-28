@@ -6,6 +6,7 @@ import com.amresalehin.emregallery.LaunchState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import androidx.datastore.preferences.core.edit
 
 /**
  * Manages UI layout, theming, scrolling, and onboarding preferences.

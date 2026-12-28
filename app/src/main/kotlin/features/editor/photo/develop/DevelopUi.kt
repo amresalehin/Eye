@@ -86,6 +86,7 @@ internal fun EmreDevelopControls(
     onAutoDevelop: () -> Unit,
     onCopyRecipe: () -> Unit,
     onPasteRecipe: () -> Unit,
+    onSelectivePaste: (() -> Unit)? = null,
     hasCopiedRecipe: Boolean,
     onImportLut: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -139,6 +140,13 @@ internal fun EmreDevelopControls(
                     selected = false,
                     onClick = onPasteRecipe
                 )
+                if (onSelectivePaste != null) {
+                    StudioPillChip(
+                        label = "Paste…",
+                        selected = false,
+                        onClick = onSelectivePaste
+                    )
+                }
             }
             if (!settings.isIdentity) {
                 StudioPillChip(

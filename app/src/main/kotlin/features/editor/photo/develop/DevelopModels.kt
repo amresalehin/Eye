@@ -1,6 +1,7 @@
 package com.amresalehin.emre.imagestudio.develop
 
 import androidx.compose.runtime.Immutable
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -320,6 +321,92 @@ data class EmreDevelopSettings(
 
     fun withSectionToggled(id: String): EmreDevelopSettings =
         copy(disabledSections = if (id in disabledSections) disabledSections - id else disabledSections + id)
+
+    fun activeCopyGroups(): Set<DevelopCopyGroup> = buildSet {
+        if (sectionEnabled("light") && !light.isIdentity) add(DevelopCopyGroup.LIGHT)
+        if (treatment != DevelopTreatment.COLOR ||
+            (sectionEnabled("wb") && !wb.isIdentity) ||
+            (sectionEnabled("color") && !color.isIdentity) ||
+            (sectionEnabled("mixer") && !mixer.isMixerIdentity) ||
+            (sectionEnabled("pointColor") && pointColors.any { !it.isIdentity }) ||
+            (sectionEnabled("calibration") && !calibration.isIdentity) ||
+            (sectionEnabled("channelMixer") && !channelMixer.isIdentity)
+        ) {
+            add(DevelopCopyGroup.COLOR)
+        }
+        if (sectionEnabled("curve") && !curve.isIdentity) add(DevelopCopyGroup.CURVE)
+        if (sectionEnabled("grading") && !grading.isIdentity) add(DevelopCopyGroup.GRADING)
+        if ((sectionEnabled("effects") && !effects.isIdentity) ||
+            (sectionEnabled("vignette") && !vignette.isIdentity) ||
+            (sectionEnabled("grain") && !grain.isIdentity) ||
+            (sectionEnabled("negative") && negative.isActive)
+        ) {
+            add(DevelopCopyGroup.EFFECTS)
+        }
+        if (sectionEnabled("detail") && !detail.isIdentity) add(DevelopCopyGroup.DETAIL)
+        if (sectionEnabled("lut") && lut.isActive) add(DevelopCopyGroup.LUT)
+        if ((sectionEnabled("optics") && !optics.isIdentity) ||
+            (sectionEnabled("geometry") && !geometry.isIdentity) ||
+            (sectionEnabled("lensBlur") && lensBlur.isActive)
+        ) {
+            add(DevelopCopyGroup.OPTICS_GEOMETRY)
+        }
+    }
+
+    fun mergeFrom(
+        source: EmreDevelopSettings,
+        groups: Set<DevelopCopyGroup>
+    ): EmreDevelopSettings {
+        if (groups.isEmpty()) return this
+        val nextDisabled = disabledSections.toMutableSet()
+        fun syncDisabled(vararg ids: String) {
+            ids.forEach { id ->
+                if (id in source.disabledSections) nextDisabled.add(id) else nextDisabled.remove(id)
+            }
+        }
+        val copyLight = DevelopCopyGroup.LIGHT in groups
+        val copyColor = DevelopCopyGroup.COLOR in groups
+        val copyCurve = DevelopCopyGroup.CURVE in groups
+        val copyGrading = DevelopCopyGroup.GRADING in groups
+        val copyEffects = DevelopCopyGroup.EFFECTS in groups
+        val copyDetail = DevelopCopyGroup.DETAIL in groups
+        val copyLut = DevelopCopyGroup.LUT in groups
+        val copyOptics = DevelopCopyGroup.OPTICS_GEOMETRY in groups
+
+        if (copyLight) syncDisabled("light")
+        if (copyColor) syncDisabled("wb", "color", "mixer", "pointColor", "calibration", "channelMixer")
+        if (copyCurve) syncDisabled("curve")
+        if (copyGrading) syncDisabled("grading")
+        if (copyEffects) syncDisabled("effects", "vignette", "grain", "negative")
+        if (copyDetail) syncDisabled("detail")
+        if (copyLut) syncDisabled("lut")
+        if (copyOptics) syncDisabled("optics", "geometry", "lensBlur")
+
+        return copy(
+            treatment = if (copyColor) source.treatment else treatment,
+            wb = if (copyColor) source.wb else wb,
+            light = if (copyLight) source.light else light,
+            curve = if (copyCurve) source.curve else curve,
+            color = if (copyColor) source.color else color,
+            mixer = if (copyColor) source.mixer else mixer,
+            pointColors = if (copyColor) source.pointColors else pointColors,
+            grading = if (copyGrading) source.grading else grading,
+            effects = if (copyEffects) source.effects else effects,
+            vignette = if (copyEffects) source.vignette else vignette,
+            grain = if (copyEffects) source.grain else grain,
+            detail = if (copyDetail) source.detail else detail,
+            optics = if (copyOptics) source.optics else optics,
+            geometry = if (copyOptics) source.geometry else geometry,
+            lensBlur = if (copyOptics) source.lensBlur else lensBlur,
+            calibration = if (copyColor) source.calibration else calibration,
+            channelMixer = if (copyColor) source.channelMixer else channelMixer,
+            negative = if (copyEffects) source.negative else negative,
+            lut = if (copyLut) source.lut else lut,
+            disabledSections = nextDisabled,
+            activePresetId = if (groups.size == DevelopCopyGroup.entries.size) source.activePresetId else activePresetId,
+            presetAmount = if (groups.size == DevelopCopyGroup.entries.size) source.presetAmount else presetAmount
+        )
+    }
 
     val isIdentity: Boolean
         get() = treatment == DevelopTreatment.COLOR &&
@@ -1323,11 +1410,97 @@ object EmreDevelopPresets {
     }
 }
 
+enum class DevelopCopyGroup(val id: String, val label: String) {
+    LIGHT("light", "Light"),
+    COLOR("color", "Color & WB"),
+    CURVE("curve", "Tone Curve"),
+    GRADING("grading", "Grading"),
+    EFFECTS("effects", "Effects & Grain"),
+    DETAIL("detail", "Detail"),
+    LUT("lut", "Custom LUT"),
+    OPTICS_GEOMETRY("optics", "Optics & Geo")
+}
+
 /**
- * In-memory clipboard for copying and pasting non-destructive develop recipes
- * across photos during a session.
+ * Persistent clipboard for copying and selectively pasting non-destructive develop looks
+ * across Photo Studio edits and Gallery multi-select batch grading.
  */
 object EmreDevelopRecipeClipboard {
+    private const val PREFS_NAME = "emre_develop_recipe_clipboard"
+    private const val KEY_RECIPE_JSON = "recipe_json"
+    private const val KEY_SOURCE_NAME = "source_name"
+    private const val KEY_GROUPS = "groups"
+
     @Volatile
     var copiedRecipe: EmreDevelopSettings? = null
+
+    @Volatile
+    var copiedSourceName: String = ""
+
+    @Volatile
+    var copiedGroups: Set<DevelopCopyGroup> = DevelopCopyGroup.entries.toSet()
+
+    val hasRecipe: Boolean
+        get() = copiedRecipe != null
+
+    fun copy(
+        settings: EmreDevelopSettings,
+        sourceName: String = "",
+        groups: Set<DevelopCopyGroup> = settings.activeCopyGroups().ifEmpty { DevelopCopyGroup.entries.toSet() }
+    ) {
+        copiedRecipe = settings
+        copiedSourceName = sourceName.trim()
+        copiedGroups = groups.ifEmpty { DevelopCopyGroup.entries.toSet() }
+    }
+
+    fun pasteInto(
+        target: EmreDevelopSettings,
+        groups: Set<DevelopCopyGroup> = copiedGroups
+    ): EmreDevelopSettings {
+        val recipe = copiedRecipe ?: return target
+        return target.mergeFrom(recipe, groups)
+    }
+
+    fun summaryLabel(): String {
+        val active = copiedGroups
+        if (active.isEmpty()) return "Develop Look"
+        return DevelopCopyGroup.entries
+            .filter { it in active }
+            .joinToString(" · ") { it.label }
+    }
+
+    fun clear() {
+        copiedRecipe = null
+        copiedSourceName = ""
+        copiedGroups = DevelopCopyGroup.entries.toSet()
+    }
+
+    fun saveToPrefs(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val recipe = copiedRecipe
+        if (recipe == null) {
+            prefs.edit().clear().apply()
+            return
+        }
+        prefs.edit()
+            .putString(KEY_RECIPE_JSON, recipe.toJsonString())
+            .putString(KEY_SOURCE_NAME, copiedSourceName)
+            .putStringSet(KEY_GROUPS, copiedGroups.map { it.id }.toSet())
+            .apply()
+    }
+
+    fun loadFromPrefs(context: Context): EmreDevelopSettings? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_RECIPE_JSON, null) ?: return copiedRecipe
+        val parsed = EmreDevelopSettings.fromJsonString(raw) ?: return copiedRecipe
+        val storedGroups = prefs.getStringSet(KEY_GROUPS, null)
+            ?.mapNotNull { id -> DevelopCopyGroup.entries.firstOrNull { it.id == id } }
+            ?.toSet()
+            ?.takeIf { it.isNotEmpty() }
+            ?: parsed.activeCopyGroups().ifEmpty { DevelopCopyGroup.entries.toSet() }
+        copiedRecipe = parsed
+        copiedSourceName = prefs.getString(KEY_SOURCE_NAME, "").orEmpty()
+        copiedGroups = storedGroups
+        return parsed
+    }
 }

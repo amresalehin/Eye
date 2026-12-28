@@ -45,6 +45,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Checkbox
+import com.amresalehin.emre.imagestudio.develop.DevelopCopyGroup
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.Code
@@ -302,6 +304,18 @@ fun ImageStudioScreen(
     var studioSubTab by remember { mutableStateOf(StudioSubTab.DEVELOP) }
     var developHistogram by remember { mutableStateOf<DevelopHistogram?>(null) }
     var copiedRecipeVersion by remember { mutableIntStateOf(0) }
+    var showSelectivePasteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (EmreDevelopRecipeClipboard.copiedRecipe == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                EmreDevelopRecipeClipboard.loadFromPrefs(context)
+            }
+            if (loaded != null) {
+                copiedRecipeVersion++
+            }
+        }
+    }
     var showOriginalCompare by remember { mutableStateOf(false) }
 
     // Resize / Convert / Weight Resize options
@@ -1298,15 +1312,25 @@ fun ImageStudioScreen(
                                         }
                                     },
                                     onCopyRecipe = {
-                                        EmreDevelopRecipeClipboard.copiedRecipe = snapshot.develop
+                                        val srcName = selectedItems.firstOrNull()?.name.orEmpty()
+                                        EmreDevelopRecipeClipboard.copy(
+                                            settings = snapshot.develop,
+                                            sourceName = srcName
+                                        )
+                                        EmreDevelopRecipeClipboard.saveToPrefs(context)
                                         copiedRecipeVersion++
-                                        onShowMessage("Develop recipe copied")
+                                        onShowMessage("Copied look (${EmreDevelopRecipeClipboard.summaryLabel()})")
                                     },
                                     onPasteRecipe = {
-                                        val copied = EmreDevelopRecipeClipboard.copiedRecipe
-                                        if (copied != null) {
-                                            pushSnapshot(snapshot.copy(develop = copied))
-                                            onShowMessage("Develop recipe pasted")
+                                        if (EmreDevelopRecipeClipboard.hasRecipe) {
+                                            val merged = EmreDevelopRecipeClipboard.pasteInto(snapshot.develop)
+                                            pushSnapshot(snapshot.copy(develop = merged))
+                                            onShowMessage("Develop look pasted")
+                                        }
+                                    },
+                                    onSelectivePaste = {
+                                        if (EmreDevelopRecipeClipboard.hasRecipe) {
+                                            showSelectivePasteDialog = true
                                         }
                                     },
                                     hasCopiedRecipe = hasCopied,
@@ -1911,6 +1935,71 @@ fun ImageStudioScreen(
                     }
                 }
             }
+        }
+
+        if (showSelectivePasteDialog && EmreDevelopRecipeClipboard.hasRecipe) {
+            var chosenGroups by remember(copiedRecipeVersion) {
+                mutableStateOf(EmreDevelopRecipeClipboard.copiedGroups)
+            }
+            AlertDialog(
+                onDismissRequest = { showSelectivePasteDialog = false },
+                title = { Text("Selective Paste Look") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val src = EmreDevelopRecipeClipboard.copiedSourceName
+                        if (src.isNotBlank()) {
+                            Text(
+                                text = "From $src",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        DevelopCopyGroup.entries.forEach { group ->
+                            val checked = group in chosenGroups
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        chosenGroups = if (checked) chosenGroups - group else chosenGroups + group
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = group.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = { isChecked ->
+                                        chosenGroups = if (isChecked) chosenGroups + group else chosenGroups - group
+                                    }
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = chosenGroups.isNotEmpty(),
+                        onClick = {
+                            val merged = EmreDevelopRecipeClipboard.pasteInto(snapshot.develop, chosenGroups)
+                            pushSnapshot(snapshot.copy(develop = merged))
+                            showSelectivePasteDialog = false
+                            onShowMessage("Pasted ${chosenGroups.size} adjustment groups")
+                        }
+                    ) {
+                        Text("Paste")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSelectivePasteDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
 
         if (showPickerSheet) {

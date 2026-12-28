@@ -479,6 +479,7 @@ fun HomeSelectionToolbar(
     onAddToAlbum: () -> Unit,
     onRemoveFromAlbum: (() -> Unit)? = null,
     onEditMetadata: (() -> Unit)? = null,
+    onBatchGrade: (() -> Unit)? = null,
     onExportPdfOrCollage: (() -> Unit)? = null,
     onOpenImageStudio: (() -> Unit)? = null,
     onOpenVideoEditor: (() -> Unit)? = null,
@@ -543,6 +544,19 @@ fun HomeSelectionToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (onBatchGrade != null) {
+                    IconButton(
+                        onClick = onBatchGrade,
+                        modifier = Modifier.size(40.dp).testTag("selection_batch_grade_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = "Batch grade / Paste look",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 if (onExportPdfOrCollage != null) {
                     IconButton(
                         onClick = onExportPdfOrCollage,

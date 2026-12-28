@@ -50,9 +50,24 @@ class FaceClusterStore private constructor(context: Context) :
         val failedMedia: List<Pair<String, String>>
     )
 
+    private data class MergeSuggestionsCacheEntry(
+        val version: Long,
+        val minFaces: Int,
+        val maxDistanceBits: Long,
+        val items: List<MergeSuggestion>
+    )
+
+    private data class ReviewSuggestionsCacheEntry(
+        val version: Long,
+        val engineId: String,
+        val maxDistanceBits: Long,
+        val items: List<PersonReviewSuggestion>
+    )
+
     private val appContext = context.applicationContext
     private val visibleCacheByEngine = ConcurrentHashMap<String, Triple<Long, Int, List<PersonSummary>>>()
-    private val mergeSuggestionsCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<MergeSuggestion>>>()
+    private val mergeSuggestionsCacheByEngine = ConcurrentHashMap<String, MergeSuggestionsCacheEntry>()
+    private val reviewSuggestionsCacheByPerson = ConcurrentHashMap<String, ReviewSuggestionsCacheEntry>()
     private val personFacesCache = ConcurrentHashMap<String, List<StoredFace>>()
     @Volatile
     private var allFacesPreloadedEngine: String? = null
@@ -203,6 +218,19 @@ class FaceClusterStore private constructor(context: Context) :
             );
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS dismissed_person_review_faces (
+                person_id TEXT NOT NULL,
+                face_id TEXT NOT NULL,
+                engine_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (person_id, face_id, engine_id)
+            );
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_dprf_person ON dismissed_person_review_faces(engine_id, person_id);")
 
         db.execSQL(
             """
@@ -655,10 +683,12 @@ class FaceClusterStore private constructor(context: Context) :
         if (engineId == null) {
             visibleCacheByEngine.clear()
             mergeSuggestionsCacheByEngine.clear()
+            reviewSuggestionsCacheByPerson.clear()
             runCatching { writableDatabase.delete("people_summary_snapshot", null, null) }
         } else {
             visibleCacheByEngine.remove(engineId)
             mergeSuggestionsCacheByEngine.remove(engineId)
+            reviewSuggestionsCacheByPerson.entries.removeIf { it.value.engineId == engineId }
             runCatching { writableDatabase.delete("people_summary_snapshot", "engine_id = ?", arrayOf(engineId)) }
         }
         personFacesCache.clear()
@@ -2493,22 +2523,127 @@ class FaceClusterStore private constructor(context: Context) :
         runCatching { batchPickPortraitFaces(engineId, neededPersonIds = null) }
     }
 
-    // ---- Auto-Merge Suggestion Queue ----
+    // ---- Auto-Merge Suggestion Queue & Per-Person Review Suggestions ----
+
+    private fun defaultMergeMaxDistance(engineId: String): Double =
+        FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.18
+
+    private fun defaultReviewMaxDistance(engineId: String): Double =
+        (FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.32).coerceAtMost(0.78)
+
+    /**
+     * Computes L2-normalized centroids for [targetPersonIds], reading precomputed cluster summaries
+     * first and automatically backfilling any person missing from `cluster_summary` (for example
+     * after manual split/assign/create/undo) directly from `faces` embeddings.
+     */
+    private fun computePersonCentroids(
+        engineId: String,
+        targetPersonIds: Set<String>
+    ): Map<String, FloatArray> {
+        if (targetPersonIds.isEmpty()) return emptyMap()
+        val sums = HashMap<String, FloatArray>(targetPersonIds.size * 2)
+        val summarySql = """
+            SELECT cp.person_id, cs.avg, cs.count
+            FROM cluster_person cp
+            JOIN cluster_summary cs ON cp.cluster_id = cs.cluster_id
+            WHERE cp.engine_id = ? AND cs.engine_id = ?
+        """.trimIndent()
+        readableDatabase.rawQuery(summarySql, arrayOf(engineId, engineId)).use { c ->
+            while (c.moveToNext()) {
+                val pid = c.getString(0)
+                if (pid !in targetPersonIds) continue
+                val vec = decodeFloatArray(c.getBlob(1))
+                val weight = c.getInt(2).coerceAtLeast(1)
+                if (vec.isEmpty()) continue
+                val acc = sums[pid]
+                if (acc == null) {
+                    sums[pid] = FloatArray(vec.size) { i -> vec[i] * weight }
+                } else if (acc.size == vec.size) {
+                    for (i in acc.indices) acc[i] += vec[i] * weight
+                }
+            }
+        }
+
+        val missingIds = targetPersonIds.filterTo(HashSet()) { it !in sums }
+        if (missingIds.isNotEmpty()) {
+            val faceSql = """
+                SELECT cp.person_id, f.embedding
+                FROM cluster_person cp
+                JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id
+                JOIN faces f ON fc.face_id = f.face_id
+                WHERE cp.engine_id = ? AND fc.engine_id = ? AND f.engine_id = ?
+            """.trimIndent()
+            readableDatabase.rawQuery(faceSql, arrayOf(engineId, engineId, engineId)).use { c ->
+                while (c.moveToNext()) {
+                    val pid = c.getString(0)
+                    if (pid !in missingIds) continue
+                    val rawVec = decodeFloatArray(c.getBlob(1))
+                    if (rawVec.isEmpty()) continue
+                    val normVec = normalize(rawVec)
+                    val acc = sums[pid]
+                    if (acc == null) {
+                        sums[pid] = normVec.copyOf()
+                    } else if (acc.size == normVec.size) {
+                        for (i in acc.indices) acc[i] += normVec[i]
+                    }
+                }
+            }
+        }
+
+        val normalized = HashMap<String, FloatArray>(sums.size * 2)
+        for ((pid, vec) in sums) {
+            var sumSq = 0.0
+            for (k in vec.indices) {
+                val x = vec[k].toDouble()
+                sumSq += x * x
+            }
+            val norm = kotlin.math.sqrt(sumSq).toFloat()
+            if (norm > 1e-6f) {
+                for (k in vec.indices) vec[k] /= norm
+                normalized[pid] = vec
+            }
+        }
+        return normalized
+    }
+
+    fun getCachedMergeSuggestions(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ): List<MergeSuggestion>? {
+        val entry = mergeSuggestionsCacheByEngine[engineId] ?: return null
+        val v = FaceStoreEvents.currentVersion()
+        val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId)
+        val maxDistBits = defaultMergeMaxDistance(engineId).toBits()
+        return if (entry.version == v && entry.minFaces == minFaces && entry.maxDistanceBits == maxDistBits) {
+            entry.items
+        } else {
+            null
+        }
+    }
 
     fun findMergeSuggestions(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        maxDistance: Double = FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.18,
+        maxDistance: Double = defaultMergeMaxDistance(engineId),
         limit: Int = Int.MAX_VALUE
     ): List<MergeSuggestion> {
         val v = FaceStoreEvents.currentVersion()
-        val isDefaultQuery = limit == Int.MAX_VALUE
+        val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId)
+        val maxDistBits = maxDistance.toBits()
+        val isDefaultQuery = limit == Int.MAX_VALUE && maxDistBits == defaultMergeMaxDistance(engineId).toBits()
         if (isDefaultQuery) {
             val cached = mergeSuggestionsCacheByEngine[engineId]
-            if (cached != null && cached.first == v) return cached.second
+            if (cached != null &&
+                cached.version == v &&
+                cached.minFaces == minFaces &&
+                cached.maxDistanceBits == maxDistBits
+            ) {
+                return cached.items
+            }
         }
         val visible = loadVisiblePeopleCached(engineId).filter { it.entityType != "pet" }
         if (visible.size < 2) {
-            if (isDefaultQuery) mergeSuggestionsCacheByEngine[engineId] = v to emptyList()
+            if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+                mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, emptyList())
+            }
             return emptyList()
         }
         val byId = visible.associateBy { it.id }
@@ -2519,53 +2654,24 @@ class FaceClusterStore private constructor(context: Context) :
             arrayOf(engineId)
         ).use { c ->
             while (c.moveToNext()) {
-                dismissed.add("${c.getString(0)} ${c.getString(1)}")
+                dismissed.add("${c.getString(0)}\u0000${c.getString(1)}")
             }
         }
 
-        // Compute weighted average centroid per person from cluster_summary
-        val personCentroids = HashMap<String, FloatArray>(visible.size * 2)
-        val sql = """
-            SELECT cp.person_id, cs.avg, cs.count
-            FROM cluster_person cp
-            JOIN cluster_summary cs ON cp.cluster_id = cs.cluster_id
-            WHERE cp.engine_id = ? AND cs.engine_id = ?
-        """.trimIndent()
-        readableDatabase.rawQuery(sql, arrayOf(engineId, engineId)).use { c ->
-            while (c.moveToNext()) {
-                val pid = c.getString(0)
-                if (pid !in byId) continue
-                val vec = decodeFloatArray(c.getBlob(1))
-                val weight = c.getInt(2).coerceAtLeast(1)
-                if (vec.isEmpty()) continue
-                val acc = personCentroids[pid]
-                if (acc == null) {
-                    personCentroids[pid] = FloatArray(vec.size) { i -> vec[i] * weight }
-                } else if (acc.size == vec.size) {
-                    for (i in acc.indices) acc[i] += vec[i] * weight
-                }
-            }
-        }
-        // Pack into flat arrays and L2-normalize once so inner loop is a zero-allocation dot product
+        val personCentroids = computePersonCentroids(engineId, byId.keys)
         val n = personCentroids.size
         if (n < 2) {
-            if (isDefaultQuery) mergeSuggestionsCacheByEngine[engineId] = v to emptyList()
+            if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+                mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, emptyList())
+            }
             return emptyList()
         }
+
         val idArr = ArrayList<String>(n)
         val embArr = ArrayList<FloatArray>(n)
         val personArr = ArrayList<PersonSummary>(n)
         for ((pid, vec) in personCentroids) {
             val summary = byId[pid] ?: continue
-            var sumSq = 0.0
-            for (k in vec.indices) {
-                val x = vec[k].toDouble()
-                sumSq += x * x
-            }
-            val norm = kotlin.math.sqrt(sumSq).toFloat()
-            if (norm > 1e-6f) {
-                for (k in vec.indices) vec[k] /= norm
-            }
             idArr.add(pid)
             embArr.add(vec)
             personArr.add(summary)
@@ -2592,7 +2698,7 @@ class FaceClusterStore private constructor(context: Context) :
                 if (dot >= minDot) {
                     val idB = idArr[j]
                     if (hasDismissed) {
-                        val key = if (idA <= idB) "$idA $idB" else "$idB $idA"
+                        val key = if (idA <= idB) "$idA\u0000$idB" else "$idB\u0000$idA"
                         if (key in dismissed) continue
                     }
                     val pB = personArr[j]
@@ -2609,7 +2715,9 @@ class FaceClusterStore private constructor(context: Context) :
             }
         }
         val sorted = suggestions.sortedBy { it.distance }
-        if (isDefaultQuery) mergeSuggestionsCacheByEngine[engineId] = v to sorted
+        if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+            mergeSuggestionsCacheByEngine[engineId] = MergeSuggestionsCacheEntry(v, minFaces, maxDistBits, sorted)
+        }
         return if (limit in 1 until Int.MAX_VALUE) sorted.take(limit) else sorted
     }
 
@@ -2632,10 +2740,279 @@ class FaceClusterStore private constructor(context: Context) :
         // Update cached suggestions in-place without triggering a full People reload storm
         val cached = mergeSuggestionsCacheByEngine[engineId]
         if (cached != null) {
-            val filtered = cached.second.filterNot { s ->
+            val filtered = cached.items.filterNot { s ->
                 (s.source.id == a && s.target.id == b) || (s.source.id == b && s.target.id == a)
             }
-            mergeSuggestionsCacheByEngine[engineId] = cached.first to filtered
+            mergeSuggestionsCacheByEngine[engineId] = cached.copy(items = filtered)
+        }
+    }
+
+    fun getCachedReviewSuggestionsForPerson(
+        personId: String,
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ): List<PersonReviewSuggestion>? {
+        val entry = reviewSuggestionsCacheByPerson["$engineId|$personId"] ?: return null
+        val v = FaceStoreEvents.currentVersion()
+        val maxDistBits = defaultReviewMaxDistance(engineId).toBits()
+        return if (entry.version == v && entry.engineId == engineId && entry.maxDistanceBits == maxDistBits) {
+            entry.items
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Finds candidate faces outside [personId] (including 1-face singletons and borderline matches)
+     * that closely resemble [personId]'s centroid, excluding same-photo conflicts, pets,
+     * dismissed review faces, dismissed merge pairs, and `not_person_feedback` rejections.
+     */
+    fun findReviewSuggestionsForPerson(
+        personId: String,
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
+        maxDistance: Double = defaultReviewMaxDistance(engineId),
+        limit: Int = Int.MAX_VALUE
+    ): List<PersonReviewSuggestion> {
+        val v = FaceStoreEvents.currentVersion()
+        val maxDistBits = maxDistance.toBits()
+        val cacheKey = "$engineId|$personId"
+        val isDefaultQuery = limit == Int.MAX_VALUE && maxDistBits == defaultReviewMaxDistance(engineId).toBits()
+        if (isDefaultQuery) {
+            val cached = reviewSuggestionsCacheByPerson[cacheKey]
+            if (cached != null &&
+                cached.version == v &&
+                cached.engineId == engineId &&
+                cached.maxDistanceBits == maxDistBits
+            ) {
+                return cached.items
+            }
+        }
+
+        val personCentroid = computePersonCentroids(engineId, setOf(personId))[personId]
+        if (personCentroid == null || personCentroid.isEmpty()) {
+            if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+                reviewSuggestionsCacheByPerson[cacheKey] = ReviewSuggestionsCacheEntry(v, engineId, maxDistBits, emptyList())
+            }
+            return emptyList()
+        }
+
+        val db = readableDatabase
+        val ownClusters = HashSet<String>()
+        db.rawQuery(
+            "SELECT cluster_id FROM cluster_person WHERE person_id = ? AND engine_id = ?",
+            arrayOf(personId, engineId)
+        ).use { c ->
+            while (c.moveToNext()) ownClusters.add(c.getString(0))
+        }
+
+        val ownStillMediaUris = HashSet<String>()
+        db.rawQuery(
+            """
+            SELECT DISTINCT f.media_uri
+            FROM faces f
+            JOIN face_clusters fc ON f.face_id = fc.face_id
+            JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
+            WHERE cp.person_id = ? AND cp.engine_id = ? AND f.engine_id = ?
+            """.trimIndent(),
+            arrayOf(personId, engineId, engineId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val uri = c.getString(0)
+                if (!looksLikeVideoUriString(uri)) ownStillMediaUris.add(uri)
+            }
+        }
+
+        val dismissedFaceIds = HashSet<String>()
+        db.rawQuery(
+            "SELECT face_id FROM dismissed_person_review_faces WHERE person_id = ? AND engine_id = ?",
+            arrayOf(personId, engineId)
+        ).use { c ->
+            while (c.moveToNext()) dismissedFaceIds.add(c.getString(0))
+        }
+
+        if (ownClusters.isNotEmpty()) {
+            db.rawQuery("SELECT face_id, cluster_id FROM not_person_feedback", null).use { c ->
+                while (c.moveToNext()) {
+                    if (c.getString(1) in ownClusters) {
+                        dismissedFaceIds.add(c.getString(0))
+                    }
+                }
+            }
+        }
+
+        val dismissedOtherPersonIds = HashSet<String>()
+        db.rawQuery(
+            "SELECT person_a, person_b FROM dismissed_merge_pairs WHERE engine_id = ? AND (person_a = ? OR person_b = ?)",
+            arrayOf(engineId, personId, personId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                val a = c.getString(0)
+                val b = c.getString(1)
+                dismissedOtherPersonIds.add(if (a == personId) b else a)
+            }
+        }
+
+        val faceCountsByPerson = HashMap<String, Int>()
+        db.rawQuery(
+            """
+            SELECT cp.person_id, COUNT(DISTINCT fc.face_id)
+            FROM cluster_person cp
+            JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id
+            WHERE cp.engine_id = ? AND fc.engine_id = ?
+            GROUP BY cp.person_id
+            """.trimIndent(),
+            arrayOf(engineId, engineId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                faceCountsByPerson[c.getString(0)] = c.getInt(1)
+            }
+        }
+
+        val minDot = (1.0 - maxDistance).toFloat()
+        val dim = personCentroid.size
+        val bestByMedia = LinkedHashMap<String, PersonReviewSuggestion>()
+        val sql = """
+            SELECT
+                f.face_id,
+                f.media_uri,
+                f.face_index,
+                f.box_left,
+                f.box_top,
+                f.box_right,
+                f.box_bottom,
+                f.embedding,
+                f.score,
+                f.blur,
+                f.is_sideways,
+                f.model_version,
+                COALESCE(fc.cluster_id, ''),
+                cp.person_id,
+                COALESCE(p.display_name, ''),
+                COALESCE(p.entity_type, 'human')
+            FROM faces f
+            LEFT JOIN face_clusters fc ON f.face_id = fc.face_id AND fc.engine_id = f.engine_id
+            LEFT JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id AND cp.engine_id = f.engine_id
+            LEFT JOIN people p ON cp.person_id = p.person_id AND p.engine_id = f.engine_id
+            WHERE f.engine_id = ?
+              AND (cp.person_id IS NULL OR cp.person_id != ?)
+              AND COALESCE(p.entity_type, 'human') != 'pet'
+        """.trimIndent()
+
+        db.rawQuery(sql, arrayOf(engineId, personId)).use { c ->
+            while (c.moveToNext()) {
+                val faceId = c.getString(0)
+                if (faceId in dismissedFaceIds) continue
+                val sourcePid = if (c.isNull(13)) null else c.getString(13)
+                if (sourcePid != null && sourcePid in dismissedOtherPersonIds) continue
+                val mediaUri = c.getString(1)
+                if (mediaUri in ownStillMediaUris) continue
+                val rawEmb = decodeFloatArray(c.getBlob(7))
+                if (rawEmb.size != dim) continue
+                val normEmb = normalize(rawEmb)
+                var dot = 0f
+                var k = 0
+                while (k < dim) {
+                    dot += personCentroid[k] * normEmb[k]
+                    k++
+                }
+                if (dot < minDot) continue
+                val dist = (1f - dot).coerceAtLeast(0f)
+                val existing = bestByMedia[mediaUri]
+                if (existing != null && existing.distance <= dist) continue
+
+                val faceIndex = c.getInt(2)
+                val clusterId = c.getString(12).orEmpty()
+                val sourceName = c.getString(14).orEmpty()
+                val storedFace = StoredFace(
+                    mediaUri = mediaUri,
+                    faceIndex = faceIndex,
+                    clusterId = clusterId,
+                    embedding = normEmb,
+                    personId = sourcePid,
+                    boxLeft = c.getFloat(3),
+                    boxTop = c.getFloat(4),
+                    boxRight = c.getFloat(5),
+                    boxBottom = c.getFloat(6),
+                    confidence = c.getFloat(8),
+                    blurValue = c.getFloat(9),
+                    isSideways = c.getInt(10) != 0,
+                    engineId = engineId,
+                    modelVersion = c.getString(11).orEmpty()
+                )
+                bestByMedia[mediaUri] = PersonReviewSuggestion(
+                    personId = personId,
+                    face = storedFace,
+                    sourcePersonId = sourcePid,
+                    sourcePersonName = sourceName,
+                    sourcePersonFaceCount = if (sourcePid != null) (faceCountsByPerson[sourcePid] ?: 1) else 1,
+                    distance = dist
+                )
+            }
+        }
+
+        val sorted = bestByMedia.values.sortedBy { it.distance }
+        if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
+            reviewSuggestionsCacheByPerson[cacheKey] = ReviewSuggestionsCacheEntry(v, engineId, maxDistBits, sorted)
+        }
+        return if (limit in 1 until Int.MAX_VALUE) sorted.take(limit) else sorted
+    }
+
+    fun confirmReviewSuggestion(
+        personId: String,
+        mediaUri: String,
+        faceIndex: Int,
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ) {
+        assignFaceToPerson(mediaUri, faceIndex, personId, engineId)
+    }
+
+    fun dismissReviewSuggestion(
+        personId: String,
+        mediaUri: String,
+        faceIndex: Int,
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ) {
+        val db = writableDatabase
+        val faceId = faceKey(engineId, mediaUri, faceIndex)
+        db.beginTransaction()
+        try {
+            db.insertWithOnConflict(
+                "dismissed_person_review_faces",
+                null,
+                ContentValues().apply {
+                    put("person_id", personId)
+                    put("face_id", faceId)
+                    put("engine_id", engineId)
+                    put("created_at", System.currentTimeMillis())
+                },
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+            db.rawQuery(
+                "SELECT cluster_id FROM cluster_person WHERE person_id = ? AND engine_id = ?",
+                arrayOf(personId, engineId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    db.insertWithOnConflict(
+                        "not_person_feedback",
+                        null,
+                        ContentValues().apply {
+                            put("face_id", faceId)
+                            put("cluster_id", c.getString(0))
+                        },
+                        SQLiteDatabase.CONFLICT_IGNORE
+                    )
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        val cacheKey = "$engineId|$personId"
+        val cached = reviewSuggestionsCacheByPerson[cacheKey]
+        if (cached != null) {
+            val filtered = cached.items.filterNot {
+                it.face.mediaUri == mediaUri && it.face.faceIndex == faceIndex
+            }
+            reviewSuggestionsCacheByPerson[cacheKey] = cached.copy(items = filtered)
         }
     }
 
@@ -3851,7 +4228,7 @@ class FaceClusterStore private constructor(context: Context) :
     companion object {
         const val DB_NAME = "face_index.db"
         const val DATABASE_NAME = DB_NAME
-        private const val DB_VERSION = 7
+        private const val DB_VERSION = 8
         private const val KEY_GROUPING_DIRTY = "grouping_dirty"
         private const val KEY_GROUPING_ERROR = "grouping_error"
 

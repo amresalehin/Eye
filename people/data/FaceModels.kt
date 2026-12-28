@@ -104,6 +104,18 @@ data class MergeSuggestion(
     val distance: Float
 )
 
+data class PersonReviewSuggestion(
+    val personId: String,
+    val face: StoredFace,
+    val sourcePersonId: String?,
+    val sourcePersonName: String,
+    val sourcePersonFaceCount: Int,
+    val distance: Float
+) {
+    val similarityPercent: Int
+        get() = ((1f - distance.coerceIn(0f, 1f)) * 100f).toInt().coerceIn(0, 100)
+}
+
 data class EngineComparisonFace(
     val faceIndex: Int,
     val bounds: RectF,

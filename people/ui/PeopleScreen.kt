@@ -89,6 +89,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CompareArrows
@@ -108,6 +109,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -170,6 +172,7 @@ import com.amresalehin.emregallery.people.data.MergeSuggestion
 import com.amresalehin.emregallery.people.data.PersonFact
 import com.amresalehin.emregallery.people.data.PersonRelation
 import com.amresalehin.emregallery.people.data.PersonRelationType
+import com.amresalehin.emregallery.people.data.PersonReviewSuggestion
 import com.amresalehin.emregallery.people.data.PersonSummary
 import com.amresalehin.emregallery.people.data.StoredFace
 import com.amresalehin.emregallery.studio.backup.BackupRestoreEvents
@@ -269,7 +272,12 @@ fun PeopleScreen(
         mutableStateOf(store.getCachedVisiblePeople(activeEngineId).orEmpty())
     }
     var hiddenPeople by remember(restoreVersion, activeEngineId) { mutableStateOf<List<PersonSummary>>(emptyList()) }
-    var mergeSuggestions by remember(restoreVersion, activeEngineId) { mutableStateOf<List<MergeSuggestion>>(emptyList()) }
+    var mergeSuggestions by remember(restoreVersion, activeEngineId) {
+        mutableStateOf(store.getCachedMergeSuggestions(activeEngineId).orEmpty())
+    }
+    var isLoadingMergeSuggestions by remember(restoreVersion, activeEngineId) {
+        mutableStateOf(store.getCachedMergeSuggestions(activeEngineId) == null)
+    }
     var recentCorrections by remember(restoreVersion, activeEngineId) { mutableStateOf<List<CorrectionEntry>>(emptyList()) }
     val hasUndoHistory = recentCorrections.isNotEmpty()
     var queryMatchedPersonIds by remember { mutableStateOf<Set<String>?>(null) }
@@ -288,6 +296,14 @@ fun PeopleScreen(
     var coAppearancesLoadedFor by remember(selectedPersonId, storeVersion) { mutableStateOf<String?>(null) }
     var soloMediaUris by remember(selectedPersonId) { mutableStateOf<Set<String>>(emptySet()) }
     var groupMediaUris by remember(selectedPersonId) { mutableStateOf<Set<String>>(emptySet()) }
+    var personReviewSuggestions by remember(selectedPersonId, restoreVersion, activeEngineId) {
+        val cached = selectedPersonId?.let { store.getCachedReviewSuggestionsForPerson(it, activeEngineId) }.orEmpty()
+        mutableStateOf(cached)
+    }
+    var isLoadingPersonReviewSuggestions by remember(selectedPersonId, restoreVersion, activeEngineId) {
+        val hasCached = selectedPersonId?.let { store.getCachedReviewSuggestionsForPerson(it, activeEngineId) != null } ?: true
+        mutableStateOf(!hasCached)
+    }
 
     var renamingPerson by remember { mutableStateOf<PersonSummary?>(null) }
     var mergingPerson by remember { mutableStateOf<PersonSummary?>(null) }
@@ -386,11 +402,62 @@ fun PeopleScreen(
         )
     }
 
-    // Only compute uncapped merge suggestions when the user actually opens the Merge tab
+    // Compute uncapped merge suggestions when the user opens the Merge tab (never wiping on transient errors)
     LaunchedEffect(storeVersion, restoreVersion, isVisible, activeEngineId, activeTab) {
         if (!isVisible || activeTab != PeopleTab.MERGE) return@LaunchedEffect
-        mergeSuggestions = withContext(Dispatchers.Default) {
-            runCatching { store.findMergeSuggestions(activeEngineId) }.getOrDefault(emptyList())
+        val cached = store.getCachedMergeSuggestions(activeEngineId)
+        if (cached != null) {
+            mergeSuggestions = cached
+            isLoadingMergeSuggestions = false
+            return@LaunchedEffect
+        }
+        isLoadingMergeSuggestions = true
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                store.findMergeSuggestions(activeEngineId)
+            }
+            mergeSuggestions = loaded
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Preserve previously loaded suggestions on transient read errors
+        } finally {
+            isLoadingMergeSuggestions = false
+        }
+    }
+
+    // Load per-person review suggestions for the active person detail screen (drives Review tab + badge)
+    LaunchedEffect(selectedPersonId, storeVersion, restoreVersion, isVisible, activeEngineId) {
+        val pid = selectedPersonId
+        if (!isVisible || pid == null) {
+            if (pid == null) {
+                personReviewSuggestions = emptyList()
+                isLoadingPersonReviewSuggestions = false
+            }
+            return@LaunchedEffect
+        }
+        val cached = store.getCachedReviewSuggestionsForPerson(pid, activeEngineId)
+        if (cached != null) {
+            personReviewSuggestions = cached
+            isLoadingPersonReviewSuggestions = false
+            return@LaunchedEffect
+        }
+        isLoadingPersonReviewSuggestions = true
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                store.findReviewSuggestionsForPerson(pid, activeEngineId)
+            }
+            if (selectedPersonId == pid) {
+                personReviewSuggestions = loaded
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Preserve previous review suggestions on transient read errors
+        } finally {
+            if (selectedPersonId == pid) {
+                isLoadingPersonReviewSuggestions = false
+            }
         }
     }
 
@@ -507,6 +574,8 @@ fun PeopleScreen(
                     coAppearances = personCoAppearances,
                     soloMediaUris = soloMediaUris,
                     groupMediaUris = groupMediaUris,
+                    reviewSuggestions = personReviewSuggestions,
+                    isLoadingReviewSuggestions = isLoadingPersonReviewSuggestions,
                     hasUndoHistory = hasUndoHistory,
                     photoByUri = photoByUri,
                     gridColumns = gridColumns.coerceIn(2, 5),
@@ -608,6 +677,37 @@ fun PeopleScreen(
                                 store.splitFacesIntoNewPerson(facePairs, "", activeEngineId)
                             }
                         }
+                    },
+                    onConfirmReviewSuggestion = { suggestion ->
+                        val targetName = selectedPerson.displayName.ifBlank {
+                            if (selectedPerson.isMe) "Me" else "person"
+                        }
+                        personReviewSuggestions = personReviewSuggestions.filterNot {
+                            it.face.mediaUri == suggestion.face.mediaUri && it.face.faceIndex == suggestion.face.faceIndex
+                        }
+                        showMutationSnackbar("Added face to $targetName", undoable = true) {
+                            withContext(Dispatchers.IO) {
+                                store.confirmReviewSuggestion(
+                                    personId = selectedPerson.id,
+                                    mediaUri = suggestion.face.mediaUri,
+                                    faceIndex = suggestion.face.faceIndex,
+                                    engineId = activeEngineId
+                                )
+                            }
+                        }
+                    },
+                    onDismissReviewSuggestion = { suggestion ->
+                        personReviewSuggestions = personReviewSuggestions.filterNot {
+                            it.face.mediaUri == suggestion.face.mediaUri && it.face.faceIndex == suggestion.face.faceIndex
+                        }
+                        scope.launch(Dispatchers.IO) {
+                            store.dismissReviewSuggestion(
+                                personId = selectedPerson.id,
+                                mediaUri = suggestion.face.mediaUri,
+                                faceIndex = suggestion.face.faceIndex,
+                                engineId = activeEngineId
+                            )
+                        }
                     }
                 )
             } else {
@@ -622,6 +722,7 @@ fun PeopleScreen(
                     people = if (activeTab == PeopleTab.HOME) visiblePeople else hiddenPeople,
                     hiddenCount = hiddenPeople.size,
                     mergeSuggestions = mergeSuggestions,
+                    isLoadingMergeSuggestions = isLoadingMergeSuggestions,
                     recentCorrections = recentCorrections,
                     onUndoCorrection = { entry ->
                         scope.launch {
@@ -630,12 +731,12 @@ fun PeopleScreen(
                         }
                     },
                     onAcceptMerge = { suggestion ->
+                        mergeSuggestions = mergeSuggestions.filterNot {
+                            it.source.id == suggestion.source.id || it.target.id == suggestion.source.id
+                        }
                         showMutationSnackbar("Merged similar people", undoable = true) {
                             withContext(Dispatchers.IO) {
                                 store.mergePeople(suggestion.source.id, suggestion.target.id)
-                            }
-                            mergeSuggestions = mergeSuggestions.filterNot {
-                                it.source.id == suggestion.source.id || it.target.id == suggestion.source.id
                             }
                         }
                     },
@@ -826,6 +927,7 @@ private fun PeopleGridView(
     people: List<PersonSummary>,
     hiddenCount: Int,
     mergeSuggestions: List<MergeSuggestion>,
+    isLoadingMergeSuggestions: Boolean,
     recentCorrections: List<CorrectionEntry>,
     onUndoCorrection: (CorrectionEntry) -> Unit,
     onAcceptMerge: (MergeSuggestion) -> Unit,
@@ -1062,7 +1164,20 @@ private fun PeopleGridView(
             Spacer(Modifier.height(4.dp))
 
             if (activeTab == PeopleTab.MERGE) {
-                if (mergeSuggestions.isEmpty()) {
+                if (mergeSuggestions.isEmpty() && isLoadingMergeSuggestions) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomClearance),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (mergeSuggestions.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1082,6 +1197,7 @@ private fun PeopleGridView(
                             Text(
                                 text = "No merge suggestions",
                                 style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -1119,13 +1235,27 @@ private fun PeopleGridView(
                                             horizontalArrangement = Arrangement.SpaceEvenly,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            SuggestionAvatar(s.target)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { onOpenPerson(s.target) }
+                                                    .padding(4.dp)
+                                            ) {
+                                                SuggestionAvatar(s.target)
+                                            }
                                             Icon(
                                                 imageVector = Icons.Outlined.CompareArrows,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
-                                            SuggestionAvatar(s.source)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { onOpenPerson(s.source) }
+                                                    .padding(4.dp)
+                                            ) {
+                                                SuggestionAvatar(s.source)
+                                            }
                                         }
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1585,6 +1715,8 @@ private fun PersonDetailView(
     coAppearances: List<CoAppearanceSummary>,
     soloMediaUris: Set<String>,
     groupMediaUris: Set<String>,
+    reviewSuggestions: List<PersonReviewSuggestion>,
+    isLoadingReviewSuggestions: Boolean,
     hasUndoHistory: Boolean,
     photoByUri: Map<String, MediaItem>,
     gridColumns: Int,
@@ -1608,10 +1740,13 @@ private fun PersonDetailView(
     onRemoveFace: (StoredFace) -> Unit,
     onBulkRemoveFaces: (List<Pair<String, Int>>) -> Unit,
     onBulkMoveFaces: (List<Pair<String, Int>>) -> Unit,
-    onBulkSplitFaces: (List<Pair<String, Int>>) -> Unit
+    onBulkSplitFaces: (List<Pair<String, Int>>) -> Unit,
+    onConfirmReviewSuggestion: (PersonReviewSuggestion) -> Unit,
+    onDismissReviewSuggestion: (PersonReviewSuggestion) -> Unit
 ) {
     val gridState = rememberLazyGridState()
     val rowListState = rememberLazyListState()
+    val reviewListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
     var showDetailViewOptions by remember { mutableStateOf(false) }
@@ -1624,15 +1759,18 @@ private fun PersonDetailView(
     var actionFace by remember { mutableStateOf<StoredFace?>(null) }
     var detailTab by remember(person.id) { mutableStateOf(PersonDetailTab.PHOTOS) }
     val normalizedDetailStyle = normalizeHomeGridStyle(detailGridStyle)
-    val useHomeRows = detailTab != PersonDetailTab.FACES &&
+    val useHomeRows = detailTab == PersonDetailTab.PHOTOS &&
         !detailListView &&
         (normalizedDetailStyle == "mosaic" || normalizedDetailStyle == "masonry")
-    val showBackToTop by remember(useHomeRows, gridState, rowListState) {
+    val showBackToTop by remember(detailTab, useHomeRows, gridState, rowListState, reviewListState) {
         derivedStateOf {
-            if (useHomeRows) {
-                rowListState.firstVisibleItemIndex > 4 || rowListState.firstVisibleItemScrollOffset > 1200
-            } else {
-                gridState.firstVisibleItemIndex > 4 || gridState.firstVisibleItemScrollOffset > 1200
+            when {
+                detailTab == PersonDetailTab.REVIEW ->
+                    reviewListState.firstVisibleItemIndex > 4 || reviewListState.firstVisibleItemScrollOffset > 1200
+                useHomeRows ->
+                    rowListState.firstVisibleItemIndex > 4 || rowListState.firstVisibleItemScrollOffset > 1200
+                else ->
+                    gridState.firstVisibleItemIndex > 4 || gridState.firstVisibleItemScrollOffset > 1200
             }
         }
     }
@@ -1835,9 +1973,13 @@ private fun PersonDetailView(
                         val sp = person.petSpecies.replaceFirstChar { it.uppercase() }
                         if (sp.isNotBlank()) "$sp · " else "Pet · "
                     } else ""
-                    val countUnit = if (detailTab == PersonDetailTab.FACES) "faces" else "photos"
+                    val subtitleText = when (detailTab) {
+                        PersonDetailTab.FACES -> "$petBadge${orderedMedia.size} faces"
+                        PersonDetailTab.REVIEW -> "$petBadge${reviewSuggestions.size} to review"
+                        PersonDetailTab.PHOTOS -> "$petBadge${orderedMedia.size} photos"
+                    }
                     Text(
-                        text = "$petBadge${orderedMedia.size} $countUnit",
+                        text = subtitleText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1845,18 +1987,20 @@ private fun PersonDetailView(
                         modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
-                IconButton(
-                    onClick = { showDetailViewOptions = true },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("person_detail_view_options_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = "View options",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (detailTab != PersonDetailTab.REVIEW) {
+                    IconButton(
+                        onClick = { showDetailViewOptions = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("person_detail_view_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "View options",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 Box {
                     IconButton(
@@ -1940,7 +2084,7 @@ private fun PersonDetailView(
 
             // Single Auto-Hiding Centered Filter Row (With, Date, Folder, Relations, Notes)
             AnimatedVisibility(
-                visible = showDetailFilterRow && !inSelectionMode,
+                visible = showDetailFilterRow && !inSelectionMode && detailTab != PersonDetailTab.REVIEW,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -2022,7 +2166,166 @@ private fun PersonDetailView(
                 }
             }
 
-            if (orderedItems.isEmpty()) {
+            if (detailTab == PersonDetailTab.REVIEW) {
+                if (reviewSuggestions.isEmpty() && isLoadingReviewSuggestions) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomClearance),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else if (reviewSuggestions.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = bottomClearance),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(38.dp)
+                            )
+                            Text(
+                                text = "No review suggestions",
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            flingBehavior = rememberGalleryFlingBehavior(),
+                            state = reviewListState,
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 6.dp,
+                                bottom = bottomClearance + 16.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("person_detail_review_list")
+                        ) {
+                            items(
+                                reviewSuggestions,
+                                key = { "${it.face.mediaUri}#${it.face.faceIndex}" }
+                            ) { suggestion ->
+                                val photoItem = photoByUri[suggestion.face.mediaUri]
+                                val faceBounds = remember(suggestion.face) {
+                                    android.graphics.RectF(
+                                        suggestion.face.boxLeft,
+                                        suggestion.face.boxTop,
+                                        suggestion.face.boxRight,
+                                        suggestion.face.boxBottom
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            PeopleFaceThumbnail(
+                                                mediaUri = suggestion.face.mediaUri,
+                                                faceIndex = suggestion.face.faceIndex,
+                                                engineId = suggestion.face.engineId,
+                                                bounds = faceBounds,
+                                                fallbackText = suggestion.sourcePersonName,
+                                                modifier = Modifier
+                                                    .size(64.dp)
+                                                    .clip(CircleShape)
+                                                    .then(
+                                                        if (photoItem != null) {
+                                                            Modifier.clickable {
+                                                                onOpenPhoto(photoItem, listOf(photoItem))
+                                                            }
+                                                        } else {
+                                                            Modifier
+                                                        }
+                                                    )
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${suggestion.similarityPercent}% match",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val sourceLabel = when {
+                                                    suggestion.sourcePersonName.isNotBlank() ->
+                                                        "Currently ${suggestion.sourcePersonName}"
+                                                    suggestion.sourcePersonFaceCount > 1 ->
+                                                        "Unnamed · ${suggestion.sourcePersonFaceCount} faces"
+                                                    else -> "Unassigned face"
+                                                }
+                                                Text(
+                                                    text = sourceLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            PeopleMinimalPill(
+                                                label = "Same person",
+                                                selected = true,
+                                                onClick = { onConfirmReviewSuggestion(suggestion) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            PeopleMinimalPill(
+                                                label = "Different",
+                                                selected = false,
+                                                onClick = { onDismissReviewSuggestion(suggestion) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HomeFastScrollbar(
+                            listState = reviewListState,
+                            topContentPadding = 6.dp,
+                            bottomContentPadding = bottomClearance + 16.dp,
+                            thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else if (orderedItems.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -2296,8 +2599,11 @@ private fun PersonDetailView(
             visible = showBackToTop,
             onClick = {
                 scope.launch {
-                    if (useHomeRows) rowListState.scrollToItem(0)
-                    else gridState.scrollToItem(0)
+                    when {
+                        detailTab == PersonDetailTab.REVIEW -> reviewListState.scrollToItem(0)
+                        useHomeRows -> rowListState.scrollToItem(0)
+                        else -> gridState.scrollToItem(0)
+                    }
                 }
             },
             bottomPadding = bottomClearance + 8.dp
@@ -2373,7 +2679,13 @@ private fun PersonDetailView(
         } else {
             PersonDetailFloatingNavigationBar(
                 current = detailTab,
-                onSelect = { detailTab = it },
+                onSelect = { tab ->
+                    if (tab == PersonDetailTab.REVIEW) {
+                        selectedMediaUris = emptySet()
+                    }
+                    detailTab = tab
+                },
+                reviewBadgeCount = reviewSuggestions.size,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()

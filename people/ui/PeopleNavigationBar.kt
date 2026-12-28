@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.Face
@@ -88,7 +89,8 @@ internal enum class PeopleTab(val label: String, val icon: ImageVector) {
 
 internal enum class PersonDetailTab(val label: String, val icon: ImageVector) {
     PHOTOS("Photos", Icons.Outlined.Photo),
-    FACES("Faces", Icons.Outlined.Face)
+    FACES("Faces", Icons.Outlined.Face),
+    REVIEW("Review", Icons.Outlined.AutoAwesome)
 }
 
 internal val PEOPLE_FLOATING_BAR_CLEARANCE = 96.dp
@@ -370,6 +372,7 @@ internal fun PeopleFloatingNavigationBar(
 internal fun PersonDetailFloatingNavigationBar(
     current: PersonDetailTab,
     onSelect: (PersonDetailTab) -> Unit,
+    reviewBadgeCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     PeopleCapsuleBottomNavigationBar(
@@ -378,6 +381,7 @@ internal fun PersonDetailFloatingNavigationBar(
                 label = tab.label,
                 icon = tab.icon,
                 selected = current == tab,
+                badgeCount = if (tab == PersonDetailTab.REVIEW) reviewBadgeCount else 0,
                 testTag = "person_detail_nav_${tab.label.lowercase(Locale.ROOT)}",
                 onClick = { onSelect(tab) }
             )

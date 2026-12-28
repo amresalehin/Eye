@@ -532,4 +532,87 @@ class FaceClusterStoreFeaturesTest {
         )
         assertEquals(2, store.indexedFaceCount(engineId))
     }
+
+    @Test
+    fun mergeSuggestions_survivesMissingClusterSummaryAndTightQueryCacheIsolation() {
+        val embA1 = unitVec(1f, 0.0f)
+        val embA2 = unitVec(0.998f, 0.05f)
+        val embB1 = unitVec(0.96f, 0.28f) // cosine distance ~0.04 from A
+        val embB2 = unitVec(0.955f, 0.295f)
+
+        store.replaceFacesForMedia("content://ms/1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA1)), 1000L, engineId)
+        store.replaceFacesForMedia("content://ms/2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA2)), 2000L, engineId)
+        store.replaceFacesForMedia("content://ms/3", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB1)), 3000L, engineId)
+        store.replaceFacesForMedia("content://ms/4", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embB2)), 4000L, engineId)
+
+        // Manually split/create people (which creates cluster_person rows without cluster_summary rows)
+        val personA = store.createPersonWithName("Alice", engineId)
+        store.assignFacesToPerson(listOf("content://ms/1" to 0, "content://ms/2" to 0), personA, engineId)
+        val personB = store.splitFacesIntoNewPerson(listOf("content://ms/3" to 0, "content://ms/4" to 0), "", engineId)
+        assertNotEquals(personA, personB)
+
+        // A strict custom maxDistance query must NOT poison the default cache with emptyList()
+        val strictEmpty = store.findMergeSuggestions(engineId = engineId, maxDistance = 0.001)
+        assertTrue(strictEmpty.isEmpty())
+
+        // Default query must still find the pair by falling back to face embeddings when cluster_summary is missing
+        val suggestions = store.findMergeSuggestions(engineId = engineId)
+        assertEquals(1, suggestions.size)
+        assertEquals(personA, suggestions.first().target.id)
+        assertEquals(personB, suggestions.first().source.id)
+
+        // Cache hit should match
+        val cached = store.getCachedMergeSuggestions(engineId)
+        assertNotNull(cached)
+        assertEquals(1, cached!!.size)
+    }
+
+    @Test
+    fun personReviewSuggestions_findsSingletonsExcludesSamePhotoAndSupportsConfirmAndDismiss() {
+        val embA1 = unitVec(1f, 0.0f)
+        val embA2 = unitVec(0.999f, 0.04f)
+        val embCandidate1 = unitVec(0.95f, 0.31f) // ~0.05 distance (close singleton)
+        val embCandidate2 = unitVec(0.92f, 0.39f) // ~0.08 distance (close singleton)
+        val embSamePhoto = unitVec(0.98f, 0.19f)  // very close, but in same still photo as person A
+        val embDistant = unitVec(0.0f, 1.0f)      // orthogonal (should not be suggested)
+
+        // Person A has 2 photos; photo 2 also contains another face (same-photo conflict)
+        store.replaceFacesForMedia("content://rev/a1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA1)), 1000L, engineId)
+        store.replaceFacesForMedia(
+            "content://rev/a2",
+            listOf(
+                RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embA2),
+                RawFaceDetection(0.5f, 0.1f, 0.8f, 0.4f, 0.95f, embedding = embSamePhoto)
+            ),
+            2000L,
+            engineId
+        )
+        // Two singletons (1 face each) + one distant face
+        store.replaceFacesForMedia("content://rev/cand1", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embCandidate1)), 3000L, engineId)
+        store.replaceFacesForMedia("content://rev/cand2", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embCandidate2)), 4000L, engineId)
+        store.replaceFacesForMedia("content://rev/other", listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.95f, embedding = embDistant)), 5000L, engineId)
+
+        // Strict threshold keeps candidates as separate singletons
+        store.reclusterAll(distanceThreshold = 0.02, engineId = engineId)
+        val personAId = store.facesForMedia("content://rev/a1", engineId).first().personId!!
+
+        val suggestions = store.findReviewSuggestionsForPerson(personId = personAId, engineId = engineId, maxDistance = 0.15)
+        assertEquals(2, suggestions.size)
+        // Ordered closest first; same-photo face and distant face must be excluded
+        assertEquals("content://rev/cand1", suggestions[0].face.mediaUri)
+        assertEquals("content://rev/cand2", suggestions[1].face.mediaUri)
+        assertTrue(suggestions.none { it.face.mediaUri == "content://rev/a2" })
+        assertTrue(suggestions.none { it.face.mediaUri == "content://rev/other" })
+
+        // Confirm first suggestion -> face is assigned to personA and disappears from review queue
+        store.confirmReviewSuggestion(personAId, "content://rev/cand1", 0, engineId)
+        assertTrue("content://rev/cand1" in store.mediaUrisForPerson(personAId))
+        val afterConfirm = store.findReviewSuggestionsForPerson(personId = personAId, engineId = engineId, maxDistance = 0.15)
+        assertEquals(listOf("content://rev/cand2"), afterConfirm.map { it.face.mediaUri })
+
+        // Dismiss second suggestion -> permanently removed from review queue
+        store.dismissReviewSuggestion(personAId, "content://rev/cand2", 0, engineId)
+        val afterDismiss = store.findReviewSuggestionsForPerson(personId = personAId, engineId = engineId, maxDistance = 0.15)
+        assertTrue(afterDismiss.isEmpty())
+    }
 }

@@ -246,10 +246,15 @@ object FaceRecognitionSettings {
 
     fun setRecognitionDistance(context: Context, engineId: String = getActiveEngine(context), value: Float) {
         val key = "${keyPrefix(engineId)}_recognition_distance"
+        val clamped = value.coerceIn(0.25f, 0.75f)
+        val prev = prefs(context).getFloat(key, defaultRecognitionDistance(engineId))
         prefs(context).edit()
-            .putFloat(key, value.coerceIn(0.25f, 0.75f))
+            .putFloat(key, clamped)
             .putBoolean(KEY_THRESHOLD_MIGRATED_V2, true)
             .apply()
+        if (kotlin.math.abs(prev - clamped) > 1e-4f) {
+            FaceStoreEvents.notifyPeopleUpdated()
+        }
     }
 
     fun minGroupFaces(context: Context, engineId: String = getActiveEngine(context)): Int {
@@ -259,7 +264,12 @@ object FaceRecognitionSettings {
 
     fun setMinGroupFaces(context: Context, engineId: String = getActiveEngine(context), value: Int) {
         val key = "${keyPrefix(engineId)}_min_group_faces"
-        prefs(context).edit().putInt(key, value.coerceIn(1, 20)).apply()
+        val clamped = value.coerceIn(1, 20)
+        val prev = prefs(context).getInt(key, YoloFaceConstants.DEFAULT_MIN_GROUP_FACES)
+        prefs(context).edit().putInt(key, clamped).apply()
+        if (prev != clamped) {
+            FaceStoreEvents.notifyPeopleUpdated()
+        }
     }
 
     fun isIndexAllFolders(context: Context): Boolean =

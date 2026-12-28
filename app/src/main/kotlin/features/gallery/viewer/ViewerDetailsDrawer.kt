@@ -410,6 +410,7 @@ fun ViewerDetailsDrawer(
     onOpenTag: (String) -> Unit = {},
     onOpenAlbum: (String) -> Unit = {},
     onOpenRelatedMedia: ((String) -> Unit)? = null,
+    onSeekVideo: ((Long) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -798,6 +799,8 @@ fun ViewerDetailsDrawer(
                         OverviewTabContent(
                             item = item,
                             ocrResult = detailsState.selectedOcrResult,
+                            onSeekVideo = onSeekVideo,
+                            onCloseDrawer = onClose,
                             onCopyOcrText = { detailsState.copyOcrText() },
                             customAlbums = customAlbums,
                             customTags = customTags,

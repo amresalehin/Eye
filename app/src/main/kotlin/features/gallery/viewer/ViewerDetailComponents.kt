@@ -799,6 +799,8 @@ fun OverviewTabContent(
     onOpenAlbum: (String) -> Unit = {},
     onOpenRelatedMedia: ((String) -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
+    onSeekVideo: ((Long) -> Unit)? = null,
+    onCloseDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1075,6 +1077,18 @@ fun OverviewTabContent(
                 onAddToNamedAlbum = onAddToNamedAlbum,
                 onOpenAiSettings = onOpenAiSettings
             )
+        }
+
+        // 2c. Video Transcript Card (tap-to-seek timestamped transcript for videos)
+        if (item.isVideo) {
+            item(key = "overview_video_transcript") {
+                VideoTranscriptCard(
+                    item = item,
+                    onSeekVideo = onSeekVideo,
+                    onCloseDrawer = onCloseDrawer,
+                    onOpenAiSettings = onOpenAiSettings
+                )
+            }
         }
 
         // Hide the entire People section when indexing completed without detecting faces.

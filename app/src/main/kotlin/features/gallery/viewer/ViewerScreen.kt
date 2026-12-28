@@ -1484,6 +1484,7 @@ fun ViewerScreen(
                     onOpenAiSettings = onOpenAiSettings,
                     onOpenTag = onOpenTag,
                     onOpenAlbum = onOpenAlbum,
+                    onSeekVideo = if (item.isVideo) ({ positionMs -> videoState.seekTo(positionMs) }) else null,
                     onOpenRelatedMedia = { targetUri ->
                         val normalizedTarget = targetUri.trim()
                         if (onOpenRelatedMedia != null) {

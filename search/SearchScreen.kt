@@ -201,8 +201,26 @@ fun SearchScreen(
     var rediscoverShuffleSeed by remember { mutableIntStateOf(0) }
     var activeSuggestionNoteFile by remember { mutableStateOf<java.io.File?>(null) }
 
-    val rediscoverItems = remember(allMedia, rediscoverShuffleSeed) {
-        computeRediscoverItems(allMedia, shuffleSeed = rediscoverShuffleSeed)
+    val rediscoverItems by produceState(
+        initialValue = emptyList<SearchRediscoverItem>(),
+        key1 = allMedia,
+        key2 = rediscoverShuffleSeed
+    ) {
+        value = if (allMedia.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                computeRediscoverItems(allMedia, shuffleSeed = rediscoverShuffleSeed)
+            }
+        }
+    }
+
+    LaunchedEffect(allMedia, allMediaByUri) {
+        if (allMedia.isNotEmpty()) {
+            withContext(Dispatchers.Default) {
+                searchEngine.prewarmSnapshot(allMedia, allMediaByUri)
+            }
+        }
     }
 
     // Search & Filter State
@@ -262,19 +280,11 @@ fun SearchScreen(
     // Collapsed Date Groups State for State C
     val collapsedGroups = remember { mutableStateMapOf<Long, Boolean>() }
 
-    // Discovery Data for State A — seed immediately from in-memory metadata so tapping
-    // the search bar displays suggestions on the very first frame without waiting for DB I/O.
+    // Discovery Data for State A — peek cached discovery in 0ms on the UI thread (zero
+    // full-library scans during composition); if uncached, the effect below populates the
+    // fast in-memory pass on Dispatchers.Default before SQLite-backed sections finish.
     var discoveryData by remember {
-        mutableStateOf<DiscoveryData?>(
-            if (allMedia.isNotEmpty()) {
-                searchEngine.getInstantDiscoveryContent(
-                    media = allMedia,
-                    customAlbums = customAlbums,
-                    customTagsMap = customTagsMap,
-                    favourites = favourites
-                )
-            } else null
-        )
+        mutableStateOf<DiscoveryData?>(searchEngine.peekCachedDiscoveryContent())
     }
 
     // Live Suggestions for State B
@@ -427,6 +437,16 @@ fun SearchScreen(
         faceStoreUpdateTick
     ) {
         if (stage == SearchStage.DISCOVERY || discoveryData == null) {
+            if (discoveryData == null && allMedia.isNotEmpty()) {
+                discoveryData = withContext(Dispatchers.Default) {
+                    searchEngine.getInstantDiscoveryContent(
+                        media = allMedia,
+                        customAlbums = customAlbums,
+                        customTagsMap = customTagsMap,
+                        favourites = favourites
+                    )
+                }
+            }
             discoveryData = searchEngine.getDiscoveryContent(
                 media = allMedia,
                 customAlbums = customAlbums,
@@ -463,7 +483,7 @@ fun SearchScreen(
         faceStoreUpdateTick
     ) {
         if (stage == SearchStage.TYPING && query.isNotBlank()) {
-            delay(80) // Debounce typing; LaunchedEffect automatically cancels stale requests
+            delay(45) // Debounce typing; LaunchedEffect automatically cancels stale requests
             val suggestions = searchEngine.getLiveSuggestions(
                 query = query,
                 media = allMedia,
@@ -518,7 +538,7 @@ fun SearchScreen(
                 isSemanticEnrichmentRunning = true
                 try {
                     if (isNewUserInput && query.isNotBlank()) {
-                        delay(180L)
+                        delay(16L)
                     }
                     val enrichedResults = searchEngine.searchMedia(
                         query = query,

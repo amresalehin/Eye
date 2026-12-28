@@ -1079,4 +1079,35 @@ class SearchEngineTest {
         assertTrue("Expected color:blue suggestion", "color:blue" in targets)
         assertTrue("Expected color:black suggestion", "color:black" in targets)
     }
+
+    @Test
+    fun prewarmSnapshotAndLiveColorSuggestionsWorkCleanly() = runBlocking {
+        searchEngine.prewarmSnapshot(sampleMedia)
+        val instant = searchEngine.getInstantDiscoveryContent(
+            media = sampleMedia,
+            customAlbums = sampleAlbums,
+            customTagsMap = sampleTags,
+            favourites = setOf(sampleMedia.first().uri)
+        )
+        assertTrue(instant.folders.isNotEmpty())
+        assertTrue(instant.categories.any { it.id == "cat_photos" && it.itemCount == 2 })
+        assertTrue(instant.categories.any { it.id == "cat_videos" && it.itemCount == 1 })
+        assertTrue(instant.categories.any { it.id == "cat_favs" && it.itemCount == 1 })
+
+        val colorSuggestions = searchEngine.getLiveSuggestions(
+            query = "blue",
+            media = sampleMedia,
+            recentSearches = emptyList(),
+            customAlbums = emptyList(),
+            customTagsMap = emptyMap(),
+            customPeopleMap = emptyMap()
+        )
+        assertTrue(
+            "Expected instant color filter suggestion for 'blue'",
+            colorSuggestions.any {
+                it.type == SuggestionType.OPERATOR &&
+                    it.targetFilter?.selectedColor == "blue"
+            }
+        )
+    }
 }

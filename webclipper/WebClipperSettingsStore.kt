@@ -118,10 +118,10 @@ internal object WebClipperSettingsStore {
                     val rules = if (rulesRaw == null) WebClipperSettings.defaultRules() else WebClipperSettingsJsonCodec.parseRulesJson(rulesRaw)
                     val listsRaw = prefs.getString(KEY_LISTS_JSON, null)
                         ?: vaultCfg?.optJSONArray(KEY_LISTS_JSON)?.toString()
-                    val lists = listsRaw?.let(::parseListsJson).orEmpty()
+                    val lists = listsRaw?.let(WebClipperSettingsJsonCodec::parseListsJson).orEmpty()
                     val smartRaw = prefs.getString(KEY_SMART_LISTS_JSON, null)
                         ?: vaultCfg?.optJSONArray(KEY_SMART_LISTS_JSON)?.toString()
-                    val smartLists = smartRaw?.let(::parseSmartListsJson).orEmpty()
+                    val smartLists = smartRaw?.let(WebClipperSettingsJsonCodec::parseSmartListsJson).orEmpty()
 
                     val loaded = WebClipperSettings(
                         duplicatePolicy = DuplicateClipPolicy.fromKey(

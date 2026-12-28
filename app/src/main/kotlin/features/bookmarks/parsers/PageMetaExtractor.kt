@@ -7,7 +7,7 @@ import org.jsoup.nodes.Document
 /**
  * JSON-LD, OpenGraph, and HTML `<meta>` tag metadata extractor for clipped web pages.
  */
-internal object ReadItLaterMetadataExtractor {
+internal object BookmarkMetadataExtractor {
 
     data class JsonLdMeta(
         val title: String? = null,
@@ -33,13 +33,13 @@ internal object ReadItLaterMetadataExtractor {
             val objects = flattenJsonLd(raw)
             for (obj in objects) {
                 if (title == null) {
-                    title = ReadItLaterParserUtils.firstNonBlank(obj.optString("headline"), obj.optString("name"))
+                    title = BookmarkParserUtils.firstNonBlank(obj.optString("headline"), obj.optString("name"))
                 }
                 if (description == null) {
                     description = obj.optString("description").trim().takeIf { it.isNotBlank() }
                 }
                 if (publishedIso == null) {
-                    publishedIso = ReadItLaterParserUtils.firstNonBlank(obj.optString("datePublished"), obj.optString("uploadDate"))
+                    publishedIso = BookmarkParserUtils.firstNonBlank(obj.optString("datePublished"), obj.optString("uploadDate"))
                 }
                 if (author == null) {
                     author = extractJsonLdAuthor(obj.opt("author"))

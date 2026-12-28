@@ -32,7 +32,7 @@ import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
 import com.amresalehin.emregallery.files.explorer.FileExplorerToolsEngine
 import com.amresalehin.emregallery.video.VideoEditorRequest
 import com.amresalehin.emregallery.video.VideoEditorScreen
-import com.amresalehin.emregallery.imagestudio.ImageToolboxRequest
+import com.amresalehin.emregallery.imagestudio.ImageStudioRequest
 import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
 import com.amresalehin.emregallery.core.catalog.MediaLibraryState
 import com.amresalehin.emregallery.core.preferences.PresentationOptions
@@ -58,7 +58,7 @@ import com.amresalehin.emregallery.people.ui.PeopleScreen
 import com.amresalehin.emregallery.notes.TagTreeScreen
 import com.amresalehin.emregallery.batchorganizer.BatchOrganizerScreen
 import com.amresalehin.emregallery.datefixer.DateFixerScreen
-import com.amresalehin.emregallery.imagestudio.ImageToolboxScreen
+import com.amresalehin.emregallery.imagestudio.ImageStudioScreen
 
 /**
  * Routes and hosts all non-viewer app destinations, keeping persistent off-screen subtrees
@@ -519,8 +519,8 @@ fun EmreDestinationHost(
         }
 
         Destination.IMAGE_TOOLBOX -> {
-            val toolboxRequest = navState.imageToolboxRequest ?: ImageToolboxRequest()
-            ImageToolboxScreen(
+            val toolboxRequest = navState.imageStudioRequest ?: ImageStudioRequest()
+            ImageStudioScreen(
                 request = toolboxRequest,
                 allGalleryMedia = visibleMediaState.homeVisibleMedia,
                 onBack = onBack,

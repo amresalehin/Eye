@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  * or LFM2.5-VL 450M). Results are stored under `engine_id = "deep_read_vlm"` so they coexist
  * cleanly with Tier-1 (PP-OCRv5 / ML Kit / Tesseract) results and are automatically indexed into FTS5.
  */
-object DeepReadOcrEngine {
+object VlmOcrEngine {
 
     const val ENGINE_ID = "deep_read_vlm"
     const val LANGUAGE_CODE = "markdown"
@@ -36,8 +36,8 @@ object DeepReadOcrEngine {
     fun recognizeDocument(
         context: Context,
         uri: Uri,
-        model: DeepReadModel = DeepReadModelManager.getSelectedModel(context),
-        backend: DeepReadBackend = LlamaCppBridge
+        model: VlmOcrModel = VlmModelManager.getSelectedModel(context),
+        backend: VlmOcrBackend = LlamaCppBridge
     ): OcrLanguageResult {
         if (model.supportsGeneralVision) {
             return OcrLanguageResult(
@@ -49,7 +49,7 @@ object DeepReadOcrEngine {
                 modelId = model.id
             )
         }
-        if (!DeepReadModelManager.isModelInstalled(context, model)) {
+        if (!VlmModelManager.isModelInstalled(context, model)) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
                 languageName = "Deep Read (${model.shortName})",
@@ -98,8 +98,8 @@ object DeepReadOcrEngine {
     fun recognizeDocument(
         context: Context,
         bitmap: Bitmap,
-        model: DeepReadModel = DeepReadModelManager.getSelectedModel(context),
-        backend: DeepReadBackend = LlamaCppBridge
+        model: VlmOcrModel = VlmModelManager.getSelectedModel(context),
+        backend: VlmOcrBackend = LlamaCppBridge
     ): OcrLanguageResult {
         if (model.supportsGeneralVision) {
             return OcrLanguageResult(
@@ -111,7 +111,7 @@ object DeepReadOcrEngine {
                 modelId = model.id
             )
         }
-        if (!DeepReadModelManager.isModelInstalled(context, model)) {
+        if (!VlmModelManager.isModelInstalled(context, model)) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
                 languageName = "Deep Read (${model.shortName})",
@@ -132,9 +132,9 @@ object DeepReadOcrEngine {
             )
         }
 
-        val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
-        val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
-        val prompt = DeepReadModelManager.resolveOcrPrompt(context, model)
+        val modelPath = VlmModelManager.ggufFile(context, model).absolutePath
+        val mmprojPath = VlmModelManager.mmprojFile(context, model).absolutePath
+        val prompt = VlmModelManager.resolveOcrPrompt(context, model)
         var tempImage: File? = null
         var ownedScaled: Bitmap? = null
         var ownedRotated: Bitmap? = null

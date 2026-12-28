@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.amresalehin.emregallery.notes.KnowledgeLinkEvents
 import com.amresalehin.emregallery.notes.KnowledgeUri
 import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.notes.SidecarTagCodec
 import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
@@ -343,7 +343,7 @@ fun KnowledgeVaultIndexingCard(
                 runCatching {
                     KnowledgeVaultManager.getAllKnowledgeRoots(context.applicationContext)
                         .sumOf { (root, _) ->
-                            TagSpacesSidecarCodec.cleanOrphanSidecars(root, dryRun = false)
+                            SidecarTagCodec.cleanOrphanSidecars(root, dryRun = false)
                         }
                 }.getOrDefault(0)
             }

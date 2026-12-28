@@ -37,7 +37,7 @@ data class FileSidecarMeta(
     val appName: String = "Emre"
 )
 
-object TagSpacesSidecarCodec {
+object SidecarTagCodec {
 
     const val META_FOLDER = ".ts"
     const val FOLDER_META_FILE = "tsm.json"

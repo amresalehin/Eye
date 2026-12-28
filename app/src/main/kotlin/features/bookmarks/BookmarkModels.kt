@@ -3,7 +3,7 @@ package com.amresalehin.emregallery.bookmarks
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emregallery.notes.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.notes.SidecarTagCodec
 
 enum class DuplicateClipPolicy(val key: String, val label: String, val description: String) {
     OVERWRITE(
@@ -147,7 +147,7 @@ internal fun normalizeBookmarkAiSettings(settings: WebClipperSettings): WebClipp
     )
 
 internal fun normalizeBookmarkTag(raw: String): String? =
-    TagSpacesSidecarCodec.sanitizeTagTitle(raw.trim().trimStart('#'))
+    SidecarTagCodec.sanitizeTagTitle(raw.trim().trimStart('#'))
 
 internal fun normalizeBookmarkTags(rawTags: Iterable<String>): List<String> {
     val unique = LinkedHashMap<String, String>()

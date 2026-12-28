@@ -17,7 +17,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.io.File
 import com.amresalehin.emregallery.ai.graph.KnowledgeGraphExtractor
-import com.amresalehin.emregallery.ai.research.EmreKhojContentChunker
+import com.amresalehin.emregallery.ai.research.ResearchContentChunker
 import com.amresalehin.emregallery.ai.agent.*
 import com.amresalehin.emregallery.notes.*
 
@@ -94,7 +94,7 @@ internal object UnifiedKnowledgeFileIndexer {
                     }
                     continue
                 }
-                val ext = TagSpacesSidecarCodec.extractFileExtension(child.name)
+                val ext = SidecarTagCodec.extractFileExtension(child.name)
                 if (ext !in effectiveExtensions || child.length() !in 1L..maxFileSizeBytes) {
                     continue
                 }
@@ -211,7 +211,7 @@ internal object UnifiedKnowledgeFileIndexer {
         rescanAll: Boolean = false,
         forceAudioTranscription: Boolean = false
     ): UnifiedKnowledgeIndexer.FileIndexOutcome {
-        val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+        val ext = SidecarTagCodec.extractFileExtension(file.name)
         val canonicalUri = if (isVaultRoot && (ext == "md" || ext == "markdown" || ext == "org")) {
             KnowledgeUri.forNote(file.absolutePath)
         } else {
@@ -288,13 +288,13 @@ internal object UnifiedKnowledgeFileIndexer {
             }
         }
 
-        val sidecar = TagSpacesSidecarCodec.readFileSidecar(file)
+        val sidecar = SidecarTagCodec.readFileSidecar(file)
         val sidecarTags = sidecar?.tags?.map { it.title }.orEmpty()
-        val filenameTags = TagSpacesSidecarCodec.extractFilenameTags(file.name)
+        val filenameTags = SidecarTagCodec.extractFilenameTags(file.name)
         val parentFolderTags = file.parentFile?.let { parent ->
             val pKey = parent.absolutePath
             parentTagCache?.get(pKey) ?: run {
-                val loaded = TagSpacesSidecarCodec.readFileSidecar(parent)?.tags?.map { t -> t.title }.orEmpty()
+                val loaded = SidecarTagCodec.readFileSidecar(parent)?.tags?.map { t -> t.title }.orEmpty()
                 parentTagCache?.put(pKey, loaded)
                 loaded
             }
@@ -350,7 +350,7 @@ internal object UnifiedKnowledgeFileIndexer {
         val chunkHashes = if (doc.chunkHashes.size == doc.chunks.size) {
             doc.chunkHashes
         } else {
-            doc.chunks.map { EmreKhojContentChunker.sha256(it) }
+            doc.chunks.map { ResearchContentChunker.sha256(it) }
         }
         val assembled = arrayOfNulls<FloatArray>(doc.chunks.size)
         val missingIndices = ArrayList<Int>()

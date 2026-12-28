@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.browser.adblock
 
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import com.amresalehin.emregallery.core.preferences.BraveShieldsBlockingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsBlockingMode
 import java.io.ByteArrayInputStream
 import java.util.Locale
 
@@ -111,7 +111,7 @@ internal object AdBlockRequestFilter {
     ): Boolean {
         if (url.isBlank()) return false
         val cfg = AdBlockStatsTracker.activeConfig
-        if (cfg.shieldsBlockingMode == BraveShieldsBlockingMode.DISABLED || !cfg.adBlockingEnabled) {
+        if (cfg.shieldsBlockingMode == ShieldsBlockingMode.DISABLED || !cfg.adBlockingEnabled) {
             return false
         }
         if (sourceUrl.isNotBlank() && !AdBlockStatsTracker.isShieldsEnabledForUrl(sourceUrl)) {
@@ -137,17 +137,17 @@ internal object AdBlockRequestFilter {
         }
 
         // 3. Aggressive mode: block first-party & third-party tracker/ad subdomains
-        if (cfg.shieldsBlockingMode == BraveShieldsBlockingMode.AGGRESSIVE && host.isNotBlank()) {
+        if (cfg.shieldsBlockingMode == ShieldsBlockingMode.AGGRESSIVE && host.isNotBlank()) {
             for (prefix in AdBlockRuleCatalog.AGGRESSIVE_TRACKER_PREFIXES) {
                 if (host.startsWith(prefix)) return true
             }
         }
 
         // 4. Primary engine: Brave's native adblock-rust (EasyList + EasyPrivacy + Brave + uBO + custom rules)
-        if (AdBlockStatsTracker.braveReady) {
+        if (AdBlockStatsTracker.adBlockReady) {
             val effectiveSource = sourceUrl.ifBlank { "https://example.invalid/" }
             val matched = runCatching {
-                BraveAdBlockNative.nativeCheckNetworkRequest(url, effectiveSource, requestType, method)
+                AdBlockNative.nativeCheckNetworkRequest(url, effectiveSource, requestType, method)
             }.getOrDefault(false)
             if (matched) return true
         }

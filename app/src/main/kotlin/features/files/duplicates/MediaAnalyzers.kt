@@ -219,7 +219,7 @@ internal object DuplicateMediaAnalyzers {
     suspend fun findBadExtensionsParallel(
         candidates: List<ScannedCandidate>,
         onProgress: (DuplicateScanProgress) -> Unit
-    ): List<KrokietFlatItem> {
+    ): List<CleanupFlatItem> {
         val doneCount = AtomicInteger(0)
         val total = candidates.size
 
@@ -241,7 +241,7 @@ internal object DuplicateMediaAnalyzers {
             if (sig != null && currentExt !in sig.validExtensions) {
                 val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
                 val shownCurrent = if (currentExt.isEmpty()) "(none)" else ".$currentExt"
-                KrokietFlatItem(
+                CleanupFlatItem(
                     entry = entry,
                     badge = "$shownCurrent → .${sig.preferredExtension}",
                     detail = File(entry.path).parent ?: entry.path,
@@ -257,7 +257,7 @@ internal object DuplicateMediaAnalyzers {
     suspend fun findBrokenFilesParallel(
         candidates: List<ScannedCandidate>,
         onProgress: (DuplicateScanProgress) -> Unit
-    ): List<KrokietFlatItem> {
+    ): List<CleanupFlatItem> {
         val doneCount = AtomicInteger(0)
         val total = candidates.size
 
@@ -277,7 +277,7 @@ internal object DuplicateMediaAnalyzers {
             }
             if (reason != null) {
                 val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
-                KrokietFlatItem(
+                CleanupFlatItem(
                     entry = entry,
                     badge = reason,
                     detail = File(entry.path).parent ?: entry.path,

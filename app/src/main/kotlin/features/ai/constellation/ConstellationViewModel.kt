@@ -22,7 +22,7 @@ import com.amresalehin.emregallery.ai.embeddings.*
 
 /**
  * Preserved compatibility cache hook cleared during backup/restore by
- * [com.amresalehin.emregallery.backup.IntelligenceBackupManager].
+ * [com.amresalehin.emregallery.backup.AiBackupManager].
  */
 internal object ConstellationOverviewSnapshotCache {
     private const val PREFS_NAME = "knowledge_overview_snapshot_cache"

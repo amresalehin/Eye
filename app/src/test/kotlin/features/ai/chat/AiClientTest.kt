@@ -38,11 +38,11 @@ import com.amresalehin.emregallery.ai.settings.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class CustomAiFeatureTest {
+class AiClientTest {
 
     private lateinit var context: Context
     private lateinit var server: MockWebServer
-    private lateinit var client: CustomAiClient
+    private lateinit var client: AiClient
     private lateinit var aiStore: AiMetadataStore
 
     @Before
@@ -50,7 +50,7 @@ class CustomAiFeatureTest {
         context = ApplicationProvider.getApplicationContext()
         server = MockWebServer()
         server.start()
-        client = CustomAiClient(OkHttpClient())
+        client = AiClient(OkHttpClient())
         aiStore = AiMetadataStore(context)
         aiStore.clearAll()
     }
@@ -448,7 +448,7 @@ class CustomAiFeatureTest {
             ```
         """.trimIndent()
 
-        val parsed = CustomAiClient.parseAnalysisJson(
+        val parsed = AiClient.parseAnalysisJson(
             mediaUri = "content://media/external/images/media/essay",
             rawText = raw,
             modelUsed = "test-model"
@@ -513,7 +513,7 @@ class CustomAiFeatureTest {
 
     @Test
     fun parseAnalysisJson_supportsStringTagsAlbumAliasesAndRejectsEmptyPayload() {
-        val parsed = CustomAiClient.parseAnalysisJson(
+        val parsed = AiClient.parseAnalysisJson(
             mediaUri = "content://media/external/images/media/string-tags",
             rawText = """{"title":"Cafe Latte","description":"Warm latte art on a table.","tags":"#coffee, latte art; cafe","albums":["Food & Drinks","Coffee Shops"]}""",
             modelUsed = "test-model"
@@ -523,7 +523,7 @@ class CustomAiFeatureTest {
 
         var threw = false
         try {
-            CustomAiClient.parseAnalysisJson(
+            AiClient.parseAnalysisJson(
                 mediaUri = "content://media/external/images/media/empty-json",
                 rawText = "{}",
                 modelUsed = "test-model"

@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.browser.adblock
 
 
 
-data class BraveShieldsStats(
+data class ShieldsStats(
     val totalBlocked: Int = 0,
     val blockedByHost: Map<String, Int> = emptyMap(),
     val recentBlockedByHost: Map<String, List<String>> = emptyMap(),
@@ -10,7 +10,7 @@ data class BraveShieldsStats(
     val nativeEngineActive: Boolean = false
 )
 
-data class BraveFilterListDescriptor(
+data class ShieldsFilterListDescriptor(
     val id: String,
     val title: String,
     val description: String
@@ -20,37 +20,37 @@ data class BraveFilterListDescriptor(
 internal object AdBlockRuleCatalog {
 
     val AVAILABLE_FILTER_LISTS = listOf(
-        BraveFilterListDescriptor(
+        ShieldsFilterListDescriptor(
             id = "easylist",
             title = "EasyList",
             description = "Primary filter list blocking display ads, banners, and pop-ups"
         ),
-        BraveFilterListDescriptor(
+        ShieldsFilterListDescriptor(
             id = "easyprivacy",
             title = "EasyPrivacy",
             description = "Blocks web analytics, telemetry beacons, and cross-site trackers"
         ),
-        BraveFilterListDescriptor(
+        ShieldsFilterListDescriptor(
             id = "brave_specific",
             title = "Emre Shields & Unbreak",
             description = "Emre mobile rules and anti-breakage exceptions"
         ),
-        BraveFilterListDescriptor(
+        ShieldsFilterListDescriptor(
             id = "ublock_filters",
             title = "uBlock Origin Filters",
             description = "uBlock ads, privacy, badware, and quick-fix rules"
         ),
-        BraveFilterListDescriptor(
+        ShieldsFilterListDescriptor(
             id = "cookie_notices",
             title = "EasyList Cookie Notices",
             description = "Blocks CMP scripts and hides intrusive GDPR/cookie consent banners"
         ),
-        BraveFilterListDescriptor(
+        ShieldsFilterListDescriptor(
             id = "social_trackers",
             title = "Fanboy's Social & Login Widgets",
             description = "Blocks embedded social trackers, pixels, and third-party login pop-ups"
         ),
-        BraveFilterListDescriptor(
+        ShieldsFilterListDescriptor(
             id = "annoyances",
             title = "Fanboy's Mobile Notifications",
             description = "Hides newsletter overlays, app-install banners, and chat widgets"

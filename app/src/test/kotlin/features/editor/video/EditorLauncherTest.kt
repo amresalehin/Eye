@@ -6,7 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-class CapCraftLauncherTest {
+class VideoEditorLauncherTest {
 
     @Test
     fun extractVideoItems_keepsOnlyVideosAndHandlesNullableMimeType() {
@@ -50,7 +50,7 @@ class CapCraftLauncherTest {
             isVideo = false,
         )
 
-        val result = CapCraftLauncher.extractVideoItems(listOf(video, image, unknown))
+        val result = VideoEditorLauncher.extractVideoItems(listOf(video, image, unknown))
         assertEquals(1, result.size)
     }
 

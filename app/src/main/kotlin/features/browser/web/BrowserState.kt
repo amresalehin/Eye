@@ -52,7 +52,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
-import com.amresalehin.emregallery.browser.adblock.BraveSettingsRoute
+import com.amresalehin.emregallery.browser.adblock.ShieldsSettingsRoute
 import com.amresalehin.emregallery.browser.adblock.ClearBrowsingDataSelection
 
 @Stable
@@ -119,8 +119,8 @@ internal class DirectBrowserState(
     val loadingProgressState = mutableFloatStateOf(0f)
     var browserMenuExpanded by mutableStateOf(false)
     var showBrowserSettings by mutableStateOf(false)
-    var browserSettingsInitialRoute by mutableStateOf(BraveSettingsRoute.MAIN)
-    var showBraveShieldsPanel by mutableStateOf(false)
+    var browserSettingsInitialRoute by mutableStateOf(ShieldsSettingsRoute.MAIN)
+    var showShieldsPanel by mutableStateOf(false)
     var pageZoomPercent by mutableIntStateOf(100)
     var isDesktopMode by mutableStateOf(initialSettings.desktopSiteByDefault)
 
@@ -443,7 +443,7 @@ internal class DirectBrowserState(
         }
         val activeWebView = webViewInstance
         if (activeWebView != null) {
-            val headers = buildBraveHeaders(browserSettings)
+            val headers = buildShieldsHeaders(browserSettings)
             if (headers.isNotEmpty()) {
                 activeWebView.loadUrl(formatted, headers)
             } else {
@@ -760,7 +760,7 @@ internal class DirectBrowserState(
         }
         if (selection.clearShieldsExceptions) {
             coroutineScope.launch {
-                downloaderPreferences.clearBraveDisabledShieldsHosts()
+                downloaderPreferences.clearDisabledShieldsHosts()
             }
         }
         AdBlockEngine.clearAllSessionStats()

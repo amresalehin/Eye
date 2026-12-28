@@ -12,7 +12,7 @@ fun interface EmreCrossEncoderScorer {
     fun score(query: String, documentText: String): Float
 }
 
-data class KhojRerankCandidate<T>(
+data class ResearchRerankCandidate<T>(
     val payload: T,
     val title: String,
     val text: String,
@@ -32,7 +32,7 @@ data class KhojRerankCandidate<T>(
  * 5. Gentle logarithmic recency boost (disabled when explicit historical date filters are active)
  * 6. Optional pluggable ONNX [EmreCrossEncoderScorer] when installed on device
  */
-object EmreKhojReranker {
+object ResearchReranker {
 
     @Volatile
     var customCrossEncoder: EmreCrossEncoderScorer? = null
@@ -46,13 +46,13 @@ object EmreKhojReranker {
 
     fun <T> rerank(
         query: String,
-        candidates: List<KhojRerankCandidate<T>>,
+        candidates: List<ResearchRerankCandidate<T>>,
         limit: Int = candidates.size,
         applyRecencyBoost: Boolean = true,
         nowMillis: Long = System.currentTimeMillis()
     ): List<Pair<T, Float>> {
         if (candidates.isEmpty()) return emptyList()
-        val cleanQuery = EmreKhojQueryFilters.parse(query).cleanQuery.trim()
+        val cleanQuery = ResearchQueryFilters.parse(query).cleanQuery.trim()
         val lowerQuery = cleanQuery.lowercase(Locale.ROOT)
         val queryTerms = tokenize(lowerQuery).filter { it.length >= 2 && it !in STOPWORDS }.distinct()
         val bigrams = if (queryTerms.size >= 2) {
@@ -133,7 +133,7 @@ object EmreKhojReranker {
     ): List<UnifiedKnowledgeHit> {
         if (hits.isEmpty()) return emptyList()
         val wrapped = hits.map { (mtime, hit) ->
-            KhojRerankCandidate(
+            ResearchRerankCandidate(
                 payload = hit,
                 title = hit.title,
                 text = "${hit.title}\n${hit.tags.joinToString(" ")}\n${hit.snippet}",

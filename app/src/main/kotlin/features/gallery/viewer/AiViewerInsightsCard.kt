@@ -28,7 +28,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
 import com.amresalehin.emregallery.ai.settings.AiMetadataStore
 import com.amresalehin.emregallery.ai.settings.AiStoreEvents
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.core.preferences.AiConfig
@@ -53,7 +53,7 @@ fun AiViewerInsightsCard(
     val prefs = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
     val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
-    val aiClient = CustomAiClient.shared
+    val aiClient = AiClient.shared
     val aiConfig by prefs.aiConfigFor(AiFeatureSlot.MEDIA_ANALYSIS).collectAsStateWithLifecycle(initialValue = AiConfig())
     val aiProviders by prefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
     val configuredProviders = aiProviders.filter { it.isConfigured }

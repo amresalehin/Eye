@@ -8,7 +8,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.notes.SidecarTagCodec
 import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
 
 internal object WebClipperImportExportService : WebClipperImportExportContract {
@@ -55,7 +55,7 @@ internal object WebClipperImportExportService : WebClipperImportExportContract {
                     val addDateSec = addDateRegex.find(attrs)?.groupValues?.getOrNull(1)?.toLongOrNull()
                     val attrTags = tagsAttrRegex.find(attrs)?.groupValues?.getOrNull(1)
                         ?.split(',')
-                        ?.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+                        ?.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }
                         .orEmpty()
                     val path = folderStack.mapNotNull { it }
                     parsed.add(
@@ -125,7 +125,7 @@ internal object WebClipperImportExportService : WebClipperImportExportContract {
             val tags = LinkedHashSet<String>().apply {
                 add("imported")
                 if (reuseFoldersAsTags && entry.folderPath.isNotEmpty()) {
-                    TagSpacesSidecarCodec.sanitizeTagTitle(entry.folderPath.last())?.let(::add)
+                    SidecarTagCodec.sanitizeTagTitle(entry.folderPath.last())?.let(::add)
                 }
                 addAll(entry.tags)
             }.toList()

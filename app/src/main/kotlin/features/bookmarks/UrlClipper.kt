@@ -114,7 +114,7 @@ internal object WebClipperUrlClipper : WebClipperUrlClippingContract {
 
         // 1. Try site-specific parsers first (.pdf, YouTube oEmbed, Reddit JSON, GitHub API+README)
         val specialExtracted = runCatching {
-            ReadItLaterParsers.tryParseSpecialUrl(appCtx, clientForClip, url, clipId)
+            BookmarkParsers.tryParseSpecialUrl(appCtx, clientForClip, url, clipId)
         }.getOrNull()
 
         var resolvedArchivePath = archivePath
@@ -127,7 +127,7 @@ internal object WebClipperUrlClipper : WebClipperUrlClippingContract {
             when (val fetched = runCatching { WebClipperNetworkGuard.fetchUrlPayload(url, clientForClip) }.getOrNull()) {
                 is WebClipperNetworkGuard.FetchedUrlPayload.Pdf -> {
                     isPdfPayload = true
-                    ReadItLaterParsers.extractPdfFromBytes(
+                    BookmarkParsers.extractPdfFromBytes(
                         context = appCtx,
                         bytes = fetched.bytes,
                         url = url,

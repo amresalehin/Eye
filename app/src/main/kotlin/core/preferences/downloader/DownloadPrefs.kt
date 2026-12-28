@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
  * - [DownloaderPreferencesKeys] (storage key schema and defaults)
  * - [MediaDownloaderPreferencesStore] (media downloader flows, results snapshot, and mutators)
  * - [BrowserCorePreferencesStore] (core browser flows, JS default migration, and mutators)
- * - [BraveShieldsPreferencesStore] (combined [BrowserSettingsSnapshot], Brave Shields mutators, and reset)
+ * - [ShieldsPreferencesStore] (combined [BrowserSettingsSnapshot], Brave Shields mutators, and reset)
  * - [DownloaderPreferencesSyncReader] (synchronous SharedPreferences readers and subfolder resolution)
  */
 class DownloaderPreferencesManager(private val context: Context) {
@@ -23,7 +23,7 @@ class DownloaderPreferencesManager(private val context: Context) {
 
     private val mediaStore = MediaDownloaderPreferencesStore(appContext, syncPrefs)
     private val browserCoreStore = BrowserCorePreferencesStore(appContext, syncPrefs)
-    private val braveShieldsStore = BraveShieldsPreferencesStore(appContext, syncPrefs)
+    private val shieldsPrefsStore = ShieldsPreferencesStore(appContext, syncPrefs)
 
     // -------------------------------------------------------------------------
     // Reactive Flows
@@ -59,7 +59,7 @@ class DownloaderPreferencesManager(private val context: Context) {
     val browserShowShortcuts: Flow<Boolean> get() = browserCoreStore.browserShowShortcuts
     val browserShowRecentlyVisited: Flow<Boolean> get() = browserCoreStore.browserShowRecentlyVisited
     val browserDarkenWebsites: Flow<Boolean> get() = browserCoreStore.browserDarkenWebsites
-    val browserSettings: Flow<BrowserSettingsSnapshot> get() = braveShieldsStore.browserSettings
+    val browserSettings: Flow<BrowserSettingsSnapshot> get() = shieldsPrefsStore.browserSettings
 
     // -------------------------------------------------------------------------
     // Mutators
@@ -155,128 +155,128 @@ class DownloaderPreferencesManager(private val context: Context) {
     suspend fun setBrowserDarkenWebsites(enabled: Boolean) =
         browserCoreStore.setBrowserDarkenWebsites(enabled = enabled)
 
-    suspend fun setBraveShieldsBlockingMode(mode: BraveShieldsBlockingMode) =
-        braveShieldsStore.setBraveShieldsBlockingMode(mode = mode)
+    suspend fun setShieldsBlockingMode(mode: ShieldsBlockingMode) =
+        shieldsPrefsStore.setShieldsBlockingMode(mode = mode)
 
-    suspend fun setBraveHttpsUpgradeMode(mode: BraveHttpsUpgradeMode) =
-        braveShieldsStore.setBraveHttpsUpgradeMode(mode = mode)
+    suspend fun setShieldsHttpsUpgradeMode(mode: ShieldsHttpsUpgradeMode) =
+        shieldsPrefsStore.setShieldsHttpsUpgradeMode(mode = mode)
 
-    suspend fun setBraveCookieBlockingMode(mode: BraveCookieBlockingMode) =
-        braveShieldsStore.setBraveCookieBlockingMode(mode = mode)
+    suspend fun setShieldsCookieBlockingMode(mode: ShieldsCookieBlockingMode) =
+        shieldsPrefsStore.setShieldsCookieBlockingMode(mode = mode)
 
-    suspend fun setBraveFingerprintingMode(mode: BraveFingerprintingMode) =
-        braveShieldsStore.setBraveFingerprintingMode(mode = mode)
+    suspend fun setShieldsFingerprintingMode(mode: ShieldsFingerprintingMode) =
+        shieldsPrefsStore.setShieldsFingerprintingMode(mode = mode)
 
-    suspend fun setBraveCosmeticFilteringEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveCosmeticFilteringEnabled(enabled = enabled)
+    suspend fun setShieldsCosmeticFilteringEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsCosmeticFilteringEnabled(enabled = enabled)
 
-    suspend fun setBraveBlockCookieConsentNotices(enabled: Boolean) =
-        braveShieldsStore.setBraveBlockCookieConsentNotices(enabled = enabled)
+    suspend fun setShieldsBlockCookieConsentNotices(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBlockCookieConsentNotices(enabled = enabled)
 
-    suspend fun setBraveBlockSocialTrackers(enabled: Boolean) =
-        braveShieldsStore.setBraveBlockSocialTrackers(enabled = enabled)
+    suspend fun setShieldsBlockSocialTrackers(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBlockSocialTrackers(enabled = enabled)
 
-    suspend fun setBraveBlockTrackingParams(enabled: Boolean) =
-        braveShieldsStore.setBraveBlockTrackingParams(enabled = enabled)
+    suspend fun setShieldsBlockTrackingParams(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBlockTrackingParams(enabled = enabled)
 
-    suspend fun setBraveDeAmpEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveDeAmpEnabled(enabled = enabled)
+    suspend fun setShieldsDeAmpEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsDeAmpEnabled(enabled = enabled)
 
-    suspend fun setBraveSendDoNotTrack(enabled: Boolean) =
-        braveShieldsStore.setBraveSendDoNotTrack(enabled = enabled)
+    suspend fun setShieldsSendDoNotTrack(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsSendDoNotTrack(enabled = enabled)
 
-    suspend fun setBraveForgetSiteDataOnClose(enabled: Boolean) =
-        braveShieldsStore.setBraveForgetSiteDataOnClose(enabled = enabled)
+    suspend fun setShieldsForgetSiteDataOnClose(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsForgetSiteDataOnClose(enabled = enabled)
 
-    suspend fun setBraveShieldsEnabledForHost(host: String, shieldsUp: Boolean) =
-        braveShieldsStore.setBraveShieldsEnabledForHost(host = host, shieldsUp = shieldsUp)
+    suspend fun setShieldsEnabledForHost(host: String, shieldsUp: Boolean) =
+        shieldsPrefsStore.setShieldsEnabledForHost(host = host, shieldsUp = shieldsUp)
 
-    suspend fun clearBraveDisabledShieldsHosts() =
-        braveShieldsStore.clearBraveDisabledShieldsHosts()
+    suspend fun clearDisabledShieldsHosts() =
+        shieldsPrefsStore.clearDisabledShieldsHosts()
 
-    suspend fun setBraveEnabledFilterLists(lists: Set<String>) =
-        braveShieldsStore.setBraveEnabledFilterLists(lists = lists)
+    suspend fun setShieldsEnabledFilterLists(lists: Set<String>) =
+        shieldsPrefsStore.setShieldsEnabledFilterLists(lists = lists)
 
-    suspend fun setBraveCustomFilterRules(rules: String) =
-        braveShieldsStore.setBraveCustomFilterRules(rules = rules)
+    suspend fun setShieldsCustomFilterRules(rules: String) =
+        shieldsPrefsStore.setShieldsCustomFilterRules(rules = rules)
 
-    suspend fun setBraveSearchSuggestionsEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveSearchSuggestionsEnabled(enabled = enabled)
+    suspend fun setShieldsSearchSuggestionsEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsSearchSuggestionsEnabled(enabled = enabled)
 
-    suspend fun setBraveCloseTabsOnExit(enabled: Boolean) =
-        braveShieldsStore.setBraveCloseTabsOnExit(enabled = enabled)
+    suspend fun setShieldsCloseTabsOnExit(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsCloseTabsOnExit(enabled = enabled)
 
-    suspend fun setBraveEnableTabGroups(enabled: Boolean) =
-        braveShieldsStore.setBraveEnableTabGroups(enabled = enabled)
+    suspend fun setShieldsEnableTabGroups(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsEnableTabGroups(enabled = enabled)
 
-    suspend fun setBraveBackgroundPlayEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveBackgroundPlayEnabled(enabled = enabled)
+    suspend fun setShieldsBackgroundPlayEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBackgroundPlayEnabled(enabled = enabled)
 
-    suspend fun setBraveBlockYouTubeDistractions(enabled: Boolean) =
-        braveShieldsStore.setBraveBlockYouTubeDistractions(enabled = enabled)
+    suspend fun setShieldsBlockYouTubeDistractions(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBlockYouTubeDistractions(enabled = enabled)
 
-    suspend fun setBraveBottomToolbarEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveBottomToolbarEnabled(enabled = enabled)
+    suspend fun setShieldsBottomToolbarEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBottomToolbarEnabled(enabled = enabled)
 
-    suspend fun setBraveShowShieldsIconInToolbar(enabled: Boolean) =
-        braveShieldsStore.setBraveShowShieldsIconInToolbar(enabled = enabled)
+    suspend fun setShieldsShowIconInToolbar(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsShowIconInToolbar(enabled = enabled)
 
-    suspend fun setBraveSwipeToRefreshEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveSwipeToRefreshEnabled(enabled = enabled)
+    suspend fun setShieldsSwipeToRefreshEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsSwipeToRefreshEnabled(enabled = enabled)
 
-    suspend fun setBraveForceEnableZoom(enabled: Boolean) =
-        braveShieldsStore.setBraveForceEnableZoom(enabled = enabled)
+    suspend fun setShieldsForceEnableZoom(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsForceEnableZoom(enabled = enabled)
 
-    suspend fun setBraveReaderModeAvailable(enabled: Boolean) =
-        braveShieldsStore.setBraveReaderModeAvailable(enabled = enabled)
+    suspend fun setShieldsReaderModeAvailable(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsReaderModeAvailable(enabled = enabled)
 
-    suspend fun setBraveBlockExternalApps(enabled: Boolean) =
-        braveShieldsStore.setBraveBlockExternalApps(enabled = enabled)
+    suspend fun setShieldsBlockExternalApps(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBlockExternalApps(enabled = enabled)
 
-    suspend fun setBraveGeolocationEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveGeolocationEnabled(enabled = enabled)
+    suspend fun setShieldsGeolocationEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsGeolocationEnabled(enabled = enabled)
 
-    suspend fun setBraveCameraMicEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveCameraMicEnabled(enabled = enabled)
+    suspend fun setShieldsCameraMicEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsCameraMicEnabled(enabled = enabled)
 
-    suspend fun setBraveDomStorageEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveDomStorageEnabled(enabled = enabled)
+    suspend fun setShieldsDomStorageEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsDomStorageEnabled(enabled = enabled)
 
-    suspend fun setBravePrivateSearchEngine(engine: BrowserSearchEngine) =
-        braveShieldsStore.setBravePrivateSearchEngine(engine = engine)
+    suspend fun setShieldsPrivateSearchEngine(engine: BrowserSearchEngine) =
+        shieldsPrefsStore.setShieldsPrivateSearchEngine(engine = engine)
 
-    suspend fun setBravePrivateBrowsingOnly(enabled: Boolean) =
-        braveShieldsStore.setBravePrivateBrowsingOnly(enabled = enabled)
+    suspend fun setShieldsPrivateBrowsingOnly(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsPrivateBrowsingOnly(enabled = enabled)
 
-    suspend fun setBraveBlockSwitchToAppNotices(enabled: Boolean) =
-        braveShieldsStore.setBraveBlockSwitchToAppNotices(enabled = enabled)
+    suspend fun setShieldsBlockSwitchToAppNotices(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBlockSwitchToAppNotices(enabled = enabled)
 
-    suspend fun setBraveBlockWebRtcLeaks(enabled: Boolean) =
-        braveShieldsStore.setBraveBlockWebRtcLeaks(enabled = enabled)
+    suspend fun setShieldsBlockWebRtcLeaks(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsBlockWebRtcLeaks(enabled = enabled)
 
-    suspend fun setBraveClearDataOnExit(enabled: Boolean) =
-        braveShieldsStore.setBraveClearDataOnExit(enabled = enabled)
+    suspend fun setShieldsClearDataOnExit(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsClearDataOnExit(enabled = enabled)
 
-    suspend fun setBraveShowHomeButton(enabled: Boolean) =
-        braveShieldsStore.setBraveShowHomeButton(enabled = enabled)
+    suspend fun setShieldsShowHomeButton(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsShowHomeButton(enabled = enabled)
 
-    suspend fun setBraveAlwaysShowFullUrls(enabled: Boolean) =
-        braveShieldsStore.setBraveAlwaysShowFullUrls(enabled = enabled)
+    suspend fun setShieldsAlwaysShowFullUrls(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsAlwaysShowFullUrls(enabled = enabled)
 
-    suspend fun setBraveShowStatsOnNtp(enabled: Boolean) =
-        braveShieldsStore.setBraveShowStatsOnNtp(enabled = enabled)
+    suspend fun setShieldsShowStatsOnNtp(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsShowStatsOnNtp(enabled = enabled)
 
-    suspend fun setBraveProtectedMediaDrmEnabled(enabled: Boolean) =
-        braveShieldsStore.setBraveProtectedMediaDrmEnabled(enabled = enabled)
+    suspend fun setShieldsProtectedMediaDrmEnabled(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsProtectedMediaDrmEnabled(enabled = enabled)
 
-    suspend fun setBraveMuteSitesByDefault(enabled: Boolean) =
-        braveShieldsStore.setBraveMuteSitesByDefault(enabled = enabled)
+    suspend fun setShieldsMuteSitesByDefault(enabled: Boolean) =
+        shieldsPrefsStore.setShieldsMuteSitesByDefault(enabled = enabled)
 
-    suspend fun setBravePreferredLanguage(langTag: String) =
-        braveShieldsStore.setBravePreferredLanguage(langTag = langTag)
+    suspend fun setShieldsPreferredLanguage(langTag: String) =
+        shieldsPrefsStore.setShieldsPreferredLanguage(langTag = langTag)
 
     suspend fun resetBrowserSettingsToDefaults() =
-        braveShieldsStore.resetBrowserSettingsToDefaults()
+        shieldsPrefsStore.resetBrowserSettingsToDefaults()
 
     companion object {
         const val SYNC_PREFS_NAME = DownloaderPreferencesKeys.SYNC_PREFS_NAME

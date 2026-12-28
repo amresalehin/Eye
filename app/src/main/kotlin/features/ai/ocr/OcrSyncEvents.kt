@@ -2,8 +2,8 @@ package com.amresalehin.emregallery.ai.ocr
 
 import android.content.Context
 import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +21,7 @@ data class OcrModelInventory(
     val readyTesseractFast: Set<String> = emptySet(),
     val readyTesseractBest: Set<String> = emptySet(),
     val readyPpOcrFamilies: Set<String> = emptySet(),
-    val readyDeepReadModels: Set<String> = emptySet(),
+    val readyVlmOcrModels: Set<String> = emptySet(),
     val installedAiOcrModelId: String? = null,
     val loaded: Boolean = false
 ) {
@@ -57,15 +57,15 @@ object OcrSyncEvents {
     private val _preparingKey = MutableStateFlow<String?>(null)
     val preparingKey: StateFlow<String?> = _preparingKey.asStateFlow()
 
-    private val _selectedDeepReadModelId = MutableStateFlow<String?>(null)
-    val selectedDeepReadModelId: StateFlow<String?> = _selectedDeepReadModelId.asStateFlow()
+    private val _selectedVlmOcrModelId = MutableStateFlow<String?>(null)
+    val selectedVlmOcrModelId: StateFlow<String?> = _selectedVlmOcrModelId.asStateFlow()
 
     private val _folderScopeVersion = MutableStateFlow(0L)
     val folderScopeVersion: StateFlow<Long> = _folderScopeVersion.asStateFlow()
 
     fun tesseractPreparingKey(model: TesseractModel, code: String): String = "tess:${model.id}:$code"
     fun ppOcrPreparingKey(familyCode: String): String = "ppocr:$familyCode"
-    fun deepReadPreparingKey(modelId: String): String = "deep_read:$modelId"
+    fun vlmOcrPreparingKey(modelId: String): String = "deep_read:$modelId"
 
     fun setPreparingKey(key: String?) {
         _preparingKey.value = key
@@ -90,9 +90,9 @@ object OcrSyncEvents {
                 .filter { PpOcrV5ModelManager.isFamilyReady(appCtx, it) }
                 .mapTo(LinkedHashSet()) { it.code }
         }.getOrDefault(emptySet())
-        val deepReadReady = runCatching {
-            DeepReadModel.OCR_ONLY_MODELS
-                .filter { DeepReadModelManager.isModelInstalled(appCtx, it) }
+        val vlmOcrReady = runCatching {
+            VlmOcrModel.OCR_ONLY_MODELS
+                .filter { VlmModelManager.isModelInstalled(appCtx, it) }
                 .mapTo(LinkedHashSet()) { it.id }
         }.getOrDefault(emptySet())
         val aiOcrId = runCatching {
@@ -103,7 +103,7 @@ object OcrSyncEvents {
             readyTesseractFast = fastReady,
             readyTesseractBest = bestReady,
             readyPpOcrFamilies = ppReady,
-            readyDeepReadModels = deepReadReady,
+            readyVlmOcrModels = vlmOcrReady,
             installedAiOcrModelId = aiOcrId,
             loaded = true
         )
@@ -130,8 +130,8 @@ object OcrSyncEvents {
         _modelInventoryVersion.update { it + 1L }
     }
 
-    fun notifySelectedDeepReadModelChanged(modelId: String) {
-        _selectedDeepReadModelId.value = modelId
+    fun notifySelectedVlmOcrModelChanged(modelId: String) {
+        _selectedVlmOcrModelId.value = modelId
     }
 
     fun notifyFolderScopeChanged() {

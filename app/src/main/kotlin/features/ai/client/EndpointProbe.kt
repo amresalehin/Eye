@@ -15,7 +15,7 @@ import com.amresalehin.emregallery.ai.settings.*
 /**
  * Live model-list discovery and text/vision endpoint capability probing.
  */
-internal class CustomAiEndpointDiscovery(
+internal class AiEndpointDiscovery(
     private val httpClient: OkHttpClient
 ) {
 
@@ -98,12 +98,12 @@ internal class CustomAiEndpointDiscovery(
                     config.apiKey.isNotBlank() ->
                         requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
                 }
-                CustomAiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
+                AiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
                 httpClient.newCall(requestBuilder.build()).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         error(
-                            CustomAiHttpSupport.extractErrorMessage(body)
+                            AiHttpSupport.extractErrorMessage(body)
                                 ?: "Model list request failed with HTTP ${response.code}."
                         )
                     }
@@ -182,12 +182,12 @@ internal class CustomAiEndpointDiscovery(
                     )
                 }
 
-                CustomAiHttpSupport.validateCredentials(config)
-                val adapter = CustomAiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
+                AiHttpSupport.validateCredentials(config)
+                val adapter = AiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
 
                 val textStart = System.currentTimeMillis()
                 val textCheck = runCatching {
-                    val reply = CustomAiProtocolAdapters.executePrompt(
+                    val reply = AiProtocolAdapters.executePrompt(
                     httpClient = httpClient,
                         adapter = adapter,
                         prompt = "Reply with OK.",
@@ -212,10 +212,10 @@ internal class CustomAiEndpointDiscovery(
                     )
                 }
 
-                val probeJpegBase64 = CustomAiVisionMediaSupport.createVisionProbeJpegBase64()
+                val probeJpegBase64 = AiVisionMediaSupport.createVisionProbeJpegBase64()
                 val visionStart = System.currentTimeMillis()
                 val visionCheck = runCatching {
-                    val reply = CustomAiProtocolAdapters.executePrompt(
+                    val reply = AiProtocolAdapters.executePrompt(
                     httpClient = httpClient,
                         adapter = adapter,
                         prompt = "What color is this solid image? Reply concisely.",

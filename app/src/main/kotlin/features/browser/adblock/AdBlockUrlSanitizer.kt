@@ -1,7 +1,7 @@
 package com.amresalehin.emregallery.browser.adblock
 
 import android.net.Uri
-import com.amresalehin.emregallery.core.preferences.BraveHttpsUpgradeMode
+import com.amresalehin.emregallery.core.preferences.ShieldsHttpsUpgradeMode
 import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
 import java.util.Locale
 
@@ -26,8 +26,8 @@ internal object AdBlockUrlSanitizer {
         if (settings.blockTrackingParams) {
             url = stripTrackingParameters(url)
         }
-        if (settings.httpsUpgradeMode == BraveHttpsUpgradeMode.STRICT ||
-            (settings.httpsUpgradeMode == BraveHttpsUpgradeMode.STANDARD && !AdBlockStatsTracker.isHttpsFallbackHost(url))
+        if (settings.httpsUpgradeMode == ShieldsHttpsUpgradeMode.STRICT ||
+            (settings.httpsUpgradeMode == ShieldsHttpsUpgradeMode.STANDARD && !AdBlockStatsTracker.isHttpsFallbackHost(url))
         ) {
             url = upgradeUrlToHttps(url)
         }

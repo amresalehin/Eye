@@ -15,12 +15,12 @@ import com.amresalehin.emregallery.ai.settings.*
  * Protocol adapter selection and non-streaming request execution across
  * OpenAI-compatible, Gemini native, and Anthropic native endpoints.
  */
-internal object CustomAiProtocolAdapters {
+internal object AiProtocolAdapters {
 
     internal fun selectAdapter(
         rawBaseUrl: String,
         protocolOverride: String = "auto"
-    ): CustomAiClient.ProtocolAdapter {
+    ): AiClient.ProtocolAdapter {
         when (protocolOverride.trim().lowercase(Locale.US)) {
             "openai" -> return openAiAdapter
             "gemini" -> return geminiNativeAdapter
@@ -51,7 +51,7 @@ internal object CustomAiProtocolAdapters {
 
     fun executePrompt(
         httpClient: OkHttpClient,
-        adapter: CustomAiClient.ProtocolAdapter,
+        adapter: AiClient.ProtocolAdapter,
         prompt: String,
         jpegBase64: String?,
         config: AiConfig,
@@ -59,7 +59,7 @@ internal object CustomAiProtocolAdapters {
         systemPrompt: String? = null
     ): String {
         return adapter.execute(
-            httpClient = CustomAiHttpSupport.httpClientForTimeout(httpClient, config.analysisRequestTimeoutSec),
+            httpClient = AiHttpSupport.httpClientForTimeout(httpClient, config.analysisRequestTimeoutSec),
             prompt = prompt,
             jpegBase64 = jpegBase64,
             config = config,
@@ -68,7 +68,7 @@ internal object CustomAiProtocolAdapters {
         )
     }
 
-    private val openAiAdapter = object : CustomAiClient.ProtocolAdapter {
+    private val openAiAdapter = object : AiClient.ProtocolAdapter {
         override val kind = ProtocolAdapterKind.OPENAI_COMPATIBLE
 
         override fun execute(
@@ -139,9 +139,9 @@ internal object CustomAiProtocolAdapters {
                 if (config.apiKey.isNotBlank()) {
                     requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
                 }
-                CustomAiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
+                AiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
                 val request = requestBuilder
-                    .post(payload.toString().toRequestBody(CustomAiHttpSupport.JSON_MEDIA_TYPE))
+                    .post(payload.toString().toRequestBody(AiHttpSupport.JSON_MEDIA_TYPE))
                     .build()
 
                 httpClient.newCall(request).execute().use { response ->
@@ -158,7 +158,7 @@ internal object CustomAiProtocolAdapters {
             }
 
             if (code !in 200..299) {
-                val apiMsg = CustomAiHttpSupport.extractErrorMessage(bodyStr)
+                val apiMsg = AiHttpSupport.extractErrorMessage(bodyStr)
                 error(apiMsg ?: "API error ($code)")
             }
 
@@ -182,7 +182,7 @@ internal object CustomAiProtocolAdapters {
         }
     }
 
-    private val geminiNativeAdapter = object : CustomAiClient.ProtocolAdapter {
+    private val geminiNativeAdapter = object : AiClient.ProtocolAdapter {
         override val kind = ProtocolAdapterKind.GEMINI_NATIVE
 
         override fun execute(
@@ -258,9 +258,9 @@ internal object CustomAiProtocolAdapters {
                     .url(url)
                     .header("x-goog-api-key", config.apiKey.trim())
                     .header("Content-Type", "application/json")
-                CustomAiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
+                AiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
                 val request = requestBuilder
-                    .post(payload.toString().toRequestBody(CustomAiHttpSupport.JSON_MEDIA_TYPE))
+                    .post(payload.toString().toRequestBody(AiHttpSupport.JSON_MEDIA_TYPE))
                     .build()
 
                 httpClient.newCall(request).execute().use { response ->
@@ -276,7 +276,7 @@ internal object CustomAiProtocolAdapters {
             }
 
             if (code !in 200..299) {
-                val apiMsg = CustomAiHttpSupport.extractErrorMessage(bodyStr)
+                val apiMsg = AiHttpSupport.extractErrorMessage(bodyStr)
                 error(apiMsg ?: "Native Gemini API error ($code)")
             }
 
@@ -302,7 +302,7 @@ internal object CustomAiProtocolAdapters {
         }
     }
 
-    private val anthropicNativeAdapter = object : CustomAiClient.ProtocolAdapter {
+    private val anthropicNativeAdapter = object : AiClient.ProtocolAdapter {
         override val kind = ProtocolAdapterKind.ANTHROPIC_NATIVE
 
         override fun execute(
@@ -365,15 +365,15 @@ internal object CustomAiProtocolAdapters {
                 .header("x-api-key", config.apiKey.trim())
                 .header("anthropic-version", "2023-06-01")
                 .header("Content-Type", "application/json")
-            CustomAiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
+            AiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
             val request = requestBuilder
-                .post(payload.toString().toRequestBody(CustomAiHttpSupport.JSON_MEDIA_TYPE))
+                .post(payload.toString().toRequestBody(AiHttpSupport.JSON_MEDIA_TYPE))
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
                 val bodyStr = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    val apiMsg = CustomAiHttpSupport.extractErrorMessage(bodyStr)
+                    val apiMsg = AiHttpSupport.extractErrorMessage(bodyStr)
                     error(apiMsg ?: "Anthropic API error (${response.code})")
                 }
                 val root = JSONObject(bodyStr)

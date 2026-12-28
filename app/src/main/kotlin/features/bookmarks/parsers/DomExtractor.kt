@@ -148,11 +148,11 @@ internal object WebClipperDomExtractor : WebClipperDomExtractionContract {
     }
 
     /**
-     * Delegates to [ReadItLaterParsers.extractArticleWithJsoup] for full DOM Readability
+     * Delegates to [BookmarkParsers.extractArticleWithJsoup] for full DOM Readability
      * scoring, JSON-LD metadata, tables, images, and indentation-preserving Markdown.
      */
     override fun extractFromHtml(html: String, baseUrl: String?): ExtractedWebPage {
-        return ReadItLaterParsers.extractArticleWithJsoup(html, baseUrl)
+        return BookmarkParsers.extractArticleWithJsoup(html, baseUrl)
     }
 
 }

@@ -30,7 +30,7 @@ class AiTransparencyAndControlsTest {
 
     @Test
     fun mediaAnalysisPrompt_respectsMetadataPrivacyToggles() {
-        val client = CustomAiClient()
+        val client = AiClient()
         val sampleMeta = AiPromptMediaMetadata(
             fileName = "secret.jpg",
             localPath = "/storage/emulated/0/Private/secret.jpg",
@@ -68,7 +68,7 @@ class AiTransparencyAndControlsTest {
 
     @Test
     fun protocolOverride_overridesUrlHeuristics() {
-        val client = CustomAiClient()
+        val client = AiClient()
         assertEquals(
             ProtocolAdapterKind.ANTHROPIC_NATIVE,
             client.selectAdapter("https://custom-proxy.example.com/v1", "anthropic").kind
@@ -85,13 +85,13 @@ class AiTransparencyAndControlsTest {
 
     @Test
     fun customHeadersParser_supportsKeyValueLinesAndJson() {
-        val fromLines = CustomAiClient.parseCustomHeaders(
+        val fromLines = AiClient.parseCustomHeaders(
             "HTTP-Referer: https://emre.app\nX-Title: Emre"
         )
         assertEquals("https://emre.app", fromLines["HTTP-Referer"])
         assertEquals("Emre", fromLines["X-Title"])
 
-        val fromJson = CustomAiClient.parseCustomHeaders(
+        val fromJson = AiClient.parseCustomHeaders(
             """{"X-Api-Proxy":"token-123","X-Region":"in"}"""
         )
         assertEquals("token-123", fromJson["X-Api-Proxy"])
@@ -185,7 +185,7 @@ class AiTransparencyAndControlsTest {
     @Test
     fun editableFinalPromptOverrides_resolvePlaceholdersAcrossFeatures() {
         // 1. Media analysis final prompt override resolves metadata placeholders
-        val client = CustomAiClient()
+        val client = AiClient()
         val mediaPrompt = client.buildAnalysisPrompt(
             template = AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
             mediaMetadata = AiPromptMediaMetadata(fileName = "scan_01.jpg", location = "22.52, 88.36"),

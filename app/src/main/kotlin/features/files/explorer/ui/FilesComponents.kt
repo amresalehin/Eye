@@ -66,7 +66,7 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Videocam
 import com.amresalehin.emregallery.files.converter.ConvertCategory
-import com.amresalehin.emregallery.files.duplicates.KrokietScanMode
+import com.amresalehin.emregallery.files.duplicates.CleanupScanMode
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.Bolt
@@ -675,7 +675,7 @@ private data class FilesQuickToolTile(
 
 @Composable
 fun FilesQuickToolsRow(
-    onOpenScanTool: (KrokietScanMode) -> Unit,
+    onOpenScanTool: (CleanupScanMode) -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenTree: () -> Unit,
     onOpenConvertTool: (String, List<ConvertCategory>) -> Unit,
@@ -690,63 +690,63 @@ fun FilesQuickToolsRow(
             "Duplicate",
             "Exact copies",
             Icons.Outlined.Layers,
-            { onOpenScanTool(KrokietScanMode.DUPLICATES) },
+            { onOpenScanTool(CleanupScanMode.DUPLICATES) },
             "files_tool_duplicates"
         ),
         FilesQuickToolTile(
             "Similar Images",
             "Perceptual photos",
             Icons.Outlined.PhotoLibrary,
-            { onOpenScanTool(KrokietScanMode.SIMILAR_IMAGES) },
+            { onOpenScanTool(CleanupScanMode.SIMILAR_IMAGES) },
             "files_tool_similar_images"
         ),
         FilesQuickToolTile(
             "Similar Videos",
             "Visual videos",
             Icons.Outlined.Videocam,
-            { onOpenScanTool(KrokietScanMode.SIMILAR_VIDEOS) },
+            { onOpenScanTool(CleanupScanMode.SIMILAR_VIDEOS) },
             "files_tool_similar_videos"
         ),
         FilesQuickToolTile(
             "Same Music",
             "Duplicate audio",
             Icons.Outlined.Audiotrack,
-            { onOpenScanTool(KrokietScanMode.SAME_MUSIC) },
+            { onOpenScanTool(CleanupScanMode.SAME_MUSIC) },
             "files_tool_same_music"
         ),
         FilesQuickToolTile(
             "Big Files",
             "Largest files",
             Icons.Outlined.Storage,
-            { onOpenScanTool(KrokietScanMode.BIG_FILES) },
+            { onOpenScanTool(CleanupScanMode.BIG_FILES) },
             "files_tool_big_files"
         ),
         FilesQuickToolTile(
             "Empty Files",
             "Zero-byte files",
             Icons.Outlined.HourglassEmpty,
-            { onOpenScanTool(KrokietScanMode.EMPTY_FILES) },
+            { onOpenScanTool(CleanupScanMode.EMPTY_FILES) },
             "files_tool_empty_files"
         ),
         FilesQuickToolTile(
             "Temp Files",
             "Cache & leftovers",
             Icons.Outlined.CleaningServices,
-            { onOpenScanTool(KrokietScanMode.TEMPORARY_FILES) },
+            { onOpenScanTool(CleanupScanMode.TEMPORARY_FILES) },
             "files_tool_temp_files"
         ),
         FilesQuickToolTile(
             "Bad Extensions",
             "Mismatched types",
             Icons.Outlined.Extension,
-            { onOpenScanTool(KrokietScanMode.BAD_EXTENSIONS) },
+            { onOpenScanTool(CleanupScanMode.BAD_EXTENSIONS) },
             "files_tool_bad_extensions"
         ),
         FilesQuickToolTile(
             "Broken Files",
             "Corrupted media",
             Icons.Outlined.BrokenImage,
-            { onOpenScanTool(KrokietScanMode.BROKEN_FILES) },
+            { onOpenScanTool(CleanupScanMode.BROKEN_FILES) },
             "files_tool_broken_files"
         ),
         FilesQuickToolTile(

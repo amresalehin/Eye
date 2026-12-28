@@ -14,8 +14,8 @@ import com.amresalehin.emregallery.imagestudio.engine.ImageFilterProcessor
 import com.amresalehin.emregallery.imagestudio.engine.ImageMarkupProcessor
 import com.amresalehin.emregallery.imagestudio.engine.ImageTransformProcessor
 import com.amresalehin.emregallery.imagestudio.engine.ImageWatermarkProcessor
-import com.amresalehin.emregallery.imagestudio.engine.ToolboxPdfProcessor
-import com.amresalehin.emregallery.imagestudio.engine.ToolboxStorageExporter
+import com.amresalehin.emregallery.imagestudio.engine.StudioPdfProcessor
+import com.amresalehin.emregallery.imagestudio.engine.StudioStorageExporter
 
 /**
  * Pure Android-native image processing & MediaStore persistence facade for Emre's
@@ -28,7 +28,7 @@ import com.amresalehin.emregallery.imagestudio.engine.ToolboxStorageExporter
  * Uses zero third-party native dependencies so APK size, 16 KB page alignment, R8 shrinking,
  * and AGP 9.1.1 / Kotlin 2.2.10 compatibility stay untouched.
  */
-object ImageToolboxEngine {
+object ImageStudioEngine {
 
     // -------------------------------------------------------------------------
     // Safe EXIF-aware Bitmap Decoding & Resize Geometry
@@ -210,14 +210,14 @@ object ImageToolboxEngine {
         pageSizing: PdfPageSizing,
         marginDp: Int = 24,
         onProgress: (BatchEditProgress) -> Unit = {}
-    ): ToolboxSaveResult = ToolboxPdfProcessor.exportImagesToPdf(context, items, pageSizing, marginDp, onProgress)
+    ): ToolboxSaveResult = StudioPdfProcessor.exportImagesToPdf(context, items, pageSizing, marginDp, onProgress)
 
     suspend fun renderPdfPreviewPage(
         context: Context,
         pdfUri: Uri,
         pageIndex: Int = 0,
         maxEdgePx: Int = 1080
-    ): Pair<Bitmap?, Int> = ToolboxPdfProcessor.renderPdfPreviewPage(context, pdfUri, pageIndex, maxEdgePx)
+    ): Pair<Bitmap?, Int> = StudioPdfProcessor.renderPdfPreviewPage(context, pdfUri, pageIndex, maxEdgePx)
 
     suspend fun extractPdfPagesToGallery(
         context: Context,
@@ -225,7 +225,7 @@ object ImageToolboxEngine {
         baseName: String = "pdf_page",
         options: PdfExtractOptions = PdfExtractOptions(),
         onProgress: (BatchEditProgress) -> Unit = {}
-    ): ToolboxSaveResult = ToolboxPdfProcessor.extractPdfPagesToGallery(context, pdfUri, baseName, options, onProgress)
+    ): ToolboxSaveResult = StudioPdfProcessor.extractPdfPagesToGallery(context, pdfUri, baseName, options, onProgress)
 
     // -------------------------------------------------------------------------
     // MediaStore Persistence, Batch Runner, Grid Export & ZIP Archiving
@@ -242,7 +242,7 @@ object ImageToolboxEngine {
         preEncodedBytes: ByteArray? = null,
         suffix: String = "edited",
         alphaBackgroundArgb: Int = Color.WHITE
-    ): ToolboxSaveResult = ToolboxStorageExporter.saveBitmapToGallery(
+    ): ToolboxSaveResult = StudioStorageExporter.saveBitmapToGallery(
         context = context,
         bitmap = bitmap,
         baseName = baseName,
@@ -261,7 +261,7 @@ object ImageToolboxEngine {
         snapshot: StudioEditSnapshot,
         resizeOptions: ResizeConvertOptions,
         onProgress: (BatchEditProgress) -> Unit = {}
-    ): ToolboxSaveResult = ToolboxStorageExporter.runBatchEdit(context, items, snapshot, resizeOptions, onProgress)
+    ): ToolboxSaveResult = StudioStorageExporter.runBatchEdit(context, items, snapshot, resizeOptions, onProgress)
 
     suspend fun exportSplitGridToGallery(
         context: Context,
@@ -270,7 +270,7 @@ object ImageToolboxEngine {
         format: OutputImageFormat = OutputImageFormat.PNG,
         quality: Int = 92,
         onProgress: (BatchEditProgress) -> Unit = {}
-    ): ToolboxSaveResult = ToolboxStorageExporter.exportSplitGridToGallery(context, item, options, format, quality, onProgress)
+    ): ToolboxSaveResult = StudioStorageExporter.exportSplitGridToGallery(context, item, options, format, quality, onProgress)
 
     suspend fun exportImagesToZip(
         context: Context,
@@ -278,5 +278,5 @@ object ImageToolboxEngine {
         snapshot: StudioEditSnapshot = StudioEditSnapshot(),
         resizeOptions: ResizeConvertOptions = ResizeConvertOptions(),
         onProgress: (BatchEditProgress) -> Unit = {}
-    ): ToolboxSaveResult = ToolboxStorageExporter.exportImagesToZip(context, items, snapshot, resizeOptions, onProgress)
+    ): ToolboxSaveResult = StudioStorageExporter.exportImagesToZip(context, items, snapshot, resizeOptions, onProgress)
 }

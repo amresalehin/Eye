@@ -1572,7 +1572,7 @@ internal fun WebClipReaderOverlay(
     // Personal Document Note Dialog
     if (showNoteDialog) {
         var noteInput by remember(bodyMarkdown) {
-            mutableStateOf(ReadItLaterParsers.extractPersonalNoteText(bodyMarkdown))
+            mutableStateOf(BookmarkParsers.extractPersonalNoteText(bodyMarkdown))
         }
         AlertDialog(
             onDismissRequest = { showNoteDialog = false },

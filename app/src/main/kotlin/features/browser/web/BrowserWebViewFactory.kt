@@ -35,7 +35,7 @@ import com.amresalehin.emregallery.core.media.ExtractionSource
 import com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine
 import com.amresalehin.emregallery.core.media.MediaClassifier
 import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
-import com.amresalehin.emregallery.core.preferences.BraveHttpsUpgradeMode
+import com.amresalehin.emregallery.core.preferences.ShieldsHttpsUpgradeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -582,7 +582,7 @@ private fun createBrowserWebViewClient(
         val failedUrl = error?.url ?: view?.url.orEmpty()
         val httpFallback = state.upgradedHttpUrls.remove(failedUrl)
         if (httpFallback != null &&
-            state.browserSettings.httpsUpgradeMode == BraveHttpsUpgradeMode.STANDARD
+            state.browserSettings.httpsUpgradeMode == ShieldsHttpsUpgradeMode.STANDARD
         ) {
             AdBlockEngine.recordHttpsUpgradeFallback(httpFallback)
             view?.loadUrl(httpFallback)
@@ -607,7 +607,7 @@ private fun createBrowserWebViewClient(
         val failedUrl = request.url?.toString().orEmpty()
         val httpFallback = state.upgradedHttpUrls.remove(failedUrl)
         if (httpFallback != null &&
-            state.browserSettings.httpsUpgradeMode == BraveHttpsUpgradeMode.STANDARD
+            state.browserSettings.httpsUpgradeMode == ShieldsHttpsUpgradeMode.STANDARD
         ) {
             AdBlockEngine.recordHttpsUpgradeFallback(httpFallback)
             view?.loadUrl(httpFallback)
@@ -813,7 +813,7 @@ private fun handleExternalBrowserNavigation(
             state.upgradedHttpUrls[cleaned] = urlString
         }
         if (cleaned != urlString) {
-            val headers = buildBraveHeaders(state.browserSettings)
+            val headers = buildShieldsHeaders(state.browserSettings)
             if (headers.isNotEmpty()) {
                 view?.loadUrl(cleaned, headers)
             } else {
@@ -955,7 +955,7 @@ private fun restoreOrLoadInitialUrl(
             }
         }, 350L)
     } else if (recoveryUrl.isNotBlank()) {
-        val headers = buildBraveHeaders(state.browserSettings)
+        val headers = buildShieldsHeaders(state.browserSettings)
         if (headers.isNotEmpty()) {
             webView.loadUrl(recoveryUrl, headers)
         } else {

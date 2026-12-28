@@ -71,7 +71,7 @@ object EmreWebSearchSettings {
  * Supports SearXNG, Exa, Firecrawl (/v2/search + /v2/scrape), Serper, Google CSE,
  * and automatic keyless DuckDuckGo HTML fallback.
  */
-object EmreKhojWebSearchProviders {
+object ResearchWebSearchProviders {
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Emre/1.0"

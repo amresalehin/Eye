@@ -37,7 +37,7 @@ data class PreservedUserAnnotations(
 /**
  * Shared HTTP, URL, srcset, timestamp, and hashing utilities for ReadItLater parsers.
  */
-internal object ReadItLaterParserUtils {
+internal object BookmarkParserUtils {
 
     const val MAX_CLIP_MARKDOWN_CHARS = Int.MAX_VALUE
 

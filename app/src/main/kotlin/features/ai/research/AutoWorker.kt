@@ -20,7 +20,7 @@ object EmreAutomationScheduler {
 
     fun syncSchedule(context: Context) {
         val appCtx = context.applicationContext
-        val store = EmreKhojStore.getInstance(appCtx)
+        val store = ResearchStore.getInstance(appCtx)
         val hasEnabled = store.listAutomations().any { it.enabled }
         val workManager = runCatching { WorkManager.getInstance(appCtx) }.getOrNull() ?: return
 
@@ -50,10 +50,10 @@ object EmreAutomationScheduler {
         automation: EmreScheduledAutomation
     ): Result<EmreResearchReport> {
         val appCtx = context.applicationContext
-        val store = EmreKhojStore.getInstance(appCtx)
+        val store = ResearchStore.getInstance(appCtx)
         val agent = store.getAgent(automation.agentId)
             ?: store.listAgents().firstOrNull()
-            ?: EmreKhojStore.builtInAgents().first()
+            ?: ResearchStore.builtInAgents().first()
 
         return runCatching {
             val report = EmreDeepResearchEngine.runResearch(
@@ -92,7 +92,7 @@ class EmreAutomationWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val store = EmreKhojStore.getInstance(applicationContext)
+        val store = ResearchStore.getInstance(applicationContext)
         val due = store.listDueAutomations()
         if (due.isEmpty()) return Result.success()
 

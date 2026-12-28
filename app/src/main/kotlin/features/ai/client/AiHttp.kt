@@ -11,9 +11,9 @@ import com.amresalehin.emregallery.ai.settings.*
 
 /**
  * Shared OkHttp client configuration, credential validation, custom header parsing,
- * and API error-body extraction for [CustomAiClient] modules.
+ * and API error-body extraction for [AiClient] modules.
  */
-internal object CustomAiHttpSupport {
+internal object AiHttpSupport {
 
     val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 

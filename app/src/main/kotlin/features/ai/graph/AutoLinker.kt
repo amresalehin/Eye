@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.ai.graph
 
 import android.content.Context
 import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
@@ -541,7 +541,7 @@ object IntelligentLinkEngine {
             val sb = StringBuilder()
             val llmResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    CustomAiClient().streamChat(
+                    AiClient().streamChat(
                         config = remoteConfig,
                         messages = listOf(AiChatMessage(role = "user", content = prompt)),
                         systemPrompt = linkSystem,

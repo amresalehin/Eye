@@ -16,7 +16,7 @@ import com.amresalehin.emregallery.notes.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class AnythingLlmKnowledgeIndexingTest {
+class ChunkIndexTest {
 
     @Test
     fun structuredChunkerPreservesHeadingsAndPdfPages() {

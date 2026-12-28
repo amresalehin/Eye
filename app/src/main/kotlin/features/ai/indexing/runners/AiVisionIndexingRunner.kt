@@ -10,7 +10,7 @@ import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.ai.settings.AiIndexingSettings
 import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.CancellationException
@@ -42,7 +42,7 @@ internal class AiVisionIndexingRunner(
         }
 
         val aiStore = AiMetadataStore.getInstance(appCtx)
-        val aiClient = CustomAiClient.shared
+        val aiClient = AiClient.shared
         val prefsRepo = PreferencesRepository.getInstance(appCtx)
         val photos = AiIndexingSettings.filterMediaForAiIndexing(appCtx, runnerContext.loadPhotos()) { it.relativePath }
 

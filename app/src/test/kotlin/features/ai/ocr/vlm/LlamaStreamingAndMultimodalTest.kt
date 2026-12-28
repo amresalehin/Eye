@@ -15,7 +15,7 @@ class LlamaStreamingAndMultimodalTest {
     @Test
     fun `generateTextStream streams pieces and halts when callback returns false`() {
         val emitted = mutableListOf<String>()
-        LlamaCppBridge.customBackend = object : DeepReadBackend {
+        LlamaCppBridge.customBackend = object : VlmOcrBackend {
             override fun isAvailable(): Boolean = true
             override fun extractDocument(
                 modelPath: String,
@@ -61,7 +61,7 @@ class LlamaStreamingAndMultimodalTest {
     @Test
     fun `default generateTextStream falls back to generateText for legacy backends`() {
         val chunks = mutableListOf<String>()
-        val legacyBackend = object : DeepReadBackend {
+        val legacyBackend = object : VlmOcrBackend {
             override fun isAvailable(): Boolean = true
             override fun extractDocument(
                 modelPath: String,

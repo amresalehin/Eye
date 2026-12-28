@@ -10,7 +10,7 @@ import com.amresalehin.emregallery.ai.settings.*
  * Resilient JSON and fallback text parser for vision analysis responses
  * (handles `<think>` blocks, Markdown fences, raw control chars, and truncated JSON).
  */
-internal object CustomAiAnalysisJsonParser {
+internal object AiAnalysisJsonParser {
 
     internal fun parseAnalysisJson(
         mediaUri: String,

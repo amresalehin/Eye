@@ -5,8 +5,8 @@ import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.ai.research.EmreKhojQueryFilters
-import com.amresalehin.emregallery.ai.research.EmreKhojReranker
+import com.amresalehin.emregallery.ai.research.ResearchQueryFilters
+import com.amresalehin.emregallery.ai.research.ResearchReranker
 import com.amresalehin.emregallery.ai.agent.*
 import com.amresalehin.emregallery.notes.*
 
@@ -86,8 +86,8 @@ internal object UnifiedKnowledgeSearchEngine {
         val effectiveExtensions = tuning.effectiveExtensions
         val maxFileSizeBytes = tuning.maxFileSizeBytes
 
-        val parsedKhojQuery = EmreKhojQueryFilters.parse(query)
-        val effectiveSearchQuery = parsedKhojQuery.cleanQuery
+        val parsedResearchQuery = ResearchQueryFilters.parse(query)
+        val effectiveSearchQuery = parsedResearchQuery.cleanQuery
         val tokens = effectiveSearchQuery.lowercase(Locale.ROOT)
             .split(WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
@@ -114,15 +114,15 @@ internal object UnifiedKnowledgeSearchEngine {
                 val localPath = KnowledgeUri.extractLocalPath(hit.mediaUri) ?: continue
                 val file = File(localPath)
                 if (!file.exists() || !file.isFile) continue
-                if (parsedKhojQuery.hasFilters && !EmreKhojQueryFilters.matches(
-                        parsed = parsedKhojQuery,
+                if (parsedResearchQuery.hasFilters && !ResearchQueryFilters.matches(
+                        parsed = parsedResearchQuery,
                         filePath = file.absolutePath,
                         content = "${file.name}\n${hit.chunkText}",
                         modifiedAtMillis = file.lastModified()
                     )
                 ) continue
                 if (!seenPaths.add(file.absolutePath)) continue
-                val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+                val ext = SidecarTagCodec.extractFileExtension(file.name)
                 val isNote = (ext == "md" || ext == "markdown" || ext == "org") &&
                     vaultRootPath.isNotBlank() && UnifiedKnowledgePolicy.isPathInsideRoot(file.absolutePath, vaultRootPath)
                 val kind = if (isNote) KnowledgeKind.NOTE else KnowledgeKind.FILE
@@ -137,16 +137,16 @@ internal object UnifiedKnowledgeSearchEngine {
                         title = file.name,
                         snippet = snippet,
                         fusedScore = hit.similarity + 0.5f,
-                        tags = TagSpacesSidecarCodec.extractFilenameTags(file.name)
+                        tags = SidecarTagCodec.extractFilenameTags(file.name)
                     )
                 )
             }
             if (candidates.size >= limit) {
-                return EmreKhojReranker.rerankUnifiedHits(
+                return ResearchReranker.rerankUnifiedHits(
                     query = query,
                     hits = candidates,
                     limit = limit,
-                    hasExplicitDateFilter = parsedKhojQuery.dateBounds != null
+                    hasExplicitDateFilter = parsedResearchQuery.dateBounds != null
                 )
             }
         }
@@ -180,7 +180,7 @@ internal object UnifiedKnowledgeSearchEngine {
                         }
                         continue
                     }
-                    val ext = TagSpacesSidecarCodec.extractFileExtension(child.name)
+                    val ext = SidecarTagCodec.extractFileExtension(child.name)
                     if (ext !in effectiveExtensions || child.length() > maxFileSizeBytes) continue
                     if (!seenPaths.add(child.absolutePath)) continue
                     scannedFiles++
@@ -196,13 +196,13 @@ internal object UnifiedKnowledgeSearchEngine {
                     } else {
                         null
                     }
-                    val sidecar = TagSpacesSidecarCodec.readFileSidecar(child)
+                    val sidecar = SidecarTagCodec.readFileSidecar(child)
                     val title = parsed?.metadata?.title ?: child.name
                     val body = parsed?.body ?: rawText
                     val tags = (
                         parsed?.metadata?.tags.orEmpty() +
                             sidecar?.tags?.map { it.title }.orEmpty() +
-                            TagSpacesSidecarCodec.extractFilenameTags(child.name)
+                            SidecarTagCodec.extractFilenameTags(child.name)
                     ).distinct()
                     val lowerTitle = title.lowercase(Locale.ROOT)
                     val lowerBody = body.lowercase(Locale.ROOT)
@@ -237,8 +237,8 @@ internal object UnifiedKnowledgeSearchEngine {
                         }
                     }
 
-                    if (parsedKhojQuery.hasFilters && !EmreKhojQueryFilters.matches(
-                            parsed = parsedKhojQuery,
+                    if (parsedResearchQuery.hasFilters && !ResearchQueryFilters.matches(
+                            parsed = parsedResearchQuery,
                             filePath = child.absolutePath,
                             content = "$title\n$body",
                             modifiedAtMillis = child.lastModified()
@@ -264,11 +264,11 @@ internal object UnifiedKnowledgeSearchEngine {
             }
         }
 
-        return EmreKhojReranker.rerankUnifiedHits(
+        return ResearchReranker.rerankUnifiedHits(
             query = query,
             hits = candidates,
             limit = limit,
-            hasExplicitDateFilter = parsedKhojQuery.dateBounds != null
+            hasExplicitDateFilter = parsedResearchQuery.dateBounds != null
         )
     }
 }

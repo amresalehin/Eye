@@ -195,8 +195,8 @@ fun BrowserEmptyHomePage(
     onRemoveHistorySite: (BrowserSite) -> Unit = {},
     showShortcuts: Boolean = true,
     showRecentlyVisited: Boolean = true,
-    showBraveStats: Boolean = true,
-    braveBlockedCount: Int = 0,
+    showShieldsStats: Boolean = true,
+    adBlockBlockedCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -207,11 +207,11 @@ fun BrowserEmptyHomePage(
     var historySitePendingRemoval by remember { mutableStateOf<BrowserSite?>(null) }
     var showAllSaved by remember { mutableStateOf(false) }
 
-    val liveBlockedCount = if (showBraveStats) {
+    val liveBlockedCount = if (showShieldsStats) {
         val stats by AdBlockEngine.stats.collectAsState()
         stats.totalBlocked
     } else {
-        braveBlockedCount
+        adBlockBlockedCount
     }
     val savedUrlKeys = remember(savedSites) {
         savedSites.mapTo(HashSet()) { BrowserSiteLabelResolver.normalizeUrlKey(it.url) }
@@ -263,7 +263,7 @@ fun BrowserEmptyHomePage(
         verticalArrangement = Arrangement.spacedBy(24.dp),
         horizontalAlignment = Alignment.Start
     ) {
-        if (showBraveStats) {
+        if (showShieldsStats) {
             BrowserNtpStatsCard(liveBlockedCount = liveBlockedCount)
         }
 

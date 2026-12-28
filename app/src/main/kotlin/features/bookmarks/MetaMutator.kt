@@ -163,7 +163,7 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
             val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
-            val updatedBody = ReadItLaterParsers.insertHighlightIntoBody(
+            val updatedBody = BookmarkParsers.insertHighlightIntoBody(
                 body = parsed.body,
                 highlightText = clean,
                 note = note,
@@ -186,7 +186,7 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
             val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
-            val updatedBody = ReadItLaterParsers.replacePersonalNoteInBody(parsed.body, note)
+            val updatedBody = BookmarkParsers.replacePersonalNoteInBody(parsed.body, note)
             val updatedMeta = parsed.metadata.copy(updatedIso = KnowledgeVaultManager.nowIsoUtc())
             file.writeText(
                 KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, updatedBody),
@@ -206,7 +206,7 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
             if (clip.highlightsCount <= 0) continue
             val body = WebClipperStorageDao.readClipBody(clip.file)
             all.addAll(
-                ReadItLaterParsers.parseHighlightsFromBody(
+                BookmarkParsers.parseHighlightsFromBody(
                     body = body,
                     clipFile = clip.file,
                     clipTitle = clip.title,

@@ -17,7 +17,7 @@ fun interface LlamaTokenCallback {
     fun onToken(piece: String): Boolean
 }
 
-interface DeepReadBackend {
+interface VlmOcrBackend {
     fun isAvailable(): Boolean
 
     fun extractDocument(
@@ -71,7 +71,7 @@ interface DeepReadBackend {
     fun release() {}
 }
 
-object LlamaCppBridge : DeepReadBackend {
+object LlamaCppBridge : VlmOcrBackend {
     private const val NATIVE_LIB_NAME = "emre_llama_ocr"
     private const val MAX_DECODE_DIMENSION_PX = 4096
 
@@ -82,7 +82,7 @@ object LlamaCppBridge : DeepReadBackend {
     private var libraryLoaded = false
 
     @Volatile
-    var customBackend: DeepReadBackend? = null
+    var customBackend: VlmOcrBackend? = null
 
     private fun ensureLoaded(): Boolean {
         if (loadAttempted) return libraryLoaded

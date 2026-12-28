@@ -201,7 +201,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         aiVisionController.selectAiProvider(providerId = providerId)
 
     fun downloadLocalVlmForVision(
-        model: com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
+        model: com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.LFM2_5_VL_450M
     ) =
         aiVisionController.downloadLocalVlmForVision(model = model)
 

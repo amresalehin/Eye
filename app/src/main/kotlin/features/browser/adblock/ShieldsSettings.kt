@@ -83,15 +83,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.core.media.BrowserSearchEngine
-import com.amresalehin.emregallery.core.preferences.BraveCookieBlockingMode
-import com.amresalehin.emregallery.core.preferences.BraveFingerprintingMode
-import com.amresalehin.emregallery.core.preferences.BraveHttpsUpgradeMode
-import com.amresalehin.emregallery.core.preferences.BraveShieldsBlockingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsCookieBlockingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsFingerprintingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsHttpsUpgradeMode
+import com.amresalehin.emregallery.core.preferences.ShieldsBlockingMode
 import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
 import com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode
 import com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality
 
-enum class BraveSettingsRoute(val title: String) {
+enum class ShieldsSettingsRoute(val title: String) {
     MAIN("Browser settings"),
     SHIELDS_AND_PRIVACY("Shields"),
     CONTENT_FILTERING("Filters"),
@@ -116,7 +116,7 @@ data class ClearBrowsingDataSelection(
     val clearShieldsExceptions: Boolean = false
 )
 
-data class BraveDownloadsSettingsSnapshot(
+data class ShieldsDownloadsSettingsSnapshot(
     val videoQualityCap: DownloaderVideoQuality = DownloaderVideoQuality.BEST,
     val audioOnlyMode: Boolean = false,
     val subfolderMode: DownloaderSubfolderMode = DownloaderSubfolderMode.FLAT,
@@ -127,7 +127,7 @@ data class BraveDownloadsSettingsSnapshot(
 private data class BrowserSettingsGridEntry(
     val title: String,
     val icon: ImageVector,
-    val route: BraveSettingsRoute
+    val route: ShieldsSettingsRoute
 )
 
 private val BRAVE_LANGUAGE_OPTIONS = listOf(
@@ -147,22 +147,22 @@ private val BRAVE_LANGUAGE_OPTIONS = listOf(
  * Per-site Emre Shields panel opened from the browser overflow menu.
  */
 @Composable
-fun BraveShieldsPanelDialog(
+fun ShieldsPanelDialog(
     currentUrl: String,
     settings: BrowserSettingsSnapshot,
-    stats: BraveShieldsStats,
+    stats: ShieldsStats,
     onToggleSiteShields: (host: String, shieldsUp: Boolean) -> Unit,
-    onBlockingModeChange: (BraveShieldsBlockingMode) -> Unit,
+    onBlockingModeChange: (ShieldsBlockingMode) -> Unit,
     onJavaScriptChange: (Boolean) -> Unit,
-    onFingerprintingModeChange: (BraveFingerprintingMode) -> Unit,
-    onCookieModeChange: (BraveCookieBlockingMode) -> Unit,
+    onFingerprintingModeChange: (ShieldsFingerprintingMode) -> Unit,
+    onCookieModeChange: (ShieldsCookieBlockingMode) -> Unit,
     onOpenGlobalShieldsSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val host = remember(currentUrl) { AdBlockEngine.normalizeHost(currentUrl) }
     val isSecure = currentUrl.startsWith("https://", ignoreCase = true)
     val siteShieldsUp = host.isBlank() ||
-        (settings.shieldsBlockingMode != BraveShieldsBlockingMode.DISABLED && !settings.disabledShieldsHosts.contains(host))
+        (settings.shieldsBlockingMode != ShieldsBlockingMode.DISABLED && !settings.disabledShieldsHosts.contains(host))
     val siteBlockedCount = if (host.isNotBlank()) stats.blockedByHost[host] ?: 0 else stats.totalBlocked
     val recentBlocked = if (host.isNotBlank()) stats.recentBlockedByHost[host].orEmpty() else emptyList()
 
@@ -217,8 +217,8 @@ fun BraveShieldsPanelDialog(
                     Switch(
                         checked = siteShieldsUp,
                         onCheckedChange = { checked ->
-                            if (checked && settings.shieldsBlockingMode == BraveShieldsBlockingMode.DISABLED) {
-                                onBlockingModeChange(BraveShieldsBlockingMode.STANDARD)
+                            if (checked && settings.shieldsBlockingMode == ShieldsBlockingMode.DISABLED) {
+                                onBlockingModeChange(ShieldsBlockingMode.STANDARD)
                             }
                             onToggleSiteShields(host, checked)
                         },
@@ -317,43 +317,43 @@ fun BraveShieldsPanelDialog(
 
                 AnimatedVisibility(visible = showAdvancedControls) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BraveCycleOptionRow(
+                        ShieldsCycleOptionRow(
                             title = "Trackers & ads",
                             valueLabel = settings.shieldsBlockingMode.label,
                             onClick = {
                                 val next = when (settings.shieldsBlockingMode) {
-                                    BraveShieldsBlockingMode.STANDARD -> BraveShieldsBlockingMode.AGGRESSIVE
-                                    BraveShieldsBlockingMode.AGGRESSIVE -> BraveShieldsBlockingMode.DISABLED
-                                    BraveShieldsBlockingMode.DISABLED -> BraveShieldsBlockingMode.STANDARD
+                                    ShieldsBlockingMode.STANDARD -> ShieldsBlockingMode.AGGRESSIVE
+                                    ShieldsBlockingMode.AGGRESSIVE -> ShieldsBlockingMode.DISABLED
+                                    ShieldsBlockingMode.DISABLED -> ShieldsBlockingMode.STANDARD
                                 }
                                 onBlockingModeChange(next)
                             }
                         )
-                        BraveCycleOptionRow(
+                        ShieldsCycleOptionRow(
                             title = "Cookies",
                             valueLabel = settings.cookieBlockingMode.label,
                             onClick = {
                                 val next = when (settings.cookieBlockingMode) {
-                                    BraveCookieBlockingMode.CROSS_SITE -> BraveCookieBlockingMode.ALL
-                                    BraveCookieBlockingMode.ALL -> BraveCookieBlockingMode.DISABLED
-                                    BraveCookieBlockingMode.DISABLED -> BraveCookieBlockingMode.CROSS_SITE
+                                    ShieldsCookieBlockingMode.CROSS_SITE -> ShieldsCookieBlockingMode.ALL
+                                    ShieldsCookieBlockingMode.ALL -> ShieldsCookieBlockingMode.DISABLED
+                                    ShieldsCookieBlockingMode.DISABLED -> ShieldsCookieBlockingMode.CROSS_SITE
                                 }
                                 onCookieModeChange(next)
                             }
                         )
-                        BraveCycleOptionRow(
+                        ShieldsCycleOptionRow(
                             title = "Fingerprinting",
                             valueLabel = settings.fingerprintingMode.label,
                             onClick = {
                                 val next = when (settings.fingerprintingMode) {
-                                    BraveFingerprintingMode.STANDARD -> BraveFingerprintingMode.STRICT
-                                    BraveFingerprintingMode.STRICT -> BraveFingerprintingMode.DISABLED
-                                    BraveFingerprintingMode.DISABLED -> BraveFingerprintingMode.STANDARD
+                                    ShieldsFingerprintingMode.STANDARD -> ShieldsFingerprintingMode.STRICT
+                                    ShieldsFingerprintingMode.STRICT -> ShieldsFingerprintingMode.DISABLED
+                                    ShieldsFingerprintingMode.DISABLED -> ShieldsFingerprintingMode.STANDARD
                                 }
                                 onFingerprintingModeChange(next)
                             }
                         )
-                        BraveSettingsSwitchRow(
+                        ShieldsSettingsSwitchRow(
                             title = "Block scripts",
                             checked = !settings.javaScriptEnabled,
                             onCheckedChange = { blockScripts -> onJavaScriptChange(!blockScripts) }
@@ -386,18 +386,18 @@ fun BraveShieldsPanelDialog(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BraveBrowserSettingsScreen(
+fun ShieldsSettingsScreen(
     settings: BrowserSettingsSnapshot,
-    downloadsSettings: BraveDownloadsSettingsSnapshot,
-    stats: BraveShieldsStats,
-    initialRoute: BraveSettingsRoute = BraveSettingsRoute.MAIN,
+    downloadsSettings: ShieldsDownloadsSettingsSnapshot,
+    stats: ShieldsStats,
+    initialRoute: ShieldsSettingsRoute = ShieldsSettingsRoute.MAIN,
     onSearchEngineChange: (BrowserSearchEngine) -> Unit,
     onPrivateSearchEngineChange: (BrowserSearchEngine) -> Unit,
     onSearchSuggestionsChange: (Boolean) -> Unit,
-    onShieldsBlockingModeChange: (BraveShieldsBlockingMode) -> Unit,
-    onHttpsUpgradeModeChange: (BraveHttpsUpgradeMode) -> Unit,
-    onCookieBlockingModeChange: (BraveCookieBlockingMode) -> Unit,
-    onFingerprintingModeChange: (BraveFingerprintingMode) -> Unit,
+    onShieldsBlockingModeChange: (ShieldsBlockingMode) -> Unit,
+    onHttpsUpgradeModeChange: (ShieldsHttpsUpgradeMode) -> Unit,
+    onCookieBlockingModeChange: (ShieldsCookieBlockingMode) -> Unit,
+    onFingerprintingModeChange: (ShieldsFingerprintingMode) -> Unit,
     onCosmeticFilteringChange: (Boolean) -> Unit,
     onBlockCookieConsentNoticesChange: (Boolean) -> Unit,
     onBlockSocialTrackersChange: (Boolean) -> Unit,
@@ -416,7 +416,7 @@ fun BraveBrowserSettingsScreen(
     onEnabledFilterListsChange: (Set<String>) -> Unit,
     onSaveAndRebuildCustomFilters: (Set<String>, String) -> Unit,
     onHomepageSave: (String) -> Unit,
-    onShowBraveStatsOnNtpChange: (Boolean) -> Unit,
+    onShowShieldsStatsOnNtpChange: (Boolean) -> Unit,
     onShowShortcutsChange: (Boolean) -> Unit,
     onShowRecentlyVisitedChange: (Boolean) -> Unit,
     onCloseTabsOnExitChange: (Boolean) -> Unit,
@@ -461,8 +461,8 @@ fun BraveBrowserSettingsScreen(
     var currentRoute by remember(initialRoute) { mutableStateOf(initialRoute) }
     var showResetConfirmation by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = isVisible && currentRoute != BraveSettingsRoute.MAIN) {
-        currentRoute = BraveSettingsRoute.MAIN
+    BackHandler(enabled = isVisible && currentRoute != ShieldsSettingsRoute.MAIN) {
+        currentRoute = ShieldsSettingsRoute.MAIN
     }
 
     Scaffold(
@@ -486,8 +486,8 @@ fun BraveBrowserSettingsScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = {
-                            if (currentRoute != BraveSettingsRoute.MAIN) {
-                                currentRoute = BraveSettingsRoute.MAIN
+                            if (currentRoute != ShieldsSettingsRoute.MAIN) {
+                                currentRoute = ShieldsSettingsRoute.MAIN
                             } else {
                                 onBack()
                             }
@@ -514,11 +514,11 @@ fun BraveBrowserSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (currentRoute) {
-                BraveSettingsRoute.MAIN -> {
+                ShieldsSettingsRoute.MAIN -> {
                     BraveSettingsHubContent(onNavigate = { currentRoute = it })
                 }
 
-                BraveSettingsRoute.SHIELDS_AND_PRIVACY -> {
+                ShieldsSettingsRoute.SHIELDS_AND_PRIVACY -> {
                     BraveShieldsAndPrivacyContent(
                         settings = settings,
                         onShieldsBlockingModeChange = onShieldsBlockingModeChange,
@@ -541,12 +541,12 @@ fun BraveBrowserSettingsScreen(
                         onJavaScriptChange = onJavaScriptChange,
                         onRemoveDisabledHost = onRemoveDisabledHost,
                         onClearDisabledHosts = onClearDisabledHosts,
-                        onOpenContentFiltering = { currentRoute = BraveSettingsRoute.CONTENT_FILTERING },
-                        onOpenClearBrowsingData = { currentRoute = BraveSettingsRoute.CLEAR_BROWSING_DATA }
+                        onOpenContentFiltering = { currentRoute = ShieldsSettingsRoute.CONTENT_FILTERING },
+                        onOpenClearBrowsingData = { currentRoute = ShieldsSettingsRoute.CLEAR_BROWSING_DATA }
                     )
                 }
 
-                BraveSettingsRoute.CONTENT_FILTERING -> {
+                ShieldsSettingsRoute.CONTENT_FILTERING -> {
                     BraveContentFilteringContent(
                         settings = settings,
                         onEnabledFilterListsChange = onEnabledFilterListsChange,
@@ -554,7 +554,7 @@ fun BraveBrowserSettingsScreen(
                     )
                 }
 
-                BraveSettingsRoute.SEARCH_ENGINES -> {
+                ShieldsSettingsRoute.SEARCH_ENGINES -> {
                     BraveSearchEnginesContent(
                         settings = settings,
                         onSearchEngineChange = onSearchEngineChange,
@@ -563,61 +563,61 @@ fun BraveBrowserSettingsScreen(
                     )
                 }
 
-                BraveSettingsRoute.MEDIA -> {
-                    BraveSettingsSwitchRow(
+                ShieldsSettingsRoute.MEDIA -> {
+                    ShieldsSettingsSwitchRow(
                         title = "Autoplay",
                         checked = settings.allowAutoplay,
                         onCheckedChange = onAllowAutoplayChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Background play",
                         checked = settings.backgroundPlayEnabled,
                         onCheckedChange = onBackgroundPlayChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Hide YouTube distractions",
                         checked = settings.blockYouTubeDistractions,
                         onCheckedChange = onBlockYouTubeDistractionsChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Protected content (DRM)",
                         checked = settings.protectedMediaDrmEnabled,
                         onCheckedChange = onProtectedMediaDrmChange
                     )
                 }
 
-                BraveSettingsRoute.APPEARANCE -> {
-                    BraveSettingsSwitchRow(
+                ShieldsSettingsRoute.APPEARANCE -> {
+                    ShieldsSettingsSwitchRow(
                         title = "Bottom toolbar",
                         checked = settings.bottomToolbarEnabled,
                         onCheckedChange = onBottomToolbarChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Show Home button",
                         checked = settings.showHomeButton,
                         onCheckedChange = onShowHomeButtonChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Show Shields icon",
                         checked = settings.showShieldsIconInToolbar,
                         onCheckedChange = onShowShieldsIconChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Always show full URLs",
                         checked = settings.alwaysShowFullUrls,
                         onCheckedChange = onAlwaysShowFullUrlsChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Pull to refresh",
                         checked = settings.swipeToRefreshEnabled,
                         onCheckedChange = onSwipeToRefreshChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Desktop site by default",
                         checked = settings.desktopSiteByDefault,
                         onCheckedChange = onDesktopSiteByDefaultChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Website darkening",
                         checked = settings.darkenWebsites,
                         onCheckedChange = onDarkenWebsitesChange,
@@ -625,25 +625,25 @@ fun BraveBrowserSettingsScreen(
                     )
                 }
 
-                BraveSettingsRoute.HOMEPAGE -> {
+                ShieldsSettingsRoute.HOMEPAGE -> {
                     BraveHomepageContent(
                         settings = settings,
                         onHomepageSave = onHomepageSave,
-                        onShowBraveStatsOnNtpChange = onShowBraveStatsOnNtpChange,
+                        onShowShieldsStatsOnNtpChange = onShowShieldsStatsOnNtpChange,
                         onShowShortcutsChange = onShowShortcutsChange,
                         onShowRecentlyVisitedChange = onShowRecentlyVisitedChange
                     )
                 }
 
-                BraveSettingsRoute.TABS -> {
-                    BraveSettingsSwitchRow(
+                ShieldsSettingsRoute.TABS -> {
+                    ShieldsSettingsSwitchRow(
                         title = "Close tabs on exit",
                         checked = settings.closeTabsOnExit,
                         onCheckedChange = onCloseTabsOnExitChange
                     )
                 }
 
-                BraveSettingsRoute.ACCESSIBILITY -> {
+                ShieldsSettingsRoute.ACCESSIBILITY -> {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -689,25 +689,25 @@ fun BraveBrowserSettingsScreen(
                             )
                         }
                     }
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Pinch to zoom",
                         checked = settings.pinchZoomEnabled,
                         onCheckedChange = onPinchZoomChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Force enable zoom",
                         checked = settings.forceEnableZoom,
                         onCheckedChange = onForceEnableZoomChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Simplified view",
                         checked = settings.readerModeAvailable,
                         onCheckedChange = onReaderModeAvailableChange
                     )
                 }
 
-                BraveSettingsRoute.DOWNLOADS -> {
-                    BraveDownloadsSettingsContent(
+                ShieldsSettingsRoute.DOWNLOADS -> {
+                    ShieldsDownloadsSettingsContent(
                         downloadsSettings = downloadsSettings,
                         onVideoQualityCapChange = onVideoQualityCapChange,
                         onAudioOnlyModeChange = onAudioOnlyModeChange,
@@ -717,72 +717,72 @@ fun BraveBrowserSettingsScreen(
                     )
                 }
 
-                BraveSettingsRoute.SITE_SETTINGS -> {
-                    BraveCycleOptionRow(
+                ShieldsSettingsRoute.SITE_SETTINGS -> {
+                    ShieldsCycleOptionRow(
                         title = "Cookies",
                         valueLabel = settings.cookieBlockingMode.label,
                         onClick = {
                             val next = when (settings.cookieBlockingMode) {
-                                BraveCookieBlockingMode.CROSS_SITE -> BraveCookieBlockingMode.ALL
-                                BraveCookieBlockingMode.ALL -> BraveCookieBlockingMode.DISABLED
-                                BraveCookieBlockingMode.DISABLED -> BraveCookieBlockingMode.CROSS_SITE
+                                ShieldsCookieBlockingMode.CROSS_SITE -> ShieldsCookieBlockingMode.ALL
+                                ShieldsCookieBlockingMode.ALL -> ShieldsCookieBlockingMode.DISABLED
+                                ShieldsCookieBlockingMode.DISABLED -> ShieldsCookieBlockingMode.CROSS_SITE
                             }
                             onCookieBlockingModeChange(next)
                         }
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "JavaScript",
                         checked = settings.javaScriptEnabled,
                         onCheckedChange = onJavaScriptChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Load images",
                         checked = settings.loadImages,
                         onCheckedChange = onLoadImagesChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Block pop-ups",
                         checked = settings.blockPopups,
                         onCheckedChange = onBlockPopupsChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Block insecure content",
                         checked = settings.blockMixedContent,
                         onCheckedChange = onBlockMixedContentChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Mute sites",
                         checked = settings.muteSitesByDefault,
                         onCheckedChange = onMuteSitesByDefaultChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Protected content (DRM)",
                         checked = settings.protectedMediaDrmEnabled,
                         onCheckedChange = onProtectedMediaDrmChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Block external apps",
                         checked = settings.blockExternalApps,
                         onCheckedChange = onBlockExternalAppsChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Location",
                         checked = settings.geolocationEnabled,
                         onCheckedChange = onGeolocationChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Camera & microphone",
                         checked = settings.cameraMicEnabled,
                         onCheckedChange = onCameraMicChange
                     )
-                    BraveSettingsSwitchRow(
+                    ShieldsSettingsSwitchRow(
                         title = "Site storage",
                         checked = settings.domStorageEnabled,
                         onCheckedChange = onDomStorageChange
                     )
                 }
 
-                BraveSettingsRoute.LANGUAGES -> {
+                ShieldsSettingsRoute.LANGUAGES -> {
                     BRAVE_LANGUAGE_OPTIONS.forEach { (code, label) ->
                         val selected = settings.preferredLanguage.equals(code, ignoreCase = true)
                         Surface(
@@ -814,8 +814,8 @@ fun BraveBrowserSettingsScreen(
                     }
                 }
 
-                BraveSettingsRoute.CLEAR_BROWSING_DATA -> {
-                    BraveClearBrowsingDataContent(
+                ShieldsSettingsRoute.CLEAR_BROWSING_DATA -> {
+                    ShieldsClearBrowsingDataContent(
                         disabledHostsCount = settings.disabledShieldsHosts.size,
                         clearDataOnExit = settings.clearDataOnExit,
                         onClearDataOnExitChange = onClearDataOnExitChange,
@@ -823,8 +823,8 @@ fun BraveBrowserSettingsScreen(
                     )
                 }
 
-                BraveSettingsRoute.ABOUT_ENGINE -> {
-                    BraveAboutEngineContent(
+                ShieldsSettingsRoute.ABOUT_ENGINE -> {
+                    ShieldsAboutEngineContent(
                         stats = stats,
                         enabledFilterCount = settings.enabledFilterLists.size,
                         onRebuildEngine = onRebuildFilterEngine,
@@ -866,41 +866,41 @@ private data class BrowserSettingsCategorySection(
 
 @Composable
 private fun BraveSettingsHubContent(
-    onNavigate: (BraveSettingsRoute) -> Unit
+    onNavigate: (ShieldsSettingsRoute) -> Unit
 ) {
     val sections = remember {
         listOf(
             BrowserSettingsCategorySection(
                 title = "General",
                 entries = listOf(
-                    BrowserSettingsGridEntry("Search", Icons.Outlined.Search, BraveSettingsRoute.SEARCH_ENGINES),
-                    BrowserSettingsGridEntry("Homepage", Icons.Outlined.Home, BraveSettingsRoute.HOMEPAGE),
-                    BrowserSettingsGridEntry("Tabs", Icons.Default.Layers, BraveSettingsRoute.TABS),
-                    BrowserSettingsGridEntry("Downloads", Icons.Default.Download, BraveSettingsRoute.DOWNLOADS)
+                    BrowserSettingsGridEntry("Search", Icons.Outlined.Search, ShieldsSettingsRoute.SEARCH_ENGINES),
+                    BrowserSettingsGridEntry("Homepage", Icons.Outlined.Home, ShieldsSettingsRoute.HOMEPAGE),
+                    BrowserSettingsGridEntry("Tabs", Icons.Default.Layers, ShieldsSettingsRoute.TABS),
+                    BrowserSettingsGridEntry("Downloads", Icons.Default.Download, ShieldsSettingsRoute.DOWNLOADS)
                 )
             ),
             BrowserSettingsCategorySection(
                 title = "Privacy & Security",
                 entries = listOf(
-                    BrowserSettingsGridEntry("Shields", Icons.Default.Shield, BraveSettingsRoute.SHIELDS_AND_PRIVACY),
-                    BrowserSettingsGridEntry("Filters", Icons.Default.FilterList, BraveSettingsRoute.CONTENT_FILTERING),
-                    BrowserSettingsGridEntry("Site settings", Icons.Outlined.Settings, BraveSettingsRoute.SITE_SETTINGS),
-                    BrowserSettingsGridEntry("Clear data", Icons.Default.DeleteSweep, BraveSettingsRoute.CLEAR_BROWSING_DATA)
+                    BrowserSettingsGridEntry("Shields", Icons.Default.Shield, ShieldsSettingsRoute.SHIELDS_AND_PRIVACY),
+                    BrowserSettingsGridEntry("Filters", Icons.Default.FilterList, ShieldsSettingsRoute.CONTENT_FILTERING),
+                    BrowserSettingsGridEntry("Site settings", Icons.Outlined.Settings, ShieldsSettingsRoute.SITE_SETTINGS),
+                    BrowserSettingsGridEntry("Clear data", Icons.Default.DeleteSweep, ShieldsSettingsRoute.CLEAR_BROWSING_DATA)
                 )
             ),
             BrowserSettingsCategorySection(
                 title = "Display & Media",
                 entries = listOf(
-                    BrowserSettingsGridEntry("Appearance", Icons.Default.Palette, BraveSettingsRoute.APPEARANCE),
-                    BrowserSettingsGridEntry("Media", Icons.Default.PlayCircle, BraveSettingsRoute.MEDIA),
-                    BrowserSettingsGridEntry("Accessibility", Icons.Outlined.Tune, BraveSettingsRoute.ACCESSIBILITY),
-                    BrowserSettingsGridEntry("Languages", Icons.Default.Language, BraveSettingsRoute.LANGUAGES)
+                    BrowserSettingsGridEntry("Appearance", Icons.Default.Palette, ShieldsSettingsRoute.APPEARANCE),
+                    BrowserSettingsGridEntry("Media", Icons.Default.PlayCircle, ShieldsSettingsRoute.MEDIA),
+                    BrowserSettingsGridEntry("Accessibility", Icons.Outlined.Tune, ShieldsSettingsRoute.ACCESSIBILITY),
+                    BrowserSettingsGridEntry("Languages", Icons.Default.Language, ShieldsSettingsRoute.LANGUAGES)
                 )
             ),
             BrowserSettingsCategorySection(
                 title = "About",
                 entries = listOf(
-                    BrowserSettingsGridEntry("Engine", Icons.Outlined.Info, BraveSettingsRoute.ABOUT_ENGINE)
+                    BrowserSettingsGridEntry("Engine", Icons.Outlined.Info, ShieldsSettingsRoute.ABOUT_ENGINE)
                 )
             )
         )
@@ -977,10 +977,10 @@ private fun BraveSettingsHubContent(
 @Composable
 private fun BraveShieldsAndPrivacyContent(
     settings: BrowserSettingsSnapshot,
-    onShieldsBlockingModeChange: (BraveShieldsBlockingMode) -> Unit,
-    onHttpsUpgradeModeChange: (BraveHttpsUpgradeMode) -> Unit,
-    onCookieBlockingModeChange: (BraveCookieBlockingMode) -> Unit,
-    onFingerprintingModeChange: (BraveFingerprintingMode) -> Unit,
+    onShieldsBlockingModeChange: (ShieldsBlockingMode) -> Unit,
+    onHttpsUpgradeModeChange: (ShieldsHttpsUpgradeMode) -> Unit,
+    onCookieBlockingModeChange: (ShieldsCookieBlockingMode) -> Unit,
+    onFingerprintingModeChange: (ShieldsFingerprintingMode) -> Unit,
     onCosmeticFilteringChange: (Boolean) -> Unit,
     onBlockCookieConsentNoticesChange: (Boolean) -> Unit,
     onBlockSocialTrackersChange: (Boolean) -> Unit,
@@ -1000,112 +1000,112 @@ private fun BraveShieldsAndPrivacyContent(
     onOpenContentFiltering: () -> Unit,
     onOpenClearBrowsingData: () -> Unit
 ) {
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "Trackers & ads",
-        options = BraveShieldsBlockingMode.entries,
+        options = ShieldsBlockingMode.entries,
         selected = settings.shieldsBlockingMode,
         labelOf = { it.label },
         onSelect = onShieldsBlockingModeChange
     )
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "HTTPS upgrade",
-        options = BraveHttpsUpgradeMode.entries,
+        options = ShieldsHttpsUpgradeMode.entries,
         selected = settings.httpsUpgradeMode,
         labelOf = { it.label },
         onSelect = onHttpsUpgradeModeChange
     )
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "Cookies",
-        options = BraveCookieBlockingMode.entries,
+        options = ShieldsCookieBlockingMode.entries,
         selected = settings.cookieBlockingMode,
         labelOf = { it.label },
         onSelect = onCookieBlockingModeChange
     )
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "Fingerprinting",
-        options = BraveFingerprintingMode.entries,
+        options = ShieldsFingerprintingMode.entries,
         selected = settings.fingerprintingMode,
         labelOf = { it.label },
         onSelect = onFingerprintingModeChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Cosmetic filtering",
         checked = settings.cosmeticFilteringEnabled,
         onCheckedChange = onCosmeticFilteringChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Block cookie notices",
         checked = settings.blockCookieConsentNotices,
         onCheckedChange = onBlockCookieConsentNoticesChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Block social trackers",
         checked = settings.blockSocialTrackers,
         onCheckedChange = onBlockSocialTrackersChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Block app banners",
         checked = settings.blockSwitchToAppNotices,
         onCheckedChange = onBlockSwitchToAppNoticesChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Strip tracking URLs",
         checked = settings.blockTrackingParams,
         onCheckedChange = onBlockTrackingParamsChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Auto-redirect AMP",
         checked = settings.deAmpEnabled,
         onCheckedChange = onDeAmpChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Block WebRTC leaks",
         checked = settings.blockWebRtcLeaks,
         onCheckedChange = onBlockWebRtcLeaksChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Block scripts",
         checked = !settings.javaScriptEnabled,
         onCheckedChange = { block -> onJavaScriptChange(!block) }
     )
-    BraveSettingsNavRow(
+    ShieldsSettingsNavRow(
         icon = Icons.Default.FilterList,
         title = "Filters",
         value = "${settings.enabledFilterLists.size}",
         onClick = onOpenContentFiltering
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Private only",
         checked = settings.privateBrowsingOnly,
         onCheckedChange = onPrivateBrowsingOnlyChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Do Not Track",
         checked = settings.sendDoNotTrack,
         onCheckedChange = onSendDoNotTrackChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Forget on close",
         checked = settings.forgetSiteDataOnClose,
         onCheckedChange = onForgetSiteDataOnCloseChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Clear on exit",
         checked = settings.clearDataOnExit,
         onCheckedChange = onClearDataOnExitChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Save history",
         checked = settings.saveHistory && !settings.privateBrowsingOnly,
         onCheckedChange = onSaveHistoryChange,
         enabled = !settings.privateBrowsingOnly
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Safe Browsing",
         checked = settings.safeBrowsingEnabled,
         onCheckedChange = onSafeBrowsingChange
     )
-    BraveSettingsNavRow(
+    ShieldsSettingsNavRow(
         icon = Icons.Default.DeleteSweep,
         title = "Clear data",
         value = "",
@@ -1175,7 +1175,7 @@ private fun BraveContentFilteringContent(
 
     AdBlockEngine.AVAILABLE_FILTER_LISTS.forEach { list ->
         val isChecked = list.id in selectedLists
-        BraveCheckboxRow(
+        ShieldsCheckboxRow(
             title = list.title,
             checked = isChecked,
             onCheckedChange = { checked ->
@@ -1229,21 +1229,21 @@ private fun BraveSearchEnginesContent(
     onPrivateSearchEngineChange: (BrowserSearchEngine) -> Unit,
     onSearchSuggestionsChange: (Boolean) -> Unit
 ) {
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "Standard tab",
         options = BrowserSearchEngine.entries,
         selected = settings.searchEngine,
         labelOf = { it.label },
         onSelect = onSearchEngineChange
     )
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "Private tab",
         options = BrowserSearchEngine.entries,
         selected = settings.privateSearchEngine,
         labelOf = { it.label },
         onSelect = onPrivateSearchEngineChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Autocomplete",
         checked = settings.searchSuggestionsEnabled,
         onCheckedChange = onSearchSuggestionsChange
@@ -1254,7 +1254,7 @@ private fun BraveSearchEnginesContent(
 private fun BraveHomepageContent(
     settings: BrowserSettingsSnapshot,
     onHomepageSave: (String) -> Unit,
-    onShowBraveStatsOnNtpChange: (Boolean) -> Unit,
+    onShowShieldsStatsOnNtpChange: (Boolean) -> Unit,
     onShowShortcutsChange: (Boolean) -> Unit,
     onShowRecentlyVisitedChange: (Boolean) -> Unit
 ) {
@@ -1317,17 +1317,17 @@ private fun BraveHomepageContent(
         }
     }
 
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Show Emre Stats",
-        checked = settings.showBraveStatsOnNtp,
-        onCheckedChange = onShowBraveStatsOnNtpChange
+        checked = settings.showShieldsStatsOnNtp,
+        onCheckedChange = onShowShieldsStatsOnNtpChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Show shortcuts",
         checked = settings.showShortcuts,
         onCheckedChange = onShowShortcutsChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Show recently visited",
         checked = settings.showRecentlyVisited,
         onCheckedChange = onShowRecentlyVisitedChange
@@ -1335,34 +1335,34 @@ private fun BraveHomepageContent(
 }
 
 @Composable
-private fun BraveDownloadsSettingsContent(
-    downloadsSettings: BraveDownloadsSettingsSnapshot,
+private fun ShieldsDownloadsSettingsContent(
+    downloadsSettings: ShieldsDownloadsSettingsSnapshot,
     onVideoQualityCapChange: (DownloaderVideoQuality) -> Unit,
     onAudioOnlyModeChange: (Boolean) -> Unit,
     onSubfolderModeChange: (DownloaderSubfolderMode) -> Unit,
     onWifiOnlyDownloadsChange: (Boolean) -> Unit,
     onMaxConcurrentDownloadsChange: (Int) -> Unit
 ) {
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "Folders",
         options = DownloaderSubfolderMode.entries,
         selected = downloadsSettings.subfolderMode,
         labelOf = { it.label },
         onSelect = onSubfolderModeChange
     )
-    BraveRadioGroupCard(
+    ShieldsRadioGroupCard(
         title = "Video quality",
         options = DownloaderVideoQuality.entries,
         selected = downloadsSettings.videoQualityCap,
         labelOf = { it.label },
         onSelect = onVideoQualityCapChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Audio only",
         checked = downloadsSettings.audioOnlyMode,
         onCheckedChange = onAudioOnlyModeChange
     )
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Wi-Fi only",
         checked = downloadsSettings.wifiOnlyDownloads,
         onCheckedChange = onWifiOnlyDownloadsChange
@@ -1414,7 +1414,7 @@ private fun BraveDownloadsSettingsContent(
 }
 
 @Composable
-private fun BraveClearBrowsingDataContent(
+private fun ShieldsClearBrowsingDataContent(
     disabledHostsCount: Int,
     clearDataOnExit: Boolean,
     onClearDataOnExitChange: (Boolean) -> Unit,
@@ -1428,32 +1428,32 @@ private fun BraveClearBrowsingDataContent(
 
     val anySelected = clearHistory || clearCookies || clearCache || clearFormData || clearExceptions
 
-    BraveSettingsSwitchRow(
+    ShieldsSettingsSwitchRow(
         title = "Clear on exit",
         checked = clearDataOnExit,
         onCheckedChange = onClearDataOnExitChange
     )
-    BraveCheckboxRow(
+    ShieldsCheckboxRow(
         title = "History",
         checked = clearHistory,
         onCheckedChange = { clearHistory = it }
     )
-    BraveCheckboxRow(
+    ShieldsCheckboxRow(
         title = "Cookies & site data",
         checked = clearCookies,
         onCheckedChange = { clearCookies = it }
     )
-    BraveCheckboxRow(
+    ShieldsCheckboxRow(
         title = "Cache",
         checked = clearCache,
         onCheckedChange = { clearCache = it }
     )
-    BraveCheckboxRow(
+    ShieldsCheckboxRow(
         title = "Form data",
         checked = clearFormData,
         onCheckedChange = { clearFormData = it }
     )
-    BraveCheckboxRow(
+    ShieldsCheckboxRow(
         title = "Shields exceptions ($disabledHostsCount)",
         checked = clearExceptions,
         onCheckedChange = { clearExceptions = it }
@@ -1482,8 +1482,8 @@ private fun BraveClearBrowsingDataContent(
 }
 
 @Composable
-private fun BraveAboutEngineContent(
-    stats: BraveShieldsStats,
+private fun ShieldsAboutEngineContent(
+    stats: ShieldsStats,
     enabledFilterCount: Int,
     onRebuildEngine: () -> Unit,
     onRequestResetAll: () -> Unit
@@ -1534,7 +1534,7 @@ private fun BraveAboutEngineContent(
 }
 
 @Composable
-private fun BraveSettingsNavRow(
+private fun ShieldsSettingsNavRow(
     icon: ImageVector,
     title: String,
     value: String,
@@ -1590,7 +1590,7 @@ private fun BraveSettingsNavRow(
 }
 
 @Composable
-private fun BraveSettingsSwitchRow(
+private fun ShieldsSettingsSwitchRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -1626,7 +1626,7 @@ private fun BraveSettingsSwitchRow(
 }
 
 @Composable
-private fun BraveCheckboxRow(
+private fun ShieldsCheckboxRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
@@ -1658,7 +1658,7 @@ private fun BraveCheckboxRow(
 }
 
 @Composable
-private fun <T> BraveRadioGroupCard(
+private fun <T> ShieldsRadioGroupCard(
     title: String,
     options: List<T>,
     selected: T,
@@ -1708,7 +1708,7 @@ private fun <T> BraveRadioGroupCard(
 }
 
 @Composable
-private fun BraveCycleOptionRow(
+private fun ShieldsCycleOptionRow(
     title: String,
     valueLabel: String,
     onClick: () -> Unit

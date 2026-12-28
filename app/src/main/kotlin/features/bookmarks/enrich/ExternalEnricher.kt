@@ -8,7 +8,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
-import com.amresalehin.emregallery.notes.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.notes.SidecarTagCodec
 
 internal object WebClipperExternalEnricher : WebClipperExternalEnrichmentContract {
 
@@ -103,7 +103,7 @@ internal object WebClipperExternalEnricher : WebClipperExternalEnrichmentContrac
                     add("github")
                     lang?.lowercase(Locale.ROOT)?.let { add(it) }
                     topics.forEach { add(it.lowercase(Locale.ROOT)) }
-                }.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+                }.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }
 
                 WebClipperStorageDao.updateClipMetadata(context, record.file) { meta ->
                     meta.copy(

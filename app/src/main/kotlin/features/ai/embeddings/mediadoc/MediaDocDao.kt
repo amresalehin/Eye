@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.ai.embeddings
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
-import com.amresalehin.emregallery.ai.research.EmreKhojContentChunker
+import com.amresalehin.emregallery.ai.research.ResearchContentChunker
 import com.amresalehin.emregallery.ai.constellation.*
 
 /** Document/chunk persistence, failure tracking, metadata reads, and deletion for [MediaKnowledgeStore]. */
@@ -199,7 +199,7 @@ internal class MediaKnowledgeDocumentDao(
                 val dim = cursor.getInt(1)
                 val blob = cursor.getBlob(2) ?: continue
                 val vec = SemanticVectorMath.fromByteArray(blob, dim) ?: continue
-                map[EmreKhojContentChunker.sha256(text)] = vec
+                map[ResearchContentChunker.sha256(text)] = vec
             }
         }
         return map

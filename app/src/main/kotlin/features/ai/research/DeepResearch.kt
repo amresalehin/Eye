@@ -3,7 +3,7 @@ package com.amresalehin.emregallery.ai.research
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Base64
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
 import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
 import com.amresalehin.emregallery.ai.ocr.vlm.LlamaTokenCallback
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
@@ -11,7 +11,7 @@ import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
 import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import com.amresalehin.emregallery.notes.KnowledgeUri
 import com.amresalehin.emregallery.notes.KnowledgeVaultManager
@@ -45,7 +45,7 @@ data class ResearchIterationRecord(
 
 data class EmreResearchReport(
     val query: String,
-    val parsedFilters: ParsedKhojQuery,
+    val parsedFilters: ParsedResearchQuery,
     val agentName: String,
     val answerMarkdown: String,
     val citations: List<VaultQaCitation>,
@@ -83,7 +83,7 @@ object EmreDeepResearchEngine {
     suspend fun runResearch(
         context: Context,
         rawQuery: String,
-        agent: EmreAgentProfile = EmreKhojStore.builtInAgents().first { it.id == EmreKhojStore.AGENT_ID_RESEARCHER },
+        agent: EmreAgentProfile = ResearchStore.builtInAgents().first { it.id == ResearchStore.AGENT_ID_RESEARCHER },
         maxIterations: Int = DEFAULT_MAX_ITERATIONS,
         attachedImages: List<Pair<String, String>> = emptyList(),
         onStatus: suspend (String) -> Unit = {},
@@ -91,9 +91,9 @@ object EmreDeepResearchEngine {
     ): EmreResearchReport = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
         val appCtx = context.applicationContext
-        val parsed = EmreKhojQueryFilters.parse(rawQuery)
+        val parsed = ResearchQueryFilters.parse(rawQuery)
         val effectiveQuery = parsed.cleanQuery.ifBlank { rawQuery.trim() }
-        val store = EmreKhojStore.getInstance(appCtx)
+        val store = ResearchStore.getInstance(appCtx)
         val memoriesBlock = if (agent.useMemories) store.formatMemoriesForPrompt(effectiveQuery, limit = 6) else ""
 
         val allowVault = EmreAgentToolCapability.VAULT_NOTES in agent.enabledCapabilities
@@ -289,7 +289,7 @@ object EmreDeepResearchEngine {
     private suspend fun executeSubQueriesParallel(
         context: Context,
         subQueries: List<PlannedResearchSubQuery>,
-        parsedFilters: ParsedKhojQuery
+        parsedFilters: ParsedResearchQuery
     ): Pair<List<EvidenceItem>, List<EvidenceItem>> = coroutineScope {
         val webTool = VaultToolRegistry.WebSearchTool()
         val scope = ToolExecutionScope()
@@ -305,7 +305,7 @@ object EmreDeepResearchEngine {
                             val localPath = KnowledgeUri.extractLocalPath(hit.uri)
                             val file = localPath?.let { File(it) }
                             val mtime = file?.takeIf { it.exists() }?.lastModified()
-                            val passes = EmreKhojQueryFilters.matches(
+                            val passes = ResearchQueryFilters.matches(
                                 parsed = parsedFilters,
                                 filePath = localPath ?: hit.title,
                                 content = "${hit.title}\n${hit.snippet}",
@@ -354,7 +354,7 @@ object EmreDeepResearchEngine {
 
     private suspend fun planInitialSubQueries(
         query: String,
-        parsed: ParsedKhojQuery,
+        parsed: ParsedResearchQuery,
         allowVault: Boolean,
         allowWeb: Boolean,
         canUseCloudLlm: Boolean,
@@ -389,7 +389,7 @@ object EmreDeepResearchEngine {
 
         val raw = runCatching {
             val sb = StringBuilder()
-            CustomAiClient().streamChat(
+            AiClient().streamChat(
                 config = aiConfig,
                 messages = listOf(AiChatMessage(role = "user", content = prompt)),
                 systemPrompt = plannerSystem,
@@ -439,7 +439,7 @@ object EmreDeepResearchEngine {
 
         val raw = runCatching {
             val sb = StringBuilder()
-            CustomAiClient().streamChat(
+            AiClient().streamChat(
                 config = aiConfig,
                 messages = listOf(AiChatMessage(role = "user", content = prompt)),
                 systemPrompt = gapSystem,
@@ -533,7 +533,7 @@ object EmreDeepResearchEngine {
         }.trim()
 
         val acc = StringBuilder()
-        val res = CustomAiClient().streamChat(
+        val res = AiClient().streamChat(
             config = config,
             messages = listOf(AiChatMessage(role = "user", content = userContent, images = attachedImages)),
             systemPrompt = systemPrompt,
@@ -558,10 +558,10 @@ object EmreDeepResearchEngine {
         onDelta: suspend (String) -> Unit
     ): String? = withContext(Dispatchers.IO) {
         if (!LlamaCppBridge.isAvailable()) return@withContext null
-        val model = runCatching { DeepReadModelManager.getSelectedModel(context) }.getOrNull()
+        val model = runCatching { VlmModelManager.getSelectedModel(context) }.getOrNull()
             ?: return@withContext null
-        val gguf = DeepReadModelManager.ggufFile(context, model)
-        if (!DeepReadModelManager.isValidGgufFile(gguf)) return@withContext null
+        val gguf = VlmModelManager.ggufFile(context, model)
+        if (!VlmModelManager.isValidGgufFile(gguf)) return@withContext null
 
         val synthesisSystem = EmreResearchPromptSettings.getSystemPrompt(
             context,
@@ -589,8 +589,8 @@ object EmreDeepResearchEngine {
         }
 
         if (attachedImages.isNotEmpty()) {
-            val mmproj = DeepReadModelManager.mmprojFile(context, model)
-            if (mmproj.exists() && DeepReadModelManager.isValidGgufFile(mmproj)) {
+            val mmproj = VlmModelManager.mmprojFile(context, model)
+            if (mmproj.exists() && VlmModelManager.isValidGgufFile(mmproj)) {
                 onStatus("Analyzing image on-device (${model.shortName})…")
                 val bytes = runCatching { Base64.decode(attachedImages.first().second, Base64.DEFAULT) }.getOrNull()
                 val bitmap = bytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
@@ -681,7 +681,7 @@ object EmreReflectivePromptEngine {
         val appCtx = context.applicationContext
         val out = LinkedHashSet<String>()
 
-        val memories = runCatching { EmreKhojStore.getInstance(appCtx).listMemories() }.getOrDefault(emptyList())
+        val memories = runCatching { ResearchStore.getInstance(appCtx).listMemories() }.getOrDefault(emptyList())
         memories.take(2).forEach { m ->
             val topic = m.content.take(48).trimEnd('.', ' ')
             if (topic.isNotBlank()) {

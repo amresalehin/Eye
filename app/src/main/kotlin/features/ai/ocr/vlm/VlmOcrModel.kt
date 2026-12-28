@@ -13,7 +13,7 @@ enum class LocalVlmRuntime {
  * quantized ONNX via ONNX Runtime) for high-accuracy document OCR, scene description,
  * tagging, and album suggestion.
  */
-enum class DeepReadModel(
+enum class VlmOcrModel(
     val id: String,
     val title: String,
     val shortName: String,
@@ -227,12 +227,12 @@ enum class DeepReadModel(
         get() = runtime == LocalVlmRuntime.FLORENCE2_ONNX
 
     companion object {
-        val DEFAULT: DeepReadModel = GLM_OCR_0_9B
-        val OCR_ONLY_MODELS: List<DeepReadModel> = listOf(
+        val DEFAULT: VlmOcrModel = GLM_OCR_0_9B
+        val OCR_ONLY_MODELS: List<VlmOcrModel> = listOf(
             GLM_OCR_0_9B,
             PADDLE_OCR_VL_1_6
         )
-        val GENERAL_VISION_PRIORITY: List<DeepReadModel> = listOf(
+        val GENERAL_VISION_PRIORITY: List<VlmOcrModel> = listOf(
             LFM2_5_VL_450M,
             FLORENCE2_BASE_FT,
             SMOLVLM2_256M,
@@ -248,7 +248,7 @@ enum class DeepReadModel(
             PHI4_MULTIMODAL
         )
 
-        fun fromId(id: String?): DeepReadModel =
+        fun fromId(id: String?): VlmOcrModel =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DEFAULT
     }
 }

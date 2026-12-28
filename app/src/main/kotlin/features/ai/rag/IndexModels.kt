@@ -101,7 +101,7 @@ internal object UnifiedKnowledgePolicy {
         if (!file.exists() || !file.isFile) {
             return FileIndexSkipDecision(false, "missing")
         }
-        val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+        val ext = SidecarTagCodec.extractFileExtension(file.name)
         if (ext !in allowedExtensions) {
             return FileIndexSkipDecision(false, "unsupported_extension")
         }

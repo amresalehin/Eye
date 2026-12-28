@@ -22,7 +22,7 @@ class Florence2OnnxEngineTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        DeepReadModel.entries.forEach { DeepReadModelManager.deleteModel(context, it) }
+        VlmOcrModel.entries.forEach { VlmModelManager.deleteModel(context, it) }
     }
 
     @Test
@@ -37,7 +37,7 @@ class Florence2OnnxEngineTest {
             mediaUri = "content://media/external/images/media/42",
             detailedCaption = caption,
             odRawOutput = odRaw,
-            modelUsed = DeepReadModel.FLORENCE2_BASE_FT.id
+            modelUsed = VlmOcrModel.FLORENCE2_BASE_FT.id
         )
 
         assertTrue(analysis.title.contains("golden retriever", ignoreCase = true))
@@ -46,20 +46,20 @@ class Florence2OnnxEngineTest {
         assertTrue(analysis.tags.contains("Beach"))
         assertTrue(analysis.suggestedCollections.contains("Pets & Animals"))
         assertTrue(analysis.suggestedCollections.contains("Nature & Landscapes"))
-        assertEquals(DeepReadModel.FLORENCE2_BASE_FT.id, analysis.modelUsed)
+        assertEquals(VlmOcrModel.FLORENCE2_BASE_FT.id, analysis.modelUsed)
     }
 
     @Test
     fun validatesFlorence2OnnxMultiFileInstallationAndRejectsHtmlErrors() {
-        val model = DeepReadModel.FLORENCE2_BASE_FT
-        val dir = DeepReadModelManager.getModelDir(context, model).apply { mkdirs() }
+        val model = VlmOcrModel.FLORENCE2_BASE_FT
+        val dir = VlmModelManager.getModelDir(context, model).apply { mkdirs() }
 
         // Write invalid HTML content for ONNX files first
         for (req in Florence2OnnxEngine.REQUIRED_FILES) {
             val f = File(dir, req.localFileName)
             writeDummyFile(f, "<!DOCTYPE html><html>Error</html>", 600_000L)
         }
-        assertFalse(DeepReadModelManager.isModelInstalled(context, model))
+        assertFalse(VlmModelManager.isModelInstalled(context, model))
 
         // Write valid binary/JSON headers
         for (req in Florence2OnnxEngine.REQUIRED_FILES) {
@@ -68,8 +68,8 @@ class Florence2OnnxEngineTest {
             val size = if (req.isJson) 4_096L else 600_000L
             writeDummyFile(f, prefix, size)
         }
-        assertTrue(DeepReadModelManager.isModelInstalled(context, model))
-        assertEquals(4L * 600_000L + 4_096L, DeepReadModelManager.getModelStorageBytes(context, model))
+        assertTrue(VlmModelManager.isModelInstalled(context, model))
+        assertEquals(4L * 600_000L + 4_096L, VlmModelManager.getModelStorageBytes(context, model))
 
         // Florence-2 ONNX models must be excluded from text-only GBNF AI OCR enrichment
         assertFalse(model in AiOcrEnricher.installedModels(context))

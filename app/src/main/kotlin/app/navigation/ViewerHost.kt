@@ -11,7 +11,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.imagestudio.ImageToolboxTool
+import com.amresalehin.emregallery.imagestudio.ImageStudioTool
 import com.amresalehin.emregallery.core.ui.MediaActionsController
 import com.amresalehin.emregallery.gallery.home.EmreViewModel
 import com.amresalehin.emregallery.gallery.viewer.ViewerScreen
@@ -125,9 +125,9 @@ fun EmreViewerHost(
                             returnToViewerOnSave = true
                         )
                     } else {
-                        viewModel.navigation.openImageToolbox(
+                        viewModel.navigation.openImageStudio(
                             items = listOf(activeViewerMedia),
-                            initialTool = ImageToolboxTool.SINGLE_EDIT,
+                            initialTool = ImageStudioTool.SINGLE_EDIT,
                             returnToViewerOnSave = true
                         )
                     }
@@ -166,9 +166,9 @@ fun EmreViewerHost(
             },
             onConvertCompress = if (!isItemBinned && !activeViewerMedia.isVideo) {
                 {
-                    viewModel.navigation.openImageToolbox(
+                    viewModel.navigation.openImageStudio(
                         items = listOf(activeViewerMedia),
-                        initialTool = ImageToolboxTool.RESIZE_COMPRESS,
+                        initialTool = ImageStudioTool.RESIZE_COMPRESS,
                         returnToViewerOnSave = true
                     )
                 }

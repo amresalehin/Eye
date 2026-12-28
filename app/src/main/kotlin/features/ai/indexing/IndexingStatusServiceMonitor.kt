@@ -80,8 +80,8 @@ internal class IndexingStatusServiceMonitor(
                 com.amresalehin.emregallery.core.storage.StorageSyncEvents.modelInventoryVersion
             ) { providers, _, _ -> providers }.collect { providers ->
                 val (installedIds, localProfiles) = withContext(Dispatchers.IO) {
-                    val ids = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel.GENERAL_VISION_PRIORITY
-                        .filter { com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.isModelInstalled(context, it) }
+                    val ids = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.GENERAL_VISION_PRIORITY
+                        .filter { com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.isModelInstalled(context, it) }
                         .mapTo(HashSet()) { it.id }
                     val locals = com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
                     ids to locals
@@ -132,7 +132,7 @@ internal class IndexingStatusServiceMonitor(
         }
         scope.launch {
             var first = true
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedDeepReadModelId.collect {
+            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collect {
                 if (first) {
                     first = false
                     return@collect

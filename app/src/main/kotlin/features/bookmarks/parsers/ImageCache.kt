@@ -13,7 +13,7 @@ import com.amresalehin.emregallery.notes.KnowledgeVaultManager
 /**
  * Downloads and caches hero and inline Markdown images locally under `<VaultRoot>/clips/assets/<id>/`.
  */
-internal object ReadItLaterImageCache {
+internal object BookmarkImageCache {
 
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 8 * 1024 * 1024
 
@@ -28,7 +28,7 @@ internal object ReadItLaterImageCache {
         thumbnailUrl: String?,
         markdown: String,
         refererUrl: String? = null
-    ): ReadItLaterParsers.OfflineImageCacheResult {
+    ): BookmarkParsers.OfflineImageCacheResult {
         val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId")
         val downloadedMap = HashMap<String, String>()
 
@@ -59,7 +59,7 @@ internal object ReadItLaterImageCache {
                         else -> "jpg"
                     }
                     assetsDir.mkdirs()
-                    val hash = ReadItLaterParserUtils.sha1Hex(remoteUrl).take(12)
+                    val hash = BookmarkParserUtils.sha1Hex(remoteUrl).take(12)
                     val outFile = File(assetsDir, "img_$hash.$ext")
                     val body = resp.body ?: return null
                     var total = 0
@@ -137,7 +137,7 @@ internal object ReadItLaterImageCache {
             finalThumb = firstCachedInlineImage
             thumbnailCachedLocally = true
         }
-        return ReadItLaterParsers.OfflineImageCacheResult(
+        return BookmarkParsers.OfflineImageCacheResult(
             thumbnailPathOrUrl = finalThumb,
             markdown = rewrittenMd,
             thumbnailCachedLocally = thumbnailCachedLocally

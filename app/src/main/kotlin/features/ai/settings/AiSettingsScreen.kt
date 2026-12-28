@@ -84,8 +84,8 @@ import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiProviderProfile
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
@@ -149,7 +149,7 @@ fun AiSettingsScreen(
     }
     val installedLocalCount by produceState(initialValue = 0, context, destination) {
         value = withContext(Dispatchers.IO) {
-            DeepReadModel.GENERAL_VISION_PRIORITY.count { DeepReadModelManager.isModelInstalled(context, it) }
+            VlmOcrModel.GENERAL_VISION_PRIORITY.count { VlmModelManager.isModelInstalled(context, it) }
         }
     }
     val defaultProvider = remember(configuredProviders, config.providerId) {

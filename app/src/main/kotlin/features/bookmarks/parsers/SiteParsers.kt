@@ -14,7 +14,7 @@ import java.util.Locale
 /**
  * Site-specific URL parsers (YouTube oEmbed, Reddit JSON, GitHub API/README, and direct PDF URLs).
  */
-internal object ReadItLaterSpecialUrlParsers {
+internal object BookmarkSiteParsers {
 
     fun tryParseSpecialUrl(
         context: Context,
@@ -26,7 +26,7 @@ internal object ReadItLaterSpecialUrlParsers {
         val lowerUrl = url.lowercase(Locale.ROOT)
         return when {
             lowerUrl.substringBefore('?').endsWith(".pdf") ->
-                ReadItLaterPdfParser.extractPdfUrl(context, httpClient, url, clipId)
+                BookmarkPdfParser.extractPdfUrl(context, httpClient, url, clipId)
             domain in setOf("youtube.com", "youtu.be", "m.youtube.com") &&
                 MediaClassifier.extractYouTubeVideoId(url) != null ->
                 extractYouTube(httpClient, url)
@@ -52,7 +52,7 @@ internal object ReadItLaterSpecialUrlParsers {
         val videoId = MediaClassifier.extractYouTubeVideoId(url) ?: return null
         val encoded = URLEncoder.encode(url, "UTF-8")
         val oembedUrl = "https://www.youtube.com/oembed?url=$encoded&format=json"
-        val json = ReadItLaterParserUtils.fetchJsonObject(httpClient, oembedUrl)
+        val json = BookmarkParserUtils.fetchJsonObject(httpClient, oembedUrl)
         val title = json?.optString("title")?.trim()?.takeIf { it.isNotBlank() }
         val author = json?.optString("author_name")?.trim()?.takeIf { it.isNotBlank() }
         val authorUrl = json?.optString("author_url")?.trim()?.takeIf { it.isNotBlank() }
@@ -102,7 +102,7 @@ internal object ReadItLaterSpecialUrlParsers {
         val cleanBase = url.substringBefore('?').substringBefore('#').trimEnd('/')
         if (!cleanBase.contains("/comments/")) return null
         val jsonUrl = "$cleanBase.json?raw_json=1"
-        val body = ReadItLaterParserUtils.fetchTextBounded(httpClient, jsonUrl, maxBytes = 1024 * 1024) ?: return null
+        val body = BookmarkParserUtils.fetchTextBounded(httpClient, jsonUrl, maxBytes = 1024 * 1024) ?: return null
         return parseRedditJson(body, url)
     }
 
@@ -125,7 +125,7 @@ internal object ReadItLaterSpecialUrlParsers {
             val linkedUrl = postData.optString("url_overridden_by_dest").trim()
                 .takeIf { it.isNotBlank() && !it.contains("reddit.com/r/") }
             val createdUtc = postData.optDouble("created_utc", 0.0).toLong()
-            val publishedIso = if (createdUtc > 0L) ReadItLaterParserUtils.formatEpochSecondsIso(createdUtc) else null
+            val publishedIso = if (createdUtc > 0L) BookmarkParserUtils.formatEpochSecondsIso(createdUtc) else null
             val previewImg = extractRedditPreviewImage(postData)
                 ?: postData.optJSONArray("crosspost_parent_list")
                     ?.optJSONObject(0)
@@ -178,7 +178,7 @@ internal object ReadItLaterSpecialUrlParsers {
                         appendLine(topComments.joinToString("\n\n"))
                     }
                 }
-            }.trim().take(ReadItLaterParserUtils.MAX_CLIP_MARKDOWN_CHARS)
+            }.trim().take(BookmarkParserUtils.MAX_CLIP_MARKDOWN_CHARS)
 
             val summary = selftext.replace(Regex("\\s+"), " ").take(220).ifBlank {
                 "$subreddit discussion ($score points, $numComments comments)"
@@ -234,7 +234,7 @@ internal object ReadItLaterSpecialUrlParsers {
      */
     internal fun extractGitHubRepo(httpClient: OkHttpClient, url: String): ExtractedWebPage? {
         val (owner, repo) = WebClipperEngine.extractGitHubRepoSlug(url) ?: return null
-        val apiJson = ReadItLaterParserUtils.fetchJsonObject(
+        val apiJson = BookmarkParserUtils.fetchJsonObject(
             httpClient = httpClient,
             url = "https://api.github.com/repos/$owner/$repo",
             accept = "application/vnd.github+json"
@@ -253,7 +253,7 @@ internal object ReadItLaterSpecialUrlParsers {
 
         val readmeText = listOf("README.md", "readme.md", "README.MD", "Readme.md")
             .firstNotNullOfOrNull { name ->
-                ReadItLaterParserUtils.fetchTextBounded(
+                BookmarkParserUtils.fetchTextBounded(
                     httpClient,
                     "https://raw.githubusercontent.com/$owner/$repo/$defaultBranch/$name",
                     maxBytes = 256 * 1024
@@ -279,7 +279,7 @@ internal object ReadItLaterSpecialUrlParsers {
             if (!readmeText.isNullOrBlank()) {
                 appendLine(readmeText.trim())
             }
-        }.trim().take(ReadItLaterParserUtils.MAX_CLIP_MARKDOWN_CHARS)
+        }.trim().take(BookmarkParserUtils.MAX_CLIP_MARKDOWN_CHARS)
 
         val summary = if (!description.isNullOrBlank()) "$stats — $description" else stats
         return ExtractedWebPage(

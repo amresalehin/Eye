@@ -64,14 +64,14 @@ class AiProviderPersistenceTest {
             {"title":"Sunset Beach","description":"Golden sky over waves.","tags":["Sunset","Beach"],"collections":["Travel"]}
             ```
         """.trimIndent()
-        val obj = CustomAiClient().extractJsonObject(raw)
+        val obj = AiClient().extractJsonObject(raw)
         assertEquals("Sunset Beach", obj.getString("title"))
         assertEquals("Golden sky over waves.", obj.getString("description"))
     }
 
     @Test
     fun extractJsonObjectRepairsTokenTruncatedOutput() {
-        val obj = CustomAiClient().extractJsonObject(
+        val obj = AiClient().extractJsonObject(
             """{"title":"Beach","description":"Golden light","tags":["Sunset","Sea","Tot"""
         )
         assertEquals("Beach", obj.getString("title"))

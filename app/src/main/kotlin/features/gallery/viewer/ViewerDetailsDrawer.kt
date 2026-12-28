@@ -87,24 +87,24 @@ class ViewerDetailsState(
     var metadata by mutableStateOf<Map<String, String>>(emptyMap())
     var ocrResults by mutableStateOf<List<OcrLanguageResult>>(emptyList())
     var ocrEngine by mutableStateOf(defaultOcrEngine)
-    var deepReadModelId by mutableStateOf(
+    var vlmOcrModelId by mutableStateOf(
         runCatching {
-            com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.getSelectedModel(
+            com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(
                 context.applicationContext ?: context
             ).id
-        }.getOrDefault(com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel.DEFAULT.id)
+        }.getOrDefault(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.DEFAULT.id)
     )
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
-            val isDeepRead = ocrEngine.equals(com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+            val isVlmOcr = ocrEngine.equals(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
                 ocrEngine.equals("deep_read", ignoreCase = true) ||
                 ocrEngine.equals("deepread", ignoreCase = true)
-            if (isDeepRead) {
+            if (isVlmOcr) {
                 return com.amresalehin.emregallery.ai.ocr.filterOcrLanguageResults(
                     results = ocrResults,
-                    engineId = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
-                    modelId = deepReadModelId,
-                    languageCodes = setOf(com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
+                    engineId = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
+                    modelId = vlmOcrModelId,
+                    languageCodes = setOf(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE)
                 )
             }
             val isPpOcr = ocrEngine.equals("pp_ocrv5", ignoreCase = true) || ocrEngine.equals("ppocrv5", ignoreCase = true)
@@ -137,8 +137,8 @@ class ViewerDetailsState(
         get() = selectedOcrResult?.text.orEmpty()
     var ocrError by mutableStateOf<String?>(null)
     var ocrBusy by mutableStateOf(false)
-    var deepReadBusy by mutableStateOf(false)
-    var deepReadError by mutableStateOf<String?>(null)
+    var vlmOcrBusy by mutableStateOf(false)
+    var vlmOcrError by mutableStateOf<String?>(null)
     var aiOcrBusy by mutableStateOf(false)
     var aiOcrError by mutableStateOf<String?>(null)
     val aiOcrResult: OcrLanguageResult?
@@ -163,21 +163,21 @@ class ViewerDetailsState(
         ocrResults = withContext(Dispatchers.IO) {
             TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
-        deepReadModelId = withContext(Dispatchers.IO) {
-            com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+        vlmOcrModelId = withContext(Dispatchers.IO) {
+            com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
         }
         ocrError = null
-        deepReadError = null
+        vlmOcrError = null
         aiOcrError = null
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
-        val isDeepRead = engine.equals(com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+        val isVlmOcr = engine.equals(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
             engine.equals("deep_read", ignoreCase = true) ||
             engine.equals("deepread", ignoreCase = true)
-        if (isDeepRead) {
-            ocrEngine = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
-            runDeepRead()
+        if (isVlmOcr) {
+            ocrEngine = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID
+            runVlmOcr()
             return
         }
         val isPpOcr = engine.equals("pp_ocrv5", ignoreCase = true) || engine.equals("ppocrv5", ignoreCase = true)
@@ -192,7 +192,7 @@ class ViewerDetailsState(
             isMlKit -> mlKitLanguages.isEmpty()
             else -> ocrLanguages.isEmpty()
         }
-        if (ocrBusy || deepReadBusy || noSelection) return
+        if (ocrBusy || vlmOcrBusy || noSelection) return
         ocrBusy = true
         ocrError = null
         try {
@@ -238,12 +238,12 @@ class ViewerDetailsState(
         }
     }
 
-    suspend fun runDeepRead() {
-        if (deepReadBusy || ocrBusy) return
-        deepReadBusy = true
-        deepReadError = null
+    suspend fun runVlmOcr() {
+        if (vlmOcrBusy || ocrBusy) return
+        vlmOcrBusy = true
+        vlmOcrError = null
         try {
-            val selectedModel = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel.fromId(deepReadModelId)
+            val selectedModel = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.fromId(vlmOcrModelId)
             val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
                 val result = if (item.isVideo) {
@@ -251,12 +251,12 @@ class ViewerDetailsState(
                         context = context,
                         uri = mediaUri,
                         durationMillis = item.durationMillis,
-                        engineId = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
-                        languageCodes = listOf(com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE),
-                        deepReadModel = selectedModel
+                        engineId = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
+                        languageCodes = listOf(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE),
+                        vlmOcrModel = selectedModel
                     ).first()
                 } else {
-                    com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                    com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.recognizeDocument(
                         context = context,
                         uri = mediaUri,
                         model = selectedModel
@@ -269,18 +269,18 @@ class ViewerDetailsState(
             }
             ocrResults = cached
             if (result.status == OcrResultStatus.FAILED) {
-                deepReadError = result.errorMessage ?: "Deep Read failed."
+                vlmOcrError = result.errorMessage ?: "Deep Read failed."
             }
         } catch (err: Exception) {
             if (err is kotlinx.coroutines.CancellationException) throw err
-            deepReadError = err.message ?: "Deep Read failed."
+            vlmOcrError = err.message ?: "Deep Read failed."
         } finally {
-            deepReadBusy = false
+            vlmOcrBusy = false
         }
     }
 
     suspend fun runAiOcrEnrichment(sourceText: String = ocrText) {
-        if (aiOcrBusy || ocrBusy || deepReadBusy || sourceText.isBlank()) return
+        if (aiOcrBusy || ocrBusy || vlmOcrBusy || sourceText.isBlank()) return
         aiOcrBusy = true
         aiOcrError = null
         try {
@@ -359,10 +359,10 @@ fun rememberViewerDetailsState(
     }
 
     LaunchedEffect(state) {
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedDeepReadModelId.collect { modelId ->
+        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collect { modelId ->
             if (modelId != null) {
-                state.deepReadModelId = withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+                state.vlmOcrModelId = withContext(Dispatchers.IO) {
+                    com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
                 }
             }
         }

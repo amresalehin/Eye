@@ -57,7 +57,7 @@ internal object AiPreferencesKeysAndCodec {
         // Ignore legacy records created by the retired built-in VLM pathway and any virtual on-device records.
         return profiles.filterNot {
             it.baseUrl.trim().startsWith("local://", ignoreCase = true) ||
-                isOnDeviceDeepReadEndpoint(it.baseUrl)
+                isOnDeviceVlmOcrEndpoint(it.baseUrl)
         }
     }
 
@@ -95,7 +95,7 @@ internal object AiPreferencesKeysAndCodec {
 
     fun encodeProfiles(profiles: List<AiProviderProfile>): String =
         JSONArray().apply {
-            profiles.filterNot { isOnDeviceDeepReadEndpoint(it.baseUrl) }.forEach { profile ->
+            profiles.filterNot { isOnDeviceVlmOcrEndpoint(it.baseUrl) }.forEach { profile ->
                 put(
                     JSONObject().apply {
                         put("id", profile.id)

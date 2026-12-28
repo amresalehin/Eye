@@ -152,7 +152,7 @@ internal object WebClipperStorageDao : WebClipperStorageContract {
             val domain = WebClipperNetworkGuard.extractDomain(meta.sourceUrl)
             val thumb = meta.thumbnailUrl?.takeIf { it.isNotBlank() } ?: WebClipperDomExtractor.resolveVideoFallbackThumbnail(meta.sourceUrl)
             val canonical = meta.canonicalUrl ?: WebClipperNetworkGuard.canonicalizeUrl(meta.sourceUrl)
-            val highlightsCount = ReadItLaterParsers.parseHighlightsFromBody(parsed.body).size
+            val highlightsCount = BookmarkParsers.parseHighlightsFromBody(parsed.body).size
             val status = meta.clipStatus?.takeIf { it.isNotBlank() }
                 ?: if (meta.summary == "Fetching article in background…") "pending" else "ready"
             val record = WebClipRecord(

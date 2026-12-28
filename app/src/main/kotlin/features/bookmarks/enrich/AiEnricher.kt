@@ -3,7 +3,7 @@ package com.amresalehin.emregallery.bookmarks
 import android.content.Context
 import android.util.Log
 import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
@@ -202,7 +202,7 @@ internal object WebClipperAiEnricher : WebClipperAiEnrichmentContract {
         } else {
             try {
                 val raw = withTimeoutOrNull(bookmarkSettings.aiEnrichmentTimeoutMs) {
-                    CustomAiClient.shared.streamChat(
+                    AiClient.shared.streamChat(
                         config = providerConfig,
                         messages = listOf(AiChatMessage("user", prompt)),
                         systemPrompt = effectiveSystemPrompt.ifBlank { null },

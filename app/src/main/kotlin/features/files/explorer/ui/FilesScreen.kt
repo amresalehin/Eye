@@ -123,7 +123,7 @@ import com.amresalehin.emregallery.files.disktree.DiskTreeEngine
 import com.amresalehin.emregallery.files.disktree.DiskTreeScreen
 import com.amresalehin.emregallery.files.duplicates.DuplicateFinderScreen
 import com.amresalehin.emregallery.files.converter.FileConverterScreen
-import com.amresalehin.emregallery.files.duplicates.KrokietScanMode
+import com.amresalehin.emregallery.files.duplicates.CleanupScanMode
 import com.amresalehin.emregallery.gallery.albums.CollectionTile
 import com.amresalehin.emregallery.gallery.home.FastScrollSection
 import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
@@ -479,7 +479,7 @@ fun FilesScreen(
         }
     }
     var treeInitialRoot by remember { mutableStateOf<String?>(null) }
-    var activeScanMode by remember { mutableStateOf<KrokietScanMode?>(null) }
+    var activeScanMode by remember { mutableStateOf<CleanupScanMode?>(null) }
     var convertInitialPaths by remember { mutableStateOf<List<String>>(emptyList()) }
     var convertAllowedCategories by remember { mutableStateOf<List<ConvertCategory>?>(null) }
     var convertScreenTitle by remember { mutableStateOf("File Converter") }
@@ -1387,7 +1387,7 @@ fun FilesScreen(
                     folderSidecar = withContext(Dispatchers.IO) {
                         val dir = File(currentPath)
                         if (dir.exists() && dir.isDirectory) {
-                            com.amresalehin.emregallery.notes.TagSpacesSidecarCodec.readFileSidecar(dir)
+                            com.amresalehin.emregallery.notes.SidecarTagCodec.readFileSidecar(dir)
                         } else null
                     }
                 }
@@ -2084,26 +2084,26 @@ fun FilesScreen(
                         FileExplorerToolScreen.ALIKE -> Triple(
                             "Alike",
                             listOf(
-                                KrokietScanMode.SIMILAR_IMAGES,
-                                KrokietScanMode.SIMILAR_VIDEOS,
-                                KrokietScanMode.SAME_MUSIC
+                                CleanupScanMode.SIMILAR_IMAGES,
+                                CleanupScanMode.SIMILAR_VIDEOS,
+                                CleanupScanMode.SAME_MUSIC
                             ),
                             "files_tool_screen_alike"
                         )
                         FileExplorerToolScreen.CLEANER -> Triple(
                             "Cleaner",
                             listOf(
-                                KrokietScanMode.BIG_FILES,
-                                KrokietScanMode.EMPTY_FILES,
-                                KrokietScanMode.TEMPORARY_FILES,
-                                KrokietScanMode.BAD_EXTENSIONS,
-                                KrokietScanMode.BROKEN_FILES
+                                CleanupScanMode.BIG_FILES,
+                                CleanupScanMode.EMPTY_FILES,
+                                CleanupScanMode.TEMPORARY_FILES,
+                                CleanupScanMode.BAD_EXTENSIONS,
+                                CleanupScanMode.BROKEN_FILES
                             ),
                             "files_tool_screen_cleaner"
                         )
                         else -> Triple(
                             "Duplicates",
-                            listOf(KrokietScanMode.DUPLICATES),
+                            listOf(CleanupScanMode.DUPLICATES),
                             "files_tool_screen_duplicates"
                         )
                     }
@@ -2921,7 +2921,7 @@ private fun FilesRootDashboard(
     onSelectVolume: (StorageVolumeInfo) -> Unit,
     onSelectCategory: (FileCategory) -> Unit,
     onSelectBookmark: (QuickBookmark) -> Unit,
-    onOpenScanTool: (KrokietScanMode) -> Unit,
+    onOpenScanTool: (CleanupScanMode) -> Unit,
     onOpenTrash: () -> Unit,
     onOpenAppManager: () -> Unit,
     onOpenStorageAccess: () -> Unit,

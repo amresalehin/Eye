@@ -79,7 +79,7 @@ class WebClipperSecurityAndCoreTest {
         """.trimIndent()
 
         // First user highlight must create a keyed user section, leaving the article's own "## Highlights" intact
-        val afterFirst = ReadItLaterParsers.insertHighlightIntoBody(
+        val afterFirst = BookmarkParsers.insertHighlightIntoBody(
             body = articleWithHighlightsHeading,
             highlightText = "Faster startup",
             note = "Verify on Pixel",
@@ -88,13 +88,13 @@ class WebClipperSecurityAndCoreTest {
         // Simulate another H2 appended after user highlights
         val withTrailingH2 = "$afterFirst\n## Appendix\n\nExtra text.\n"
         // Second highlight must be inserted INSIDE the user's Highlights section (before ## Appendix), not at EOF
-        val afterSecond = ReadItLaterParsers.insertHighlightIntoBody(
+        val afterSecond = BookmarkParsers.insertHighlightIntoBody(
             body = withTrailingH2,
             highlightText = "Lower memory usage",
             color = "pink"
         )
 
-        val parsed = ReadItLaterParsers.parseHighlightsFromBody(afterSecond)
+        val parsed = BookmarkParsers.parseHighlightsFromBody(afterSecond)
         assertEquals(2, parsed.size)
         assertEquals("Faster startup", parsed[0].text)
         assertEquals("Verify on Pixel", parsed[0].note)
@@ -103,9 +103,9 @@ class WebClipperSecurityAndCoreTest {
         assertEquals("pink", parsed[1].color)
 
         // Refreshing the article (which still has its own "## Highlights") must preserve user highlights
-        val preserved = ReadItLaterParsers.extractUserAnnotations(afterSecond)
-        val merged = ReadItLaterParsers.mergeUserAnnotations(articleWithHighlightsHeading, preserved)
-        val parsedAfterRefresh = ReadItLaterParsers.parseHighlightsFromBody(merged)
+        val preserved = BookmarkParsers.extractUserAnnotations(afterSecond)
+        val merged = BookmarkParsers.mergeUserAnnotations(articleWithHighlightsHeading, preserved)
+        val parsedAfterRefresh = BookmarkParsers.parseHighlightsFromBody(merged)
         assertEquals(2, parsedAfterRefresh.size)
         assertEquals("Faster startup", parsedAfterRefresh[0].text)
         assertEquals("Lower memory usage", parsedAfterRefresh[1].text)

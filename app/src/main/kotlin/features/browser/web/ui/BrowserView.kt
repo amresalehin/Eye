@@ -220,7 +220,7 @@ fun DirectBrowserView(
             activeWebView.setInitialScale(0)
             val activeUrl = activeWebView.url?.takeIf { it.isHttpOrHttpsUrl() } ?: state.currentUrl
             val targetUrl = rewriteUrlForDesktopMode(activeUrl, state.isDesktopMode)
-            val headers = buildBraveHeaders(state.browserSettings)
+            val headers = buildShieldsHeaders(state.browserSettings)
             if (targetUrl != activeUrl) {
                 if (headers.isNotEmpty()) activeWebView.loadUrl(targetUrl, headers) else activeWebView.loadUrl(targetUrl)
             } else {
@@ -414,7 +414,7 @@ fun DirectBrowserView(
                             },
                             showShortcuts = browserSettings.showShortcuts,
                             showRecentlyVisited = browserSettings.showRecentlyVisited,
-                            showBraveStats = browserSettings.showBraveStatsOnNtp,
+                            showShieldsStats = browserSettings.showShieldsStatsOnNtp,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(MaterialTheme.colorScheme.surface)

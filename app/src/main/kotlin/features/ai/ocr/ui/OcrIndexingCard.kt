@@ -31,9 +31,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,7 +65,7 @@ fun OcrIndexingCard(
     onToggleLanguage: (String) -> Unit,
     onToggleMlKitLanguage: (String) -> Unit = {},
     onTogglePpOcrScriptPack: (String) -> Unit = {},
-    onDeepReadModelChange: () -> Unit = {},
+    onVlmOcrModelChange: () -> Unit = {},
     onClearCache: () -> Unit,
     availableFolders: List<FaceFolderInfo> = emptyList(),
     onToggleFolder: (String) -> Unit = {},
@@ -83,16 +83,16 @@ fun OcrIndexingCard(
     val animatedProgress by animateFloatAsState(targetValue = ocrProgress, label = "ocr_progress")
     val ocrPercent = (ocrProgress * 100f).roundToInt()
 
-    val isDeepRead = ocrState.engine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+    val isVlmOcr = ocrState.engine.equals(VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
         ocrState.engine.equals("deep_read", ignoreCase = true) ||
         ocrState.engine.equals("deepread", ignoreCase = true)
-    val isPpOcr = !isDeepRead && (ocrState.engine.equals("pp_ocrv5", ignoreCase = true) || ocrState.engine.equals("ppocrv5", ignoreCase = true))
-    val isMlKit = !isDeepRead && !isPpOcr && (ocrState.engine.equals("google_mlkit", ignoreCase = true) || ocrState.engine.equals("mlkit", ignoreCase = true))
+    val isPpOcr = !isVlmOcr && (ocrState.engine.equals("pp_ocrv5", ignoreCase = true) || ocrState.engine.equals("ppocrv5", ignoreCase = true))
+    val isMlKit = !isVlmOcr && !isPpOcr && (ocrState.engine.equals("google_mlkit", ignoreCase = true) || ocrState.engine.equals("mlkit", ignoreCase = true))
     val isBestModel = ocrState.model.equals("best", ignoreCase = true)
     val activeTesseractModel = if (isBestModel) TesseractModel.BEST else TesseractModel.FAST
 
     val selectedEngineOption = when {
-        isDeepRead -> DeepReadOcrEngine.ENGINE_ID
+        isVlmOcr -> VlmOcrEngine.ENGINE_ID
         isPpOcr -> "pp_ocrv5"
         isMlKit -> "mlkit"
         isBestModel -> "tess_best"
@@ -122,16 +122,16 @@ fun OcrIndexingCard(
     }
     val readyTesseractLanguages: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyTesseract(activeTesseractModel) else null
     val readyPpOcrPacks: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyPpOcrFamilies else null
-    var selectedDeepReadModel by remember(appContext) {
-        mutableStateOf(DeepReadModelManager.getSelectedModel(appContext))
+    var selectedVlmOcrModel by remember(appContext) {
+        mutableStateOf(VlmModelManager.getSelectedModel(appContext))
     }
-    val readyDeepReadModels: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyDeepReadModels else null
+    val readyVlmOcrModels: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyVlmOcrModels else null
     val modelInventoryVersion by OcrSyncEvents.modelInventoryVersion.collectAsState()
-    val syncedDeepReadModelId by OcrSyncEvents.selectedDeepReadModelId.collectAsState()
+    val syncedVlmOcrModelId by OcrSyncEvents.selectedVlmOcrModelId.collectAsState()
 
-    LaunchedEffect(syncedDeepReadModelId) {
-        if (syncedDeepReadModelId != null) {
-            selectedDeepReadModel = DeepReadModelManager.getSelectedModel(appContext)
+    LaunchedEffect(syncedVlmOcrModelId) {
+        if (syncedVlmOcrModelId != null) {
+            selectedVlmOcrModel = VlmModelManager.getSelectedModel(appContext)
         }
     }
 
@@ -141,20 +141,20 @@ fun OcrIndexingCard(
         }
     }
 
-    fun downloadAndSelectDeepReadModel(model: DeepReadModel) {
+    fun downloadAndSelectVlmOcrModel(model: VlmOcrModel) {
         if (sharedPreparingKey != null || ocrState.isRunning) return
-        val prepKey = OcrSyncEvents.deepReadPreparingKey(model.id)
+        val prepKey = OcrSyncEvents.vlmOcrPreparingKey(model.id)
         OcrSyncEvents.setPreparingKey(prepKey)
         downloadError = null
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    DeepReadModelManager.downloadModel(appContext, model)
+                    VlmModelManager.downloadModel(appContext, model)
                     OcrSyncEvents.refreshModelInventory(appContext)
                 }
-                selectedDeepReadModel = model
-                DeepReadModelManager.setSelectedModel(appContext, model)
-                onDeepReadModelChange()
+                selectedVlmOcrModel = model
+                VlmModelManager.setSelectedModel(appContext, model)
+                onVlmOcrModelChange()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 downloadError = e.message ?: "Failed to download ${model.shortName}."
@@ -638,10 +638,10 @@ fun OcrIndexingCard(
                         val engineSwitchEnabled = !ocrState.isRunning && downloadingLanguageCode == null
                         SegmentOption(
                             text = "Deep Read",
-                            isSelected = selectedEngineOption == DeepReadOcrEngine.ENGINE_ID,
+                            isSelected = selectedEngineOption == VlmOcrEngine.ENGINE_ID,
                             enabled = engineSwitchEnabled,
                             onClick = {
-                                if (engineSwitchEnabled) onEngineChange(DeepReadOcrEngine.ENGINE_ID)
+                                if (engineSwitchEnabled) onEngineChange(VlmOcrEngine.ENGINE_ID)
                             },
                             modifier = Modifier.testTag("ocr_engine_deep_read")
                         )
@@ -690,7 +690,7 @@ fun OcrIndexingCard(
 
                 // Show the full engine catalogue; selection is indicated by each language/model chip.
                 Text(
-                    text = if (isDeepRead) "Model" else "Language(s)",
+                    text = if (isVlmOcr) "Model" else "Language(s)",
                     style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -700,17 +700,17 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                if (isDeepRead) {
+                if (isVlmOcr) {
                     CenteredScrollablePillRow(
                         spacing = 8.dp,
                         rowModifier = Modifier.testTag("ocr_models_deep_read_row")
                     ) {
-                        DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
-                            val isSelected = selectedDeepReadModel == model
-                            val isReady = readyDeepReadModels?.contains(model.id) == true
+                        VlmOcrModel.OCR_ONLY_MODELS.forEach { model ->
+                            val isSelected = selectedVlmOcrModel == model
+                            val isReady = readyVlmOcrModels?.contains(model.id) == true
                             val availability = when {
                                 downloadingLanguageCode == model.id -> LanguageChipAvailability.PREPARING
-                                readyDeepReadModels == null || isReady -> LanguageChipAvailability.READY
+                                readyVlmOcrModels == null || isReady -> LanguageChipAvailability.READY
                                 else -> LanguageChipAvailability.UNAVAILABLE
                             }
                             LanguageChip(
@@ -720,11 +720,11 @@ fun OcrIndexingCard(
                                     if (downloadingLanguageCode != null || ocrState.isRunning) return@LanguageChip
                                     downloadError = null
                                     if (isReady) {
-                                        selectedDeepReadModel = model
-                                        DeepReadModelManager.setSelectedModel(context, model)
-                                        onDeepReadModelChange()
+                                        selectedVlmOcrModel = model
+                                        VlmModelManager.setSelectedModel(context, model)
+                                        onVlmOcrModelChange()
                                     } else {
-                                        downloadAndSelectDeepReadModel(model)
+                                        downloadAndSelectVlmOcrModel(model)
                                     }
                                 },
                                 testTag = "ocr_deep_read_model_${model.id}",

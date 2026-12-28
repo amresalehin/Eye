@@ -10,7 +10,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.notes.SidecarTagCodec
 import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
 
 internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract {
@@ -30,7 +30,7 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
             ?: "Quick Note"
         val mergedTags = LinkedHashSet<String>().apply {
             add("quick-note")
-            tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach(::add)
+            tags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.forEach(::add)
         }
         val mergedLists = LinkedHashSet<String>(listIds.filter { it.isNotBlank() })
         var autoPin = false
@@ -38,7 +38,7 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
         for (rule in settings.rules) {
             if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
             if (WebClipperRulesAndListsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "note")) {
-                rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
+                rule.addTags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
                 rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
                 if (rule.autoPin) autoPin = true
                 if (rule.autoArchive) autoArchive = true
@@ -124,7 +124,7 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
         val mergedTags = LinkedHashSet<String>().apply {
             add("image")
             if (ocrText.isNotBlank()) add("ocr")
-            tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach(::add)
+            tags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.forEach(::add)
         }
         val mergedAiTags = LinkedHashSet<String>()
         val mergedLists = LinkedHashSet<String>(listIds.filter { it.isNotBlank() })
@@ -135,7 +135,7 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
         for (rule in settings.rules) {
             if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
             if (WebClipperRulesAndListsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "image")) {
-                rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
+                rule.addTags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
                 rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
                 if (rule.autoPin) autoPin = true
                 if (rule.autoArchive) autoArchive = true
@@ -204,7 +204,7 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
         }
 
         val extracted = runCatching {
-            ReadItLaterParsers.extractPdfFromBytes(
+            BookmarkParsers.extractPdfFromBytes(
                 context = appCtx,
                 bytes = bytes,
                 url = pdfUri.toString(),
@@ -221,7 +221,7 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
         val settings = WebClipperSettingsStore.getSettings(appCtx)
         val mergedTags = LinkedHashSet<String>().apply {
             add("pdf")
-            tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach(::add)
+            tags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.forEach(::add)
         }
         val mergedAiTags = LinkedHashSet<String>()
         val mergedLists = LinkedHashSet<String>(listIds.filter { it.isNotBlank() })
@@ -232,7 +232,7 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
         for (rule in settings.rules) {
             if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
             if (WebClipperRulesAndListsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "pdf")) {
-                rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
+                rule.addTags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
                 rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
                 if (rule.autoPin) autoPin = true
                 if (rule.autoArchive) autoArchive = true

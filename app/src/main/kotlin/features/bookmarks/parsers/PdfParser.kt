@@ -22,7 +22,7 @@ import com.amresalehin.emregallery.ai.rag.PdfOcrExtractor
  * Direct PDF download, text/OCR extraction, first-page thumbnail rendering,
  * and Content-Disposition filename parsing.
  */
-internal object ReadItLaterPdfParser {
+internal object BookmarkPdfParser {
 
     private const val MAX_PDF_DOWNLOAD_BYTES = 12 * 1024 * 1024
 
@@ -105,7 +105,7 @@ internal object ReadItLaterPdfParser {
                 } else {
                     appendLine("_PDF downloaded locally (${pdfFile.length() / 1024} KB). No extractable text layer was detected._")
                 }
-            }.trim().take(ReadItLaterParserUtils.MAX_CLIP_MARKDOWN_CHARS)
+            }.trim().take(BookmarkParserUtils.MAX_CLIP_MARKDOWN_CHARS)
 
             val pdfThumbPath = renderPdfFirstPageThumbnail(pdfFile, File(assetsDir, "thumb_pdf.jpg"))
             ExtractedWebPage(

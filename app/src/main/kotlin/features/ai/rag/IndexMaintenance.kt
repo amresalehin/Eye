@@ -145,7 +145,7 @@ internal object UnifiedKnowledgeMaintenance {
                             stack.add(child to (depth + 1))
                         }
                     } else {
-                        val ext = TagSpacesSidecarCodec.extractFileExtension(child.name)
+                        val ext = SidecarTagCodec.extractFileExtension(child.name)
                         if (ext in effectiveExtensions &&
                             child.length() in 1L..maxFileSizeBytes &&
                             seenPaths.add(child.absolutePath)
@@ -185,7 +185,7 @@ internal object UnifiedKnowledgeMaintenance {
                         stack.add(child to (depth + 1))
                     }
                 } else {
-                    val ext = TagSpacesSidecarCodec.extractFileExtension(child.name)
+                    val ext = SidecarTagCodec.extractFileExtension(child.name)
                     if (ext in allowedExtensions && child.length() in 1L..maxFileSizeBytes) count++
                 }
             }

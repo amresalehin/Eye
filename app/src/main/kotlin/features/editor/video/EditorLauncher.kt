@@ -7,7 +7,7 @@ import com.amresalehin.emregallery.core.catalog.MediaItem
 /**
  * Compatibility facade for Emre's pure-Kotlin Media3 Video Editor.
  */
-object CapCraftLauncher {
+object VideoEditorLauncher {
     val isBundled: Boolean = true
 
     fun extractVideoItems(items: List<MediaItem>): List<MediaItem> =

@@ -33,7 +33,7 @@ import kotlin.math.sin
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class EmreFilmCraftEngineTest {
+class CinemaEngineTest {
 
     @Test
     fun logCurves_allTenProfilesRoundtripAccurately() {

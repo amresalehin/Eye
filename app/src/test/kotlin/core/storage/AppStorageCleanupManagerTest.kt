@@ -22,7 +22,7 @@ class AppStorageCleanupManagerTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val oldTime = System.currentTimeMillis() - 2L * 60L * 60L * 1000L
 
-        val oldDeepRead = File(context.cacheDir, "deep_read_123.jpg").apply {
+        val oldVlmOcr = File(context.cacheDir, "deep_read_123.jpg").apply {
             writeBytes(ByteArray(128) { 1 })
             setLastModified(oldTime)
         }
@@ -43,7 +43,7 @@ class AppStorageCleanupManagerTest {
             assertTrue(nested.exists())
             setLastModified(oldTime)
         }
-        val freshDeepRead = File(context.cacheDir, "deep_read_fresh.jpg").apply {
+        val freshVlmOcr = File(context.cacheDir, "deep_read_fresh.jpg").apply {
             writeBytes(ByteArray(64) { 5 })
             setLastModified(System.currentTimeMillis())
         }
@@ -58,14 +58,14 @@ class AppStorageCleanupManagerTest {
         )
 
         assertTrue(result.bytesFreed >= 640L)
-        assertFalse(oldDeepRead.exists())
+        assertFalse(oldVlmOcr.exists())
         assertFalse(oldLocalVlm.exists())
         assertFalse(oldRedditAudio.exists())
         assertFalse(oldBackupStaging.exists())
-        assertTrue(freshDeepRead.exists())
+        assertTrue(freshVlmOcr.exists())
         assertTrue(unrelatedCacheFile.exists())
 
-        freshDeepRead.delete()
+        freshVlmOcr.delete()
         unrelatedCacheFile.delete()
     }
 

@@ -38,8 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.AiProviderProfile
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,11 +60,11 @@ internal fun AiLocalModelsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val models = DeepReadModel.GENERAL_VISION_PRIORITY
+    val models = VlmOcrModel.GENERAL_VISION_PRIORITY
 
     var installedIds by remember {
         mutableStateOf(
-            models.filter { DeepReadModelManager.isModelInstalled(context, it) }.map { it.id }.toSet()
+            models.filter { VlmModelManager.isModelInstalled(context, it) }.map { it.id }.toSet()
         )
     }
     var downloadingId by remember { mutableStateOf<String?>(null) }
@@ -72,7 +72,7 @@ internal fun AiLocalModelsScreen(
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var errorPair by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    fun startDownload(model: DeepReadModel) {
+    fun startDownload(model: VlmOcrModel) {
         if (downloadingId != null) return
         downloadingId = model.id
         downloadProgress = 0f
@@ -80,7 +80,7 @@ internal fun AiLocalModelsScreen(
         downloadJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    DeepReadModelManager.downloadModel(context = context, model = model) { downloaded, total, _ ->
+                    VlmModelManager.downloadModel(context = context, model = model) { downloaded, total, _ ->
                         if (total > 0L) {
                             downloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
                         }
@@ -102,10 +102,10 @@ internal fun AiLocalModelsScreen(
         }
     }
 
-    fun deleteModel(model: DeepReadModel) {
+    fun deleteModel(model: VlmOcrModel) {
         scope.launch {
             withContext(Dispatchers.IO) {
-                DeepReadModelManager.deleteModel(context, model)
+                VlmModelManager.deleteModel(context, model)
             }
             installedIds = installedIds - model.id
             errorPair = null

@@ -13,81 +13,81 @@ import org.robolectric.annotation.Config
 class LocalVlmVisionAnalyzerTest {
 
     @Test
-    fun recognizesOnDeviceDeepReadEndpoints() {
+    fun recognizesOnDeviceVlmOcrEndpoints() {
         assertTrue(LocalVlmVisionAnalyzer.isOnDeviceEndpoint("ondevice://deepread/lfm2_5_vl_450m_q4_0"))
         assertFalse(LocalVlmVisionAnalyzer.isOnDeviceEndpoint("https://api.openai.com/v1"))
         assertEquals(
-            DeepReadModel.LFM2_5_VL_450M,
+            VlmOcrModel.LFM2_5_VL_450M,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/lfm2_5_vl_450m_q4_0", "")
         )
         assertEquals(
-            DeepReadModel.FLORENCE2_BASE_FT,
+            VlmOcrModel.FLORENCE2_BASE_FT,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/microsoft_florence2_base_ft_int8", "")
         )
         assertEquals(
-            DeepReadModel.FLORENCE2_LARGE_FT,
+            VlmOcrModel.FLORENCE2_LARGE_FT,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/microsoft_florence2_large_ft_int8", "")
         )
         assertEquals(
-            DeepReadModel.SMOLVLM2_256M,
+            VlmOcrModel.SMOLVLM2_256M,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_256m_video_instruct_q8_0", "")
         )
         assertEquals(
-            DeepReadModel.SMOLVLM2_500M,
+            VlmOcrModel.SMOLVLM2_500M,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_500m_video_instruct_q8_0", "")
         )
         assertEquals(
-            DeepReadModel.QWEN3_0_6B_VISUAL,
+            VlmOcrModel.QWEN3_0_6B_VISUAL,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_0_6b_visual_q4_k_m", "")
         )
         assertEquals(
-            DeepReadModel.QWEN3_5_0_8B_Q4_0,
+            VlmOcrModel.QWEN3_5_0_8B_Q4_0,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_5_0_8b_q4_0", "")
         )
         assertEquals(
-            DeepReadModel.QWEN3_5_0_8B,
+            VlmOcrModel.QWEN3_5_0_8B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_5_0_8b_q4_k_m", "")
         )
         assertEquals(
-            DeepReadModel.QWEN3_5_0_8B_Q8_0,
+            VlmOcrModel.QWEN3_5_0_8B_Q8_0,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_5_0_8b_q8_0", "")
         )
         assertEquals(
-            DeepReadModel.INTERNVL3_5_1B,
+            VlmOcrModel.INTERNVL3_5_1B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/internvl3_5_1b_q4_k_m", "")
         )
         assertEquals(
-            DeepReadModel.QWEN3_VL_2B,
+            VlmOcrModel.QWEN3_VL_2B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/qwen3_vl_2b_instruct_q4_k_m", "")
         )
         assertEquals(
-            DeepReadModel.SMOLVLM2_2_2B,
+            VlmOcrModel.SMOLVLM2_2_2B,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/smolvlm2_2_2b_instruct_q4_k_m", "")
         )
         assertEquals(
-            DeepReadModel.PHI4_MULTIMODAL,
+            VlmOcrModel.PHI4_MULTIMODAL,
             LocalVlmVisionAnalyzer.resolveModel("ondevice://deepread/microsoft_phi4_multimodal_q4_k_m", "")
         )
 
         val expectedGeneralVision = listOf(
-            DeepReadModel.LFM2_5_VL_450M,
-            DeepReadModel.FLORENCE2_BASE_FT,
-            DeepReadModel.SMOLVLM2_256M,
-            DeepReadModel.SMOLVLM2_500M,
-            DeepReadModel.QWEN3_0_6B_VISUAL,
-            DeepReadModel.QWEN3_5_0_8B_Q4_0,
-            DeepReadModel.QWEN3_5_0_8B,
-            DeepReadModel.INTERNVL3_5_1B,
-            DeepReadModel.FLORENCE2_LARGE_FT,
-            DeepReadModel.QWEN3_5_0_8B_Q8_0,
-            DeepReadModel.QWEN3_VL_2B,
-            DeepReadModel.SMOLVLM2_2_2B,
-            DeepReadModel.PHI4_MULTIMODAL
+            VlmOcrModel.LFM2_5_VL_450M,
+            VlmOcrModel.FLORENCE2_BASE_FT,
+            VlmOcrModel.SMOLVLM2_256M,
+            VlmOcrModel.SMOLVLM2_500M,
+            VlmOcrModel.QWEN3_0_6B_VISUAL,
+            VlmOcrModel.QWEN3_5_0_8B_Q4_0,
+            VlmOcrModel.QWEN3_5_0_8B,
+            VlmOcrModel.INTERNVL3_5_1B,
+            VlmOcrModel.FLORENCE2_LARGE_FT,
+            VlmOcrModel.QWEN3_5_0_8B_Q8_0,
+            VlmOcrModel.QWEN3_VL_2B,
+            VlmOcrModel.SMOLVLM2_2_2B,
+            VlmOcrModel.PHI4_MULTIMODAL
         )
-        assertTrue(DeepReadModel.GENERAL_VISION_PRIORITY.containsAll(expectedGeneralVision))
+        assertTrue(VlmOcrModel.GENERAL_VISION_PRIORITY.containsAll(expectedGeneralVision))
         expectedGeneralVision.forEach { model ->
             assertTrue("${model.name} should support general vision", model.supportsGeneralVision)
-            assertFalse("${model.name} should not be in OCR_ONLY_MODELS", model in DeepReadModel.OCR_ONLY_MODELS)
+            assertFalse("${model.name} should not be in OCR_ONLY_MODELS", model in VlmOcrModel.OCR_ONLY_MODELS)
             assertTrue("${model.name} base URL must be HTTPS", model.defaultBaseUrl.startsWith("https://"))
             if (model.isOnnxFlorence2) {
                 assertTrue("${model.name} should use .onnx files", model.ggufFileName.endsWith(".onnx"))
@@ -111,7 +111,7 @@ class LocalVlmVisionAnalyzerTest {
         val parsed = LocalVlmVisionAnalyzer.parseLocalVisionResponse(
             mediaUri = "content://media/external/images/media/101",
             rawText = raw,
-            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+            modelUsed = VlmOcrModel.LFM2_5_VL_450M.id
         )
 
         assertEquals("Golden Sunset Over Beach", parsed.title)
@@ -119,7 +119,7 @@ class LocalVlmVisionAnalyzerTest {
         assertTrue(parsed.tags.contains("Sunset"))
         assertTrue(parsed.tags.contains("Beach"))
         assertTrue(parsed.suggestedCollections.contains("Travel"))
-        assertEquals(DeepReadModel.LFM2_5_VL_450M.id, parsed.modelUsed)
+        assertEquals(VlmOcrModel.LFM2_5_VL_450M.id, parsed.modelUsed)
     }
 
     @Test
@@ -133,7 +133,7 @@ class LocalVlmVisionAnalyzerTest {
         val parsed = LocalVlmVisionAnalyzer.parseLocalVisionResponse(
             mediaUri = "content://media/external/images/media/102",
             rawText = raw,
-            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+            modelUsed = VlmOcrModel.LFM2_5_VL_450M.id
         )
 
         assertEquals("Espresso Latte Art", parsed.title)
@@ -154,7 +154,7 @@ class LocalVlmVisionAnalyzerTest {
         val parsed = LocalVlmVisionAnalyzer.parseLocalVisionResponse(
             mediaUri = "content://media/external/images/media/103",
             rawText = raw,
-            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+            modelUsed = VlmOcrModel.LFM2_5_VL_450M.id
         )
 
         assertFalse(parsed.description.contains("```"))
@@ -168,7 +168,7 @@ class LocalVlmVisionAnalyzerTest {
         LocalVlmVisionAnalyzer.parseLocalVisionResponse(
             mediaUri = "content://media/external/images/media/104",
             rawText = "```json\n",
-            modelUsed = DeepReadModel.LFM2_5_VL_450M.id
+            modelUsed = VlmOcrModel.LFM2_5_VL_450M.id
         )
     }
 }

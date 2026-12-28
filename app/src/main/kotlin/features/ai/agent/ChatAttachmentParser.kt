@@ -127,7 +127,7 @@ object ChatAttachmentParser {
     }
 
     internal fun resolveExtension(displayName: String, mimeType: String): String {
-        val fromName = TagSpacesSidecarCodec.extractFileExtension(displayName)
+        val fromName = SidecarTagCodec.extractFileExtension(displayName)
         if (fromName.isNotBlank()) return fromName
 
         val normalizedMime = mimeType.trim().lowercase(Locale.ROOT)

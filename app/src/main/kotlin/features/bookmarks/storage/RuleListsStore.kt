@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.bookmarks
 
 import android.content.Context
 import java.util.Locale
-import com.amresalehin.emregallery.notes.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.notes.SidecarTagCodec
 import com.amresalehin.emregallery.notes.VaultNoteMetadata
 
 internal object WebClipperRulesAndListsStore : WebClipperRulesAndListsContract {
@@ -26,7 +26,7 @@ internal object WebClipperRulesAndListsStore : WebClipperRulesAndListsContract {
         if (cleanUrl.isEmpty() && cleanTitle.isEmpty() && cleanHasTag.isEmpty() && cleanType == null) return
         val rule = WebClipRule(
             urlContains = cleanUrl,
-            addTags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct(),
+            addTags = tags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.distinct(),
             autoPin = autoPin,
             trigger = trigger,
             titleContains = cleanTitle,
@@ -60,7 +60,7 @@ internal object WebClipperRulesAndListsStore : WebClipperRulesAndListsContract {
         val updated = WebClipRule(
             id = ruleId,
             urlContains = cleanUrl,
-            addTags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct(),
+            addTags = tags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.distinct(),
             autoPin = autoPin,
             trigger = trigger,
             titleContains = cleanTitle,

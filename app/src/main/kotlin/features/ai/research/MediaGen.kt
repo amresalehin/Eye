@@ -5,7 +5,7 @@ import android.util.Base64
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import com.amresalehin.emregallery.notes.KnowledgeVaultManager
 import com.amresalehin.emregallery.ai.agent.VaultToolRegistry
@@ -94,7 +94,7 @@ data class ImageGenerationResult(
 /**
  * Native Kotlin port of Khoj's Mermaid.js diagram, Excalidraw scene, and Text-to-Image pipelines.
  */
-object EmreKhojDiagramAndImageEngine {
+object ResearchMediaEngine {
 
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     private val VALID_MERMAID_HEADERS = listOf(
@@ -140,7 +140,7 @@ object EmreKhojDiagramAndImageEngine {
             }
             runCatching {
                 val sb = StringBuilder()
-                CustomAiClient().streamChat(
+                AiClient().streamChat(
                     config = aiConfig,
                     messages = listOf(AiChatMessage(role = "user", content = prompt)),
                     systemPrompt = mermaidSystem,
@@ -232,7 +232,7 @@ object EmreKhojDiagramAndImageEngine {
             }
             val raw = runCatching {
                 val sb = StringBuilder()
-                CustomAiClient().streamChat(
+                AiClient().streamChat(
                     config = aiConfig,
                     messages = listOf(AiChatMessage(role = "user", content = prompt)),
                     systemPrompt = excalidrawSystem,

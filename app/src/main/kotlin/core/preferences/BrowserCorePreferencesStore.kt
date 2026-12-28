@@ -109,7 +109,7 @@ internal class BrowserCorePreferencesStore(
     }
 
     suspend fun setBrowserAdBlockingEnabled(enabled: Boolean) {
-        val mode = if (enabled) BraveShieldsBlockingMode.STANDARD else BraveShieldsBlockingMode.DISABLED
+        val mode = if (enabled) ShieldsBlockingMode.STANDARD else ShieldsBlockingMode.DISABLED
         syncPrefs.edit()
             .putBoolean(DownloaderPreferencesKeys.PREF_BROWSER_AD_BLOCKING, enabled)
             .putString(DownloaderPreferencesKeys.PREF_BRAVE_SHIELDS_MODE, mode.id)
@@ -126,7 +126,7 @@ internal class BrowserCorePreferencesStore(
     }
 
     suspend fun setBrowserThirdPartyCookies(enabled: Boolean) {
-        val mode = if (enabled) BraveCookieBlockingMode.DISABLED else BraveCookieBlockingMode.CROSS_SITE
+        val mode = if (enabled) ShieldsCookieBlockingMode.DISABLED else ShieldsCookieBlockingMode.CROSS_SITE
         syncPrefs.edit()
             .putBoolean(DownloaderPreferencesKeys.PREF_BROWSER_THIRD_PARTY_COOKIES, enabled)
             .putString(DownloaderPreferencesKeys.PREF_BRAVE_COOKIE_MODE, mode.id)

@@ -34,46 +34,46 @@ enum class DownloaderSubfolderMode(val id: String, val label: String, val descri
  * Synchronizes values to both Jetpack DataStore (for reactive Compose UI Flows)
  * and SharedPreferences (for non-blocking reads in WorkManager and downloader engines).
  */
-enum class BraveShieldsBlockingMode(val id: String, val label: String, val description: String) {
+enum class ShieldsBlockingMode(val id: String, val label: String, val description: String) {
     AGGRESSIVE("aggressive", "Aggressive", "Block first-party & third-party trackers, ads, and strict cosmetic elements"),
     STANDARD("standard", "Standard", "Block third-party trackers and ads while preserving site compatibility"),
     DISABLED("disabled", "Disabled", "Allow trackers and ads on all sites");
 
     companion object {
-        fun fromId(id: String?): BraveShieldsBlockingMode =
+        fun fromId(id: String?): ShieldsBlockingMode =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
     }
 }
 
-enum class BraveHttpsUpgradeMode(val id: String, val label: String, val description: String) {
+enum class ShieldsHttpsUpgradeMode(val id: String, val label: String, val description: String) {
     STRICT("strict", "Strict", "Always upgrade HTTP connections and block insecure fallback"),
     STANDARD("standard", "Standard", "Upgrade HTTP connections to HTTPS whenever possible"),
     DISABLED("disabled", "Disabled", "Do not automatically upgrade HTTP connections");
 
     companion object {
-        fun fromId(id: String?): BraveHttpsUpgradeMode =
+        fun fromId(id: String?): ShieldsHttpsUpgradeMode =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
     }
 }
 
-enum class BraveCookieBlockingMode(val id: String, val label: String, val description: String) {
+enum class ShieldsCookieBlockingMode(val id: String, val label: String, val description: String) {
     CROSS_SITE("cross_site", "Block cross-site cookies", "Prevent third-party sites from setting tracking cookies"),
     ALL("all", "Block all cookies", "Block all cookies (may break logins on some sites)"),
     DISABLED("disabled", "Allow all cookies", "Allow first-party and third-party cookies");
 
     companion object {
-        fun fromId(id: String?): BraveCookieBlockingMode =
+        fun fromId(id: String?): ShieldsCookieBlockingMode =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CROSS_SITE
     }
 }
 
-enum class BraveFingerprintingMode(val id: String, val label: String, val description: String) {
+enum class ShieldsFingerprintingMode(val id: String, val label: String, val description: String) {
     STRICT("strict", "Strict", "Maximum canvas, WebGL, audio, and hardware fingerprinting protection"),
     STANDARD("standard", "Standard", "Randomize fingerprinting signals while keeping sites functional"),
     DISABLED("disabled", "Disabled", "Do not alter browser fingerprinting APIs");
 
     companion object {
-        fun fromId(id: String?): BraveFingerprintingMode =
+        fun fromId(id: String?): ShieldsFingerprintingMode =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: STANDARD
     }
 }
@@ -107,10 +107,10 @@ data class BrowserSettingsSnapshot(
     val showRecentlyVisited: Boolean = true,
     val darkenWebsites: Boolean = false,
     // Brave Shields & Privacy
-    val shieldsBlockingMode: BraveShieldsBlockingMode = BraveShieldsBlockingMode.STANDARD,
-    val httpsUpgradeMode: BraveHttpsUpgradeMode = BraveHttpsUpgradeMode.STANDARD,
-    val cookieBlockingMode: BraveCookieBlockingMode = BraveCookieBlockingMode.CROSS_SITE,
-    val fingerprintingMode: BraveFingerprintingMode = BraveFingerprintingMode.STANDARD,
+    val shieldsBlockingMode: ShieldsBlockingMode = ShieldsBlockingMode.STANDARD,
+    val httpsUpgradeMode: ShieldsHttpsUpgradeMode = ShieldsHttpsUpgradeMode.STANDARD,
+    val cookieBlockingMode: ShieldsCookieBlockingMode = ShieldsCookieBlockingMode.CROSS_SITE,
+    val fingerprintingMode: ShieldsFingerprintingMode = ShieldsFingerprintingMode.STANDARD,
     val cosmeticFilteringEnabled: Boolean = true,
     val blockCookieConsentNotices: Boolean = true,
     val blockSocialTrackers: Boolean = true,
@@ -143,7 +143,7 @@ data class BrowserSettingsSnapshot(
     val clearDataOnExit: Boolean = false,
     val showHomeButton: Boolean = true,
     val alwaysShowFullUrls: Boolean = false,
-    val showBraveStatsOnNtp: Boolean = false,
+    val showShieldsStatsOnNtp: Boolean = false,
     val protectedMediaDrmEnabled: Boolean = true,
     val muteSitesByDefault: Boolean = false,
     val preferredLanguage: String = "system"

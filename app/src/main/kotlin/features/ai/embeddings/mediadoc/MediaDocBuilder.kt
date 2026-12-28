@@ -4,7 +4,7 @@ import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
 import com.amresalehin.emregallery.core.media.ExifMetadataCache
 import com.amresalehin.emregallery.core.media.MediaClassifier
 import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.ai.research.EmreKhojContentChunker
+import com.amresalehin.emregallery.ai.research.ResearchContentChunker
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -215,7 +215,7 @@ object MediaKnowledgeDocumentBuilder {
 
         // Khoj-ported content sanitization (strips >500-char runaway tokens/blobs) +
         // Org-mode / Markdown heading-ancestry chunking with metadata envelope.
-        val normalizedBody = EmreKhojContentChunker.removeLongWords(extractedText)
+        val normalizedBody = ResearchContentChunker.removeLongWords(extractedText)
             .replace("\r\n", "\n")
             .replace("\r", "\n")
             .replace("\u000C", "\n--- Page Break ---\n")
@@ -231,17 +231,17 @@ object MediaKnowledgeDocumentBuilder {
         } else {
             val lowerName = fileName.lowercase(Locale.ROOT)
             val khojChunks = when {
-                lowerName.endsWith(".org") -> EmreKhojContentChunker.chunkOrgMode(
+                lowerName.endsWith(".org") -> ResearchContentChunker.chunkOrgMode(
                     content = normalizedBody,
                     filePath = fileName,
                     maxTokens = tokenBudget
                 )
-                lowerName.endsWith(".md") || lowerName.endsWith(".markdown") -> EmreKhojContentChunker.chunkMarkdown(
+                lowerName.endsWith(".md") || lowerName.endsWith(".markdown") -> ResearchContentChunker.chunkMarkdown(
                     content = normalizedBody,
                     filePath = fileName,
                     maxTokens = tokenBudget
                 )
-                else -> EmreKhojContentChunker.chunkPlainText(
+                else -> ResearchContentChunker.chunkPlainText(
                     content = normalizedBody,
                     filePath = fileName,
                     maxTokens = tokenBudget
@@ -261,7 +261,7 @@ object MediaKnowledgeDocumentBuilder {
             }
         }
         val cappedChunks = allChunks.take(maxChunks.coerceAtLeast(1))
-        val chunkHashes = cappedChunks.map { EmreKhojContentChunker.sha256(it) }
+        val chunkHashes = cappedChunks.map { ResearchContentChunker.sha256(it) }
 
         val hash = sha256Hex("khoj-file-v4|$tokenBudget|$maxChunks|$fullText")
         return MediaKnowledgeDocument(

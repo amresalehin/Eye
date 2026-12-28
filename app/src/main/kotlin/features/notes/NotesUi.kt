@@ -79,7 +79,7 @@ import com.amresalehin.emregallery.ai.agent.*
 import com.amresalehin.emregallery.ai.rag.*
 
 internal fun isInAppEditableTextFile(file: File): Boolean {
-    val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+    val ext = SidecarTagCodec.extractFileExtension(file.name)
     return ext in setOf("md", "markdown", "txt", "org")
 }
 
@@ -193,21 +193,21 @@ fun FileSidecarEditorDialog(
     var descriptionText by remember { mutableStateOf("") }
     val isDir = remember(file.absolutePath) { file.isDirectory }
     var embedInFilename by remember(file.absolutePath) {
-        mutableStateOf(!file.isDirectory && TagSpacesSidecarCodec.extractFilenameTags(file.name).isNotEmpty())
+        mutableStateOf(!file.isDirectory && SidecarTagCodec.extractFilenameTags(file.name).isNotEmpty())
     }
     var hadFilenameTags by remember(file.absolutePath) {
-        mutableStateOf(!file.isDirectory && TagSpacesSidecarCodec.extractFilenameTags(file.name).isNotEmpty())
+        mutableStateOf(!file.isDirectory && SidecarTagCodec.extractFilenameTags(file.name).isNotEmpty())
     }
 
     LaunchedEffect(file.absolutePath) {
         isLoading = true
         val loaded = withContext(Dispatchers.IO) {
-            val sidecar = TagSpacesSidecarCodec.readFileSidecar(file)
-            val filenameTags = if (file.isDirectory) emptyList() else TagSpacesSidecarCodec.extractFilenameTags(file.name)
+            val sidecar = SidecarTagCodec.readFileSidecar(file)
+            val filenameTags = if (file.isDirectory) emptyList() else SidecarTagCodec.extractFilenameTags(file.name)
             val mergedTags = buildList {
                 sidecar?.tags?.forEach { add(it.title) }
                 addAll(filenameTags)
-            }.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct()
+            }.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.distinct()
             Triple(sidecar, mergedTags, sidecar?.description.orEmpty())
         }
         existingMeta = loaded.first
@@ -307,7 +307,7 @@ fun FileSidecarEditorDialog(
                         )
                         IconButton(
                             onClick = {
-                                val cleaned = TagSpacesSidecarCodec.sanitizeTagTitle(
+                                val cleaned = SidecarTagCodec.sanitizeTagTitle(
                                     newTagInput.trim().removePrefix("#")
                                 )
                                 if (!cleaned.isNullOrBlank() && cleaned !in tags) {
@@ -327,9 +327,9 @@ fun FileSidecarEditorDialog(
                     if (!isDir) {
                         val previewName = remember(file.name, tags, embedInFilename) {
                             if (embedInFilename) {
-                                TagSpacesSidecarCodec.generateTaggedFileName(file.name, tags)
+                                SidecarTagCodec.generateTaggedFileName(file.name, tags)
                             } else {
-                                TagSpacesSidecarCodec.stripFilenameTags(file.name)
+                                SidecarTagCodec.stripFilenameTags(file.name)
                             }
                         }
                         Row(
@@ -382,7 +382,7 @@ fun FileSidecarEditorDialog(
             Button(
                 onClick = {
                     if (isSaving || isLoading) return@Button
-                    val pendingTag = TagSpacesSidecarCodec.sanitizeTagTitle(
+                    val pendingTag = SidecarTagCodec.sanitizeTagTitle(
                         newTagInput.trim().removePrefix("#")
                     )
                     val finalTags = if (!pendingTag.isNullOrBlank() && pendingTag !in tags) {
@@ -396,14 +396,14 @@ fun FileSidecarEditorDialog(
                             var targetFile = file
                             if (!isDir && (embedInFilename || hadFilenameTags)) {
                                 val desiredName = if (embedInFilename) {
-                                    TagSpacesSidecarCodec.generateTaggedFileName(file.name, finalTags)
+                                    SidecarTagCodec.generateTaggedFileName(file.name, finalTags)
                                 } else {
-                                    TagSpacesSidecarCodec.stripFilenameTags(file.name)
+                                    SidecarTagCodec.stripFilenameTags(file.name)
                                 }
                                 if (desiredName.isNotBlank() && desiredName != file.name) {
                                     val candidate = File(file.parentFile, desiredName)
                                     if (!candidate.exists() && file.renameTo(candidate)) {
-                                        TagSpacesSidecarCodec.syncSidecarOnRename(file, candidate)
+                                        SidecarTagCodec.syncSidecarOnRename(file, candidate)
                                         targetFile = candidate
                                     }
                                 }
@@ -414,10 +414,10 @@ fun FileSidecarEditorDialog(
                                 description = descriptionText.trim(),
                                 lastUpdated = System.currentTimeMillis()
                             )
-                            val ok = TagSpacesSidecarCodec.writeFileSidecar(targetFile, updated)
+                            val ok = SidecarTagCodec.writeFileSidecar(targetFile, updated)
                             if (ok) {
                                 val appCtx = context.applicationContext
-                                val ext = TagSpacesSidecarCodec.extractFileExtension(targetFile.name)
+                                val ext = SidecarTagCodec.extractFileExtension(targetFile.name)
                                 val isVaultNote = !targetFile.isDirectory &&
                                     (ext == "md" || ext == "markdown") &&
                                     UnifiedKnowledgeIndexer.isPathInsideRoot(

@@ -108,7 +108,7 @@ class FaceClusterStoreFeaturesTest {
     }
 
     @Test
-    fun polangFeatures_meAnchorRelationsFactsCoAppearancesAndSoloGroupFilters() {
+    fun socialFeatures_meAnchorRelationsFactsCoAppearancesAndSoloGroupFilters() {
         val embMe = unitVec(1f, 0f, 0f)
         val embSis = unitVec(0f, 1f, 0f)
         val embFriend = unitVec(0f, 0f, 1f)
@@ -217,7 +217,7 @@ class FaceClusterStoreFeaturesTest {
     }
 
     @Test
-    fun polangExactGroupComboAndNaturalLanguageQueries_workCleanly() {
+    fun socialExactGroupComboAndNaturalLanguageQueries_workCleanly() {
         val embMe = unitVec(1f, 0f, 0f)
         val embSis = unitVec(0f, 1f, 0f)
         val embFriend = unitVec(0f, 0f, 1f)

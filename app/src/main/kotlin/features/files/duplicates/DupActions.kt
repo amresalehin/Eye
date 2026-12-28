@@ -16,7 +16,7 @@ import com.amresalehin.emregallery.files.disktree.*
 internal object DuplicateActionsAndExport {
 
     fun fixBadExtensions(
-        items: List<KrokietFlatItem>,
+        items: List<CleanupFlatItem>,
         selectedPaths: Set<String>
     ): FileOperationResult {
         val targets = items.filter { it.entry.path in selectedPaths && !it.suggestedExtension.isNullOrBlank() }

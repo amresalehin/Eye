@@ -32,9 +32,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
 import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,11 +64,11 @@ fun OcrSettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isDeepRead = currentEngine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+    val isVlmOcr = currentEngine.equals(VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
         currentEngine.equals("deep_read", ignoreCase = true) ||
         currentEngine.equals("deepread", ignoreCase = true)
-    val isPpOcr = !isDeepRead && (currentEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) || currentEngine.equals("ppocrv5", ignoreCase = true))
-    val isMlKit = !isDeepRead && !isPpOcr && (currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true))
+    val isPpOcr = !isVlmOcr && (currentEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) || currentEngine.equals("ppocrv5", ignoreCase = true))
+    val isMlKit = !isVlmOcr && !isPpOcr && (currentEngine.equals("google_mlkit", ignoreCase = true) || currentEngine.equals("mlkit", ignoreCase = true))
     val activeModel = remember(currentModel) { TesseractModel.fromId(currentModel) }
     val normalizedPpOcrPacks = remember(ppOcrScriptPacks) { PpOcrV5ScriptPack.normalizeSelection(ppOcrScriptPacks) }
     val latestPpOcrPacks by rememberUpdatedState(normalizedPpOcrPacks)
@@ -81,10 +81,10 @@ fun OcrSettingsScreen(
     var installedPpOcrPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
     var installingPpOcrPack by remember { mutableStateOf<String?>(null) }
     var ppOcrLanguageQuery by remember { mutableStateOf("") }
-    var selectedDeepReadModel by remember { mutableStateOf(DeepReadModelManager.getSelectedModel(context)) }
-    var installedDeepReadModels by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var downloadingDeepReadModel by remember { mutableStateOf<String?>(null) }
-    var deepReadDownloadStatus by remember { mutableStateOf<String?>(null) }
+    var selectedVlmOcrModel by remember { mutableStateOf(VlmModelManager.getSelectedModel(context)) }
+    var installedVlmOcrModels by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var downloadingVlmOcrModel by remember { mutableStateOf<String?>(null) }
+    var vlmOcrDownloadStatus by remember { mutableStateOf<String?>(null) }
     var installingLanguageCode by remember { mutableStateOf<String?>(null) }
     var actionMessage by remember { mutableStateOf<String?>(null) }
     var actionMessageIsError by remember { mutableStateOf(false) }
@@ -97,8 +97,8 @@ fun OcrSettingsScreen(
             val bestBytes = TesseractOcr.getModelStorageBytes(context, TesseractModel.BEST)
             val ppBytes = PpOcrV5ModelManager.getTotalStorageBytes(context)
             val ppInstalled = PpOcrV5ModelManager.installedPackCodes(context)
-            val deepInstalled = DeepReadModel.OCR_ONLY_MODELS
-                .filter { DeepReadModelManager.isModelInstalled(context, it) }
+            val deepInstalled = VlmOcrModel.OCR_ONLY_MODELS
+                .filter { VlmModelManager.isModelInstalled(context, it) }
                 .mapTo(mutableSetOf()) { it.id }
             withContext(Dispatchers.Main) {
                 cachedTextCount = count
@@ -106,17 +106,17 @@ fun OcrSettingsScreen(
                 bestStorageBytes = bestBytes
                 ppOcrStorageBytes = ppBytes
                 installedPpOcrPacks = ppInstalled
-                installedDeepReadModels = deepInstalled
+                installedVlmOcrModels = deepInstalled
             }
         }
     }
 
     val ocrDataVersion by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.dataVersion.collectAsState()
     val modelInventoryVersion by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
-    val syncedDeepReadModelId by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsState()
+    val syncedVlmOcrModelId by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collectAsState()
 
-    LaunchedEffect(currentModel, currentEngine, ocrDataVersion, modelInventoryVersion, syncedDeepReadModelId) {
-        selectedDeepReadModel = DeepReadModelManager.getSelectedModel(context)
+    LaunchedEffect(currentModel, currentEngine, ocrDataVersion, modelInventoryVersion, syncedVlmOcrModelId) {
+        selectedVlmOcrModel = VlmModelManager.getSelectedModel(context)
         refreshStats()
     }
 
@@ -162,7 +162,7 @@ fun OcrSettingsScreen(
                         )
                         Text(
                             when {
-                                isDeepRead -> "Deep Read (${selectedDeepReadModel.shortName})"
+                                isVlmOcr -> "Deep Read (${selectedVlmOcrModel.shortName})"
                                 isPpOcr -> "PP-OCRv5 Mobile (ONNX Runtime)"
                                 isMlKit -> "Google ML Kit (Multi-Language)"
                                 else -> "Tesseract Neural Engine"
@@ -261,14 +261,14 @@ fun OcrSettingsScreen(
                 )
 
                 val selectedEngineOption = when {
-                    isDeepRead -> DeepReadOcrEngine.ENGINE_ID
+                    isVlmOcr -> VlmOcrEngine.ENGINE_ID
                     isPpOcr -> PpOcrV5Engine.ENGINE_ID
                     isMlKit -> "google_mlkit"
                     else -> "tesseract"
                 }
                 FileToolScrollableChoicePillRow(
                     options = listOf(
-                        DeepReadOcrEngine.ENGINE_ID,
+                        VlmOcrEngine.ENGINE_ID,
                         PpOcrV5Engine.ENGINE_ID,
                         "google_mlkit",
                         "tesseract"
@@ -276,7 +276,7 @@ fun OcrSettingsScreen(
                     selectedOption = selectedEngineOption,
                     labelFor = {
                         when (it) {
-                            DeepReadOcrEngine.ENGINE_ID -> "Deep Read"
+                            VlmOcrEngine.ENGINE_ID -> "Deep Read"
                             PpOcrV5Engine.ENGINE_ID -> "PP-OCRv5"
                             "google_mlkit" -> "ML Kit"
                             else -> "Tesseract"
@@ -318,7 +318,7 @@ fun OcrSettingsScreen(
                 }
             }
 
-            if (isDeepRead) {
+            if (isVlmOcr) {
                 // Tier-2 Deep Read model cards render directly below.
             } else if (isPpOcr) {
                 item {
@@ -1034,21 +1034,21 @@ fun OcrSettingsScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (runtimeReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    deepReadDownloadStatus?.let { status ->
+                    vlmOcrDownloadStatus?.let { status ->
                         Text(status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
 
-            items(DeepReadModel.OCR_ONLY_MODELS, key = { "deep_read_${it.id}" }) { model ->
-                val isInstalled = model.id in installedDeepReadModels
-                val isSelected = selectedDeepReadModel == model
-                val isDownloading = downloadingDeepReadModel == model.id
+            items(VlmOcrModel.OCR_ONLY_MODELS, key = { "deep_read_${it.id}" }) { model ->
+                val isInstalled = model.id in installedVlmOcrModels
+                val isSelected = selectedVlmOcrModel == model
+                val isDownloading = downloadingVlmOcrModel == model.id
                 OutlinedCard(
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().clickable(enabled = downloadingDeepReadModel == null) {
-                        selectedDeepReadModel = model
-                        DeepReadModelManager.setSelectedModel(context, model)
+                    modifier = Modifier.fillMaxWidth().clickable(enabled = downloadingVlmOcrModel == null) {
+                        selectedVlmOcrModel = model
+                        VlmModelManager.setSelectedModel(context, model)
                     }
                 ) {
                     Row(
@@ -1057,10 +1057,10 @@ fun OcrSettingsScreen(
                     ) {
                         RadioButton(
                             selected = isSelected,
-                            enabled = downloadingDeepReadModel == null,
+                            enabled = downloadingVlmOcrModel == null,
                             onClick = {
-                                selectedDeepReadModel = model
-                                DeepReadModelManager.setSelectedModel(context, model)
+                                selectedVlmOcrModel = model
+                                VlmModelManager.setSelectedModel(context, model)
                             }
                         )
                         Spacer(Modifier.width(6.dp))
@@ -1072,10 +1072,10 @@ fun OcrSettingsScreen(
                         when {
                             isDownloading -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             isInstalled -> IconButton(
-                                enabled = downloadingDeepReadModel == null,
+                                enabled = downloadingVlmOcrModel == null,
                                 onClick = {
                                     scope.launch(Dispatchers.IO) {
-                                        DeepReadModelManager.deleteModel(context, model)
+                                        VlmModelManager.deleteModel(context, model)
                                         withContext(Dispatchers.Main) {
                                             actionMessageIsError = false
                                             actionMessage = "Removed ${model.shortName}"
@@ -1087,17 +1087,17 @@ fun OcrSettingsScreen(
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete Deep Read model")
                             }
                             else -> IconButton(
-                                enabled = downloadingDeepReadModel == null,
+                                enabled = downloadingVlmOcrModel == null,
                                 onClick = {
-                                    downloadingDeepReadModel = model.id
-                                    deepReadDownloadStatus = "Starting ${model.shortName} download…"
+                                    downloadingVlmOcrModel = model.id
+                                    vlmOcrDownloadStatus = "Starting ${model.shortName} download…"
                                     scope.launch(Dispatchers.IO) {
                                         val ok = runCatching {
-                                            DeepReadModelManager.downloadModel(context, model) { received, total, stage ->
+                                            VlmModelManager.downloadModel(context, model) { received, total, stage ->
                                                 val mb = received / (1024 * 1024)
                                                 val totalMb = (total / (1024 * 1024)).coerceAtLeast(1)
                                                 val statusText = if (total > 0) "$stage ($mb / $totalMb MB)" else "$stage ($mb MB)"
-                                                scope.launch(Dispatchers.Main) { deepReadDownloadStatus = statusText }
+                                                scope.launch(Dispatchers.Main) { vlmOcrDownloadStatus = statusText }
                                             }
                                             true
                                         }.onFailure { err ->
@@ -1108,13 +1108,13 @@ fun OcrSettingsScreen(
                                             }
                                         }.getOrDefault(false)
                                         withContext(Dispatchers.Main) {
-                                            downloadingDeepReadModel = null
-                                            deepReadDownloadStatus = null
+                                            downloadingVlmOcrModel = null
+                                            vlmOcrDownloadStatus = null
                                             if (ok) {
                                                 actionMessageIsError = false
                                                 actionMessage = "Installed ${model.shortName}"
-                                                selectedDeepReadModel = model
-                                                DeepReadModelManager.setSelectedModel(context, model)
+                                                selectedVlmOcrModel = model
+                                                VlmModelManager.setSelectedModel(context, model)
                                                 refreshStats()
                                             }
                                         }

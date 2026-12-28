@@ -30,9 +30,9 @@ internal object AdBlockNativeRuleLoader {
      * Safe to call multiple times from background IO threads.
      */
     fun initialize(context: Context) {
-        if (AdBlockStatsTracker.braveReady) return
+        if (AdBlockStatsTracker.adBlockReady) return
         synchronized(initLock) {
-            if (AdBlockStatsTracker.braveReady || initAttempted) return
+            if (AdBlockStatsTracker.adBlockReady || initAttempted) return
             initAttempted = true
             val appContext = context.applicationContext
             val syncPrefs = appContext.getSharedPreferences(
@@ -80,12 +80,12 @@ internal object AdBlockNativeRuleLoader {
         customRules: String,
         forceRebuild: Boolean
     ): Int {
-        if (!BraveAdBlockNative.ensureLoaded()) {
+        if (!AdBlockNative.ensureLoaded()) {
             AdBlockStatsTracker.publishStats()
             return 0
         }
 
-        val nativeVer = runCatching { BraveAdBlockNative.nativeVersion() }
+        val nativeVer = runCatching { AdBlockNative.nativeVersion() }
             .getOrDefault("brave-adblock")
             .replace(Regex("[^A-Za-z0-9._-]"), "_")
         val configHash = (enabledLists.sorted().joinToString(",") + "|" + customRules.trim())
@@ -97,17 +97,17 @@ internal object AdBlockNativeRuleLoader {
         if (!forceRebuild && cacheFile.isFile && cacheFile.length() > 64L) {
             val loaded = runCatching {
                 val bytes = cacheFile.readBytes()
-                BraveAdBlockNative.nativeInitFromSerialized(bytes)
+                AdBlockNative.nativeInitFromSerialized(bytes)
             }.getOrDefault(false)
             if (loaded) {
                 val restoredCount = runCatching {
                     metaFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
                 }.getOrNull() ?: 0
-                if (restoredCount > 0) AdBlockStatsTracker.braveRuleCount = restoredCount
-                AdBlockStatsTracker.braveReady = true
+                if (restoredCount > 0) AdBlockStatsTracker.adBlockRuleCount = restoredCount
+                AdBlockStatsTracker.adBlockReady = true
                 AdBlockStatsTracker.publishStats()
-                Log.i(TAG, "Loaded Brave adblock-rust engine from cache (${cacheFile.length()} bytes, ${AdBlockStatsTracker.braveRuleCount} rules)")
-                return AdBlockStatsTracker.braveRuleCount
+                Log.i(TAG, "Loaded Brave adblock-rust engine from cache (${cacheFile.length()} bytes, ${AdBlockStatsTracker.adBlockRuleCount} rules)")
+                return AdBlockStatsTracker.adBlockRuleCount
             } else {
                 runCatching { cacheFile.delete() }
                 runCatching { metaFile.delete() }
@@ -167,19 +167,19 @@ internal object AdBlockNativeRuleLoader {
 
         val finalRulesText = combinedBuilder.toString()
         if (finalRulesText.isBlank()) {
-            AdBlockStatsTracker.braveRuleCount = 0
-            AdBlockStatsTracker.braveReady = false
+            AdBlockStatsTracker.adBlockRuleCount = 0
+            AdBlockStatsTracker.adBlockReady = false
             AdBlockStatsTracker.publishStats()
             return 0
         }
 
         val parsedRules = runCatching {
-            BraveAdBlockNative.nativeInitFromFilterLists(finalRulesText)
+            AdBlockNative.nativeInitFromFilterLists(finalRulesText)
         }.getOrDefault(-1)
 
         if (parsedRules > 0) {
-            AdBlockStatsTracker.braveRuleCount = parsedRules
-            AdBlockStatsTracker.braveReady = true
+            AdBlockStatsTracker.adBlockRuleCount = parsedRules
+            AdBlockStatsTracker.adBlockReady = true
             AdBlockStatsTracker.publishStats()
             Log.i(TAG, "Initialized Brave adblock-rust engine with $parsedRules filter rules")
 
@@ -190,7 +190,7 @@ internal object AdBlockNativeRuleLoader {
                         f.delete()
                     }
                 }
-                val serialized = BraveAdBlockNative.nativeSerialize()
+                val serialized = AdBlockNative.nativeSerialize()
                 if (serialized != null && serialized.isNotEmpty()) {
                     val tmp = File(appContext.cacheDir, "${cacheFile.name}.tmp")
                     tmp.writeBytes(serialized)
@@ -209,13 +209,13 @@ internal object AdBlockNativeRuleLoader {
         }
     }
 
-    fun isBraveEngineActive(): Boolean = AdBlockStatsTracker.braveReady && BraveAdBlockNative.isAvailable
+    fun isAdBlockEngineActive(): Boolean = AdBlockStatsTracker.adBlockReady && AdBlockNative.isAvailable
 
-    fun getCompiledRuleCount(): Int = AdBlockStatsTracker.braveRuleCount
+    fun getCompiledRuleCount(): Int = AdBlockStatsTracker.adBlockRuleCount
 
     fun engineSummary(): String {
-        return if (isBraveEngineActive()) {
-            if (AdBlockStatsTracker.braveRuleCount > 0) "Emre adblock engine (${AdBlockStatsTracker.braveRuleCount} rules)" else "Emre adblock engine"
+        return if (isAdBlockEngineActive()) {
+            if (AdBlockStatsTracker.adBlockRuleCount > 0) "Emre adblock engine (${AdBlockStatsTracker.adBlockRuleCount} rules)" else "Emre adblock engine"
         } else {
             "Emre built-in blocklist"
         }

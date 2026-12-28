@@ -77,9 +77,9 @@ internal object VaultNoteWriter {
             readingMinutes = readingMinutes ?: existingMeta?.readingMinutes,
             linkedMediaUri = linkedMediaUri?.trim()?.takeIf { it.isNotEmpty() },
             clipType = clipType?.trim()?.takeIf { it.isNotEmpty() } ?: existingMeta?.clipType,
-            tags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.distinct(),
+            tags = tags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }.distinct(),
             aiTags = (aiTags ?: existingMeta?.aiTags ?: emptyList())
-                .mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+                .mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }
                 .distinct(),
             aiEnriched = aiEnriched ?: existingMeta?.aiEnriched ?: false,
             listIds = (listIds ?: existingMeta?.listIds ?: emptyList())
@@ -243,7 +243,7 @@ internal object VaultNoteWriter {
             if (!linkedUri.isNullOrBlank()) {
                 append(" (`$linkedUri`)")
             }
-            val cleanTags = tags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+            val cleanTags = tags.mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }
             if (cleanTags.isNotEmpty()) {
                 append(" ")
                 append(cleanTags.joinToString(" ") { "#$it" })

@@ -8,7 +8,7 @@ import com.amresalehin.emregallery.core.catalog.StoryGroup
 import com.amresalehin.emregallery.video.VideoEditorRequest
 import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
 import com.amresalehin.emregallery.datefixer.DateFixerRequest
-import com.amresalehin.emregallery.imagestudio.ImageToolboxRequest
+import com.amresalehin.emregallery.imagestudio.ImageStudioRequest
 import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
 import com.amresalehin.emregallery.files.explorer.FileViewerRequest
 import com.amresalehin.emregallery.ai.settings.AiSettingsDestination
@@ -27,7 +27,7 @@ data class NavBackStackEntry(
     val inboxInitialStack: MediaInboxStack? = null,
     val isDeviceFolderCollection: Boolean = false,
     val fileViewerRequest: FileViewerRequest? = null,
-    val imageToolboxRequest: ImageToolboxRequest? = null,
+    val imageStudioRequest: ImageStudioRequest? = null,
     val videoEditorRequest: VideoEditorRequest? = null,
     val batchOrganizerRequest: BatchOrganizerRequest? = null,
     val dateFixerRequest: DateFixerRequest? = null
@@ -55,7 +55,7 @@ data class EmreNavigationState(
     val hasOpenedFilesScreen: Boolean = false,
     val showFilesGlobalNavigation: Boolean = true,
     val fileViewerRequest: FileViewerRequest? = null,
-    val imageToolboxRequest: ImageToolboxRequest? = null,
+    val imageStudioRequest: ImageStudioRequest? = null,
     val videoEditorRequest: VideoEditorRequest? = null,
     val batchOrganizerRequest: BatchOrganizerRequest? = null,
     val dateFixerRequest: DateFixerRequest? = null,

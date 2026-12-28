@@ -8,7 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.AiProviderProfile
@@ -38,15 +38,15 @@ object LocalVlmVisionAnalyzer {
     fun isOnDeviceEndpoint(rawBaseUrl: String): Boolean =
         rawBaseUrl.trim().startsWith(ON_DEVICE_ENDPOINT_PREFIX, ignoreCase = true)
 
-    fun endpointForModel(model: DeepReadModel): String =
+    fun endpointForModel(model: VlmOcrModel): String =
         "$ON_DEVICE_ENDPOINT_PREFIX${model.id}"
 
-    fun providerIdForModel(model: DeepReadModel): String =
+    fun providerIdForModel(model: VlmOcrModel): String =
         "$ON_DEVICE_PROVIDER_ID_PREFIX${model.id}"
 
     fun installedVisionProviderProfiles(context: Context): List<AiProviderProfile> =
-        DeepReadModel.GENERAL_VISION_PRIORITY
-            .filter { it.supportsGeneralVision && DeepReadModelManager.isModelInstalled(context, it) }
+        VlmOcrModel.GENERAL_VISION_PRIORITY
+            .filter { it.supportsGeneralVision && VlmModelManager.isModelInstalled(context, it) }
             .map { model ->
                 AiProviderProfile(
                     id = providerIdForModel(model),
@@ -57,7 +57,7 @@ object LocalVlmVisionAnalyzer {
                 )
             }
 
-    fun resolveModel(baseUrl: String, modelId: String): DeepReadModel {
+    fun resolveModel(baseUrl: String, modelId: String): VlmOcrModel {
         val trimmedUrl = baseUrl.trim()
         val idFromUrl = (
             if (trimmedUrl.startsWith(ON_DEVICE_ENDPOINT_PREFIX, ignoreCase = true)) {
@@ -69,9 +69,9 @@ object LocalVlmVisionAnalyzer {
             .substringBefore('/')
             .trim()
         val targetId = modelId.trim().ifBlank { idFromUrl }
-        return DeepReadModel.entries.firstOrNull {
+        return VlmOcrModel.entries.firstOrNull {
             it.id.equals(targetId, ignoreCase = true)
-        } ?: DeepReadModel.GENERAL_VISION_PRIORITY.first()
+        } ?: VlmOcrModel.GENERAL_VISION_PRIORITY.first()
     }
 
     fun analyzeImage(
@@ -79,13 +79,13 @@ object LocalVlmVisionAnalyzer {
         mediaUri: String,
         config: AiConfig,
         prompt: String? = null,
-        backend: DeepReadBackend = LlamaCppBridge
+        backend: VlmOcrBackend = LlamaCppBridge
     ): AiMediaAnalysis {
         val model = resolveModel(config.baseUrl, config.modelId)
         require(model.supportsGeneralVision) {
             "${model.shortName} is an OCR-only model. Download LFM2.5-VL 450M for on-device tagging, descriptions, and album suggestions."
         }
-        require(DeepReadModelManager.isModelInstalled(context, model)) {
+        require(VlmModelManager.isModelInstalled(context, model)) {
             "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
         }
         if (model.isOnnxFlorence2) {
@@ -101,10 +101,10 @@ object LocalVlmVisionAnalyzer {
             "On-device llama.cpp runtime is not bundled in this APK."
         }
 
-        val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
-        val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
+        val modelPath = VlmModelManager.ggufFile(context, model).absolutePath
+        val mmprojPath = VlmModelManager.mmprojFile(context, model).absolutePath
         val basePrompt = prompt?.takeIf { it.isNotBlank() }
-            ?: CustomAiClient.shared.buildAnalysisPrompt(
+            ?: AiClient.shared.buildAnalysisPrompt(
                 template = config.analysisPromptTemplate,
                 outputRequirements = config.analysisOutputRequirements,
                 includeMetadataContext = false,
@@ -137,13 +137,13 @@ object LocalVlmVisionAnalyzer {
         mediaUri: String,
         question: String,
         config: AiConfig,
-        backend: DeepReadBackend = LlamaCppBridge
+        backend: VlmOcrBackend = LlamaCppBridge
     ): String {
         val model = resolveModel(config.baseUrl, config.modelId)
         require(model.supportsGeneralVision) {
             "${model.shortName} is an OCR-only model. Download LFM2.5-VL 450M for on-device visual Q&A."
         }
-        require(DeepReadModelManager.isModelInstalled(context, model)) {
+        require(VlmModelManager.isModelInstalled(context, model)) {
             "${model.title} is not downloaded."
         }
         if (model.isOnnxFlorence2) {
@@ -159,8 +159,8 @@ object LocalVlmVisionAnalyzer {
             "On-device llama.cpp runtime is not bundled in this APK."
         }
 
-        val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
-        val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
+        val modelPath = VlmModelManager.ggufFile(context, model).absolutePath
+        val mmprojPath = VlmModelManager.mmprojFile(context, model).absolutePath
         val prompt = buildString {
             append("Answer the user's question about this image accurately and concisely.\n")
             if (config.customPromptInstructions.isNotBlank()) {
@@ -185,13 +185,13 @@ object LocalVlmVisionAnalyzer {
         mediaUri: String,
         prompt: String,
         config: AiConfig,
-        backend: DeepReadBackend = LlamaCppBridge
+        backend: VlmOcrBackend = LlamaCppBridge
     ): String {
         val model = resolveModel(config.baseUrl, config.modelId)
         require(model.supportsGeneralVision) {
             "${model.shortName} is an OCR-only model. Download a general-vision model (e.g. LFM2.5-VL 450M) for on-device multimodal knowledge extraction."
         }
-        require(DeepReadModelManager.isModelInstalled(context, model)) {
+        require(VlmModelManager.isModelInstalled(context, model)) {
             "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
         }
         if (model.isOnnxFlorence2) {
@@ -206,8 +206,8 @@ object LocalVlmVisionAnalyzer {
         require(backend.isAvailable()) {
             "On-device llama.cpp runtime is not bundled in this APK."
         }
-        val modelPath = DeepReadModelManager.ggufFile(context, model).absolutePath
-        val mmprojPath = DeepReadModelManager.mmprojFile(context, model).absolutePath
+        val modelPath = VlmModelManager.ggufFile(context, model).absolutePath
+        val mmprojPath = VlmModelManager.mmprojFile(context, model).absolutePath
         return runVisionPrompt(
             context = context,
             mediaUri = mediaUri,
@@ -244,10 +244,10 @@ object LocalVlmVisionAnalyzer {
         modelUsed: String
     ): AiMediaAnalysis {
         val trimmed = rawText.trim()
-        // 1. Prefer structured JSON parsing via CustomAiClient when a JSON object is present.
+        // 1. Prefer structured JSON parsing via AiClient when a JSON object is present.
         if (trimmed.contains('{')) {
             val parsed = runCatching {
-                CustomAiClient.parseAnalysisJson(
+                AiClient.parseAnalysisJson(
                     mediaUri = mediaUri,
                     rawText = trimmed,
                     modelUsed = modelUsed
@@ -342,7 +342,7 @@ object LocalVlmVisionAnalyzer {
         prompt: String,
         maxDimension: Int,
         maxTokens: Int,
-        backend: DeepReadBackend
+        backend: VlmOcrBackend
     ): String {
         val uri = Uri.parse(mediaUri)
         val bitmap = decodeFastVisionBitmap(context, uri, maxDimension)

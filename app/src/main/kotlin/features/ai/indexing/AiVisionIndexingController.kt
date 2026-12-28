@@ -68,7 +68,7 @@ internal class AiVisionIndexingController(
 
     // Download a general-vision GGUF model directly from the Vision Card Model Pill and route MEDIA_ANALYSIS to it.
     fun downloadLocalVlmForVision(
-        model: com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel.LFM2_5_VL_450M
+        model: com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.LFM2_5_VL_450M
     ) {
         val ai = runtime.uiState.value.ai
         if (ai.isRunning || ai.downloadingLocalVlmId != null || model.id in ai.installedLocalVlmIds) return
@@ -86,7 +86,7 @@ internal class AiVisionIndexingController(
         runtime.localVlmDownloadJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.downloadModel(
+                    com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.downloadModel(
                         context = context,
                         model = model
                     ) { downloaded, total, _ ->

@@ -71,9 +71,9 @@ import com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
 import com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelFamily
 import com.amresalehin.emregallery.ai.ocr.TesseractOcr
 import com.amresalehin.emregallery.ai.ocr.TesseractModel
@@ -1738,7 +1738,7 @@ fun ActionsTabContent(
         ?.removePrefix("tess:${viewerTesseractModel.id}:")
 
     val ocrModelInventoryVersion by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryVersion.collectAsStateWithLifecycle()
-    val syncedDeepReadModelId by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedDeepReadModelId.collectAsStateWithLifecycle()
+    val syncedVlmOcrModelId by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collectAsStateWithLifecycle()
 
     LaunchedEffect(appContext, ocrModelInventoryVersion, ocrRestoreVersion, ocrResumeTick) {
         withContext(Dispatchers.IO) {
@@ -1855,42 +1855,42 @@ fun ActionsTabContent(
         // 3. OCR Section
         item(key = "actions_ocr") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val isDeepRead = detailsState.ocrEngine.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+                val isVlmOcr = detailsState.ocrEngine.equals(VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
                     detailsState.ocrEngine.equals("deep_read", ignoreCase = true) ||
                     detailsState.ocrEngine.equals("deepread", ignoreCase = true)
-                val isPpOcr = !isDeepRead && (
+                val isPpOcr = !isVlmOcr && (
                     detailsState.ocrEngine.equals(PpOcrV5Engine.ENGINE_ID, ignoreCase = true) ||
                         detailsState.ocrEngine.equals("ppocrv5", ignoreCase = true)
                     )
-                val isMlKit = !isDeepRead && !isPpOcr && detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
+                val isMlKit = !isVlmOcr && !isPpOcr && detailsState.ocrEngine.equals("google_mlkit", ignoreCase = true)
                 val readyPpOcrPacks: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyPpOcrFamilies else null
                 val preparingPpOcrPack: String? = sharedOcrPreparingKey
                     ?.takeIf { it.startsWith("ppocr:") }
                     ?.removePrefix("ppocr:")
-                var selectedDeepReadModel by remember(appContext) {
-                    mutableStateOf(DeepReadModel.fromId(detailsState.deepReadModelId))
+                var selectedVlmOcrModel by remember(appContext) {
+                    mutableStateOf(VlmOcrModel.fromId(detailsState.vlmOcrModelId))
                 }
-                val readyDeepReadModels: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyDeepReadModels else null
-                val preparingDeepReadModel: String? = sharedOcrPreparingKey
+                val readyVlmOcrModels: Set<String>? = if (ocrInventory.loaded) ocrInventory.readyVlmOcrModels else null
+                val preparingVlmOcrModel: String? = sharedOcrPreparingKey
                     ?.takeIf { it.startsWith("deep_read:") }
                     ?.removePrefix("deep_read:")
-                LaunchedEffect(syncedDeepReadModelId, detailsState.deepReadModelId) {
-                    selectedDeepReadModel = DeepReadModel.fromId(detailsState.deepReadModelId)
+                LaunchedEffect(syncedVlmOcrModelId, detailsState.vlmOcrModelId) {
+                    selectedVlmOcrModel = VlmOcrModel.fromId(detailsState.vlmOcrModelId)
                 }
-                suspend fun prepareViewerDeepReadModel(model: DeepReadModel): Boolean {
-                    if (model.id in readyDeepReadModels.orEmpty()) return true
-                    val prepKey = com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.deepReadPreparingKey(model.id)
+                suspend fun prepareViewerVlmOcrModel(model: VlmOcrModel): Boolean {
+                    if (model.id in readyVlmOcrModels.orEmpty()) return true
+                    val prepKey = com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.vlmOcrPreparingKey(model.id)
                     if (sharedOcrPreparingKey != null && sharedOcrPreparingKey != prepKey) return false
                     com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.setPreparingKey(prepKey)
                     return try {
                         withContext(Dispatchers.IO) {
-                            DeepReadModelManager.downloadModel(appContext, model)
+                            VlmModelManager.downloadModel(appContext, model)
                             com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
                         }
                         true
                     } catch (err: Exception) {
                         if (err is kotlinx.coroutines.CancellationException) throw err
-                        detailsState.deepReadError = err.message ?: "Failed to download ${model.shortName}"
+                        detailsState.vlmOcrError = err.message ?: "Failed to download ${model.shortName}"
                         false
                     } finally {
                         if (com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
@@ -1921,12 +1921,12 @@ fun ActionsTabContent(
                     }
                 }
                 val isPreparingLanguage = sharedOcrPreparingKey != null
-                val canRunOcr = !detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage
+                val canRunOcr = !detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage
                 val runOcr: () -> Unit = {
                     if (canRunOcr) {
                         coroutineScope.launch {
-                            if (isDeepRead) {
-                                if (!prepareViewerDeepReadModel(selectedDeepReadModel)) return@launch
+                            if (isVlmOcr) {
+                                if (!prepareViewerVlmOcrModel(selectedVlmOcrModel)) return@launch
                             } else if (isPpOcr) {
                                 val packs = PpOcrV5ScriptPack.resolveSelection(detailsState.ppOcrScriptPacks)
                                 for (pack in packs) {
@@ -1940,7 +1940,7 @@ fun ActionsTabContent(
                             }
                             detailsState.runOcr(
                                 engine = when {
-                                    isDeepRead -> DeepReadOcrEngine.ENGINE_ID
+                                    isVlmOcr -> VlmOcrEngine.ENGINE_ID
                                     isPpOcr -> PpOcrV5Engine.ENGINE_ID
                                     isMlKit -> "google_mlkit"
                                     else -> "tesseract"
@@ -1971,7 +1971,7 @@ fun ActionsTabContent(
                             .testTag("viewer_ocr_action_button")
                     ) {
                         when {
-                            detailsState.ocrBusy || detailsState.deepReadBusy || isPreparingLanguage -> CircularProgressIndicator(
+                            detailsState.ocrBusy || detailsState.vlmOcrBusy || isPreparingLanguage -> CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp
                             )
@@ -2012,10 +2012,10 @@ fun ActionsTabContent(
                     ) {
                         SegmentOption(
                             text = "Deep Read",
-                            isSelected = isDeepRead,
+                            isSelected = isVlmOcr,
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
-                                    detailsState.ocrEngine = DeepReadOcrEngine.ENGINE_ID
+                                if (!detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage) {
+                                    detailsState.ocrEngine = VlmOcrEngine.ENGINE_ID
                                     onOcrSettingsChanged()
                                 }
                             },
@@ -2025,7 +2025,7 @@ fun ActionsTabContent(
                             text = "PP-OCRv5",
                             isSelected = isPpOcr,
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
+                                if (!detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = PpOcrV5Engine.ENGINE_ID
                                     onOcrSettingsChanged()
                                 }
@@ -2036,7 +2036,7 @@ fun ActionsTabContent(
                             text = "ML Kit",
                             isSelected = isMlKit,
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
+                                if (!detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = "google_mlkit"
                                     onOcrSettingsChanged()
                                 }
@@ -2045,9 +2045,9 @@ fun ActionsTabContent(
                         )
                         SegmentOption(
                             text = "Tess-Best",
-                            isSelected = !isDeepRead && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
+                            isSelected = !isVlmOcr && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("best", ignoreCase = true),
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
+                                if (!detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "best"
                                     onOcrSettingsChanged()
@@ -2057,9 +2057,9 @@ fun ActionsTabContent(
                         )
                         SegmentOption(
                             text = "Tess-Fast",
-                            isSelected = !isDeepRead && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
+                            isSelected = !isVlmOcr && !isPpOcr && !isMlKit && detailsState.ocrModel.equals("fast", ignoreCase = true),
                             onClick = {
-                                if (!detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage) {
+                                if (!detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage) {
                                     detailsState.ocrEngine = "tesseract"
                                     detailsState.ocrModel = "fast"
                                     onOcrSettingsChanged()
@@ -2071,41 +2071,41 @@ fun ActionsTabContent(
                 }
 
                 // Language / model chips use the same size, shape, and selected state as Index Status.
-                if (isDeepRead) {
+                if (isVlmOcr) {
                     CenteredScrollablePillRow(
                         spacing = 8.dp,
                         rowModifier = Modifier.testTag("viewer_ocr_models_deep_read_row")
                     ) {
-                        DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
-                            val selected = selectedDeepReadModel == model
-                            val isReady = readyDeepReadModels?.contains(model.id) == true
+                        VlmOcrModel.OCR_ONLY_MODELS.forEach { model ->
+                            val selected = selectedVlmOcrModel == model
+                            val isReady = readyVlmOcrModels?.contains(model.id) == true
                             val availability = when {
-                                preparingDeepReadModel == model.id -> LanguageChipAvailability.PREPARING
-                                readyDeepReadModels == null || isReady -> LanguageChipAvailability.READY
+                                preparingVlmOcrModel == model.id -> LanguageChipAvailability.PREPARING
+                                readyVlmOcrModels == null || isReady -> LanguageChipAvailability.READY
                                 else -> LanguageChipAvailability.UNAVAILABLE
                             }
                             LanguageChip(
                                 label = model.shortName,
                                 isSelected = selected,
                                 onClick = {
-                                    if (isPreparingLanguage || detailsState.ocrBusy || detailsState.deepReadBusy) return@LanguageChip
+                                    if (isPreparingLanguage || detailsState.ocrBusy || detailsState.vlmOcrBusy) return@LanguageChip
                                     if (isReady) {
-                                        selectedDeepReadModel = model
-                                        detailsState.deepReadModelId = model.id
-                                        DeepReadModelManager.setSelectedModel(context, model)
+                                        selectedVlmOcrModel = model
+                                        detailsState.vlmOcrModelId = model.id
+                                        VlmModelManager.setSelectedModel(context, model)
                                     } else {
                                         coroutineScope.launch {
-                                            if (prepareViewerDeepReadModel(model)) {
-                                                selectedDeepReadModel = model
-                                                detailsState.deepReadModelId = model.id
-                                                DeepReadModelManager.setSelectedModel(context, model)
+                                            if (prepareViewerVlmOcrModel(model)) {
+                                                selectedVlmOcrModel = model
+                                                detailsState.vlmOcrModelId = model.id
+                                                VlmModelManager.setSelectedModel(context, model)
                                             }
                                         }
                                     }
                                 },
                                 testTag = "viewer_ocr_deep_read_model_${model.id}",
                                 availability = availability,
-                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
+                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.vlmOcrBusy
                             )
                         }
                     }
@@ -2154,7 +2154,7 @@ fun ActionsTabContent(
                                 },
                                 testTag = "viewer_ocr_ppocr_language_${pack.code}",
                                 availability = availability,
-                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
+                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.vlmOcrBusy
                             )
                         }
                     }
@@ -2182,7 +2182,7 @@ fun ActionsTabContent(
                                     }
                                 },
                                 testTag = "viewer_ocr_lang_${language.code}",
-                                enabled = !detailsState.ocrBusy && !detailsState.deepReadBusy && !isPreparingLanguage
+                                enabled = !detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage
                             )
                         }
                     }
@@ -2228,7 +2228,7 @@ fun ActionsTabContent(
                                 },
                                 testTag = "viewer_ocr_lang_${code}",
                                 availability = availability,
-                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.deepReadBusy
+                                enabled = !isPreparingLanguage && !detailsState.ocrBusy && !detailsState.vlmOcrBusy
                             )
                         }
                     }
@@ -2284,7 +2284,7 @@ fun ActionsTabContent(
                         .aiConfigFor(com.amresalehin.emregallery.core.preferences.AiFeatureSlot.OCR_DEEP_READ)
                         .collectAsStateWithLifecycle(initialValue = com.amresalehin.emregallery.core.preferences.AiConfig())
                     val installedAiOcrModel = remember(ocrInventory.installedAiOcrModelId) {
-                        ocrInventory.installedAiOcrModelId?.let { DeepReadModel.fromId(it) }
+                        ocrInventory.installedAiOcrModelId?.let { VlmOcrModel.fromId(it) }
                     }
                     val cloudOrAssignedProviderReady = ocrAiConfig.hasCredentials &&
                         ocrAiConfig.enabled &&
@@ -2301,7 +2301,7 @@ fun ActionsTabContent(
                                 detailsState.runAiOcrEnrichment(sourceOcrText)
                             }
                         },
-                        enabled = !detailsState.aiOcrBusy && !detailsState.ocrBusy && !detailsState.deepReadBusy && aiOcrReady,
+                        enabled = !detailsState.aiOcrBusy && !detailsState.ocrBusy && !detailsState.vlmOcrBusy && aiOcrReady,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("viewer_ai_ocr_enrich_button")
@@ -2347,7 +2347,7 @@ fun ActionsTabContent(
                     )
                 }
 
-                detailsState.deepReadError?.let { err ->
+                detailsState.vlmOcrError?.let { err ->
                     Text(
                         text = err,
                         color = MaterialTheme.colorScheme.error,

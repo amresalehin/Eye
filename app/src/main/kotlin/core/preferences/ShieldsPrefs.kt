@@ -13,7 +13,7 @@ import java.util.Locale
  * Combined [BrowserSettingsSnapshot] collector, Brave Shields/Privacy/General/Media/Site
  * dual-write mutators, and full browser-settings reset.
  */
-internal class BraveShieldsPreferencesStore(
+internal class ShieldsPreferencesStore(
     private val appContext: Context,
     private val syncPrefs: SharedPreferences
 ) {
@@ -26,15 +26,15 @@ internal class BraveShieldsPreferencesStore(
         val adBlocking = prefs[DownloaderPreferencesKeys.KEY_BROWSER_AD_BLOCKING] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_AD_BLOCKING, true)
         val rawShieldsMode = prefs[DownloaderPreferencesKeys.KEY_BRAVE_SHIELDS_MODE] ?: syncPrefs.getString(
             DownloaderPreferencesKeys.PREF_BRAVE_SHIELDS_MODE,
-            if (adBlocking) BraveShieldsBlockingMode.STANDARD.id else BraveShieldsBlockingMode.DISABLED.id
+            if (adBlocking) ShieldsBlockingMode.STANDARD.id else ShieldsBlockingMode.DISABLED.id
         )
-        val shieldsMode = BraveShieldsBlockingMode.fromId(rawShieldsMode)
+        val shieldsMode = ShieldsBlockingMode.fromId(rawShieldsMode)
         val thirdParty = prefs[DownloaderPreferencesKeys.KEY_BROWSER_THIRD_PARTY_COOKIES] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_THIRD_PARTY_COOKIES, false)
         val rawCookieMode = prefs[DownloaderPreferencesKeys.KEY_BRAVE_COOKIE_MODE] ?: syncPrefs.getString(
             DownloaderPreferencesKeys.PREF_BRAVE_COOKIE_MODE,
-            if (thirdParty) BraveCookieBlockingMode.DISABLED.id else BraveCookieBlockingMode.CROSS_SITE.id
+            if (thirdParty) ShieldsCookieBlockingMode.DISABLED.id else ShieldsCookieBlockingMode.CROSS_SITE.id
         )
-        val cookieMode = BraveCookieBlockingMode.fromId(rawCookieMode)
+        val cookieMode = ShieldsCookieBlockingMode.fromId(rawCookieMode)
 
         BrowserSettingsSnapshot(
             searchEngine = engine,
@@ -43,9 +43,9 @@ internal class BraveShieldsPreferencesStore(
                 dataStoreValue = prefs[DownloaderPreferencesKeys.KEY_BROWSER_JAVASCRIPT],
                 legacyPreferenceValue = syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_JAVASCRIPT, true)
             ),
-            adBlockingEnabled = shieldsMode != BraveShieldsBlockingMode.DISABLED,
+            adBlockingEnabled = shieldsMode != ShieldsBlockingMode.DISABLED,
             loadImages = prefs[DownloaderPreferencesKeys.KEY_BROWSER_LOAD_IMAGES] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_LOAD_IMAGES, true),
-            thirdPartyCookies = cookieMode == BraveCookieBlockingMode.DISABLED,
+            thirdPartyCookies = cookieMode == ShieldsCookieBlockingMode.DISABLED,
             saveHistory = prefs[DownloaderPreferencesKeys.KEY_BROWSER_SAVE_HISTORY] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_SAVE_HISTORY, true),
             desktopSiteByDefault = prefs[DownloaderPreferencesKeys.KEY_BROWSER_DESKTOP_BY_DEFAULT] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_DESKTOP_BY_DEFAULT, false),
             textZoom = (prefs[DownloaderPreferencesKeys.KEY_BROWSER_TEXT_ZOOM] ?: syncPrefs.getInt(DownloaderPreferencesKeys.PREF_BROWSER_TEXT_ZOOM, 100)).coerceIn(50, 200),
@@ -59,12 +59,12 @@ internal class BraveShieldsPreferencesStore(
             showRecentlyVisited = prefs[DownloaderPreferencesKeys.KEY_BROWSER_SHOW_RECENTLY_VISITED] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_SHOW_RECENTLY_VISITED, true),
             darkenWebsites = prefs[DownloaderPreferencesKeys.KEY_BROWSER_DARKEN_WEBSITES] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BROWSER_DARKEN_WEBSITES, false),
             shieldsBlockingMode = shieldsMode,
-            httpsUpgradeMode = BraveHttpsUpgradeMode.fromId(
-                prefs[DownloaderPreferencesKeys.KEY_BRAVE_HTTPS_UPGRADE] ?: syncPrefs.getString(DownloaderPreferencesKeys.PREF_BRAVE_HTTPS_UPGRADE, BraveHttpsUpgradeMode.STANDARD.id)
+            httpsUpgradeMode = ShieldsHttpsUpgradeMode.fromId(
+                prefs[DownloaderPreferencesKeys.KEY_BRAVE_HTTPS_UPGRADE] ?: syncPrefs.getString(DownloaderPreferencesKeys.PREF_BRAVE_HTTPS_UPGRADE, ShieldsHttpsUpgradeMode.STANDARD.id)
             ),
             cookieBlockingMode = cookieMode,
-            fingerprintingMode = BraveFingerprintingMode.fromId(
-                prefs[DownloaderPreferencesKeys.KEY_BRAVE_FINGERPRINTING] ?: syncPrefs.getString(DownloaderPreferencesKeys.PREF_BRAVE_FINGERPRINTING, BraveFingerprintingMode.STANDARD.id)
+            fingerprintingMode = ShieldsFingerprintingMode.fromId(
+                prefs[DownloaderPreferencesKeys.KEY_BRAVE_FINGERPRINTING] ?: syncPrefs.getString(DownloaderPreferencesKeys.PREF_BRAVE_FINGERPRINTING, ShieldsFingerprintingMode.STANDARD.id)
             ),
             cosmeticFilteringEnabled = prefs[DownloaderPreferencesKeys.KEY_BRAVE_COSMETIC_FILTERING] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_COSMETIC_FILTERING, true),
             blockCookieConsentNotices = prefs[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_COOKIE_NOTICES] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_COOKIE_NOTICES, true),
@@ -102,15 +102,15 @@ internal class BraveShieldsPreferencesStore(
             clearDataOnExit = prefs[DownloaderPreferencesKeys.KEY_BRAVE_CLEAR_ON_EXIT] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_CLEAR_ON_EXIT, false),
             showHomeButton = prefs[DownloaderPreferencesKeys.KEY_BRAVE_SHOW_HOME_BTN] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SHOW_HOME_BTN, true),
             alwaysShowFullUrls = prefs[DownloaderPreferencesKeys.KEY_BRAVE_FULL_URLS] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_FULL_URLS, false),
-            showBraveStatsOnNtp = prefs[DownloaderPreferencesKeys.KEY_BRAVE_SHOW_NTP_STATS] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SHOW_NTP_STATS, false),
+            showShieldsStatsOnNtp = prefs[DownloaderPreferencesKeys.KEY_BRAVE_SHOW_NTP_STATS] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SHOW_NTP_STATS, false),
             protectedMediaDrmEnabled = prefs[DownloaderPreferencesKeys.KEY_BRAVE_PROTECTED_DRM] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_PROTECTED_DRM, true),
             muteSitesByDefault = prefs[DownloaderPreferencesKeys.KEY_BRAVE_MUTE_BY_DEFAULT] ?: syncPrefs.getBoolean(DownloaderPreferencesKeys.PREF_BRAVE_MUTE_BY_DEFAULT, false),
             preferredLanguage = prefs[DownloaderPreferencesKeys.KEY_BRAVE_PREFERRED_LANG] ?: syncPrefs.getString(DownloaderPreferencesKeys.PREF_BRAVE_PREFERRED_LANG, "system").orEmpty().ifBlank { "system" }
         )
     }.distinctUntilChanged()
 
-    suspend fun setBraveShieldsBlockingMode(mode: BraveShieldsBlockingMode) {
-        val enabled = mode != BraveShieldsBlockingMode.DISABLED
+    suspend fun setShieldsBlockingMode(mode: ShieldsBlockingMode) {
+        val enabled = mode != ShieldsBlockingMode.DISABLED
         syncPrefs.edit()
             .putString(DownloaderPreferencesKeys.PREF_BRAVE_SHIELDS_MODE, mode.id)
             .putBoolean(DownloaderPreferencesKeys.PREF_BROWSER_AD_BLOCKING, enabled)
@@ -121,13 +121,13 @@ internal class BraveShieldsPreferencesStore(
         }
     }
 
-    suspend fun setBraveHttpsUpgradeMode(mode: BraveHttpsUpgradeMode) {
+    suspend fun setShieldsHttpsUpgradeMode(mode: ShieldsHttpsUpgradeMode) {
         syncPrefs.edit().putString(DownloaderPreferencesKeys.PREF_BRAVE_HTTPS_UPGRADE, mode.id).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_HTTPS_UPGRADE] = mode.id }
     }
 
-    suspend fun setBraveCookieBlockingMode(mode: BraveCookieBlockingMode) {
-        val allowThirdParty = mode == BraveCookieBlockingMode.DISABLED
+    suspend fun setShieldsCookieBlockingMode(mode: ShieldsCookieBlockingMode) {
+        val allowThirdParty = mode == ShieldsCookieBlockingMode.DISABLED
         syncPrefs.edit()
             .putString(DownloaderPreferencesKeys.PREF_BRAVE_COOKIE_MODE, mode.id)
             .putBoolean(DownloaderPreferencesKeys.PREF_BROWSER_THIRD_PARTY_COOKIES, allowThirdParty)
@@ -138,47 +138,47 @@ internal class BraveShieldsPreferencesStore(
         }
     }
 
-    suspend fun setBraveFingerprintingMode(mode: BraveFingerprintingMode) {
+    suspend fun setShieldsFingerprintingMode(mode: ShieldsFingerprintingMode) {
         syncPrefs.edit().putString(DownloaderPreferencesKeys.PREF_BRAVE_FINGERPRINTING, mode.id).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_FINGERPRINTING] = mode.id }
     }
 
-    suspend fun setBraveCosmeticFilteringEnabled(enabled: Boolean) {
+    suspend fun setShieldsCosmeticFilteringEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_COSMETIC_FILTERING, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_COSMETIC_FILTERING] = enabled }
     }
 
-    suspend fun setBraveBlockCookieConsentNotices(enabled: Boolean) {
+    suspend fun setShieldsBlockCookieConsentNotices(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_COOKIE_NOTICES, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_COOKIE_NOTICES] = enabled }
     }
 
-    suspend fun setBraveBlockSocialTrackers(enabled: Boolean) {
+    suspend fun setShieldsBlockSocialTrackers(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_SOCIAL_TRACKERS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_SOCIAL_TRACKERS] = enabled }
     }
 
-    suspend fun setBraveBlockTrackingParams(enabled: Boolean) {
+    suspend fun setShieldsBlockTrackingParams(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_TRACKING_PARAMS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_TRACKING_PARAMS] = enabled }
     }
 
-    suspend fun setBraveDeAmpEnabled(enabled: Boolean) {
+    suspend fun setShieldsDeAmpEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_DE_AMP, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_DE_AMP] = enabled }
     }
 
-    suspend fun setBraveSendDoNotTrack(enabled: Boolean) {
+    suspend fun setShieldsSendDoNotTrack(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_DO_NOT_TRACK, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_DO_NOT_TRACK] = enabled }
     }
 
-    suspend fun setBraveForgetSiteDataOnClose(enabled: Boolean) {
+    suspend fun setShieldsForgetSiteDataOnClose(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_FORGET_ON_CLOSE, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_FORGET_ON_CLOSE] = enabled }
     }
 
-    suspend fun setBraveShieldsEnabledForHost(host: String, shieldsUp: Boolean) {
+    suspend fun setShieldsEnabledForHost(host: String, shieldsUp: Boolean) {
         val clean = host.trim().lowercase(Locale.ROOT).removePrefix("www.")
         if (clean.isBlank()) return
         appContext.galleryDataStore.edit { prefs ->
@@ -189,143 +189,143 @@ internal class BraveShieldsPreferencesStore(
         }
     }
 
-    suspend fun clearBraveDisabledShieldsHosts() {
+    suspend fun clearDisabledShieldsHosts() {
         syncPrefs.edit().putStringSet(DownloaderPreferencesKeys.PREF_BRAVE_DISABLED_HOSTS, emptySet()).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_DISABLED_HOSTS] = emptySet() }
     }
 
-    suspend fun setBraveEnabledFilterLists(lists: Set<String>) {
+    suspend fun setShieldsEnabledFilterLists(lists: Set<String>) {
         syncPrefs.edit().putStringSet(DownloaderPreferencesKeys.PREF_BRAVE_FILTER_LISTS, lists).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_FILTER_LISTS] = lists }
     }
 
-    suspend fun setBraveCustomFilterRules(rules: String) {
+    suspend fun setShieldsCustomFilterRules(rules: String) {
         val clean = rules.take(65_536)
         syncPrefs.edit().putString(DownloaderPreferencesKeys.PREF_BRAVE_CUSTOM_FILTERS, clean).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_CUSTOM_FILTERS] = clean }
     }
 
-    suspend fun setBraveSearchSuggestionsEnabled(enabled: Boolean) {
+    suspend fun setShieldsSearchSuggestionsEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SEARCH_SUGGESTIONS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_SEARCH_SUGGESTIONS] = enabled }
     }
 
-    suspend fun setBraveCloseTabsOnExit(enabled: Boolean) {
+    suspend fun setShieldsCloseTabsOnExit(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_CLOSE_TABS_ON_EXIT, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_CLOSE_TABS_ON_EXIT] = enabled }
     }
 
-    suspend fun setBraveEnableTabGroups(enabled: Boolean) {
+    suspend fun setShieldsEnableTabGroups(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_ENABLE_TAB_GROUPS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_ENABLE_TAB_GROUPS] = enabled }
     }
 
-    suspend fun setBraveBackgroundPlayEnabled(enabled: Boolean) {
+    suspend fun setShieldsBackgroundPlayEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BACKGROUND_PLAY, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BACKGROUND_PLAY] = enabled }
     }
 
-    suspend fun setBraveBlockYouTubeDistractions(enabled: Boolean) {
+    suspend fun setShieldsBlockYouTubeDistractions(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_YT_DISTRACTIONS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_YT_DISTRACTIONS] = enabled }
     }
 
-    suspend fun setBraveBottomToolbarEnabled(enabled: Boolean) {
+    suspend fun setShieldsBottomToolbarEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BOTTOM_TOOLBAR, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BOTTOM_TOOLBAR] = enabled }
     }
 
-    suspend fun setBraveShowShieldsIconInToolbar(enabled: Boolean) {
+    suspend fun setShieldsShowIconInToolbar(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SHOW_SHIELDS_ICON, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_SHOW_SHIELDS_ICON] = enabled }
     }
 
-    suspend fun setBraveSwipeToRefreshEnabled(enabled: Boolean) {
+    suspend fun setShieldsSwipeToRefreshEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SWIPE_TO_REFRESH, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_SWIPE_TO_REFRESH] = enabled }
     }
 
-    suspend fun setBraveForceEnableZoom(enabled: Boolean) {
+    suspend fun setShieldsForceEnableZoom(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_FORCE_ZOOM, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_FORCE_ZOOM] = enabled }
     }
 
-    suspend fun setBraveReaderModeAvailable(enabled: Boolean) {
+    suspend fun setShieldsReaderModeAvailable(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_READER_MODE, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_READER_MODE] = enabled }
     }
 
-    suspend fun setBraveBlockExternalApps(enabled: Boolean) {
+    suspend fun setShieldsBlockExternalApps(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_EXTERNAL_APPS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_EXTERNAL_APPS] = enabled }
     }
 
-    suspend fun setBraveGeolocationEnabled(enabled: Boolean) {
+    suspend fun setShieldsGeolocationEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_GEOLOCATION, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_GEOLOCATION] = enabled }
     }
 
-    suspend fun setBraveCameraMicEnabled(enabled: Boolean) {
+    suspend fun setShieldsCameraMicEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_CAMERA_MIC, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_CAMERA_MIC] = enabled }
     }
 
-    suspend fun setBraveDomStorageEnabled(enabled: Boolean) {
+    suspend fun setShieldsDomStorageEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_DOM_STORAGE, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_DOM_STORAGE] = enabled }
     }
 
-    suspend fun setBravePrivateSearchEngine(engine: BrowserSearchEngine) {
+    suspend fun setShieldsPrivateSearchEngine(engine: BrowserSearchEngine) {
         syncPrefs.edit().putString(DownloaderPreferencesKeys.PREF_BRAVE_PRIVATE_SEARCH_ENGINE, engine.name).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_PRIVATE_SEARCH_ENGINE] = engine.name }
     }
 
-    suspend fun setBravePrivateBrowsingOnly(enabled: Boolean) {
+    suspend fun setShieldsPrivateBrowsingOnly(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_PRIVATE_ONLY, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_PRIVATE_ONLY] = enabled }
     }
 
-    suspend fun setBraveBlockSwitchToAppNotices(enabled: Boolean) {
+    suspend fun setShieldsBlockSwitchToAppNotices(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_SWITCH_APP, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_SWITCH_APP] = enabled }
     }
 
-    suspend fun setBraveBlockWebRtcLeaks(enabled: Boolean) {
+    suspend fun setShieldsBlockWebRtcLeaks(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_WEBRTC, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_WEBRTC] = enabled }
     }
 
-    suspend fun setBraveClearDataOnExit(enabled: Boolean) {
+    suspend fun setShieldsClearDataOnExit(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_CLEAR_ON_EXIT, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_CLEAR_ON_EXIT] = enabled }
     }
 
-    suspend fun setBraveShowHomeButton(enabled: Boolean) {
+    suspend fun setShieldsShowHomeButton(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SHOW_HOME_BTN, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_SHOW_HOME_BTN] = enabled }
     }
 
-    suspend fun setBraveAlwaysShowFullUrls(enabled: Boolean) {
+    suspend fun setShieldsAlwaysShowFullUrls(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_FULL_URLS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_FULL_URLS] = enabled }
     }
 
-    suspend fun setBraveShowStatsOnNtp(enabled: Boolean) {
+    suspend fun setShieldsShowStatsOnNtp(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_SHOW_NTP_STATS, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_SHOW_NTP_STATS] = enabled }
     }
 
-    suspend fun setBraveProtectedMediaDrmEnabled(enabled: Boolean) {
+    suspend fun setShieldsProtectedMediaDrmEnabled(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_PROTECTED_DRM, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_PROTECTED_DRM] = enabled }
     }
 
-    suspend fun setBraveMuteSitesByDefault(enabled: Boolean) {
+    suspend fun setShieldsMuteSitesByDefault(enabled: Boolean) {
         syncPrefs.edit().putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_MUTE_BY_DEFAULT, enabled).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_MUTE_BY_DEFAULT] = enabled }
     }
 
-    suspend fun setBravePreferredLanguage(langTag: String) {
+    suspend fun setShieldsPreferredLanguage(langTag: String) {
         val clean = langTag.trim().ifBlank { "system" }
         syncPrefs.edit().putString(DownloaderPreferencesKeys.PREF_BRAVE_PREFERRED_LANG, clean).apply()
         appContext.galleryDataStore.edit { it[DownloaderPreferencesKeys.KEY_BRAVE_PREFERRED_LANG] = clean }
@@ -350,10 +350,10 @@ internal class BraveShieldsPreferencesStore(
             .putBoolean(DownloaderPreferencesKeys.PREF_BROWSER_SHOW_SHORTCUTS, true)
             .putBoolean(DownloaderPreferencesKeys.PREF_BROWSER_SHOW_RECENTLY_VISITED, true)
             .putBoolean(DownloaderPreferencesKeys.PREF_BROWSER_DARKEN_WEBSITES, false)
-            .putString(DownloaderPreferencesKeys.PREF_BRAVE_SHIELDS_MODE, BraveShieldsBlockingMode.STANDARD.id)
-            .putString(DownloaderPreferencesKeys.PREF_BRAVE_HTTPS_UPGRADE, BraveHttpsUpgradeMode.STANDARD.id)
-            .putString(DownloaderPreferencesKeys.PREF_BRAVE_COOKIE_MODE, BraveCookieBlockingMode.CROSS_SITE.id)
-            .putString(DownloaderPreferencesKeys.PREF_BRAVE_FINGERPRINTING, BraveFingerprintingMode.STANDARD.id)
+            .putString(DownloaderPreferencesKeys.PREF_BRAVE_SHIELDS_MODE, ShieldsBlockingMode.STANDARD.id)
+            .putString(DownloaderPreferencesKeys.PREF_BRAVE_HTTPS_UPGRADE, ShieldsHttpsUpgradeMode.STANDARD.id)
+            .putString(DownloaderPreferencesKeys.PREF_BRAVE_COOKIE_MODE, ShieldsCookieBlockingMode.CROSS_SITE.id)
+            .putString(DownloaderPreferencesKeys.PREF_BRAVE_FINGERPRINTING, ShieldsFingerprintingMode.STANDARD.id)
             .putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_COSMETIC_FILTERING, true)
             .putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_COOKIE_NOTICES, true)
             .putBoolean(DownloaderPreferencesKeys.PREF_BRAVE_BLOCK_SOCIAL_TRACKERS, true)
@@ -408,10 +408,10 @@ internal class BraveShieldsPreferencesStore(
             it[DownloaderPreferencesKeys.KEY_BROWSER_SHOW_SHORTCUTS] = true
             it[DownloaderPreferencesKeys.KEY_BROWSER_SHOW_RECENTLY_VISITED] = true
             it[DownloaderPreferencesKeys.KEY_BROWSER_DARKEN_WEBSITES] = false
-            it[DownloaderPreferencesKeys.KEY_BRAVE_SHIELDS_MODE] = BraveShieldsBlockingMode.STANDARD.id
-            it[DownloaderPreferencesKeys.KEY_BRAVE_HTTPS_UPGRADE] = BraveHttpsUpgradeMode.STANDARD.id
-            it[DownloaderPreferencesKeys.KEY_BRAVE_COOKIE_MODE] = BraveCookieBlockingMode.CROSS_SITE.id
-            it[DownloaderPreferencesKeys.KEY_BRAVE_FINGERPRINTING] = BraveFingerprintingMode.STANDARD.id
+            it[DownloaderPreferencesKeys.KEY_BRAVE_SHIELDS_MODE] = ShieldsBlockingMode.STANDARD.id
+            it[DownloaderPreferencesKeys.KEY_BRAVE_HTTPS_UPGRADE] = ShieldsHttpsUpgradeMode.STANDARD.id
+            it[DownloaderPreferencesKeys.KEY_BRAVE_COOKIE_MODE] = ShieldsCookieBlockingMode.CROSS_SITE.id
+            it[DownloaderPreferencesKeys.KEY_BRAVE_FINGERPRINTING] = ShieldsFingerprintingMode.STANDARD.id
             it[DownloaderPreferencesKeys.KEY_BRAVE_COSMETIC_FILTERING] = true
             it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_COOKIE_NOTICES] = true
             it[DownloaderPreferencesKeys.KEY_BRAVE_BLOCK_SOCIAL_TRACKERS] = true

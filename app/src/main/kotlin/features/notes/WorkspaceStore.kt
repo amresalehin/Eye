@@ -715,7 +715,7 @@ class VaultWorkspaceStore private constructor(context: Context) : SQLiteOpenHelp
 
             fun addFile(file: File, explicitPin: Boolean = false) {
                 if (result.size >= maxFiles || !file.exists() || !file.isFile) return
-                val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+                val ext = SidecarTagCodec.extractFileExtension(file.name)
                 if (!explicitPin && ext.isNotEmpty() && ext !in allowedExt) return
                 val resolvedPath = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
                 val isVault = UnifiedKnowledgeIndexer.isPathInsideRoot(resolvedPath, vaultRootPath)

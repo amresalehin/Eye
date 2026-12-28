@@ -99,12 +99,12 @@ internal object BackupSummaryInspector {
                 val ratio = if (total > 0L) (copied.toFloat() / total).coerceIn(0f, 1f) else 0.5f
                 onProgress(BackupProgress("Reading backup file…", 0.02f + 0.43f * ratio))
             }
-            val isEncrypted = IntelligenceBackupCrypto.isEncryptedFile(copiedInput)
+            val isEncrypted = AiBackupCrypto.isEncryptedFile(copiedInput)
             val plainZip = if (isEncrypted) {
                 if (passphrase.isNullOrEmpty()) throw BackupPassphraseRequiredException()
                 onProgress(BackupProgress("Unlocking encrypted backup…", 0.46f))
                 val decrypted = File(stagingDir, "decrypted.zip")
-                IntelligenceBackupCrypto.decryptFileToFile(
+                AiBackupCrypto.decryptFileToFile(
                     encryptedFile = copiedInput,
                     destPlainZipFile = decrypted,
                     passphrase = passphrase.toCharArray()

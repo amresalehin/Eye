@@ -4,7 +4,7 @@ import java.security.MessageDigest
 import java.time.ZoneId
 import java.util.Locale
 
-data class KhojDocumentChunk(
+data class ResearchDocumentChunk(
     val compiled: String,
     val raw: String,
     val heading: String,
@@ -17,8 +17,8 @@ data class KhojDocumentChunk(
     val todoState: String? = null
 )
 
-data class KhojChunkDiff(
-    val toAdd: List<KhojDocumentChunk>,
+data class ResearchChunkDiff(
+    val toAdd: List<ResearchDocumentChunk>,
     val unchangedHashes: Set<String>,
     val toDeleteHashes: Set<String>
 )
@@ -29,7 +29,7 @@ data class KhojChunkDiff(
  * - `MarkdownToEntries` (heading-ancestry preserving hierarchical splitter + `#line=N` tracking)
  * - `OrgToEntries` / `OrgNode` (full Emacs Org-mode parser: levels, TODO/DONE, priorities, `:tags:`, timestamps)
  */
-object EmreKhojContentChunker {
+object ResearchContentChunker {
 
     const val DEFAULT_MAX_TOKENS = 256
     const val DEFAULT_MAX_WORD_LENGTH = 500
@@ -98,7 +98,7 @@ object EmreKhojContentChunker {
         filePath: String,
         maxTokens: Int = DEFAULT_MAX_TOKENS,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): List<KhojDocumentChunk> {
+    ): List<ResearchDocumentChunk> {
         val ext = filePath.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return when (ext) {
             "md", "markdown", "mdx" -> chunkMarkdown(content, filePath, maxTokens, zoneId)
@@ -115,7 +115,7 @@ object EmreKhojContentChunker {
         filePath: String,
         maxTokens: Int = DEFAULT_MAX_TOKENS,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): List<KhojDocumentChunk> {
+    ): List<ResearchDocumentChunk> {
         val cleanContent = content.replace("\u0000", "").trim()
         if (cleanContent.isEmpty()) return emptyList()
 
@@ -209,7 +209,7 @@ object EmreKhojContentChunker {
         filePath: String,
         maxTokens: Int = DEFAULT_MAX_TOKENS,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): List<KhojDocumentChunk> {
+    ): List<ResearchDocumentChunk> {
         val cleanContent = content.replace("\u0000", "").trim()
         if (cleanContent.isEmpty()) return emptyList()
 
@@ -311,7 +311,7 @@ object EmreKhojContentChunker {
         filePath: String,
         maxTokens: Int = DEFAULT_MAX_TOKENS,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): List<KhojDocumentChunk> {
+    ): List<ResearchDocumentChunk> {
         val clean = content.replace("\u0000", "").trim()
         if (clean.isEmpty()) return emptyList()
         val draft = SectionDraft(
@@ -325,13 +325,13 @@ object EmreKhojContentChunker {
 
     fun diffChunks(
         previousHashes: Set<String>,
-        currentChunks: List<KhojDocumentChunk>
-    ): KhojChunkDiff {
+        currentChunks: List<ResearchDocumentChunk>
+    ): ResearchChunkDiff {
         val currentHashes = currentChunks.map { it.contentHash }.toSet()
         val toAdd = currentChunks.filter { it.contentHash !in previousHashes }
         val unchanged = currentHashes intersect previousHashes
         val toDelete = previousHashes - currentHashes
-        return KhojChunkDiff(toAdd = toAdd, unchangedHashes = unchanged, toDeleteHashes = toDelete)
+        return ResearchChunkDiff(toAdd = toAdd, unchangedHashes = unchanged, toDeleteHashes = toDelete)
     }
 
     private data class SectionDraft(
@@ -348,8 +348,8 @@ object EmreKhojContentChunker {
         filePath: String,
         maxTokens: Int,
         zoneId: ZoneId
-    ): List<KhojDocumentChunk> {
-        val out = ArrayList<KhojDocumentChunk>()
+    ): List<ResearchDocumentChunk> {
+        val out = ArrayList<ResearchDocumentChunk>()
         var globalIdx = 0
         for (draft in drafts) {
             val pieces = recursiveTokenSplit(draft.compiled, maxTokens.coerceAtLeast(32))
@@ -379,7 +379,7 @@ object EmreKhojContentChunker {
                 val sanitized = removeLongWords(withHeading).replace("\u0000", "").trim()
                 if (sanitized.isEmpty()) continue
 
-                out += KhojDocumentChunk(
+                out += ResearchDocumentChunk(
                     compiled = sanitized,
                     raw = trimmedPiece,
                     heading = draft.heading,
@@ -387,7 +387,7 @@ object EmreKhojContentChunker {
                     lineNumber = lineNum,
                     chunkIndex = globalIdx++,
                     contentHash = sha256("$filePath\u0000$sanitized"),
-                    extractedDatesMillis = EmreKhojQueryFilters.extractDatesMillis(sanitized, zoneId),
+                    extractedDatesMillis = ResearchQueryFilters.extractDatesMillis(sanitized, zoneId),
                     tags = draft.tags,
                     todoState = draft.todoState
                 )

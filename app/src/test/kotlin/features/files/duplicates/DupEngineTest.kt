@@ -101,7 +101,7 @@ class DuplicateFinderEngineTest {
                 context = null,
                 config = DuplicateScanConfig(
                     includedDirectories = listOf(root.absolutePath),
-                    mode = KrokietScanMode.DUPLICATES,
+                    mode = CleanupScanMode.DUPLICATES,
                     checkMethod = DuplicateCheckMethod.HASH,
                     hashAlgorithm = algo,
                     minSizeBytes = 1024L,
@@ -116,7 +116,7 @@ class DuplicateFinderEngineTest {
     }
 
     @Test
-    fun krokietFlatModesDetectBigEmptyTempBadExtAndBrokenFiles() = runBlocking {
+    fun cleanupFlatModesDetectBigEmptyTempBadExtAndBrokenFiles() = runBlocking {
         val root = tempFolder.newFolder("krokiet_modes")
         val emptyFile = File(root, "zero.txt").apply { createNewFile() }
         val tempFile = File(root, "backup.tmp").apply { writeText("junk-temp-data") }
@@ -141,16 +141,16 @@ class DuplicateFinderEngineTest {
         // Truncated PDF
         val brokenPdf = File(root, "truncated.pdf").apply { writeText("%PDF-1.7\nbody-without-eof") }
 
-        val emptyRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = KrokietScanMode.EMPTY_FILES, usePersistentCache = false))
+        val emptyRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = CleanupScanMode.EMPTY_FILES, usePersistentCache = false))
         assertEquals(listOf(emptyFile.absolutePath), emptyRes.flatItems.map { it.entry.path })
 
-        val tempRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = KrokietScanMode.TEMPORARY_FILES, usePersistentCache = false))
+        val tempRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = CleanupScanMode.TEMPORARY_FILES, usePersistentCache = false))
         assertEquals(listOf(tempFile.absolutePath), tempRes.flatItems.map { it.entry.path })
 
-        val bigRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = KrokietScanMode.BIG_FILES, minSizeBytes = 1L, bigFilesLimit = 10, usePersistentCache = false))
+        val bigRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = CleanupScanMode.BIG_FILES, minSizeBytes = 1L, bigFilesLimit = 10, usePersistentCache = false))
         assertEquals(bigFile.absolutePath, bigRes.flatItems.first().entry.path)
 
-        val badExtRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = KrokietScanMode.BAD_EXTENSIONS, usePersistentCache = false))
+        val badExtRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = CleanupScanMode.BAD_EXTENSIONS, usePersistentCache = false))
         assertEquals(1, badExtRes.flatItems.size)
         assertEquals("png", badExtRes.flatItems.single().suggestedExtension)
 
@@ -160,7 +160,7 @@ class DuplicateFinderEngineTest {
         assertFalse(disguisedPng.exists())
         assertTrue(File(root, "misnamed.png").exists())
 
-        val brokenRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = KrokietScanMode.BROKEN_FILES, usePersistentCache = false))
+        val brokenRes = DuplicateFinderEngine.scan(null, DuplicateScanConfig(listOf(root.absolutePath), mode = CleanupScanMode.BROKEN_FILES, usePersistentCache = false))
         val brokenPaths = brokenRes.flatItems.map { it.entry.path }.toSet()
         assertTrue(brokenZip.absolutePath in brokenPaths)
         assertTrue(brokenPdf.absolutePath in brokenPaths)

@@ -35,13 +35,13 @@ internal object DuplicateCandidateScanner {
             .toSet()
 
         val effectiveMinSize = when (config.mode) {
-            KrokietScanMode.EMPTY_FILES -> 0L
-            KrokietScanMode.TEMPORARY_FILES,
-            KrokietScanMode.BAD_EXTENSIONS,
-            KrokietScanMode.BROKEN_FILES -> 0L
+            CleanupScanMode.EMPTY_FILES -> 0L
+            CleanupScanMode.TEMPORARY_FILES,
+            CleanupScanMode.BAD_EXTENSIONS,
+            CleanupScanMode.BROKEN_FILES -> 0L
             else -> config.minSizeBytes.coerceAtLeast(0L)
         }
-        val maxSize = if (config.mode == KrokietScanMode.EMPTY_FILES) {
+        val maxSize = if (config.mode == CleanupScanMode.EMPTY_FILES) {
             0L
         } else {
             config.maxSizeBytes?.takeIf { it >= effectiveMinSize }
@@ -95,9 +95,9 @@ internal object DuplicateCandidateScanner {
 
                 val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                 when (config.mode) {
-                    KrokietScanMode.SIMILAR_IMAGES -> if (ext !in DuplicateFinderConstants.IMAGE_EXTENSIONS) continue
-                    KrokietScanMode.SIMILAR_VIDEOS -> if (ext !in DuplicateFinderConstants.VIDEO_EXTENSIONS) continue
-                    KrokietScanMode.SAME_MUSIC -> if (ext !in DuplicateFinderConstants.AUDIO_EXTENSIONS) continue
+                    CleanupScanMode.SIMILAR_IMAGES -> if (ext !in DuplicateFinderConstants.IMAGE_EXTENSIONS) continue
+                    CleanupScanMode.SIMILAR_VIDEOS -> if (ext !in DuplicateFinderConstants.VIDEO_EXTENSIONS) continue
+                    CleanupScanMode.SAME_MUSIC -> if (ext !in DuplicateFinderConstants.AUDIO_EXTENSIONS) continue
                     else -> Unit
                 }
                 if (allowedExts.isNotEmpty() && ext !in allowedExts) continue
@@ -110,7 +110,7 @@ internal object DuplicateCandidateScanner {
                     if (!matchesCategory) continue
                 }
 
-                if (config.ignoreHardlinks && config.mode == KrokietScanMode.DUPLICATES) {
+                if (config.ignoreHardlinks && config.mode == CleanupScanMode.DUPLICATES) {
                     val inodeKey = DuplicateFinderConstants.readInodeKey(canonPath)
                     if (inodeKey != null && !seenInodes.add(inodeKey)) continue
                 }

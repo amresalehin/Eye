@@ -9,8 +9,8 @@ import com.amresalehin.emregallery.ai.ocr.OcrSyncEvents
 import com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelManager
 import com.amresalehin.emregallery.ai.ocr.TesseractModel
 import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
 import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
 import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
 import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
@@ -91,8 +91,8 @@ internal object ModelStorageCleaner {
             }
             ModelStorageGroup.DEEP_READ_VLM -> {
                 runCatching { LlamaCppBridge.release() }
-                DeepReadModel.entries.forEach { model ->
-                    runCatching { DeepReadModelManager.deleteModel(context, model) }
+                VlmOcrModel.entries.forEach { model ->
+                    runCatching { VlmModelManager.deleteModel(context, model) }
                 }
             }
             ModelStorageGroup.PP_OCR_V5 -> {
@@ -143,8 +143,8 @@ internal object ModelStorageCleaner {
         ModelStorageGroup.SEMANTIC_SEARCH -> SemanticModelProfile.entries.map { profile ->
             SemanticModelManager.getModelDir(context, profile)
         }
-        ModelStorageGroup.DEEP_READ_VLM -> DeepReadModel.entries.map { model ->
-            DeepReadModelManager.getModelDir(context, model)
+        ModelStorageGroup.DEEP_READ_VLM -> VlmOcrModel.entries.map { model ->
+            VlmModelManager.getModelDir(context, model)
         }
         ModelStorageGroup.PP_OCR_V5 -> listOf(PpOcrV5ModelManager.getStorageDir(context))
         ModelStorageGroup.TESSERACT_OCR -> TesseractModel.entries.map { model ->

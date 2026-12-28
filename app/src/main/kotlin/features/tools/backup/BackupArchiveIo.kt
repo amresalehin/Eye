@@ -159,7 +159,7 @@ internal object BackupArchiveIo {
             if (!passphrase.isNullOrEmpty()) {
                 // Stream AES-256-GCM encryption directly to destination without creating a second
                 // full-size staging file on cache storage.
-                IntelligenceBackupCrypto.encryptFileToStream(
+                AiBackupCrypto.encryptFileToStream(
                     plainZipFile = plainZipFile,
                     outputStream = dest,
                     passphrase = passphrase.toCharArray(),

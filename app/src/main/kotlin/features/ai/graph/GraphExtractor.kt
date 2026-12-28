@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.ai.graph
 
 import android.content.Context
 import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
@@ -344,7 +344,7 @@ object KnowledgeGraphExtractor {
             val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc))
             val allExtracted = ArrayList<ExtractedTriple>()
             val carryoverEntities = LinkedHashSet<String>()
-            val client = CustomAiClient()
+            val client = AiClient()
             val cleanTitle = docTitle.trim().take(80)
             var successfulChunks = 0
             for (idx in chunks.indices) {

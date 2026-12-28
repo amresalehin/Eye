@@ -851,7 +851,7 @@ fun AskEmreScreen(
                                 } else {
                                     val sb = StringBuilder()
                                     runCatching {
-                                        CustomAiClient.shared.streamChat(
+                                        AiClient.shared.streamChat(
                                             config = cfg,
                                             systemPrompt = "You are a concise session state compactor. Output strict JSON only.",
                                             messages = listOf(AiChatMessage(role = "user", content = compactionPrompt)),

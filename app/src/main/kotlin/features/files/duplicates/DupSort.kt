@@ -117,7 +117,7 @@ internal object DuplicateSelectionAndSorting {
     }
 
     fun selectFlatByPathFilter(
-        items: List<KrokietFlatItem>,
+        items: List<CleanupFlatItem>,
         query: String,
         useRegex: Boolean = false
     ): Set<String> {

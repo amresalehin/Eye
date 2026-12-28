@@ -59,7 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.amresalehin.emregallery.R
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.core.preferences.PreferencesRepository
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.isOllamaEndpoint
@@ -71,9 +71,9 @@ import com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emregallery.ai.ocr.TesseractModel
 import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
 import kotlinx.coroutines.launch
 import com.amresalehin.emregallery.core.media.areAppNotificationsEnabled
 import com.amresalehin.emregallery.core.media.hasAllFilesAccess
@@ -309,7 +309,7 @@ fun WelcomeScreen(
                         onSkip = {
                             currentStep = 2
                         },
-                        onSave = { ocrEngine, mlKitLangs, ocrLangs, ppOcrPacks, ocrModel, deepReadModel, faceEngineOption ->
+                        onSave = { ocrEngine, mlKitLangs, ocrLangs, ppOcrPacks, ocrModel, vlmOcrModel, faceEngineOption ->
                             coroutineScope.launch {
                                 // Persist every engine's selection so switching engines later
                                 // does not discard the choices made during onboarding.
@@ -318,7 +318,7 @@ fun WelcomeScreen(
                                 preferencesRepository.setOcrLanguages(ocrLangs)
                                 preferencesRepository.setPpOcrScriptPacks(ppOcrPacks)
                                 preferencesRepository.setOcrModel(ocrModel)
-                                DeepReadModelManager.setSelectedModel(context, deepReadModel)
+                                VlmModelManager.setSelectedModel(context, vlmOcrModel)
 
                                 // Save Face Recognition configuration
                                 when (faceEngineOption) {
@@ -478,7 +478,7 @@ private fun PersonalizeStep(
         ocrLangs: Set<String>,
         ppOcrPacks: Set<String>,
         ocrModel: String,
-        deepReadModel: DeepReadModel,
+        vlmOcrModel: VlmOcrModel,
         faceEngineOption: String
     ) -> Unit
 ) {
@@ -489,7 +489,7 @@ private fun PersonalizeStep(
 
     var selectedOcrEngine by remember { mutableStateOf("mlkit") }
     var selectedTesseractModel by remember { mutableStateOf(TesseractModel.FAST.id) }
-    var selectedDeepReadModel by remember { mutableStateOf(DeepReadModelManager.getSelectedModel(context)) }
+    var selectedVlmOcrModel by remember { mutableStateOf(VlmModelManager.getSelectedModel(context)) }
     var selectedMlKitLanguages by remember { mutableStateOf(setOf("latin")) }
     var selectedOcrLanguages by remember { mutableStateOf(setOf("eng")) }
     var selectedPpOcrScriptPacks by remember { mutableStateOf(PpOcrV5ScriptPack.DEFAULT_SELECTION) }
@@ -557,8 +557,8 @@ private fun PersonalizeStep(
                 onSelectEngine = { selectedOcrEngine = it },
                 selectedTesseractModel = selectedTesseractModel,
                 onSelectTesseractModel = { selectedTesseractModel = it },
-                selectedDeepReadModel = selectedDeepReadModel,
-                onSelectDeepReadModel = { selectedDeepReadModel = it },
+                selectedVlmOcrModel = selectedVlmOcrModel,
+                onSelectVlmOcrModel = { selectedVlmOcrModel = it },
                 selectedMlKitLangs = selectedMlKitLanguages,
                 onToggleMlKitLang = { langCode ->
                     selectedMlKitLanguages = if (langCode in selectedMlKitLanguages) {
@@ -679,7 +679,7 @@ private fun PersonalizeStep(
                                 selectedOcrLanguages,
                                 selectedPpOcrScriptPacks,
                                 selectedTesseractModel,
-                                selectedDeepReadModel,
+                                selectedVlmOcrModel,
                                 selectedFaceEngineOption
                             )
                         },
@@ -738,8 +738,8 @@ private fun PersonalizeOcrCard(
     onSelectEngine: (String) -> Unit,
     selectedTesseractModel: String,
     onSelectTesseractModel: (String) -> Unit,
-    selectedDeepReadModel: DeepReadModel,
-    onSelectDeepReadModel: (DeepReadModel) -> Unit,
+    selectedVlmOcrModel: VlmOcrModel,
+    onSelectVlmOcrModel: (VlmOcrModel) -> Unit,
     selectedMlKitLangs: Set<String>,
     onToggleMlKitLang: (String) -> Unit,
     selectedOcrLangs: Set<String>,
@@ -825,8 +825,8 @@ private fun PersonalizeOcrCard(
                     ) {
                         SegmentButton(
                             text = "Deep Read",
-                            isSelected = selectedEngine == DeepReadOcrEngine.ENGINE_ID,
-                            onClick = { onSelectEngine(DeepReadOcrEngine.ENGINE_ID) },
+                            isSelected = selectedEngine == VlmOcrEngine.ENGINE_ID,
+                            onClick = { onSelectEngine(VlmOcrEngine.ENGINE_ID) },
                             modifier = Modifier.testTag("welcome_ocr_engine_deep_read")
                         )
                         SegmentButton(
@@ -891,7 +891,7 @@ private fun PersonalizeOcrCard(
 
                     // Language(s) or Model Label
                     Text(
-                        text = if (selectedEngine == DeepReadOcrEngine.ENGINE_ID) "Model" else "Language(s)",
+                        text = if (selectedEngine == VlmOcrEngine.ENGINE_ID) "Model" else "Language(s)",
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -902,15 +902,15 @@ private fun PersonalizeOcrCard(
                     Spacer(Modifier.height(8.dp))
 
                     // Language / Model Chips Row (matches Engine segmented pill row colors & track)
-                    if (selectedEngine == DeepReadOcrEngine.ENGINE_ID) {
+                    if (selectedEngine == VlmOcrEngine.ENGINE_ID) {
                         WelcomeSegmentedPillRow(
                             rowModifier = Modifier.testTag("welcome_deep_read_models_row")
                         ) {
-                            DeepReadModel.OCR_ONLY_MODELS.forEach { model ->
+                            VlmOcrModel.OCR_ONLY_MODELS.forEach { model ->
                                 WelcomeOcrOptionPill(
                                     label = model.shortName,
-                                    isSelected = selectedDeepReadModel == model,
-                                    onClick = { onSelectDeepReadModel(model) },
+                                    isSelected = selectedVlmOcrModel == model,
+                                    onClick = { onSelectVlmOcrModel(model) },
                                     testTag = "welcome_deep_read_model_${model.id}"
                                 )
                             }
@@ -1102,7 +1102,7 @@ private fun PersonalizeAiConfigCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferences = remember { PreferencesRepository.getInstance(context.applicationContext) }
-    val aiClient = remember { CustomAiClient() }
+    val aiClient = remember { AiClient() }
 
     var providerName by remember { mutableStateOf("") }
     var baseUrl by remember { mutableStateOf("") }

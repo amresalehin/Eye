@@ -15,7 +15,7 @@ import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class IntelligenceBackupTest {
+class AiBackupTest {
 
     @Before
     fun setUp() {
@@ -32,10 +32,10 @@ class IntelligenceBackupTest {
             val encrypted = File(tempDir, "out.emrebak")
             val decrypted = File(tempDir, "dec.zip")
 
-            assertFalse(IntelligenceBackupCrypto.isEncryptedFile(plain))
+            assertFalse(AiBackupCrypto.isEncryptedFile(plain))
 
             FileOutputStream(encrypted).use { out ->
-                IntelligenceBackupCrypto.encryptFileToStream(
+                AiBackupCrypto.encryptFileToStream(
                     plainZipFile = plain,
                     outputStream = out,
                     passphrase = "correct-horse-battery".toCharArray(),
@@ -43,9 +43,9 @@ class IntelligenceBackupTest {
                 )
             }
 
-            assertTrue(IntelligenceBackupCrypto.isEncryptedFile(encrypted))
+            assertTrue(AiBackupCrypto.isEncryptedFile(encrypted))
 
-            IntelligenceBackupCrypto.decryptFileToFile(
+            AiBackupCrypto.decryptFileToFile(
                 encryptedFile = encrypted,
                 destPlainZipFile = decrypted,
                 passphrase = "correct-horse-battery".toCharArray()
@@ -55,7 +55,7 @@ class IntelligenceBackupTest {
             // Wrong passphrase must throw InvalidBackupPassphraseException and delete temp output
             val badDecrypted = File(tempDir, "bad.zip")
             try {
-                IntelligenceBackupCrypto.decryptFileToFile(
+                AiBackupCrypto.decryptFileToFile(
                     encryptedFile = encrypted,
                     destPlainZipFile = badDecrypted,
                     passphrase = "wrong-passphrase".toCharArray()
@@ -72,7 +72,7 @@ class IntelligenceBackupTest {
                 writeBytes(bytes)
             }
             try {
-                IntelligenceBackupCrypto.decryptFileToFile(
+                AiBackupCrypto.decryptFileToFile(
                     encryptedFile = tampered,
                     destPlainZipFile = badDecrypted,
                     passphrase = "correct-horse-battery".toCharArray()
@@ -84,7 +84,7 @@ class IntelligenceBackupTest {
 
             // Blank passphrase must throw BackupPassphraseRequiredException
             try {
-                IntelligenceBackupCrypto.decryptFileToFile(
+                AiBackupCrypto.decryptFileToFile(
                     encryptedFile = encrypted,
                     destPlainZipFile = badDecrypted,
                     passphrase = CharArray(0)
@@ -99,7 +99,7 @@ class IntelligenceBackupTest {
                 writeBytes(encrypted.readBytes().copyOf(20))
             }
             try {
-                IntelligenceBackupCrypto.decryptFileToFile(
+                AiBackupCrypto.decryptFileToFile(
                     encryptedFile = truncated,
                     destPlainZipFile = badDecrypted,
                     passphrase = "correct-horse-battery".toCharArray()
@@ -665,7 +665,7 @@ class IntelligenceBackupTest {
 
             val encEvents = ArrayList<Pair<Long, Long>>()
             FileOutputStream(encrypted).use { out ->
-                IntelligenceBackupCrypto.encryptFileToStream(
+                AiBackupCrypto.encryptFileToStream(
                     plainZipFile = plain,
                     outputStream = out,
                     passphrase = "progress-passphrase".toCharArray(),
@@ -680,7 +680,7 @@ class IntelligenceBackupTest {
             assertEquals(encEvents.last().second, encEvents.last().first)
 
             val decEvents = ArrayList<Pair<Long, Long>>()
-            IntelligenceBackupCrypto.decryptFileToFile(
+            AiBackupCrypto.decryptFileToFile(
                 encryptedFile = encrypted,
                 destPlainZipFile = decrypted,
                 passphrase = "progress-passphrase".toCharArray(),

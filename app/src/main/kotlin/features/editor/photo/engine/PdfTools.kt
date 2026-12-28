@@ -30,7 +30,7 @@ import kotlin.math.roundToInt
  * Multi-page image-to-PDF export, PDF page preview rendering, and PDF-to-gallery
  * page extraction using Android's native [PdfDocument] and [PdfRenderer].
  */
-internal object ToolboxPdfProcessor {
+internal object StudioPdfProcessor {
 
     suspend fun exportImagesToPdf(
         context: Context,
@@ -89,7 +89,7 @@ internal object ToolboxPdfProcessor {
 
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
             val fileName = "ImageToolbox_$timestamp.pdf"
-            val (savedUri, savedPath, byteCount) = ToolboxStorageExporter.writeDocumentToStorage(
+            val (savedUri, savedPath, byteCount) = StudioStorageExporter.writeDocumentToStorage(
                 context = context,
                 fileName = fileName,
                 mimeType = "application/pdf"
@@ -168,7 +168,7 @@ internal object ToolboxPdfProcessor {
                         try {
                             Canvas(bmp).drawColor(Color.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                            val res = ToolboxStorageExporter.saveBitmapToGallery(
+                            val res = StudioStorageExporter.saveBitmapToGallery(
                                 context = context,
                                 bitmap = bmp,
                                 baseName = baseName,

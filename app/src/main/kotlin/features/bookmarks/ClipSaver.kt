@@ -9,7 +9,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.TagSpacesSidecarCodec
+import com.amresalehin.emregallery.notes.SidecarTagCodec
 import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
 
 internal object WebClipperClipSaver : WebClipperClipSavingContract {
@@ -39,7 +39,7 @@ internal object WebClipperClipSaver : WebClipperClipSavingContract {
 
         val existingRecord = existingFile?.let { WebClipperStorageDao.parseClipFile(it) }
         val preservedAnnotations = existingFile?.takeIf { it.exists() }?.let {
-            ReadItLaterParsers.extractUserAnnotations(WebClipperStorageDao.readClipBody(it))
+            BookmarkParsers.extractUserAnnotations(WebClipperStorageDao.readClipBody(it))
         }
 
         val sanitizedTitle = extracted.title?.trim()?.takeIf {
@@ -85,7 +85,7 @@ internal object WebClipperClipSaver : WebClipperClipSavingContract {
             if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
             if (WebClipperRulesAndListsStore.ruleMatchesValues(rule, url, effectiveTitle, mergedTags, detectedClipType)) {
                 rule.addTags.forEach { t ->
-                    TagSpacesSidecarCodec.sanitizeTagTitle(t)?.let { mergedTags.add(it) }
+                    SidecarTagCodec.sanitizeTagTitle(t)?.let { mergedTags.add(it) }
                 }
                 rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedListIds.add(it) }
                 if (rule.autoPin) autoPinned = true
@@ -105,7 +105,7 @@ internal object WebClipperClipSaver : WebClipperClipSavingContract {
         val clipIdForAssets = existingRecord?.id ?: UUID.randomUUID().toString().replace("-", "")
         if (settings.downloadImagesOffline) {
             val cachedImages = runCatching {
-                ReadItLaterParsers.cacheClipImagesLocally(
+                BookmarkParsers.cacheClipImagesLocally(
                     context = appCtx,
                     httpClient = WebClipperNetworkGuard.activeHttpClient(settings.useBrowserCookies),
                     clipId = clipIdForAssets,
@@ -171,7 +171,7 @@ internal object WebClipperClipSaver : WebClipperClipSavingContract {
         }
 
         // Re-attach preserved user highlights & personal notes so Refresh never wipes them!
-        bodyMarkdown = ReadItLaterParsers.mergeUserAnnotations(bodyMarkdown, preservedAnnotations)
+        bodyMarkdown = BookmarkParsers.mergeUserAnnotations(bodyMarkdown, preservedAnnotations)
 
         val targetFile = runCatching {
             KnowledgeVaultManager.clipWebContentToVault(

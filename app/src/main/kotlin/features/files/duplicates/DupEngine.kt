@@ -41,10 +41,10 @@ object DuplicateFinderEngine {
         var cacheHits = 0
         var prehashEliminated = 0
         var rawGroups: List<DuplicateGroup> = emptyList()
-        var flatItems: List<KrokietFlatItem> = emptyList()
+        var flatItems: List<CleanupFlatItem> = emptyList()
 
         when (config.mode) {
-            KrokietScanMode.DUPLICATES -> {
+            CleanupScanMode.DUPLICATES -> {
                 when (config.checkMethod) {
                     DuplicateCheckMethod.HASH -> {
                         val (groups, hits, eliminated) = DuplicateCandidateScanner.findHashDuplicatesParallel(
@@ -86,7 +86,7 @@ object DuplicateFinderEngine {
                     }
                 }
             }
-            KrokietScanMode.SIMILAR_IMAGES -> {
+            CleanupScanMode.SIMILAR_IMAGES -> {
                 val (groups, hits) = DuplicateMediaAnalyzers.findSimilarImagesParallel(
                     candidates = candidates,
                     algorithm = config.imageHashAlgorithm,
@@ -97,7 +97,7 @@ object DuplicateFinderEngine {
                 rawGroups = groups
                 cacheHits = hits
             }
-            KrokietScanMode.SIMILAR_VIDEOS -> {
+            CleanupScanMode.SIMILAR_VIDEOS -> {
                 val (groups, hits) = DuplicateMediaAnalyzers.findSimilarVideosParallel(
                     candidates = candidates,
                     preset = config.imageSimilarityPreset,
@@ -107,16 +107,16 @@ object DuplicateFinderEngine {
                 rawGroups = groups
                 cacheHits = hits
             }
-            KrokietScanMode.SAME_MUSIC -> {
+            CleanupScanMode.SAME_MUSIC -> {
                 rawGroups = DuplicateMediaAnalyzers.findSameMusicParallel(candidates, onProgress)
             }
-            KrokietScanMode.BIG_FILES -> {
+            CleanupScanMode.BIG_FILES -> {
                 flatItems = candidates
                     .sortedByDescending { it.sizeBytes }
                     .take(config.bigFilesLimit.coerceIn(10, 1000))
                     .map { cand ->
                         val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
-                        KrokietFlatItem(
+                        CleanupFlatItem(
                             entry = entry,
                             badge = entry.extension.uppercase(Locale.ROOT).ifBlank { "FILE" },
                             detail = File(entry.path).parent ?: entry.path,
@@ -124,13 +124,13 @@ object DuplicateFinderEngine {
                         )
                     }
             }
-            KrokietScanMode.EMPTY_FILES -> {
+            CleanupScanMode.EMPTY_FILES -> {
                 flatItems = candidates
                     .filter { it.sizeBytes == 0L }
                     .sortedBy { it.file.path.lowercase(Locale.ROOT) }
                     .map { cand ->
                         val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
-                        KrokietFlatItem(
+                        CleanupFlatItem(
                             entry = entry,
                             badge = "0 B",
                             detail = File(entry.path).parent ?: entry.path,
@@ -138,13 +138,13 @@ object DuplicateFinderEngine {
                         )
                     }
             }
-            KrokietScanMode.TEMPORARY_FILES -> {
+            CleanupScanMode.TEMPORARY_FILES -> {
                 flatItems = candidates
                     .filter { DuplicateFinderConstants.isTemporaryFile(it.file.name) }
                     .sortedByDescending { it.sizeBytes }
                     .map { cand ->
                         val entry = FileExplorerEngine.toFileEntry(cand.file, computeChildCount = false)
-                        KrokietFlatItem(
+                        CleanupFlatItem(
                             entry = entry,
                             badge = "TEMP",
                             detail = File(entry.path).parent ?: entry.path,
@@ -152,10 +152,10 @@ object DuplicateFinderEngine {
                         )
                     }
             }
-            KrokietScanMode.BAD_EXTENSIONS -> {
+            CleanupScanMode.BAD_EXTENSIONS -> {
                 flatItems = DuplicateMediaAnalyzers.findBadExtensionsParallel(candidates, onProgress)
             }
-            KrokietScanMode.BROKEN_FILES -> {
+            CleanupScanMode.BROKEN_FILES -> {
                 flatItems = DuplicateMediaAnalyzers.findBrokenFilesParallel(candidates, onProgress)
             }
         }
@@ -224,7 +224,7 @@ object DuplicateFinderEngine {
     ): Set<String> = DuplicateSelectionAndSorting.selectByPathFilter(groups = groups, query = query, useRegex = useRegex, protectAtLeastOnePerGroup = protectAtLeastOnePerGroup)
 
     fun selectFlatByPathFilter(
-        items: List<KrokietFlatItem>,
+        items: List<CleanupFlatItem>,
         query: String,
         useRegex: Boolean = false
     ): Set<String> = DuplicateSelectionAndSorting.selectFlatByPathFilter(items = items, query = query, useRegex = useRegex)
@@ -238,7 +238,7 @@ object DuplicateFinderEngine {
     // File actions & report export
 
     fun fixBadExtensions(
-        items: List<KrokietFlatItem>,
+        items: List<CleanupFlatItem>,
         selectedPaths: Set<String>
     ): FileOperationResult = DuplicateActionsAndExport.fixBadExtensions(items = items, selectedPaths = selectedPaths)
 

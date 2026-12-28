@@ -14,7 +14,7 @@ import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.imagestudio.BatchEditProgress
 import com.amresalehin.emregallery.imagestudio.CropShape
 import com.amresalehin.emregallery.imagestudio.GridSplitOptions
-import com.amresalehin.emregallery.imagestudio.ImageToolboxEngine
+import com.amresalehin.emregallery.imagestudio.ImageStudioEngine
 import com.amresalehin.emregallery.imagestudio.OutputImageFormat
 import com.amresalehin.emregallery.imagestudio.ResizeConvertOptions
 import com.amresalehin.emregallery.imagestudio.ResizeMode
@@ -38,7 +38,7 @@ import kotlin.coroutines.coroutineContext
  * MediaStore & legacy storage persistence, EXIF tag preservation, batch edit orchestration,
  * grid-tile gallery export, and batch ZIP archiving.
  */
-internal object ToolboxStorageExporter {
+internal object StudioStorageExporter {
 
     private const val TOOLBOX_RELATIVE_PICTURES_DIR = "Pictures/EmreGallery/ImageToolbox"
     private const val TOOLBOX_RELATIVE_DOCUMENTS_DIR = "Documents/EmreGallery"
@@ -298,7 +298,7 @@ internal object ToolboxStorageExporter {
                 var resized: Bitmap? = null
                 try {
                     processed = if (snapshot.hasChanges) {
-                        ImageToolboxEngine.renderStudioSnapshot(decoded, snapshot, watermarkLogo)
+                        ImageStudioEngine.renderStudioSnapshot(decoded, snapshot, watermarkLogo)
                     } else {
                         decoded
                     }
@@ -459,7 +459,7 @@ internal object ToolboxStorageExporter {
                 var resized: Bitmap? = null
                 try {
                     processed = if (snapshot.hasChanges) {
-                        ImageToolboxEngine.renderStudioSnapshot(decoded, snapshot, watermarkLogo)
+                        ImageStudioEngine.renderStudioSnapshot(decoded, snapshot, watermarkLogo)
                     } else {
                         decoded
                     }

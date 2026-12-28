@@ -12,7 +12,7 @@ import com.amresalehin.emregallery.notes.VaultNoteMetadata
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class ReadItLaterParsersTest {
+class BookmarkParsersTest {
 
     @Test
     fun jsoupReadability_preservesParagraphsCodeIndentationImagesTablesAndJsonLd() {
@@ -58,7 +58,7 @@ class ReadItLaterParsersTest {
             </html>
         """.trimIndent()
 
-        val extracted = ReadItLaterParsers.extractArticleWithJsoup(html, "https://example.com/posts/coroutines")
+        val extracted = BookmarkParsers.extractArticleWithJsoup(html, "https://example.com/posts/coroutines")
 
         assertEquals("Deep Dive into Kotlin Coroutines", extracted.title)
         assertEquals("Jane Doe", extracted.author)
@@ -122,7 +122,7 @@ class ReadItLaterParsersTest {
             ]
         """.trimIndent()
 
-        val extracted = ReadItLaterParsers.parseRedditJson(sampleJson, "https://www.reddit.com/r/PKMS/comments/abc123/test")
+        val extracted = BookmarkParsers.parseRedditJson(sampleJson, "https://www.reddit.com/r/PKMS/comments/abc123/test")
         assertNotNull(extracted)
         assertEquals("Best local-first PKM architecture?", extracted!!.title)
         assertEquals("u/emre_dev", extracted.author)
@@ -152,15 +152,15 @@ class ReadItLaterParsersTest {
             > [!pink] ==Plain Markdown ensures zero lock-in.==
         """.trimIndent()
 
-        val preserved = ReadItLaterParsers.extractUserAnnotations(oldBody)
-        val merged = ReadItLaterParsers.mergeUserAnnotations("# Refreshed Article\n\nUpdated body.", preserved)
+        val preserved = BookmarkParsers.extractUserAnnotations(oldBody)
+        val merged = BookmarkParsers.mergeUserAnnotations("# Refreshed Article\n\nUpdated body.", preserved)
 
         assertTrue(merged.contains("Updated body."))
         assertTrue(merged.contains("## Personal Notes"))
         assertTrue(merged.contains("Key architecture takeaway for Emre Vault."))
         assertTrue(merged.contains("## Highlights"))
 
-        val parsed = ReadItLaterParsers.parseHighlightsFromBody(merged)
+        val parsed = BookmarkParsers.parseHighlightsFromBody(merged)
         assertEquals(2, parsed.size)
         assertEquals("green", parsed[0].color)
         assertEquals("Structured concurrency prevents leaked coroutines.", parsed[0].text)
@@ -217,11 +217,11 @@ class ReadItLaterParsersTest {
     fun contentDisposition_extractsPdfFilename() {
         assertEquals(
             "paper_2401.pdf",
-            ReadItLaterParsers.parseContentDispositionFileName("attachment; filename=\"paper_2401.pdf\"")
+            BookmarkParsers.parseContentDispositionFileName("attachment; filename=\"paper_2401.pdf\"")
         )
         assertEquals(
             "report.pdf",
-            ReadItLaterParsers.parseContentDispositionFileName("inline; filename*=UTF-8''report.pdf")
+            BookmarkParsers.parseContentDispositionFileName("inline; filename*=UTF-8''report.pdf")
         )
     }
 

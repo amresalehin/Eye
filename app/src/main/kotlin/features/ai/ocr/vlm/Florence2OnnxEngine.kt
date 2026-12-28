@@ -59,7 +59,7 @@ object Florence2OnnxEngine {
     private const val PROMPT_OCR = "What is the text in the image?"
 
     private class LoadedRuntime(
-        val model: DeepReadModel,
+        val model: VlmOcrModel,
         val visionSession: OrtSession,
         val embedSession: OrtSession,
         val encoderSession: OrtSession,
@@ -96,7 +96,7 @@ object Florence2OnnxEngine {
         context: Context,
         mediaUri: String,
         bitmap: Bitmap,
-        model: DeepReadModel
+        model: VlmOcrModel
     ): AiMediaAnalysis = withRuntime(context, model) { rt ->
         val imageFeatures = encodeVision(rt, bitmap)
         val detailedCaption = runTaskWithImageFeatures(
@@ -127,7 +127,7 @@ object Florence2OnnxEngine {
         context: Context,
         bitmap: Bitmap,
         question: String,
-        model: DeepReadModel
+        model: VlmOcrModel
     ): String = withRuntime(context, model) { rt ->
         val qLower = question.trim().lowercase(Locale.ROOT)
         val taskPrompt = when {
@@ -161,7 +161,7 @@ object Florence2OnnxEngine {
     fun describeForKnowledge(
         context: Context,
         bitmap: Bitmap,
-        model: DeepReadModel
+        model: VlmOcrModel
     ): String = withRuntime(context, model) { rt ->
         val imageFeatures = encodeVision(rt, bitmap)
         runTaskWithImageFeatures(
@@ -175,7 +175,7 @@ object Florence2OnnxEngine {
 
     private inline fun <T> withRuntime(
         context: Context,
-        model: DeepReadModel,
+        model: VlmOcrModel,
         block: (LoadedRuntime) -> T
     ): T {
         val readLock = lock.readLock()
@@ -206,8 +206,8 @@ object Florence2OnnxEngine {
         }
     }
 
-    private fun loadRuntime(context: Context, model: DeepReadModel): LoadedRuntime {
-        val dir = DeepReadModelManager.getModelDir(context, model)
+    private fun loadRuntime(context: Context, model: VlmOcrModel): LoadedRuntime {
+        val dir = VlmModelManager.getModelDir(context, model)
         val visionFile = File(dir, "vision_encoder_int8.onnx")
         val embedFile = File(dir, "embed_tokens_int8.onnx")
         val encoderFile = File(dir, "encoder_model_int8.onnx")
@@ -240,7 +240,7 @@ object Florence2OnnxEngine {
             // Inspect decoder input metadata to infer (numLayers, numHeads, headDim) automatically
             // for both Florence-2-base (6, 12, 64) and Florence-2-large (12, 16, 64).
             var maxLayerIdx = -1
-            var numHeads = if (model == DeepReadModel.FLORENCE2_LARGE_FT) 16 else 12
+            var numHeads = if (model == VlmOcrModel.FLORENCE2_LARGE_FT) 16 else 12
             var headDim = 64
             for ((name, nodeInfo) in decoderSession.inputInfo) {
                 if (name.startsWith("past_key_values.") && name.endsWith(".decoder.key")) {
@@ -259,7 +259,7 @@ object Florence2OnnxEngine {
             }
             val numLayers = if (maxLayerIdx >= 0) {
                 maxLayerIdx + 1
-            } else if (model == DeepReadModel.FLORENCE2_LARGE_FT) {
+            } else if (model == VlmOcrModel.FLORENCE2_LARGE_FT) {
                 12
             } else {
                 6

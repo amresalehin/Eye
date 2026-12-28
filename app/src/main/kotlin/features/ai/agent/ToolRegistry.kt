@@ -1,7 +1,7 @@
 package com.amresalehin.emregallery.ai.agent
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.files.explorer.FileContentSearchEngine
 import com.amresalehin.emregallery.files.explorer.FileEntry
 import okhttp3.OkHttpClient
@@ -23,9 +23,9 @@ import com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore
 import com.amresalehin.emregallery.ai.graph.TemporalDateRange
 import com.amresalehin.emregallery.ai.graph.TemporalQueryParser
 import com.amresalehin.emregallery.ai.research.EmreDeepResearchEngine
-import com.amresalehin.emregallery.ai.research.EmreKhojDiagramAndImageEngine
-import com.amresalehin.emregallery.ai.research.EmreKhojStore
-import com.amresalehin.emregallery.ai.research.EmreKhojWebSearchProviders
+import com.amresalehin.emregallery.ai.research.ResearchMediaEngine
+import com.amresalehin.emregallery.ai.research.ResearchStore
+import com.amresalehin.emregallery.ai.research.ResearchWebSearchProviders
 import com.amresalehin.emregallery.ai.research.EmreMemoryItem
 import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
 import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
@@ -96,7 +96,7 @@ object VaultToolRegistry {
     private const val DUCKDUCKGO_HTML_ENDPOINT = "https://html.duckduckgo.com/html/"
 
     private val sharedWebClient: OkHttpClient by lazy {
-        CustomAiClient.defaultHttpClient().newBuilder()
+        AiClient.defaultHttpClient().newBuilder()
             .connectTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(WEB_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -327,7 +327,7 @@ object VaultToolRegistry {
             }
             val cfgLimit = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).qaToolReadMaxChars)
             val maxChars = args.optInt("max_chars", cfgLimit).coerceIn(500, cfgLimit.coerceAtLeast(500))
-            val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+            val ext = SidecarTagCodec.extractFileExtension(file.name)
             val entry = FileEntry(
                 path = file.absolutePath,
                 name = file.name,
@@ -486,7 +486,7 @@ object VaultToolRegistry {
             val maxResults = args.optInt("max_results", 10).coerceIn(1, 50)
 
             return runCatching {
-                val hits = EmreKhojWebSearchProviders.search(
+                val hits = ResearchWebSearchProviders.search(
                     context = context,
                     query = query,
                     maxResults = maxResults,
@@ -548,7 +548,7 @@ object VaultToolRegistry {
             val cfgLimit = EmreLimitsConfig.resolveLimit(EmreLimitsStore.load(context).qaToolReadMaxChars)
             val maxChars = args.optInt("max_chars", cfgLimit).coerceIn(500, cfgLimit.coerceAtLeast(500))
             val firecrawlMarkdown = runCatching {
-                EmreKhojWebSearchProviders.scrapeWebpageIfConfigured(context, url, scope.httpClient)
+                ResearchWebSearchProviders.scrapeWebpageIfConfigured(context, url, scope.httpClient)
             }.getOrNull()
             if (!firecrawlMarkdown.isNullOrBlank()) {
                 return ToolExecutionResult(true, "Source: $url\n\n${firecrawlMarkdown.take(maxChars).trim()}")
@@ -798,7 +798,7 @@ object VaultToolRegistry {
             val category = args.optString("category", EmreMemoryItem.CATEGORY_GENERAL).trim()
                 .ifBlank { EmreMemoryItem.CATEGORY_GENERAL }
             val pinned = args.optBoolean("pinned", false)
-            val saved = EmreKhojStore.getInstance(context).saveMemory(
+            val saved = ResearchStore.getInstance(context).saveMemory(
                 content = content,
                 category = category,
                 source = "agent",
@@ -828,7 +828,7 @@ object VaultToolRegistry {
         ): ToolExecutionResult {
             val query = args.optString("query").trim()
             val limit = args.optInt("limit", 8).coerceIn(1, 15)
-            val hits = EmreKhojStore.getInstance(context).recallRelevantMemories(query, limit)
+            val hits = ResearchStore.getInstance(context).recallRelevantMemories(query, limit)
             if (hits.isEmpty()) {
                 return ToolExecutionResult(true, "No saved memories found.")
             }
@@ -888,7 +888,7 @@ object VaultToolRegistry {
             if (desc.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: description")
             val diagramType = args.optString("diagram_type", "flowchart").trim().ifBlank { "flowchart" }
             val saveToVault = args.optBoolean("save_to_vault", true)
-            val result = EmreKhojDiagramAndImageEngine.generateMermaidDiagram(
+            val result = ResearchMediaEngine.generateMermaidDiagram(
                 context = context,
                 description = desc,
                 diagramType = diagramType,
@@ -923,7 +923,7 @@ object VaultToolRegistry {
             val desc = args.optString("description").trim()
             if (desc.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: description")
             val saveToVault = args.optBoolean("save_to_vault", true)
-            val result = EmreKhojDiagramAndImageEngine.generateExcalidrawDiagram(
+            val result = ResearchMediaEngine.generateExcalidrawDiagram(
                 context = context,
                 description = desc,
                 saveToVault = saveToVault
@@ -956,7 +956,7 @@ object VaultToolRegistry {
         ): ToolExecutionResult {
             val prompt = args.optString("prompt").trim()
             if (prompt.isEmpty()) return ToolExecutionResult(false, "Missing required parameter: prompt")
-            val result = EmreKhojDiagramAndImageEngine.generateImage(
+            val result = ResearchMediaEngine.generateImage(
                 context = context,
                 prompt = prompt,
                 client = scope.httpClient

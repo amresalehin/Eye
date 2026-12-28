@@ -76,7 +76,7 @@ object VaultAssistantActions {
                 "TAG_FILES" -> {
                     val cleanTags = payload
                         .split(',', ';')
-                        .mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+                        .mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }
                         .distinct()
                     if (cleanTags.isNotEmpty()) {
                         VaultAssistantAction(
@@ -118,7 +118,7 @@ object VaultAssistantActions {
             add("ai-synthesis")
             workspaceName
                 ?.takeIf { it.isNotBlank() && !it.equals("All Storage", ignoreCase = true) }
-                ?.let { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+                ?.let { SidecarTagCodec.sanitizeTagTitle(it) }
                 ?.let { add(it) }
         }.distinct()
 
@@ -223,7 +223,7 @@ object VaultAssistantActions {
     ): VaultActionResult {
         val appCtx = context.applicationContext
         val cleanTags = rawTags
-            .mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }
+            .mapNotNull { SidecarTagCodec.sanitizeTagTitle(it) }
             .distinct()
         if (cleanTags.isEmpty()) {
             return VaultActionResult(success = false, message = "Enter at least one tag")
@@ -239,11 +239,11 @@ object VaultAssistantActions {
         var updatedCount = 0
         for (file in files) {
             runCatching {
-                val existing = TagSpacesSidecarCodec.readFileSidecar(file) ?: FileSidecarMeta()
+                val existing = SidecarTagCodec.readFileSidecar(file) ?: FileSidecarMeta()
                 val mergedTags = (existing.tags.map { it.title } + cleanTags)
                     .distinctBy { it.lowercase() }
                     .map { SidecarTag(title = it) }
-                TagSpacesSidecarCodec.writeFileSidecar(
+                SidecarTagCodec.writeFileSidecar(
                     targetFile = file,
                     meta = existing.copy(tags = mergedTags)
                 )

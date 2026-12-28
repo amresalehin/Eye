@@ -7,8 +7,8 @@ import android.util.Log
  * Gracefully degrades to unavailable when running in JVM unit tests or builds
  * without the native shared library.
  */
-object BraveAdBlockNative {
-    private const val TAG = "BraveAdBlockNative"
+object AdBlockNative {
+    private const val TAG = "AdBlockNative"
 
     @Volatile
     private var loadAttempted = false

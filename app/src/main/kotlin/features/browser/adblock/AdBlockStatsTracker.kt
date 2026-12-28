@@ -1,6 +1,6 @@
 package com.amresalehin.emregallery.browser.adblock
 
-import com.amresalehin.emregallery.core.preferences.BraveShieldsBlockingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsBlockingMode
 import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,10 +21,10 @@ internal object AdBlockStatsTracker {
     private const val STATS_PUBLISH_MIN_INTERVAL_MS = 250L
 
     @Volatile
-    var braveReady = false
+    var adBlockReady = false
 
     @Volatile
-    var braveRuleCount = 0
+    var adBlockRuleCount = 0
 
     @Volatile
     var activeConfig: BrowserSettingsSnapshot = BrowserSettingsSnapshot()
@@ -45,9 +45,9 @@ internal object AdBlockStatsTracker {
         Thread(r, "AdBlockStatsPublisher").apply { isDaemon = true }
     }
 
-    private val _stats = MutableStateFlow(BraveShieldsStats())
+    private val _stats = MutableStateFlow(ShieldsStats())
 
-    val stats: StateFlow<BraveShieldsStats> = _stats.asStateFlow()
+    val stats: StateFlow<ShieldsStats> = _stats.asStateFlow()
 
     fun recordHttpsUpgradeFallback(urlOrHost: String) {
         val host = normalizeHost(urlOrHost)
@@ -84,7 +84,7 @@ internal object AdBlockStatsTracker {
 
     fun isShieldsEnabledForUrl(pageUrl: String?): Boolean {
         val cfg = activeConfig
-        if (cfg.shieldsBlockingMode == BraveShieldsBlockingMode.DISABLED || !cfg.adBlockingEnabled) {
+        if (cfg.shieldsBlockingMode == ShieldsBlockingMode.DISABLED || !cfg.adBlockingEnabled) {
             return false
         }
         val host = normalizeHost(pageUrl)
@@ -148,12 +148,12 @@ internal object AdBlockStatsTracker {
     }
 
     fun publishStats() {
-        _stats.value = BraveShieldsStats(
+        _stats.value = ShieldsStats(
             totalBlocked = totalBlockedCounter.get(),
             blockedByHost = blockedCountMap.toMap(),
             recentBlockedByHost = recentBlockedMap.toMap(),
-            ruleCount = braveRuleCount,
-            nativeEngineActive = AdBlockNativeRuleLoader.isBraveEngineActive()
+            ruleCount = adBlockRuleCount,
+            nativeEngineActive = AdBlockNativeRuleLoader.isAdBlockEngineActive()
         )
     }
 }

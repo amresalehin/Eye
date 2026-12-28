@@ -67,7 +67,7 @@ class OcrBackgroundWorker(
             .onFailure { if (it is CancellationException) throw it }
             .getOrDefault(PpOcrV5ScriptPack.DEFAULT_SELECTION)
 
-        val selectedDeepReadModel = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+        val selectedVlmOcrModel = com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
             .getSelectedModel(applicationContext)
         val partition = resolvePartition(
             engineId = engineRaw,
@@ -75,7 +75,7 @@ class OcrBackgroundWorker(
             tesseractLanguages = tessLanguages,
             mlKitLanguages = mlKitLanguages,
             ppOcrPacks = ppOcrPacks,
-            deepReadModelId = selectedDeepReadModel.id
+            vlmOcrModelId = selectedVlmOcrModel.id
         )
 
         val hiddenUris = runCatching { prefs.hidden.first() }
@@ -104,10 +104,10 @@ class OcrBackgroundWorker(
         val requestedMax = inputData.getInt(KEY_MAX_ITEMS_PER_RUN, configuredMax)
         val maxItems = if (requestedMax <= 0) Int.MAX_VALUE else requestedMax
 
-        val isDeepRead = partition.engineId == com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID
-        if (isDeepRead) {
-            if (selectedDeepReadModel.supportsGeneralVision ||
-                !com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.isModelInstalled(applicationContext, selectedDeepReadModel) ||
+        val isVlmOcr = partition.engineId == com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID
+        if (isVlmOcr) {
+            if (selectedVlmOcrModel.supportsGeneralVision ||
+                !com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.isModelInstalled(applicationContext, selectedVlmOcrModel) ||
                 !com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge.isAvailable()
             ) {
                 return@withContext Result.success()
@@ -170,16 +170,16 @@ class OcrBackgroundWorker(
                             engineId = partition.engineId,
                             languageCodes = partition.codes,
                             tesseractModel = tesseractModel,
-                            deepReadModel = selectedDeepReadModel
+                            vlmOcrModel = selectedVlmOcrModel
                         )
                     } else {
                         when (partition.engineId) {
-                            com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID ->
+                            com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID ->
                                 listOf(
-                                    com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.recognizeDocument(
+                                    com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.recognizeDocument(
                                         applicationContext,
                                         mediaUri,
-                                        selectedDeepReadModel
+                                        selectedVlmOcrModel
                                     )
                                 )
                             PpOcrV5Engine.ENGINE_ID ->
@@ -211,7 +211,7 @@ class OcrBackgroundWorker(
                 yield()
             }
         } finally {
-            if (isDeepRead) {
+            if (isVlmOcr) {
                 runCatching { com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge.release() }
             }
             if (partition.engineId == "google_mlkit") {
@@ -246,12 +246,12 @@ class OcrBackgroundWorker(
             tesseractLanguages: Set<String>,
             mlKitLanguages: Set<String>,
             ppOcrPacks: Set<String>,
-            deepReadModelId: String = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel.DEFAULT.id
+            vlmOcrModelId: String = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.DEFAULT.id
         ): OcrPartition = when (OcrEngine.fromId(engineId)) {
             OcrEngine.DEEP_READ_VLM -> OcrPartition(
-                engineId = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.ENGINE_ID,
-                modelId = deepReadModelId,
-                codes = listOf(com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine.LANGUAGE_CODE)
+                engineId = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
+                modelId = vlmOcrModelId,
+                codes = listOf(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE)
             )
             OcrEngine.PP_OCRV5 -> OcrPartition(
                 engineId = PpOcrV5Engine.ENGINE_ID,

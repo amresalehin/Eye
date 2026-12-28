@@ -153,7 +153,7 @@ object EmreCompactionPrompt {
     }.trimEnd()
 }
 
-/** Injectable summary generator (production calls `CustomAiClient`; unit tests inject fakes). */
+/** Injectable summary generator (production calls `AiClient`; unit tests inject fakes). */
 fun interface EmreSummaryGenerator {
     suspend fun generate(promptText: String): EmreCompactionSlots
 }

@@ -8,8 +8,8 @@ import com.amresalehin.emregallery.files.explorer.FileEntry
 import com.amresalehin.emregallery.video.VideoEditorRequest
 import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
 import com.amresalehin.emregallery.datefixer.DateFixerRequest
-import com.amresalehin.emregallery.imagestudio.ImageToolboxRequest
-import com.amresalehin.emregallery.imagestudio.ImageToolboxTool
+import com.amresalehin.emregallery.imagestudio.ImageStudioRequest
+import com.amresalehin.emregallery.imagestudio.ImageStudioTool
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +42,7 @@ class EmreNavigationController {
         newInboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
         newInboxInitialStack: MediaInboxStack? = null,
         newFileViewerRequest: FileViewerRequest? = if (dest == Destination.FILE_VIEWER) s.fileViewerRequest else null,
-        newImageToolboxRequest: ImageToolboxRequest? = if (dest == Destination.IMAGE_TOOLBOX) s.imageToolboxRequest else null,
+        newImageStudioRequest: ImageStudioRequest? = if (dest == Destination.IMAGE_TOOLBOX) s.imageStudioRequest else null,
         newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null,
         newBatchOrganizerRequest: BatchOrganizerRequest? = if (dest == Destination.BATCH_ORGANIZER) s.batchOrganizerRequest else null,
         newDateFixerRequest: DateFixerRequest? = if (dest == Destination.DATE_FIXER) s.dateFixerRequest else null
@@ -62,7 +62,7 @@ class EmreNavigationController {
                 inboxInitialStack = s.inboxInitialStack,
                 isDeviceFolderCollection = s.isDeviceFolderCollection,
                 fileViewerRequest = s.fileViewerRequest,
-                imageToolboxRequest = s.imageToolboxRequest,
+                imageStudioRequest = s.imageStudioRequest,
                 videoEditorRequest = s.videoEditorRequest,
                 batchOrganizerRequest = s.batchOrganizerRequest,
                 dateFixerRequest = s.dateFixerRequest
@@ -95,7 +95,7 @@ class EmreNavigationController {
             inboxInitialViewMode = newInboxInitialViewMode,
             inboxInitialStack = newInboxInitialStack,
             fileViewerRequest = newFileViewerRequest,
-            imageToolboxRequest = newImageToolboxRequest,
+            imageStudioRequest = newImageStudioRequest,
             videoEditorRequest = newVideoEditorRequest,
             batchOrganizerRequest = newBatchOrganizerRequest,
             dateFixerRequest = newDateFixerRequest
@@ -180,9 +180,9 @@ class EmreNavigationController {
         }
     }
 
-    fun openImageToolbox(
+    fun openImageStudio(
         items: List<MediaItem> = emptyList(),
-        initialTool: ImageToolboxTool? = null,
+        initialTool: ImageStudioTool? = null,
         returnToViewerOnSave: Boolean = false
     ) {
         _state.update { s ->
@@ -190,7 +190,7 @@ class EmreNavigationController {
                 s = s,
                 dest = Destination.IMAGE_TOOLBOX,
                 rememberPrevious = true,
-                newImageToolboxRequest = ImageToolboxRequest(
+                newImageStudioRequest = ImageStudioRequest(
                     items = items,
                     initialTool = initialTool,
                     returnToViewerOnSave = returnToViewerOnSave
@@ -299,7 +299,7 @@ class EmreNavigationController {
                     inboxInitialStack = entry.inboxInitialStack,
                     isDeviceFolderCollection = entry.isDeviceFolderCollection,
                     fileViewerRequest = entry.fileViewerRequest,
-                    imageToolboxRequest = entry.imageToolboxRequest,
+                    imageStudioRequest = entry.imageStudioRequest,
                     videoEditorRequest = entry.videoEditorRequest,
                     batchOrganizerRequest = entry.batchOrganizerRequest,
                     dateFixerRequest = entry.dateFixerRequest,
@@ -426,7 +426,7 @@ class EmreNavigationController {
                 "Constellation" -> applyNavigation(s, Destination.CONSTELLATION)
                 "Visual" -> applyNavigation(s, Destination.VISUAL_GRAPH)
                 "Bookmarks" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BOOKMARKS)
-                "Image Toolbox" -> applyNavigation(s, Destination.IMAGE_TOOLBOX, newImageToolboxRequest = ImageToolboxRequest())
+                "Image Toolbox" -> applyNavigation(s, Destination.IMAGE_TOOLBOX, newImageStudioRequest = ImageStudioRequest())
                 "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
                 "Batch Organizer" -> applyNavigation(s, Destination.BATCH_ORGANIZER, newBatchOrganizerRequest = BatchOrganizerRequest())
                 "Date Fixer" -> applyNavigation(s, Destination.DATE_FIXER, newDateFixerRequest = DateFixerRequest())
@@ -602,7 +602,7 @@ class EmreNavigationController {
                     inboxInitialStack = s.inboxInitialStack,
                     isDeviceFolderCollection = s.isDeviceFolderCollection,
                     fileViewerRequest = s.fileViewerRequest,
-                    imageToolboxRequest = s.imageToolboxRequest,
+                    imageStudioRequest = s.imageStudioRequest,
                     videoEditorRequest = s.videoEditorRequest,
                     batchOrganizerRequest = s.batchOrganizerRequest,
                     dateFixerRequest = s.dateFixerRequest

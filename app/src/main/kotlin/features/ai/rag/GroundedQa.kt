@@ -14,14 +14,14 @@ import com.amresalehin.emregallery.ai.chat.EmrePrivacyGuard
 import com.amresalehin.emregallery.ai.chat.EmrePrivacyPolicyMode
 import com.amresalehin.emregallery.ai.chat.EmreSessionCompaction
 import com.amresalehin.emregallery.ai.chat.EmreToolLoopGuard
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.core.preferences.AiConfig
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
 import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
 import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
 import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
 import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
 import com.amresalehin.emregallery.ai.ocr.vlm.LlamaTokenCallback
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
@@ -43,7 +43,7 @@ import java.io.File
 import java.util.Locale
 import com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore
 import com.amresalehin.emregallery.ai.graph.TemporalQueryParser
-import com.amresalehin.emregallery.ai.research.EmreKhojStore
+import com.amresalehin.emregallery.ai.research.ResearchStore
 import com.amresalehin.emregallery.ai.agent.*
 import com.amresalehin.emregallery.notes.*
 
@@ -119,7 +119,7 @@ data class VaultAiRequestDraft(
 /**
  * True multi-turn streaming LLM chat engine with optional Vault RAG grounding.
  *
- * Supports OpenAI-compatible/Ollama, Gemini native, Anthropic native (via [CustomAiClient.streamChat]),
+ * Supports OpenAI-compatible/Ollama, Gemini native, Anthropic native (via [AiClient.streamChat]),
  * and on-device GGUF models (via [LlamaCppBridge.generateText]). When Vault grounding is enabled,
  * performs conversational query rewriting on follow-up turns, hybrid lexical + vector chunk retrieval
  * with lexical overlap reranking, and cloud-aware passage budgets.
@@ -416,8 +416,8 @@ object VaultGroundedQaEngine {
         val installedLocal = runCatching {
             if (!LlamaCppBridge.isAvailable()) return@runCatching null
             val model = AiOcrEnricher.installedModels(appCtx).firstOrNull() ?: return@runCatching null
-            val gguf = DeepReadModelManager.ggufFile(appCtx, model)
-            if (DeepReadModelManager.isValidGgufFile(gguf)) model.shortName else null
+            val gguf = VlmModelManager.ggufFile(appCtx, model)
+            if (VlmModelManager.isValidGgufFile(gguf)) model.shortName else null
         }.getOrNull()
 
         val activeLabel = when (mode) {
@@ -480,8 +480,8 @@ object VaultGroundedQaEngine {
         val installedModel = runCatching {
             if (!LlamaCppBridge.isAvailable()) return@runCatching null
             val model = AiOcrEnricher.installedModels(appCtx).firstOrNull() ?: return@runCatching null
-            val gguf = DeepReadModelManager.ggufFile(appCtx, model)
-            if (DeepReadModelManager.isValidGgufFile(gguf)) model to gguf else null
+            val gguf = VlmModelManager.ggufFile(appCtx, model)
+            if (VlmModelManager.isValidGgufFile(gguf)) model to gguf else null
         }.getOrNull()
 
         val configuredPrivacyMode = runCatching {
@@ -684,7 +684,7 @@ object VaultGroundedQaEngine {
             emptyList()
         }
         val memoriesSnippet = runCatching {
-            EmreKhojStore.getInstance(appCtx).formatMemoriesForPrompt(cleanQuery, limit = 6)
+            ResearchStore.getInstance(appCtx).formatMemoriesForPrompt(cleanQuery, limit = 6)
         }.getOrDefault("")
         val baseSystemPrompt = buildString {
             append(
@@ -770,7 +770,7 @@ object VaultGroundedQaEngine {
                         maxTokens = cloudMaxTokens,
                         agentToolsEnabled = false
                     )
-                    val raw = CustomAiClient.shared.streamChat(
+                    val raw = AiClient.shared.streamChat(
                         config = remoteConfig,
                         messages = request.messages,
                         systemPrompt = request.systemPrompt,
@@ -812,7 +812,7 @@ object VaultGroundedQaEngine {
                                 maxTokens = tuning.qaMaxResponseTokens,
                                 agentToolsEnabled = allowTools
                             )
-                            CustomAiClient.shared.streamChatWithTools(
+                            AiClient.shared.streamChatWithTools(
                                 config = remoteConfig,
                                 messages = request.messages,
                                 tools = if (allowTools) toolDefs else emptyList(),
@@ -855,7 +855,7 @@ object VaultGroundedQaEngine {
                                 maxTokens = tuning.qaMaxResponseTokens,
                                 agentToolsEnabled = true
                             )
-                            CustomAiClient.shared.streamChat(
+                            AiClient.shared.streamChat(
                                 config = remoteConfig,
                                 messages = request.messages,
                                 systemPrompt = xmlToolsPrompt,
@@ -930,8 +930,8 @@ object VaultGroundedQaEngine {
 
             // 2a. Offline multimodal vision path when images are attached and model has mmproj
             if (attachedImages.isNotEmpty()) {
-                val mmproj = DeepReadModelManager.mmprojFile(appCtx, model)
-                if (mmproj.exists() && DeepReadModelManager.isValidGgufFile(mmproj)) {
+                val mmproj = VlmModelManager.mmprojFile(appCtx, model)
+                if (mmproj.exists() && VlmModelManager.isValidGgufFile(mmproj)) {
                     onStatus("Analyzing image on-device (${model.shortName})…")
                     val firstImageBase64 = attachedImages.first().second
                     val bitmap = decodeBase64ImageToBitmap(firstImageBase64)
@@ -1121,7 +1121,7 @@ object VaultGroundedQaEngine {
             ) ?: throw CancellationException("AI request cancelled before sending")
             val rewritten = withTimeoutOrNull(1_800L) {
                 suspendRunCatching {
-                    CustomAiClient.shared.streamChat(
+                    AiClient.shared.streamChat(
                         config = cloudConfig,
                         messages = rewriteDraft.messages,
                         systemPrompt = rewriteDraft.systemPrompt,
@@ -1213,7 +1213,7 @@ object VaultGroundedQaEngine {
             for (rawPath in explicitPinnedFilePaths) {
                 val file = File(rawPath)
                 if (!file.exists() || !file.isFile) continue
-                val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+                val ext = SidecarTagCodec.extractFileExtension(file.name)
                 val isNote = (ext == "md" || ext == "markdown") &&
                     vaultRootPath.isNotBlank() &&
                     UnifiedKnowledgeIndexer.isPathInsideRoot(file.absolutePath, vaultRootPath)
@@ -1553,7 +1553,7 @@ object VaultGroundedQaEngine {
         if (localPath.isNullOrBlank()) return fallback
         val file = File(localPath)
         if (!file.exists() || !file.isFile || !file.canRead()) return fallback
-        val ext = TagSpacesSidecarCodec.extractFileExtension(file.name)
+        val ext = SidecarTagCodec.extractFileExtension(file.name)
         if (ext !in EXCERPT_TEXT_EXTENSIONS) return fallback
         return runCatching {
             val raw = UnifiedKnowledgeIndexer.readHeadUtf8(file, MAX_FILE_READ_CHARS * 4)

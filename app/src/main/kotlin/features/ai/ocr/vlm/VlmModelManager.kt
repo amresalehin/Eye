@@ -22,7 +22,7 @@ import java.io.RandomAccessFile
  * Weights live under `filesDir/models/ocr_vlm/<model_id>/`, separate from the retired
  * `models/local_vlm` path cleaned at startup in `EmreApplication`.
  */
-object DeepReadModelManager {
+object VlmModelManager {
 
     const val STORAGE_SUBPATH = "models/ocr_vlm"
     private const val PREFS_NAME = "deep_read_ocr_prefs"
@@ -38,26 +38,26 @@ object DeepReadModelManager {
     fun getRootDir(context: Context): File =
         File(context.applicationContext.filesDir, STORAGE_SUBPATH)
 
-    fun getModelDir(context: Context, model: DeepReadModel): File =
+    fun getModelDir(context: Context, model: VlmOcrModel): File =
         File(getRootDir(context), model.id)
 
-    fun ggufFile(context: Context, model: DeepReadModel): File =
+    fun ggufFile(context: Context, model: VlmOcrModel): File =
         File(getModelDir(context, model), model.ggufFileName)
 
-    fun mmprojFile(context: Context, model: DeepReadModel): File =
+    fun mmprojFile(context: Context, model: VlmOcrModel): File =
         File(getModelDir(context, model), model.mmprojFileName)
 
-    fun getSelectedModel(context: Context): DeepReadModel {
+    fun getSelectedModel(context: Context): VlmOcrModel {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val saved = DeepReadModel.fromId(prefs.getString(KEY_SELECTED_MODEL, DeepReadModel.DEFAULT.id))
-        return if (saved.supportsGeneralVision) DeepReadModel.DEFAULT else saved
+        val saved = VlmOcrModel.fromId(prefs.getString(KEY_SELECTED_MODEL, VlmOcrModel.DEFAULT.id))
+        return if (saved.supportsGeneralVision) VlmOcrModel.DEFAULT else saved
     }
 
-    fun setSelectedModel(context: Context, model: DeepReadModel) {
+    fun setSelectedModel(context: Context, model: VlmOcrModel) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val safeModel = if (model.supportsGeneralVision) DeepReadModel.DEFAULT else model
+        val safeModel = if (model.supportsGeneralVision) VlmOcrModel.DEFAULT else model
         prefs.edit().putString(KEY_SELECTED_MODEL, safeModel.id).apply()
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.notifySelectedDeepReadModelChanged(safeModel.id)
+        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.notifySelectedVlmOcrModelChanged(safeModel.id)
     }
 
     fun getCustomOcrPrompt(context: Context): String {
@@ -75,7 +75,7 @@ object DeepReadModelManager {
         }
     }
 
-    fun resolveOcrPrompt(context: Context, model: DeepReadModel): String {
+    fun resolveOcrPrompt(context: Context, model: VlmOcrModel): String {
         val custom = getCustomOcrPrompt(context).trim()
         return custom.ifBlank { model.defaultPrompt }
     }
@@ -116,7 +116,7 @@ object DeepReadModelManager {
         }.getOrDefault(false)
     }
 
-    fun isModelInstalled(context: Context, model: DeepReadModel): Boolean {
+    fun isModelInstalled(context: Context, model: VlmOcrModel): Boolean {
         if (model.isOnnxFlorence2) {
             val dir = getModelDir(context, model)
             return Florence2OnnxEngine.REQUIRED_FILES.all { req ->
@@ -127,7 +127,7 @@ object DeepReadModelManager {
         return isValidGgufFile(ggufFile(context, model)) && isValidGgufFile(mmprojFile(context, model))
     }
 
-    fun getModelStorageBytes(context: Context, model: DeepReadModel): Long {
+    fun getModelStorageBytes(context: Context, model: VlmOcrModel): Long {
         if (model.isOnnxFlorence2) {
             val dir = getModelDir(context, model)
             return Florence2OnnxEngine.REQUIRED_FILES.sumOf { req ->
@@ -148,7 +148,7 @@ object DeepReadModelManager {
 
     suspend fun downloadModel(
         context: Context,
-        model: DeepReadModel,
+        model: VlmOcrModel,
         onProgress: ((downloadedBytes: Long, totalBytes: Long, stage: String) -> Unit)? = null
     ) {
         val appCtx = context.applicationContext
@@ -272,7 +272,7 @@ object DeepReadModelManager {
         }
     }
 
-    fun deleteModel(context: Context, model: DeepReadModel): Boolean {
+    fun deleteModel(context: Context, model: VlmOcrModel): Boolean {
         if (model.isOnnxFlorence2) {
             Florence2OnnxEngine.release()
         } else {

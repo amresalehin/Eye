@@ -81,7 +81,7 @@ import androidx.compose.ui.zIndex
 import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
 import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.browser.adblock.BraveSettingsRoute
+import com.amresalehin.emregallery.browser.adblock.ShieldsSettingsRoute
 
 @Composable
 internal fun BrowserLoadingProgressBar(
@@ -201,7 +201,7 @@ internal fun BrowserToolbar(
                 if (browserSettings.showShieldsIconInToolbar && state.currentUrl.isNotBlank()) {
                     val shieldsUpForCurrent = AdBlockEngine.isShieldsEnabledForUrl(state.currentUrl)
                     IconButton(
-                        onClick = { state.showBraveShieldsPanel = true },
+                        onClick = { state.showShieldsPanel = true },
                         modifier = Modifier
                             .size(36.dp)
                             .testTag("browser_shields_toolbar_btn")
@@ -634,7 +634,7 @@ private fun BrowserOverflowMenu(
             },
             onClick = {
                 state.browserMenuExpanded = false
-                state.showBraveShieldsPanel = true
+                state.showShieldsPanel = true
             },
             modifier = Modifier.testTag("browser_menu_brave_shields")
         )
@@ -650,7 +650,7 @@ private fun BrowserOverflowMenu(
             },
             onClick = {
                 state.browserMenuExpanded = false
-                state.browserSettingsInitialRoute = BraveSettingsRoute.MAIN
+                state.browserSettingsInitialRoute = ShieldsSettingsRoute.MAIN
                 state.showBrowserSettings = true
             },
             modifier = Modifier.testTag("browser_menu_settings")

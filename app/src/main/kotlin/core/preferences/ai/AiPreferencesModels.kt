@@ -10,11 +10,11 @@ internal fun isOllamaEndpoint(rawBaseUrl: String): Boolean =
         uri.port == 11434 || host == "ollama" || host.endsWith(".ollama")
     }.getOrDefault(false)
 
-internal fun isOnDeviceDeepReadEndpoint(rawBaseUrl: String): Boolean =
+internal fun isOnDeviceVlmOcrEndpoint(rawBaseUrl: String): Boolean =
     com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(rawBaseUrl)
 
 internal fun isLocalEndpoint(rawBaseUrl: String): Boolean =
-    isOnDeviceDeepReadEndpoint(rawBaseUrl) || isOllamaEndpoint(rawBaseUrl) || runCatching {
+    isOnDeviceVlmOcrEndpoint(rawBaseUrl) || isOllamaEndpoint(rawBaseUrl) || runCatching {
         val host = URI(rawBaseUrl.trim()).host.orEmpty().lowercase()
         host == "localhost" ||
             host == "127.0.0.1" ||
@@ -50,7 +50,7 @@ data class AiProviderProfile(
 ) {
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank() &&
-            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isOnDeviceDeepReadEndpoint(baseUrl)) &&
+            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isOnDeviceVlmOcrEndpoint(baseUrl)) &&
             modelId.isNotBlank()
 }
 
@@ -207,7 +207,7 @@ Existing collections:
 
     val hasCredentials: Boolean
         get() = normalizedBaseUrl.isNotBlank() &&
-            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isOnDeviceDeepReadEndpoint(baseUrl)) &&
+            (apiKey.isNotBlank() || isOllamaEndpoint(baseUrl) || isOnDeviceVlmOcrEndpoint(baseUrl)) &&
             modelId.isNotBlank()
 
     val isConfigured: Boolean
@@ -220,7 +220,7 @@ Existing collections:
         get() = apiKey.isNotBlank()
 
     val endpointHost: String
-        get() = if (isOnDeviceDeepReadEndpoint(baseUrl)) {
+        get() = if (isOnDeviceVlmOcrEndpoint(baseUrl)) {
             "On-Device (llama.cpp)"
         } else {
             runCatching {

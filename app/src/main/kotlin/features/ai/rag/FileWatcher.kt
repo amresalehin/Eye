@@ -189,7 +189,7 @@ object KnowledgeFileWatcher {
                         }
                     }
                 } else if (target.isFile) {
-                    val ext = TagSpacesSidecarCodec.extractFileExtension(target.name)
+                    val ext = SidecarTagCodec.extractFileExtension(target.name)
                     if (ext in UnifiedKnowledgeIndexer.INDEXABLE_EXTENSIONS) {
                         scheduleReindex(target, isVault)
                     }

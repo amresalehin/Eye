@@ -3,7 +3,7 @@ package com.amresalehin.emregallery.browser.adblock
 import android.content.Context
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import com.amresalehin.emregallery.core.preferences.BraveFingerprintingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsFingerprintingMode
 import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
 import kotlinx.coroutines.flow.StateFlow
 
@@ -15,8 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
  * cookie-notice & social-tracker blocking, and live custom ABP/uBO rule compilation.
  */
 object AdBlockEngine {
-    val AVAILABLE_FILTER_LISTS: List<BraveFilterListDescriptor> = AdBlockRuleCatalog.AVAILABLE_FILTER_LISTS
-    val stats: StateFlow<BraveShieldsStats> = AdBlockStatsTracker.stats
+    val AVAILABLE_FILTER_LISTS: List<ShieldsFilterListDescriptor> = AdBlockRuleCatalog.AVAILABLE_FILTER_LISTS
+    val stats: StateFlow<ShieldsStats> = AdBlockStatsTracker.stats
 
     // Configuration, host normalization & session stats
 
@@ -51,7 +51,7 @@ object AdBlockEngine {
         customRules: String
     ): Int = AdBlockNativeRuleLoader.rebuildEngine(context = context, enabledLists = enabledLists, customRules = customRules)
 
-    fun isBraveEngineActive(): Boolean = AdBlockNativeRuleLoader.isBraveEngineActive()
+    fun isAdBlockEngineActive(): Boolean = AdBlockNativeRuleLoader.isAdBlockEngineActive()
 
     fun getCompiledRuleCount(): Int = AdBlockNativeRuleLoader.getCompiledRuleCount()
 
@@ -95,7 +95,7 @@ object AdBlockEngine {
     fun getCosmeticScriptlet(pageUrl: String): String? = AdBlockCosmeticScripts.getCosmeticScriptlet(pageUrl = pageUrl)
 
     fun getFingerprintingProtectionScript(
-        mode: BraveFingerprintingMode,
+        mode: ShieldsFingerprintingMode,
         sendDoNotTrack: Boolean,
         blockWebRtcLeaks: Boolean = false
     ): String? = AdBlockCosmeticScripts.getFingerprintingProtectionScript(mode = mode, sendDoNotTrack = sendDoNotTrack, blockWebRtcLeaks = blockWebRtcLeaks)

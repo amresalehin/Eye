@@ -2,7 +2,7 @@ package com.amresalehin.emregallery.ai.ocr.vlm
 
 import android.content.Context
 import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.CustomAiClient
+import com.amresalehin.emregallery.ai.client.AiClient
 import com.amresalehin.emregallery.ai.client.TruncatedJson
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
 import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
@@ -114,10 +114,10 @@ object AiOcrEnricher {
         ws     ::= [ \t\n\r]*
     """.trimIndent()
 
-    fun installedModels(context: Context): List<DeepReadModel> =
-        DeepReadModel.GENERAL_VISION_PRIORITY.filter { model ->
+    fun installedModels(context: Context): List<VlmOcrModel> =
+        VlmOcrModel.GENERAL_VISION_PRIORITY.filter { model ->
             !model.isOnnxFlorence2 &&
-                DeepReadModelManager.isValidGgufFile(DeepReadModelManager.ggufFile(context, model))
+                VlmModelManager.isValidGgufFile(VlmModelManager.ggufFile(context, model))
         }
 
     fun previewEnrichmentPrompt(
@@ -135,7 +135,7 @@ object AiOcrEnricher {
     suspend fun enrichTextWithConfiguredProvider(
         context: Context,
         rawOcrText: String,
-        backend: DeepReadBackend = LlamaCppBridge
+        backend: VlmOcrBackend = LlamaCppBridge
     ): AiOcrEnrichment {
         val trimmedInput = rawOcrText.trim()
         if (trimmedInput.isEmpty()) {
@@ -166,7 +166,7 @@ object AiOcrEnricher {
                     finalPromptOverride = getCustomFinalPromptOverride(context)
                 )
                 val customSystemPrompt = getCustomSystemPrompt(context).trim().ifBlank { null }
-                val rawJson = CustomAiClient.shared.streamChat(
+                val rawJson = AiClient.shared.streamChat(
                     config = config,
                     messages = listOf(AiChatMessage("user", prompt)),
                     systemPrompt = customSystemPrompt,
@@ -191,14 +191,14 @@ object AiOcrEnricher {
     fun enrichText(
         context: Context,
         rawOcrText: String,
-        model: DeepReadModel = installedModels(context).firstOrNull() ?: DeepReadModel.LFM2_5_VL_450M,
-        backend: DeepReadBackend = LlamaCppBridge
+        model: VlmOcrModel = installedModels(context).firstOrNull() ?: VlmOcrModel.LFM2_5_VL_450M,
+        backend: VlmOcrBackend = LlamaCppBridge
     ): AiOcrEnrichment {
         require(model.supportsGeneralVision && !model.isOnnxFlorence2) {
             "${model.shortName} cannot run text-only AI OCR enrichment. Download a GGUF local VLM (e.g. LFM2.5-VL 450M, SmolVLM2 500M, Qwen3.5 0.8B, or Phi-4 Multimodal)."
         }
-        val gguf = DeepReadModelManager.ggufFile(context, model)
-        require(DeepReadModelManager.isValidGgufFile(gguf)) {
+        val gguf = VlmModelManager.ggufFile(context, model)
+        require(VlmModelManager.isValidGgufFile(gguf)) {
             "${model.title} is not downloaded. Install it in AI & API Key Settings → Models."
         }
         require(backend.isAvailable()) {
@@ -240,7 +240,7 @@ object AiOcrEnricher {
     }
 
     fun toOcrLanguageResult(enrichment: AiOcrEnrichment): OcrLanguageResult {
-        val modelName = DeepReadModel.entries.firstOrNull {
+        val modelName = VlmOcrModel.entries.firstOrNull {
             it.id.equals(enrichment.modelId, ignoreCase = true)
         }?.shortName ?: enrichment.modelId.ifBlank { "AI" }
         val formattedText = buildFormattedDisplayText(enrichment)

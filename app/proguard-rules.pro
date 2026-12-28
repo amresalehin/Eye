@@ -140,7 +140,7 @@
 }
 
 # Bundled Brave adblock-rust JNI bridge
--keep class com.amresalehin.emregallery.browser.adblock.BraveAdBlockNative {
+-keep class com.amresalehin.emregallery.browser.adblock.AdBlockNative {
     native <methods>;
     *;
 }

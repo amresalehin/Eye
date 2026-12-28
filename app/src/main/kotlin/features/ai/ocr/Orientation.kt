@@ -249,7 +249,7 @@ object OcrOrientationHelper {
         prioritizeCandidateRotations(forcePreferSideways || isLikelySideways(bitmap))
 
     /**
-     * Lightweight pre-rotation detector for heavy engines like [com.amresalehin.emregallery.ocr.vlm.DeepReadOcrEngine].
+     * Lightweight pre-rotation detector for heavy engines like [com.amresalehin.emregallery.ocr.vlm.VlmOcrEngine].
      * Uses a fast ML Kit Latin probe on a downscaled copy (<= 720px) so a sideways or upside-down
      * document is rotated upright *once* before expensive VLM inference.
      * Always fails open to 0° if ML Kit is unavailable.

@@ -5,7 +5,7 @@ import android.webkit.CookieManager
 import android.webkit.WebStorage
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
-import com.amresalehin.emregallery.backup.IntelligenceBackupManager
+import com.amresalehin.emregallery.backup.AiBackupManager
 import com.amresalehin.emregallery.gallery.map.PhotoMapBackgroundIndexer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -59,7 +59,7 @@ internal object AppStorageCategoryCleaner {
             if (!root.isDirectory) continue
             root.listFiles()?.forEach { entry ->
                 if (StoragePathMetrics.isCrashOrphanTempEntry(entry)) {
-                    if (entry.name == StoragePathMetrics.BACKUP_STAGING_DIR && IntelligenceBackupManager.isOperationInProgress()) {
+                    if (entry.name == StoragePathMetrics.BACKUP_STAGING_DIR && AiBackupManager.isOperationInProgress()) {
                         return@forEach
                     }
                     // For directories (e.g. emre_backup_staging), check the newest nested file

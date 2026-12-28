@@ -105,7 +105,7 @@ internal fun AiProvidersScreen(
 ) {
     val scope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
-    val aiClient = CustomAiClient.shared
+    val aiClient = AiClient.shared
 
     val configuredProviders = remember(providers) { providers.filter { it.isConfigured } }
     val remoteProviders = remember(providers) {

@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * with optional PBKDF2 + AES-256-GCM passphrase encryption and automatic cross-device
  * MediaStore URI remapping.
  */
-object IntelligenceBackupManager {
+object AiBackupManager {
 
     private val operationMutex = Mutex()
     private val activeOperations = AtomicInteger(0)

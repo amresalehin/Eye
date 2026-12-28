@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Build
 import android.util.Base64
-import com.amresalehin.emregallery.imagestudio.ImageToolboxEngine.EncodedImageBytes
+import com.amresalehin.emregallery.imagestudio.ImageStudioEngine.EncodedImageBytes
 import com.amresalehin.emregallery.imagestudio.OutputImageFormat
 import com.amresalehin.emregallery.imagestudio.PaletteColorSwatch
 import java.io.ByteArrayOutputStream

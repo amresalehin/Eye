@@ -11,7 +11,7 @@ import kotlin.math.min
  * Jsoup DOM Readability scoring, boilerplate noise pruning, StackExchange Q&A extraction,
  * and hero-image resolution.
  */
-internal object ReadItLaterArticleExtractor {
+internal object BookmarkArticleExtractor {
 
     private val NEGATIVE_HINT_REGEX = Regex(
         """(comment|combx|disqus|foot|header|menu|meta|nav|rss|shoutbox|sidebar|sponsor|ad-break|agegate|pagination|pager|popup|promo|related|recommend|share|social|cookie|consent|newsletter|subscribe|modal|banner|breadcrumb|toolbar|widget)""",
@@ -25,49 +25,49 @@ internal object ReadItLaterArticleExtractor {
 
     fun extractArticleWithJsoup(html: String, baseUrl: String? = null): ExtractedWebPage {
         val doc = Jsoup.parse(html, baseUrl.orEmpty())
-        val jsonLd = ReadItLaterMetadataExtractor.extractJsonLdMetadata(doc)
+        val jsonLd = BookmarkMetadataExtractor.extractJsonLdMetadata(doc)
 
-        val title = ReadItLaterParserUtils.firstNonBlank(
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "og:title"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "twitter:title"),
+        val title = BookmarkParserUtils.firstNonBlank(
+            BookmarkMetadataExtractor.metaContent(doc, "property", "og:title"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "twitter:title"),
             jsonLd.title,
             doc.selectFirst("h1")?.text()?.trim(),
             doc.title().trim()
         )
-        val description = ReadItLaterParserUtils.firstNonBlank(
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "og:description"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "twitter:description"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "description"),
+        val description = BookmarkParserUtils.firstNonBlank(
+            BookmarkMetadataExtractor.metaContent(doc, "property", "og:description"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "twitter:description"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "description"),
             jsonLd.description
         )
-        val rawImage = ReadItLaterParserUtils.firstNonBlank(
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "og:image:secure_url"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "og:image"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "og:image:url"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "og:image"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "twitter:image"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "twitter:image:src"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "twitter:image"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "itemprop", "image"),
+        val rawImage = BookmarkParserUtils.firstNonBlank(
+            BookmarkMetadataExtractor.metaContent(doc, "property", "og:image:secure_url"),
+            BookmarkMetadataExtractor.metaContent(doc, "property", "og:image"),
+            BookmarkMetadataExtractor.metaContent(doc, "property", "og:image:url"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "og:image"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "twitter:image"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "twitter:image:src"),
+            BookmarkMetadataExtractor.metaContent(doc, "property", "twitter:image"),
+            BookmarkMetadataExtractor.metaContent(doc, "itemprop", "image"),
             doc.selectFirst("link[rel=image_src]")?.attr("href")?.trim()?.takeIf { it.isNotBlank() },
             jsonLd.imageUrl
         )
-        var imageUrl = ReadItLaterParserUtils.resolveUrl(baseUrl, rawImage)
-        val author = ReadItLaterParserUtils.firstNonBlank(
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "author"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "article:author"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "twitter:creator"),
+        var imageUrl = BookmarkParserUtils.resolveUrl(baseUrl, rawImage)
+        val author = BookmarkParserUtils.firstNonBlank(
+            BookmarkMetadataExtractor.metaContent(doc, "name", "author"),
+            BookmarkMetadataExtractor.metaContent(doc, "property", "article:author"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "twitter:creator"),
             jsonLd.author
         )
-        val siteName = ReadItLaterParserUtils.firstNonBlank(
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "og:site_name"),
+        val siteName = BookmarkParserUtils.firstNonBlank(
+            BookmarkMetadataExtractor.metaContent(doc, "property", "og:site_name"),
             jsonLd.siteName
         )
-        val publishedIso = ReadItLaterParserUtils.firstNonBlank(
-            ReadItLaterMetadataExtractor.metaContent(doc, "property", "article:published_time"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "pubdate"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "publishdate"),
-            ReadItLaterMetadataExtractor.metaContent(doc, "name", "date"),
+        val publishedIso = BookmarkParserUtils.firstNonBlank(
+            BookmarkMetadataExtractor.metaContent(doc, "property", "article:published_time"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "pubdate"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "publishdate"),
+            BookmarkMetadataExtractor.metaContent(doc, "name", "date"),
             doc.selectFirst("time[datetime]")?.attr("datetime")?.trim(),
             jsonLd.publishedIso
         )
@@ -93,9 +93,9 @@ internal object ReadItLaterArticleExtractor {
             if (imageUrl.isNullOrBlank()) {
                 imageUrl = extractHeroImageFromElement(contentRoot, baseUrl)
             }
-            val rawMd = ReadItLaterHtmlToMarkdown.renderElementToMarkdown(contentRoot, baseUrl)
-            ReadItLaterHtmlToMarkdown.normalizeMarkdownSpacing(rawMd)
-        }.take(ReadItLaterParserUtils.MAX_CLIP_MARKDOWN_CHARS)
+            val rawMd = BookmarkHtmlToMarkdown.renderElementToMarkdown(contentRoot, baseUrl)
+            BookmarkHtmlToMarkdown.normalizeMarkdownSpacing(rawMd)
+        }.take(BookmarkParserUtils.MAX_CLIP_MARKDOWN_CHARS)
 
         val fallbackDesc = description ?: markdown
             .lineSequence()
@@ -120,18 +120,18 @@ internal object ReadItLaterArticleExtractor {
                 ?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
                 ?.select("source")
                 ?.firstNotNullOfOrNull { s ->
-                    ReadItLaterParserUtils.parseFirstSrcsetUrl(s.attr("srcset")) ?: ReadItLaterParserUtils.parseFirstSrcsetUrl(s.attr("data-srcset"))
+                    BookmarkParserUtils.parseFirstSrcsetUrl(s.attr("srcset")) ?: BookmarkParserUtils.parseFirstSrcsetUrl(s.attr("data-srcset"))
                 }
-            val rawSrc = ReadItLaterParserUtils.firstNonBlank(
+            val rawSrc = BookmarkParserUtils.firstNonBlank(
                 img.attr("data-src"),
                 img.attr("data-original"),
                 img.attr("data-lazy-src"),
                 pictureSource,
-                ReadItLaterParserUtils.parseFirstSrcsetUrl(img.attr("srcset")),
-                ReadItLaterParserUtils.parseFirstSrcsetUrl(img.attr("data-srcset")),
+                BookmarkParserUtils.parseFirstSrcsetUrl(img.attr("srcset")),
+                BookmarkParserUtils.parseFirstSrcsetUrl(img.attr("data-srcset")),
                 img.attr("src")
             ) ?: continue
-            val resolved = ReadItLaterParserUtils.resolveUrl(baseUrl, rawSrc) ?: continue
+            val resolved = BookmarkParserUtils.resolveUrl(baseUrl, rawSrc) ?: continue
             if (!resolved.startsWith("http://", true) && !resolved.startsWith("https://", true)) continue
             val lower = resolved.lowercase(Locale.ROOT)
             if (lower.substringBefore('?').endsWith(".svg")) continue
@@ -159,7 +159,7 @@ internal object ReadItLaterArticleExtractor {
         val sb = StringBuilder()
         sb.appendLine("## Question")
         sb.appendLine()
-        sb.appendLine(ReadItLaterHtmlToMarkdown.normalizeMarkdownSpacing(ReadItLaterHtmlToMarkdown.renderElementToMarkdown(questionBody, baseUrl)))
+        sb.appendLine(BookmarkHtmlToMarkdown.normalizeMarkdownSpacing(BookmarkHtmlToMarkdown.renderElementToMarkdown(questionBody, baseUrl)))
         val answers = doc.select("#answers .answer")
         if (answers.isNotEmpty()) {
             sb.appendLine()
@@ -176,7 +176,7 @@ internal object ReadItLaterArticleExtractor {
                 sb.appendLine()
                 sb.appendLine(badge)
                 sb.appendLine()
-                sb.appendLine(ReadItLaterHtmlToMarkdown.normalizeMarkdownSpacing(ReadItLaterHtmlToMarkdown.renderElementToMarkdown(ansBody, baseUrl)))
+                sb.appendLine(BookmarkHtmlToMarkdown.normalizeMarkdownSpacing(BookmarkHtmlToMarkdown.renderElementToMarkdown(ansBody, baseUrl)))
             }
         }
         return sb.toString().trim().takeIf { it.length > 60 }

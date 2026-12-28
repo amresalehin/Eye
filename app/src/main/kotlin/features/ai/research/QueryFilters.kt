@@ -8,7 +8,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
 import java.util.Locale
 
-data class KhojDateBounds(
+data class ResearchDateBounds(
     val startInclusiveMillis: Long?,
     val endExclusiveMillis: Long?
 ) {
@@ -24,10 +24,10 @@ data class KhojDateBounds(
     }
 }
 
-data class ParsedKhojQuery(
+data class ParsedResearchQuery(
     val rawQuery: String,
     val cleanQuery: String,
-    val dateBounds: KhojDateBounds?,
+    val dateBounds: ResearchDateBounds?,
     val requiredFileGlobs: List<String>,
     val excludedFileGlobs: List<String>,
     val requiredTerms: List<String>,
@@ -51,7 +51,7 @@ data class ParsedKhojQuery(
  * - File filters: `file:"notes/<glob>.md"`, `-file:"archive/<glob>"`
  * - Word/phrase filters: `+"exact phrase"`, `-"blocked"`
  */
-object EmreKhojQueryFilters {
+object ResearchQueryFilters {
 
     private val DATE_FILTER_REGEX = Regex("""dt([:><=]{1,2})["'‘’](.*?)["'‘’]""")
     private val REQUIRED_FILE_REGEX = Regex("""(?<!-)file:["'‘’](.+?)["'‘’]""")
@@ -107,7 +107,7 @@ object EmreKhojQueryFilters {
         rawQuery: String,
         nowMillis: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): ParsedKhojQuery {
+    ): ParsedResearchQuery {
         val filterTerms = ArrayList<String>()
 
         val dateMatches = DATE_FILTER_REGEX.findAll(rawQuery).toList()
@@ -134,7 +134,7 @@ object EmreKhojQueryFilters {
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
 
-        return ParsedKhojQuery(
+        return ParsedResearchQuery(
             rawQuery = rawQuery,
             cleanQuery = cleanQuery,
             dateBounds = dateBounds,
@@ -147,7 +147,7 @@ object EmreKhojQueryFilters {
     }
 
     fun matches(
-        parsed: ParsedKhojQuery,
+        parsed: ParsedResearchQuery,
         filePath: String,
         content: String,
         modifiedAtMillis: Long? = null,
@@ -253,7 +253,7 @@ object EmreKhojQueryFilters {
         matches: List<MatchResult>,
         nowMillis: Long,
         zoneId: ZoneId
-    ): KhojDateBounds? {
+    ): ResearchDateBounds? {
         if (matches.isEmpty()) return null
         var effectiveStart: Long? = null
         var effectiveEnd: Long? = null
@@ -284,7 +284,7 @@ object EmreKhojQueryFilters {
         if (effectiveStart != null && effectiveEnd != null && effectiveStart > effectiveEnd) {
             return null
         }
-        return KhojDateBounds(effectiveStart, effectiveEnd)
+        return ResearchDateBounds(effectiveStart, effectiveEnd)
     }
 
     internal fun parseDateExpressionRange(

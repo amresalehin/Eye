@@ -261,8 +261,8 @@ private val MARKUP_SWATCHES = listOf(
 )
 
 @Composable
-fun ImageToolboxScreen(
-    request: ImageToolboxRequest,
+fun ImageStudioScreen(
+    request: ImageStudioRequest,
     allGalleryMedia: List<MediaItem>,
     onBack: () -> Unit,
     onSaved: (result: ToolboxSaveResult, returnToViewer: Boolean) -> Unit,
@@ -281,12 +281,12 @@ fun ImageToolboxScreen(
     var activeTool by remember(request) {
         mutableStateOf(
             request.initialTool ?: when {
-                request.items.size == 1 -> ImageToolboxTool.SINGLE_EDIT
+                request.items.size == 1 -> ImageStudioTool.SINGLE_EDIT
                 else -> null
             }
         )
     }
-    var selectedCategory by remember { mutableStateOf(ImageToolboxCategory.ALL) }
+    var selectedCategory by remember { mutableStateOf(ImageStudioCategory.ALL) }
     var showPickerSheet by remember { mutableStateOf(false) }
     var pickerAllowMultiple by remember { mutableStateOf(true) }
 
@@ -322,7 +322,7 @@ fun ImageToolboxScreen(
     var primaryLoadFailed by remember { mutableStateOf(false) }
     var lastPrimaryUri by remember { mutableStateOf<String?>(null) }
     var renderedStrokeCount by remember { mutableIntStateOf(0) }
-    var previousTool by remember { mutableStateOf<ImageToolboxTool?>(activeTool) }
+    var previousTool by remember { mutableStateOf<ImageStudioTool?>(activeTool) }
     var watermarkLogoBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pickingWatermarkLogo by remember { mutableStateOf(false) }
     var gridSplitOptions by remember { mutableStateOf(GridSplitOptions()) }
@@ -475,7 +475,7 @@ fun ImageToolboxScreen(
         watermarkLogoBitmap = if (logoUri.isNullOrBlank()) {
             null
         } else {
-            ImageToolboxEngine.decodeBitmap(context, logoUri, maxEdgePx = 512)
+            ImageStudioEngine.decodeBitmap(context, logoUri, maxEdgePx = 512)
         }
     }
 
@@ -486,7 +486,7 @@ fun ImageToolboxScreen(
             pdfPageCount = 0
         } else {
             val (preview, count) = runCatching {
-                ImageToolboxEngine.renderPdfPreviewPage(context, uri, pageIndex = 0)
+                ImageStudioEngine.renderPdfPreviewPage(context, uri, pageIndex = 0)
             }.getOrDefault(null to 0)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             pdfPreviewBitmap = preview
@@ -516,7 +516,7 @@ fun ImageToolboxScreen(
             }
         }
 
-        val decodedFirst = first?.let { ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 1280) }
+        val decodedFirst = first?.let { ImageStudioEngine.decodeBitmap(context, it.uri, maxEdgePx = 1280) }
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         renderedPreviewTransform = TransformState()
         primarySourceBitmap = decodedFirst
@@ -529,14 +529,14 @@ fun ImageToolboxScreen(
             heightInput = realH.toString()
             resizeOptions = resizeOptions.copy(widthPx = realW, heightPx = realH)
             paletteSwatches = withContext(Dispatchers.Default) {
-                ImageToolboxEngine.extractDominantPalette(decodedFirst, maxColors = 8)
+                ImageStudioEngine.extractDominantPalette(decodedFirst, maxColors = 8)
             }
         } else {
             paletteSwatches = emptyList()
         }
 
         val second = selectedItems.getOrNull(1)
-        val decodedSecond = second?.let { ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 1080) }
+        val decodedSecond = second?.let { ImageStudioEngine.decodeBitmap(context, it.uri, maxEdgePx = 1080) }
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         secondarySourceBitmap = decodedSecond
     }
@@ -553,16 +553,16 @@ fun ImageToolboxScreen(
 
         val snapshotToRender = snapshot
         val logoToRender = watermarkLogoBitmap
-        val isResizePreview = activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
-            activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
-            (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.RESIZE)
+        val isResizePreview = activeTool == ImageStudioTool.RESIZE_COMPRESS ||
+            activeTool == ImageStudioTool.WEIGHT_RESIZE ||
+            (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.RESIZE)
 
         val rendered = withContext(Dispatchers.Default) {
-            val edited = ImageToolboxEngine.renderStudioSnapshot(src, snapshotToRender, logoToRender, draftPreview = true)
+            val edited = ImageStudioEngine.renderStudioSnapshot(src, snapshotToRender, logoToRender, draftPreview = true)
             if (!isResizePreview) {
                 edited
             } else {
-                val (targetWidth, targetHeight) = ImageToolboxEngine.computeTargetDimensions(
+                val (targetWidth, targetHeight) = ImageStudioEngine.computeTargetDimensions(
                     edited.width,
                     edited.height,
                     resizeOptions
@@ -594,7 +594,7 @@ fun ImageToolboxScreen(
         renderedPreviewBitmap = rendered
         renderedPreviewTransform = snapshotToRender.transform
         renderedStrokeCount = snapshotToRender.strokes.size
-        if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DEVELOP) {
+        if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DEVELOP) {
             developHistogram = withContext(Dispatchers.Default) {
                 EmreDevelopEngine.computeHistogram(rendered)
             }
@@ -608,16 +608,16 @@ fun ImageToolboxScreen(
 
     // Render live Collage/Stitch preview when active
     LaunchedEffect(activeTool, selectedItems, collageOptions) {
-        if (activeTool != ImageToolboxTool.COLLAGE_STITCH || selectedItems.size < 2) {
+        if (activeTool != ImageStudioTool.COLLAGE_STITCH || selectedItems.size < 2) {
             collagePreviewBitmap = null
             return@LaunchedEffect
         }
         val composed = withContext(Dispatchers.IO) {
             val loaded = selectedItems.take(9).mapNotNull {
-                ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 960)
+                ImageStudioEngine.decodeBitmap(context, it.uri, maxEdgePx = 960)
             }
             try {
-                ImageToolboxEngine.composeStitchOrCollage(
+                ImageStudioEngine.composeStitchOrCollage(
                     loaded,
                     collageOptions.copy(targetMaxEdgePx = 1080)
                 )
@@ -636,9 +636,9 @@ fun ImageToolboxScreen(
 
     // Sync resize mode when entering or leaving WEIGHT_RESIZE
     LaunchedEffect(activeTool) {
-        if (activeTool == ImageToolboxTool.WEIGHT_RESIZE) {
+        if (activeTool == ImageStudioTool.WEIGHT_RESIZE) {
             resizeOptions = resizeOptions.copy(mode = ResizeMode.TARGET_SIZE_KB)
-        } else if (previousTool == ImageToolboxTool.WEIGHT_RESIZE && resizeOptions.mode == ResizeMode.TARGET_SIZE_KB) {
+        } else if (previousTool == ImageStudioTool.WEIGHT_RESIZE && resizeOptions.mode == ResizeMode.TARGET_SIZE_KB) {
             resizeOptions = resizeOptions.copy(mode = ResizeMode.KEEP_SIZE)
         }
         previousTool = activeTool
@@ -656,13 +656,13 @@ fun ImageToolboxScreen(
 
     fun triggerSaveAction() {
         val tool = activeTool ?: return
-        val effectiveTool = if (tool == ImageToolboxTool.SINGLE_EDIT) {
+        val effectiveTool = if (tool == ImageStudioTool.SINGLE_EDIT) {
             when (studioSubTab) {
-                StudioSubTab.SPLIT -> ImageToolboxTool.IMAGE_SPLITTER
-                StudioSubTab.PDF -> ImageToolboxTool.PDF_EXPORT
-                StudioSubTab.ZIP -> ImageToolboxTool.ZIP_EXPORT
-                StudioSubTab.BASE64 -> ImageToolboxTool.BASE64_UTILS
-                StudioSubTab.RESIZE -> ImageToolboxTool.RESIZE_COMPRESS
+                StudioSubTab.SPLIT -> ImageStudioTool.IMAGE_SPLITTER
+                StudioSubTab.PDF -> ImageStudioTool.PDF_EXPORT
+                StudioSubTab.ZIP -> ImageStudioTool.ZIP_EXPORT
+                StudioSubTab.BASE64 -> ImageStudioTool.BASE64_UTILS
+                StudioSubTab.RESIZE -> ImageStudioTool.RESIZE_COMPRESS
                 else -> tool
             }
         } else {
@@ -674,19 +674,19 @@ fun ImageToolboxScreen(
             batchProgress = null
             try {
                 val result = when (effectiveTool) {
-                    ImageToolboxTool.COLLAGE_STITCH -> {
+                    ImageStudioTool.COLLAGE_STITCH -> {
                         if (selectedItems.isEmpty()) error("Select at least one image")
                         val fullBitmaps = withContext(Dispatchers.IO) {
                             selectedItems.take(9).mapNotNull {
-                                ImageToolboxEngine.decodeBitmap(context, it.uri, maxEdgePx = 2048)
+                                ImageStudioEngine.decodeBitmap(context, it.uri, maxEdgePx = 2048)
                             }
                         }
                         try {
                             val composed = withContext(Dispatchers.Default) {
-                                ImageToolboxEngine.composeStitchOrCollage(fullBitmaps, collageOptions)
+                                ImageStudioEngine.composeStitchOrCollage(fullBitmaps, collageOptions)
                             } ?: error("Could not compose collage")
                             try {
-                                ImageToolboxEngine.saveBitmapToGallery(
+                                ImageStudioEngine.saveBitmapToGallery(
                                     context = context,
                                     bitmap = composed,
                                     baseName = "collage",
@@ -703,8 +703,8 @@ fun ImageToolboxScreen(
                         }
                     }
 
-                    ImageToolboxTool.PDF_EXPORT -> {
-                        ImageToolboxEngine.exportImagesToPdf(
+                    ImageStudioTool.PDF_EXPORT -> {
+                        ImageStudioEngine.exportImagesToPdf(
                             context = context,
                             items = selectedItems,
                             pageSizing = pdfPageSizing,
@@ -713,9 +713,9 @@ fun ImageToolboxScreen(
                         )
                     }
 
-                    ImageToolboxTool.BASE64_UTILS -> {
+                    ImageStudioTool.BASE64_UTILS -> {
                         val bmp = decodedBase64Bitmap ?: error("Decode a valid Base64 image first")
-                        ImageToolboxEngine.saveBitmapToGallery(
+                        ImageStudioEngine.saveBitmapToGallery(
                             context = context,
                             bitmap = bmp,
                             baseName = "base64_decoded",
@@ -725,9 +725,9 @@ fun ImageToolboxScreen(
                         )
                     }
 
-                    ImageToolboxTool.IMAGE_SPLITTER -> {
+                    ImageStudioTool.IMAGE_SPLITTER -> {
                         val first = selectedItems.firstOrNull() ?: error("Select an image to split")
-                        ImageToolboxEngine.exportSplitGridToGallery(
+                        ImageStudioEngine.exportSplitGridToGallery(
                             context = context,
                             item = first,
                             options = gridSplitOptions,
@@ -737,9 +737,9 @@ fun ImageToolboxScreen(
                         )
                     }
 
-                    ImageToolboxTool.PDF_TO_IMAGES -> {
+                    ImageStudioTool.PDF_TO_IMAGES -> {
                         val uri = selectedPdfUri ?: error("Select a PDF file first")
-                        ImageToolboxEngine.extractPdfPagesToGallery(
+                        ImageStudioEngine.extractPdfPagesToGallery(
                             context = context,
                             pdfUri = uri,
                             options = pdfExtractOptions,
@@ -747,9 +747,9 @@ fun ImageToolboxScreen(
                         )
                     }
 
-                    ImageToolboxTool.ZIP_EXPORT -> {
+                    ImageStudioTool.ZIP_EXPORT -> {
                         if (selectedItems.isEmpty()) error("Select at least one image")
-                        ImageToolboxEngine.exportImagesToZip(
+                        ImageStudioEngine.exportImagesToZip(
                             context = context,
                             items = selectedItems,
                             snapshot = snapshot,
@@ -761,12 +761,12 @@ fun ImageToolboxScreen(
                     else -> {
                         if (selectedItems.isEmpty()) error("Select at least one image")
                         val effectiveResizeOptions = when (effectiveTool) {
-                            ImageToolboxTool.SINGLE_EDIT,
-                            ImageToolboxTool.RESIZE_COMPRESS,
-                            ImageToolboxTool.WEIGHT_RESIZE -> resizeOptions
+                            ImageStudioTool.SINGLE_EDIT,
+                            ImageStudioTool.RESIZE_COMPRESS,
+                            ImageStudioTool.WEIGHT_RESIZE -> resizeOptions
                             else -> ResizeConvertOptions(preserveExif = resizeOptions.preserveExif)
                         }
-                        ImageToolboxEngine.runBatchEdit(
+                        ImageStudioEngine.runBatchEdit(
                             context = context,
                             items = selectedItems,
                             snapshot = snapshot,
@@ -780,7 +780,7 @@ fun ImageToolboxScreen(
                     result,
                     request.returnToViewerOnSave &&
                         selectedItems.size == 1 &&
-                        effectiveTool !in setOf(ImageToolboxTool.PDF_EXPORT, ImageToolboxTool.PDF_TO_IMAGES, ImageToolboxTool.ZIP_EXPORT, ImageToolboxTool.IMAGE_SPLITTER)
+                        effectiveTool !in setOf(ImageStudioTool.PDF_EXPORT, ImageStudioTool.PDF_TO_IMAGES, ImageStudioTool.ZIP_EXPORT, ImageStudioTool.IMAGE_SPLITTER)
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -794,10 +794,10 @@ fun ImageToolboxScreen(
     }
 
     val canSaveCurrentTool = when {
-        activeTool == null || activeTool == ImageToolboxTool.COMPARE || activeTool == ImageToolboxTool.COLOR_PALETTE -> false
-        activeTool == ImageToolboxTool.BASE64_UTILS || (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) -> decodedBase64Bitmap != null
-        activeTool == ImageToolboxTool.PDF_TO_IMAGES -> selectedPdfUri != null && pdfPageCount > 0
-        activeTool == ImageToolboxTool.COLLAGE_STITCH -> selectedItems.size >= 2
+        activeTool == null || activeTool == ImageStudioTool.COMPARE || activeTool == ImageStudioTool.COLOR_PALETTE -> false
+        activeTool == ImageStudioTool.BASE64_UTILS || (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) -> decodedBase64Bitmap != null
+        activeTool == ImageStudioTool.PDF_TO_IMAGES -> selectedPdfUri != null && pdfPageCount > 0
+        activeTool == ImageStudioTool.COLLAGE_STITCH -> selectedItems.size >= 2
         else -> selectedItems.isNotEmpty() && !(selectedItems.size == 1 && primaryLoadFailed)
     }
 
@@ -812,10 +812,10 @@ fun ImageToolboxScreen(
             // HUB MODE
             // =============================================================
             val visibleTools = remember(selectedCategory) {
-                if (selectedCategory == ImageToolboxCategory.ALL) {
-                    ImageToolboxTool.entries
+                if (selectedCategory == ImageStudioCategory.ALL) {
+                    ImageStudioTool.entries
                 } else {
-                    ImageToolboxTool.entries.filter { it.category == selectedCategory }
+                    ImageStudioTool.entries.filter { it.category == selectedCategory }
                 }
             }
 
@@ -899,7 +899,7 @@ fun ImageToolboxScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         when (activeTool) {
-                            ImageToolboxTool.CROP_ROTATE -> {
+                            ImageStudioTool.CROP_ROTATE -> {
                                 val bmp = primarySourceBitmap
                                 if (bmp != null) {
                                     InteractiveCropPreview(
@@ -927,7 +927,7 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            ImageToolboxTool.DRAW_MARKUP -> {
+                            ImageStudioTool.DRAW_MARKUP -> {
                                 val bmp = renderedPreviewBitmap ?: primarySourceBitmap
                                 if (bmp != null) {
                                     val pendingStrokes = if (snapshot.strokes.size > renderedStrokeCount) {
@@ -955,7 +955,7 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            ImageToolboxTool.COLLAGE_STITCH -> {
+                            ImageStudioTool.COLLAGE_STITCH -> {
                                 val bmp = collagePreviewBitmap
                                 if (bmp != null) {
                                     BitmapPreviewCard(bitmap = bmp)
@@ -967,7 +967,7 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            ImageToolboxTool.COMPARE -> {
+                            ImageStudioTool.COMPARE -> {
                                 val left = primarySourceBitmap
                                 val right = secondarySourceBitmap ?: renderedPreviewBitmap
                                 if (left != null && right != null) {
@@ -980,7 +980,7 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            ImageToolboxTool.COLOR_PALETTE -> {
+                            ImageStudioTool.COLOR_PALETTE -> {
                                 val bmp = primarySourceBitmap
                                 if (bmp != null) {
                                     EyedropperPreview(
@@ -988,7 +988,7 @@ fun ImageToolboxScreen(
                                         samplePoint = sampledPoint,
                                         onSample = { pt ->
                                             sampledPoint = pt
-                                            sampledSwatch = ImageToolboxEngine.samplePixelColor(bmp, pt.x, pt.y)
+                                            sampledSwatch = ImageStudioEngine.samplePixelColor(bmp, pt.x, pt.y)
                                         }
                                     )
                                 } else {
@@ -999,14 +999,14 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            ImageToolboxTool.BASE64_UTILS -> {
+                            ImageStudioTool.BASE64_UTILS -> {
                                 val bmp = decodedBase64Bitmap ?: primarySourceBitmap
                                 if (bmp != null) {
                                     BitmapPreviewCard(bitmap = bmp)
                                 }
                             }
 
-                            ImageToolboxTool.IMAGE_SPLITTER -> {
+                            ImageStudioTool.IMAGE_SPLITTER -> {
                                 val bmp = primarySourceBitmap
                                 if (bmp != null) {
                                     GridSplitPreview(
@@ -1022,7 +1022,7 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            ImageToolboxTool.PDF_TO_IMAGES -> {
+                            ImageStudioTool.PDF_TO_IMAGES -> {
                                 val bmp = pdfPreviewBitmap
                                 if (bmp != null) {
                                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1056,7 +1056,7 @@ fun ImageToolboxScreen(
                                         modifier = Modifier.fillMaxSize(),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        val useImmediateTransform = activeTool == ImageToolboxTool.SINGLE_EDIT && !showOriginalCompare
+                                        val useImmediateTransform = activeTool == ImageStudioTool.SINGLE_EDIT && !showOriginalCompare
                                         val rotationDelta = if (useImmediateTransform) {
                                             (snapshot.transform.rotationDegrees - renderedPreviewTransform.rotationDegrees) +
                                                 (snapshot.transform.straightenDegrees - renderedPreviewTransform.straightenDegrees)
@@ -1066,7 +1066,7 @@ fun ImageToolboxScreen(
                                         val flipVerticalDelta = useImmediateTransform &&
                                             snapshot.transform.flipVertical != renderedPreviewTransform.flipVertical
 
-                                        if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP && primarySourceBitmap != null) {
+                                        if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP && primarySourceBitmap != null) {
                                             InteractiveCropPreview(
                                                 bitmap = primarySourceBitmap!!,
                                                 cropRect = snapshot.transform.cropRect,
@@ -1082,7 +1082,7 @@ fun ImageToolboxScreen(
                                                     ))
                                                 }
                                             )
-                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) {
+                                        } else if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) {
                                             val pendingStrokes = if (snapshot.strokes.size > renderedStrokeCount) {
                                                 snapshot.strokes.drop(renderedStrokeCount)
                                             } else {
@@ -1101,27 +1101,27 @@ fun ImageToolboxScreen(
                                                 flipHorizontal = flipHorizontalDelta,
                                                 flipVertical = flipVerticalDelta
                                             )
-                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE && primarySourceBitmap != null) {
+                                        } else if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE && primarySourceBitmap != null) {
                                             SplitComparePreview(
                                                 leftBitmap = primarySourceBitmap!!,
                                                 rightBitmap = renderedPreviewBitmap ?: primarySourceBitmap!!
                                             )
-                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PALETTE) {
+                                        } else if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PALETTE) {
                                             EyedropperPreview(
                                                 bitmap = displayBmp,
                                                 samplePoint = sampledPoint,
                                                 onSample = { pt ->
                                                     sampledPoint = pt
-                                                    sampledSwatch = ImageToolboxEngine.samplePixelColor(displayBmp, pt.x, pt.y)
+                                                    sampledSwatch = ImageStudioEngine.samplePixelColor(displayBmp, pt.x, pt.y)
                                                 }
                                             )
-                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.SPLIT) {
+                                        } else if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.SPLIT) {
                                             GridSplitPreview(
                                                 bitmap = displayBmp,
                                                 rows = gridSplitOptions.rows,
                                                 cols = gridSplitOptions.cols
                                             )
-                                        } else if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) {
+                                        } else if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) {
                                             BitmapPreviewCard(bitmap = decodedBase64Bitmap ?: displayBmp)
                                         } else {
                                             BitmapPreviewCard(
@@ -1132,7 +1132,7 @@ fun ImageToolboxScreen(
                                             )
                                         }
 
-                                        if (snapshot.hasChanges && !(activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab in setOf(StudioSubTab.CROP, StudioSubTab.DRAW, StudioSubTab.COMPARE, StudioSubTab.PALETTE, StudioSubTab.SPLIT, StudioSubTab.BASE64))) {
+                                        if (snapshot.hasChanges && !(activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab in setOf(StudioSubTab.CROP, StudioSubTab.DRAW, StudioSubTab.COMPARE, StudioSubTab.PALETTE, StudioSubTab.SPLIT, StudioSubTab.BASE64))) {
                                             ToolboxPillChip(
                                                 label = if (showOriginalCompare) "Original" else "Compare",
                                                 selected = showOriginalCompare,
@@ -1178,7 +1178,7 @@ fun ImageToolboxScreen(
                 }
 
                 // History is a dedicated scrollable view; all other tools retain the standard controls list.
-                if (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.HISTORY) {
+                if (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.HISTORY) {
                     StudioHistoryPanel(
                         entries = historyEvents.toList(),
                         activeCount = undoStack.size,
@@ -1207,8 +1207,8 @@ fun ImageToolboxScreen(
                     // Tool-specific Controls Panel
                     item(key = "controls_panel") {
                         when {
-                            activeTool == ImageToolboxTool.CROP_ROTATE ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP) -> {
+                            activeTool == ImageStudioTool.CROP_ROTATE ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.CROP) -> {
                                 CropTransformControls(
                                     snapshot = snapshot,
                                     imageWidth = primarySourceBitmap?.width ?: 1000,
@@ -1217,7 +1217,7 @@ fun ImageToolboxScreen(
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DEVELOP -> {
+                            activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DEVELOP -> {
                                 val hasCopied = remember(copiedRecipeVersion) {
                                     EmreDevelopRecipeClipboard.copiedRecipe != null
                                 }
@@ -1251,18 +1251,18 @@ fun ImageToolboxScreen(
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.FILTERS_ADJUST ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && (studioSubTab == StudioSubTab.FILTERS || studioSubTab == StudioSubTab.ADJUST)) -> {
+                            activeTool == ImageStudioTool.FILTERS_ADJUST ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && (studioSubTab == StudioSubTab.FILTERS || studioSubTab == StudioSubTab.ADJUST)) -> {
                                 FiltersAndAdjustControls(
                                     adjustments = snapshot.adjustments,
-                                    showFiltersFirst = activeTool == ImageToolboxTool.FILTERS_ADJUST || studioSubTab == StudioSubTab.FILTERS,
+                                    showFiltersFirst = activeTool == ImageStudioTool.FILTERS_ADJUST || studioSubTab == StudioSubTab.FILTERS,
                                     onChange = { nextAdj -> pushSnapshot(snapshot.copy(adjustments = nextAdj)) },
                                     onCommit = { nextAdj -> pushSnapshot(snapshot.copy(adjustments = nextAdj)) }
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.DRAW_MARKUP ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) -> {
+                            activeTool == ImageStudioTool.DRAW_MARKUP ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.DRAW) -> {
                                 DrawMarkupControls(
                                     activeTool = markupTool,
                                     onSelectTool = { markupTool = it },
@@ -1275,8 +1275,8 @@ fun ImageToolboxScreen(
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.WATERMARK ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.WATERMARK) -> {
+                            activeTool == ImageStudioTool.WATERMARK ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.WATERMARK) -> {
                                 WatermarkControls(
                                     watermark = snapshot.watermark,
                                     onChange = { wm -> pushSnapshot(snapshot.copy(watermark = wm)) },
@@ -1299,9 +1299,9 @@ fun ImageToolboxScreen(
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.RESIZE_COMPRESS ||
-                                activeTool == ImageToolboxTool.WEIGHT_RESIZE ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.RESIZE) -> {
+                            activeTool == ImageStudioTool.RESIZE_COMPRESS ||
+                                activeTool == ImageStudioTool.WEIGHT_RESIZE ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.RESIZE) -> {
                                 ResizeConvertControls(
                                     options = resizeOptions,
                                     widthInput = widthInput,
@@ -1343,15 +1343,15 @@ fun ImageToolboxScreen(
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.COLLAGE_STITCH -> {
+                            activeTool == ImageStudioTool.COLLAGE_STITCH -> {
                                 CollageStitchControls(
                                     options = collageOptions,
                                     onChange = { collageOptions = it }
                                 )
                             }
 
-                            activeTool == ImageToolboxTool.COLOR_PALETTE ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PALETTE) -> {
+                            activeTool == ImageStudioTool.COLOR_PALETTE ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PALETTE) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (sampledSwatch != null) {
                                         Text(
@@ -1380,8 +1380,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.PDF_EXPORT ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PDF) -> {
+                            activeTool == ImageStudioTool.PDF_EXPORT ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.PDF) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = "Page Size",
@@ -1406,8 +1406,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.IMAGE_SPLITTER ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.SPLIT) -> {
+                            activeTool == ImageStudioTool.IMAGE_SPLITTER ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.SPLIT) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = "Grid Presets (${gridSplitOptions.rows} × ${gridSplitOptions.cols} = ${gridSplitOptions.rows * gridSplitOptions.cols} tiles)",
@@ -1453,7 +1453,7 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.PDF_TO_IMAGES -> {
+                            activeTool == ImageStudioTool.PDF_TO_IMAGES -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     ToolboxPillChip(
                                         label = if (selectedPdfUri != null) "Change PDF ($pdfPageCount pages)" else "Choose PDF Document",
@@ -1479,8 +1479,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.ZIP_EXPORT ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.ZIP) -> {
+                            activeTool == ImageStudioTool.ZIP_EXPORT ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.ZIP) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
                                         text = "Archive ${selectedItems.size} ${if (selectedItems.size == 1) "image" else "images"} into a ZIP in Documents/EmreGallery",
@@ -1506,8 +1506,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.BASE64_UTILS ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) -> {
+                            activeTool == ImageStudioTool.BASE64_UTILS ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.BASE64) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1525,7 +1525,7 @@ fun ImageToolboxScreen(
                                                 } else {
                                                     scope.launch {
                                                         base64Text = withContext(Dispatchers.Default) {
-                                                            ImageToolboxEngine.encodeToBase64DataUri(bmp, resizeOptions.format, resizeOptions.quality)
+                                                            ImageStudioEngine.encodeToBase64DataUri(bmp, resizeOptions.format, resizeOptions.quality)
                                                         }
                                                         onShowMessage("Encoded ${base64Text.length} chars")
                                                     }
@@ -1540,7 +1540,7 @@ fun ImageToolboxScreen(
                                             onClick = {
                                                 scope.launch {
                                                     val decoded = withContext(Dispatchers.Default) {
-                                                        ImageToolboxEngine.decodeFromBase64(base64Text)
+                                                        ImageStudioEngine.decodeFromBase64(base64Text)
                                                     }
                                                     if (decoded != null) {
                                                         decodedBase64Bitmap = decoded
@@ -1572,8 +1572,8 @@ fun ImageToolboxScreen(
                                 }
                             }
 
-                            activeTool == ImageToolboxTool.COMPARE ||
-                                (activeTool == ImageToolboxTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE) -> Unit
+                            activeTool == ImageStudioTool.COMPARE ||
+                                (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.COMPARE) -> Unit
                         }
                     }
                 }
@@ -1629,7 +1629,7 @@ fun ImageToolboxScreen(
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            if (activeTool != ImageToolboxTool.SINGLE_EDIT) {
+                            if (activeTool != ImageStudioTool.SINGLE_EDIT) {
                                 Text(
                                     text = activeTool?.title ?: "Image Toolbox",
                                     style = MaterialTheme.typography.titleMedium,
@@ -1659,7 +1659,7 @@ fun ImageToolboxScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            if (activeTool != ImageToolboxTool.BASE64_UTILS) {
+                            if (activeTool != ImageStudioTool.BASE64_UTILS) {
                                 IconButton(
                                     onClick = {
                                         pickerAllowMultiple = activeTool!!.supportsBatch || activeTool!!.requiresMultipleImages
@@ -1677,7 +1677,7 @@ fun ImageToolboxScreen(
                                     )
                                 }
                             }
-                            if (selectedItems.size > 1 && activeTool != ImageToolboxTool.BASE64_UTILS) {
+                            if (selectedItems.size > 1 && activeTool != ImageStudioTool.BASE64_UTILS) {
                                 IconButton(
                                     onClick = { selectedItems = emptyList() },
                                     modifier = Modifier.size(36.dp)
@@ -1690,7 +1690,7 @@ fun ImageToolboxScreen(
                                     )
                                 }
                             }
-                            if (activeTool == ImageToolboxTool.SINGLE_EDIT && primarySourceBitmap != null) {
+                            if (activeTool == ImageStudioTool.SINGLE_EDIT && primarySourceBitmap != null) {
                                 IconButton(
                                     onClick = { showOriginalCompare = !showOriginalCompare },
                                     modifier = Modifier.size(36.dp)
@@ -1767,11 +1767,11 @@ fun ImageToolboxScreen(
                             } else if (canSaveCurrentTool) {
                                 ToolboxPillChip(
                                     label = when {
-                                        activeTool == ImageToolboxTool.PDF_EXPORT -> "Export PDF"
-                                        activeTool == ImageToolboxTool.PDF_TO_IMAGES -> "Extract ($pdfPageCount)"
-                                        activeTool == ImageToolboxTool.IMAGE_SPLITTER -> "Split (${gridSplitOptions.rows * gridSplitOptions.cols})"
-                                        activeTool == ImageToolboxTool.ZIP_EXPORT -> "Export ZIP"
-                                        selectedItems.size > 1 && activeTool != ImageToolboxTool.COLLAGE_STITCH -> "Run (${selectedItems.size})"
+                                        activeTool == ImageStudioTool.PDF_EXPORT -> "Export PDF"
+                                        activeTool == ImageStudioTool.PDF_TO_IMAGES -> "Extract ($pdfPageCount)"
+                                        activeTool == ImageStudioTool.IMAGE_SPLITTER -> "Split (${gridSplitOptions.rows * gridSplitOptions.cols})"
+                                        activeTool == ImageStudioTool.ZIP_EXPORT -> "Export ZIP"
+                                        selectedItems.size > 1 && activeTool != ImageStudioTool.COLLAGE_STITCH -> "Run (${selectedItems.size})"
                                         else -> "Save"
                                     },
                                     selected = true,
@@ -1808,7 +1808,7 @@ fun ImageToolboxScreen(
                 when (activeTool) {
                     null -> {
                         ToolboxAdaptiveBottomNavRow(
-                            items = ImageToolboxCategory.entries,
+                            items = ImageStudioCategory.entries,
                             key = { it.name },
                             label = { it.label },
                             icon = ::iconForCategory,
@@ -1817,7 +1817,7 @@ fun ImageToolboxScreen(
                         )
                     }
 
-                    ImageToolboxTool.SINGLE_EDIT -> {
+                    ImageStudioTool.SINGLE_EDIT -> {
                         ToolboxAdaptiveBottomNavRow(
                             items = StudioSubTab.entries,
                             key = { it.name },
@@ -1831,7 +1831,7 @@ fun ImageToolboxScreen(
 
                     else -> {
                         ToolboxAdaptiveBottomNavRow(
-                            items = ImageToolboxTool.entries,
+                            items = ImageStudioTool.entries,
                             key = { it.name },
                             label = { it.shortTitle },
                             icon = ::iconForTool,
@@ -2699,7 +2699,7 @@ private fun ResizeConvertControls(
     onOptionsChange: (ResizeConvertOptions) -> Unit
 ) {
     val computedDims = remember(sourceWidth, sourceHeight, options) {
-        ImageToolboxEngine.computeTargetDimensions(sourceWidth, sourceHeight, options)
+        ImageStudioEngine.computeTargetDimensions(sourceWidth, sourceHeight, options)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2874,22 +2874,22 @@ private fun CollageStitchControls(
     }
 }
 
-private fun iconForTool(tool: ImageToolboxTool): ImageVector = when (tool) {
-    ImageToolboxTool.SINGLE_EDIT -> Icons.Outlined.Tune
-    ImageToolboxTool.CROP_ROTATE -> Icons.Default.FilterCenterFocus
-    ImageToolboxTool.FILTERS_ADJUST -> Icons.Outlined.AutoAwesome
-    ImageToolboxTool.RESIZE_COMPRESS -> Icons.Default.HighQuality
-    ImageToolboxTool.WEIGHT_RESIZE -> Icons.Default.Download
-    ImageToolboxTool.DRAW_MARKUP -> Icons.Outlined.Edit
-    ImageToolboxTool.WATERMARK -> Icons.Default.TextFields
-    ImageToolboxTool.COLLAGE_STITCH -> Icons.Default.AutoAwesomeMosaic
-    ImageToolboxTool.COMPARE -> Icons.Default.CompareArrows
-    ImageToolboxTool.COLOR_PALETTE -> Icons.Default.Palette
-    ImageToolboxTool.PDF_EXPORT -> Icons.Default.PictureAsPdf
-    ImageToolboxTool.BASE64_UTILS -> Icons.Default.Code
-    ImageToolboxTool.IMAGE_SPLITTER -> Icons.Default.GridView
-    ImageToolboxTool.PDF_TO_IMAGES -> Icons.Default.PictureAsPdf
-    ImageToolboxTool.ZIP_EXPORT -> Icons.Default.Download
+private fun iconForTool(tool: ImageStudioTool): ImageVector = when (tool) {
+    ImageStudioTool.SINGLE_EDIT -> Icons.Outlined.Tune
+    ImageStudioTool.CROP_ROTATE -> Icons.Default.FilterCenterFocus
+    ImageStudioTool.FILTERS_ADJUST -> Icons.Outlined.AutoAwesome
+    ImageStudioTool.RESIZE_COMPRESS -> Icons.Default.HighQuality
+    ImageStudioTool.WEIGHT_RESIZE -> Icons.Default.Download
+    ImageStudioTool.DRAW_MARKUP -> Icons.Outlined.Edit
+    ImageStudioTool.WATERMARK -> Icons.Default.TextFields
+    ImageStudioTool.COLLAGE_STITCH -> Icons.Default.AutoAwesomeMosaic
+    ImageStudioTool.COMPARE -> Icons.Default.CompareArrows
+    ImageStudioTool.COLOR_PALETTE -> Icons.Default.Palette
+    ImageStudioTool.PDF_EXPORT -> Icons.Default.PictureAsPdf
+    ImageStudioTool.BASE64_UTILS -> Icons.Default.Code
+    ImageStudioTool.IMAGE_SPLITTER -> Icons.Default.GridView
+    ImageStudioTool.PDF_TO_IMAGES -> Icons.Default.PictureAsPdf
+    ImageStudioTool.ZIP_EXPORT -> Icons.Default.Download
 }
 
 @Composable
@@ -2980,13 +2980,13 @@ private fun ToolboxBottomNavItem(
     }
 }
 
-private fun iconForCategory(category: ImageToolboxCategory): ImageVector = when (category) {
-    ImageToolboxCategory.ALL -> Icons.Default.GridView
-    ImageToolboxCategory.EDIT -> Icons.Outlined.Edit
-    ImageToolboxCategory.TRANSFORM -> Icons.Default.HighQuality
-    ImageToolboxCategory.FILTERS -> Icons.Outlined.AutoAwesome
-    ImageToolboxCategory.COMPOSE -> Icons.Default.AutoAwesomeMosaic
-    ImageToolboxCategory.UTILITIES -> Icons.Outlined.Tune
+private fun iconForCategory(category: ImageStudioCategory): ImageVector = when (category) {
+    ImageStudioCategory.ALL -> Icons.Default.GridView
+    ImageStudioCategory.EDIT -> Icons.Outlined.Edit
+    ImageStudioCategory.TRANSFORM -> Icons.Default.HighQuality
+    ImageStudioCategory.FILTERS -> Icons.Outlined.AutoAwesome
+    ImageStudioCategory.COMPOSE -> Icons.Default.AutoAwesomeMosaic
+    ImageStudioCategory.UTILITIES -> Icons.Outlined.Tune
 }
 
 private fun iconForStudioSubTab(tab: StudioSubTab): ImageVector = when (tab) {

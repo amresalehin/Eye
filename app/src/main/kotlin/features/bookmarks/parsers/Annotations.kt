@@ -7,7 +7,7 @@ import java.util.Locale
  * Lossless parsing, insertion, extraction, and refresh-safe merging of user-authored
  * `## Highlights` and `## Personal Notes` sections inside clipped Markdown notes.
  */
-internal object ReadItLaterAnnotationsParser {
+internal object BookmarkAnnotationsParser {
 
     const val USER_HIGHLIGHTS_MARKER = "<!-- emre-user-highlights -->"
 

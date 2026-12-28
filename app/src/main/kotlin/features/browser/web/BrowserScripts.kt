@@ -8,7 +8,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import com.amresalehin.emregallery.core.media.ExtractionSource
 import com.amresalehin.emregallery.core.network.OkHttpDownloader
-import com.amresalehin.emregallery.core.preferences.BraveCookieBlockingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsCookieBlockingMode
 import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -272,7 +272,7 @@ internal fun rewriteUrlForDesktopMode(rawUrl: String, desktopMode: Boolean): Str
     }.getOrDefault(rawUrl)
 }
 
-internal fun buildBraveHeaders(settings: BrowserSettingsSnapshot): Map<String, String> {
+internal fun buildShieldsHeaders(settings: BrowserSettingsSnapshot): Map<String, String> {
     val headers = LinkedHashMap<String, String>()
     if (settings.sendDoNotTrack) {
         headers["DNT"] = "1"
@@ -363,10 +363,10 @@ internal fun applyWebViewSettings(
         domStorageEnabled = settings.domStorageEnabled
         databaseEnabled = settings.domStorageEnabled
     }
-    CookieManager.getInstance().setAcceptCookie(settings.cookieBlockingMode != BraveCookieBlockingMode.ALL)
+    CookieManager.getInstance().setAcceptCookie(settings.cookieBlockingMode != ShieldsCookieBlockingMode.ALL)
     CookieManager.getInstance().setAcceptThirdPartyCookies(
         webView,
-        settings.cookieBlockingMode == BraveCookieBlockingMode.DISABLED
+        settings.cookieBlockingMode == ShieldsCookieBlockingMode.DISABLED
     )
 }
 

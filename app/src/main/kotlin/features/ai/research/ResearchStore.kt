@@ -53,7 +53,7 @@ data class EmreScheduledAutomation(
     val id: String,
     val title: String,
     val prompt: String,
-    val agentId: String = EmreKhojStore.AGENT_ID_RESEARCHER,
+    val agentId: String = ResearchStore.AGENT_ID_RESEARCHER,
     val cronExpression: String = AutomationSchedulePreset.DAILY_MORNING.cron,
     val enabled: Boolean = true,
     val saveToVault: Boolean = true,
@@ -72,7 +72,7 @@ data class EmreScheduledAutomation(
  * - Custom AI agents & personas (`emre_agents`) with curated built-in defaults
  * - Scheduled recurring automations (`emre_automations`)
  */
-class EmreKhojStore private constructor(context: Context) : SQLiteOpenHelper(
+class ResearchStore private constructor(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     DB_NAME,
     null,
@@ -502,11 +502,11 @@ class EmreKhojStore private constructor(context: Context) : SQLiteOpenHelper(
         const val AGENT_ID_EDITOR = "emre_editor"
 
         @Volatile
-        private var instance: EmreKhojStore? = null
+        private var instance: ResearchStore? = null
 
-        fun getInstance(context: Context): EmreKhojStore {
+        fun getInstance(context: Context): ResearchStore {
             return instance ?: synchronized(this) {
-                instance ?: EmreKhojStore(context.applicationContext).also { instance = it }
+                instance ?: ResearchStore(context.applicationContext).also { instance = it }
             }
         }
 

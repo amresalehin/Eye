@@ -36,7 +36,7 @@ import javax.crypto.spec.SecretKeySpec
  * - 12 bytes: random GCM IV
  * - rest    : AES-256-GCM ciphertext + 16-byte authentication tag
  */
-object IntelligenceBackupCrypto {
+object AiBackupCrypto {
 
     private val MAGIC_HEADER_V1 = "EMREBAK1".toByteArray(Charsets.US_ASCII)
     private val MAGIC_HEADER_V2 = "EMREBAK2".toByteArray(Charsets.US_ASCII)

@@ -20,7 +20,7 @@ import com.amresalehin.emregallery.ai.settings.*
  * Tool-calling SSE streaming chat execution across OpenAI-compatible, Gemini native,
  * and Anthropic native endpoints.
  */
-internal class CustomAiToolChatStreaming(
+internal class AiToolChatStreaming(
     private val httpClient: OkHttpClient
 ) {
 
@@ -44,13 +44,13 @@ internal class CustomAiToolChatStreaming(
             require(!com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
                 "On-device vision sentinel endpoint cannot be used for remote chat."
             }
-            CustomAiHttpSupport.validateCredentials(config)
+            AiHttpSupport.validateCredentials(config)
             val cleanMessages = messages.filter {
                 it.content.isNotBlank() || it.images.isNotEmpty() || it.toolCalls.isNotEmpty()
             }
             require(cleanMessages.isNotEmpty()) { "At least one chat message is required." }
 
-            val adapterKind = CustomAiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride).kind
+            val adapterKind = AiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride).kind
             val sys = systemPrompt?.trim()?.takeIf { it.isNotEmpty() }
 
             when (adapterKind) {
@@ -188,12 +188,12 @@ internal class CustomAiToolChatStreaming(
         if (config.apiKey.isNotBlank()) {
             requestBuilder.header("Authorization", "Bearer ${config.apiKey.trim()}")
         }
-        CustomAiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
+        AiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
         val request = requestBuilder
-            .post(payload.toString().toRequestBody(CustomAiHttpSupport.JSON_MEDIA_TYPE))
+            .post(payload.toString().toRequestBody(AiHttpSupport.JSON_MEDIA_TYPE))
             .build()
 
-        val call = CustomAiHttpSupport.streamingHttpClient(httpClient).newCall(request)
+        val call = AiHttpSupport.streamingHttpClient(httpClient).newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion {
             if (it != null) call.cancel()
         }
@@ -201,7 +201,7 @@ internal class CustomAiToolChatStreaming(
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val errBody = response.body?.string().orEmpty()
-                    val apiMsg = CustomAiHttpSupport.extractErrorMessage(errBody)
+                    val apiMsg = AiHttpSupport.extractErrorMessage(errBody)
                     val retryAfter = if (response.code == 429) response.header("Retry-After")?.trim() else null
                     val suffix = if (!retryAfter.isNullOrBlank()) " (retry after ${retryAfter}s)" else ""
                     error((apiMsg ?: "AI endpoint error (${response.code})") + suffix)
@@ -381,12 +381,12 @@ internal class CustomAiToolChatStreaming(
         if (config.apiKey.isNotBlank()) {
             requestBuilder.header("x-goog-api-key", config.apiKey.trim())
         }
-        CustomAiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
+        AiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
         val request = requestBuilder
-            .post(payload.toString().toRequestBody(CustomAiHttpSupport.JSON_MEDIA_TYPE))
+            .post(payload.toString().toRequestBody(AiHttpSupport.JSON_MEDIA_TYPE))
             .build()
 
-        val call = CustomAiHttpSupport.streamingHttpClient(httpClient).newCall(request)
+        val call = AiHttpSupport.streamingHttpClient(httpClient).newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion {
             if (it != null) call.cancel()
         }
@@ -394,7 +394,7 @@ internal class CustomAiToolChatStreaming(
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val errBody = response.body?.string().orEmpty()
-                    val apiMsg = CustomAiHttpSupport.extractErrorMessage(errBody)
+                    val apiMsg = AiHttpSupport.extractErrorMessage(errBody)
                     error(apiMsg ?: "Gemini endpoint error (${response.code})")
                 }
                 val body = response.body ?: error("Empty response body from Gemini endpoint")
@@ -539,12 +539,12 @@ internal class CustomAiToolChatStreaming(
         if (config.apiKey.isNotBlank()) {
             requestBuilder.header("x-api-key", config.apiKey.trim())
         }
-        CustomAiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
+        AiHttpSupport.applyCustomHeaders(requestBuilder, config.customHeadersJson)
         val request = requestBuilder
-            .post(payload.toString().toRequestBody(CustomAiHttpSupport.JSON_MEDIA_TYPE))
+            .post(payload.toString().toRequestBody(AiHttpSupport.JSON_MEDIA_TYPE))
             .build()
 
-        val call = CustomAiHttpSupport.streamingHttpClient(httpClient).newCall(request)
+        val call = AiHttpSupport.streamingHttpClient(httpClient).newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion {
             if (it != null) call.cancel()
         }
@@ -552,7 +552,7 @@ internal class CustomAiToolChatStreaming(
             call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val errBody = response.body?.string().orEmpty()
-                    val apiMsg = CustomAiHttpSupport.extractErrorMessage(errBody)
+                    val apiMsg = AiHttpSupport.extractErrorMessage(errBody)
                     error(apiMsg ?: "Anthropic endpoint error (${response.code})")
                 }
                 val body = response.body ?: error("Empty response body from Anthropic endpoint")

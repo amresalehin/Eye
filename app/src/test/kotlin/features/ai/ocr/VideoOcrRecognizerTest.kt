@@ -2,8 +2,8 @@ package com.amresalehin.emregallery.ai.ocr
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModel
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,11 +30,11 @@ class VideoOcrRecognizerTest {
         val longVideo = VideoOcrFrameSamplingPolicy.sampleTimestampsMicros(1_200_000L)
         assertEquals(VideoOcrFrameSamplingPolicy.MAX_SAMPLED_FRAMES, longVideo.size)
 
-        val deepReadBudget = VideoOcrFrameSamplingPolicy.sampleTimestampsMicros(
+        val vlmOcrBudget = VideoOcrFrameSamplingPolicy.sampleTimestampsMicros(
             durationMillis = 600_000L,
             maxFrames = VideoOcrFrameSamplingPolicy.MAX_DEEP_READ_FRAMES
         )
-        assertEquals(VideoOcrFrameSamplingPolicy.MAX_DEEP_READ_FRAMES, deepReadBudget.size)
+        assertEquals(VideoOcrFrameSamplingPolicy.MAX_DEEP_READ_FRAMES, vlmOcrBudget.size)
     }
 
     @Test
@@ -86,20 +86,20 @@ class VideoOcrRecognizerTest {
     fun mergeLanguageResults_returnsFailedWhenAllFramesFail() {
         val slots = VideoOcrRecognizer.resolveExpectedSlots(
             engine = OcrEngine.DEEP_READ_VLM,
-            languageCodes = listOf(DeepReadOcrEngine.LANGUAGE_CODE),
-            deepReadModel = DeepReadModel.DEFAULT
+            languageCodes = listOf(VlmOcrEngine.LANGUAGE_CODE),
+            vlmOcrModel = VlmOcrModel.DEFAULT
         )
         val merged = VideoOcrRecognizer.mergeLanguageResults(
             expectedSlots = slots,
             perFrameResults = listOf(
                 listOf(
                     OcrLanguageResult(
-                        languageCode = DeepReadOcrEngine.LANGUAGE_CODE,
-                        languageName = "Deep Read (${DeepReadModel.DEFAULT.shortName})",
-                        engine = DeepReadOcrEngine.ENGINE_ID,
+                        languageCode = VlmOcrEngine.LANGUAGE_CODE,
+                        languageName = "Deep Read (${VlmOcrModel.DEFAULT.shortName})",
+                        engine = VlmOcrEngine.ENGINE_ID,
                         status = OcrResultStatus.FAILED,
                         errorMessage = "Model not installed",
-                        modelId = DeepReadModel.DEFAULT.id
+                        modelId = VlmOcrModel.DEFAULT.id
                     )
                 )
             )

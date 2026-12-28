@@ -9,7 +9,7 @@ import java.util.Locale
  * Recursive Jsoup DOM-to-Markdown renderer preserving headings, paragraphs, links,
  * lazy images, tables, nested lists, blockquotes, and fenced code blocks.
  */
-internal object ReadItLaterHtmlToMarkdown {
+internal object BookmarkHtmlToMarkdown {
 
     fun renderElementToMarkdown(root: Element, baseUrl: String?): String {
         val sb = StringBuilder(4096)
@@ -137,9 +137,9 @@ internal object ReadItLaterHtmlToMarkdown {
                     renderImage(img, baseUrl)
                 } else {
                     val srcUrl = el.select("source").firstNotNullOfOrNull { s ->
-                        ReadItLaterParserUtils.parseFirstSrcsetUrl(s.attr("srcset")) ?: ReadItLaterParserUtils.parseFirstSrcsetUrl(s.attr("data-srcset"))
+                        BookmarkParserUtils.parseFirstSrcsetUrl(s.attr("srcset")) ?: BookmarkParserUtils.parseFirstSrcsetUrl(s.attr("data-srcset"))
                     }
-                    val abs = ReadItLaterParserUtils.resolveUrl(baseUrl, srcUrl)
+                    val abs = BookmarkParserUtils.resolveUrl(baseUrl, srcUrl)
                     if (abs != null && (abs.startsWith("http://", true) || abs.startsWith("https://", true))) {
                         "![image]($abs)"
                     } else ""
@@ -217,7 +217,7 @@ internal object ReadItLaterHtmlToMarkdown {
                 if (code.isNotEmpty()) "`${code.replace("`", "\\`")}`" else ""
             }
             "a" -> {
-                val href = ReadItLaterParserUtils.resolveUrl(baseUrl, el.attr("href"))
+                val href = BookmarkParserUtils.resolveUrl(baseUrl, el.attr("href"))
                 val inner = renderInlineChildren(el, baseUrl).trim()
                 when {
                     inner.isEmpty() -> ""
@@ -266,22 +266,22 @@ internal object ReadItLaterHtmlToMarkdown {
             ?.takeIf { it.tagName().equals("picture", ignoreCase = true) }
             ?.select("source")
             ?.firstNotNullOfOrNull { s ->
-                ReadItLaterParserUtils.parseFirstSrcsetUrl(s.attr("srcset")) ?: ReadItLaterParserUtils.parseFirstSrcsetUrl(s.attr("data-srcset"))
+                BookmarkParserUtils.parseFirstSrcsetUrl(s.attr("srcset")) ?: BookmarkParserUtils.parseFirstSrcsetUrl(s.attr("data-srcset"))
             }
-        val rawSrc = ReadItLaterParserUtils.firstNonBlank(
+        val rawSrc = BookmarkParserUtils.firstNonBlank(
             img.attr("data-src"),
             img.attr("data-original"),
             img.attr("data-lazy-src"),
             pictureSource,
-            ReadItLaterParserUtils.parseFirstSrcsetUrl(img.attr("srcset")),
-            ReadItLaterParserUtils.parseFirstSrcsetUrl(img.attr("data-srcset")),
+            BookmarkParserUtils.parseFirstSrcsetUrl(img.attr("srcset")),
+            BookmarkParserUtils.parseFirstSrcsetUrl(img.attr("data-srcset")),
             img.attr("src")
         ) ?: return ""
 
         if (rawSrc.startsWith("data:", ignoreCase = true)) return ""
-        val abs = ReadItLaterParserUtils.resolveUrl(baseUrl, rawSrc) ?: return ""
+        val abs = BookmarkParserUtils.resolveUrl(baseUrl, rawSrc) ?: return ""
         if (!abs.startsWith("http://", true) && !abs.startsWith("https://", true)) return ""
-        val alt = ReadItLaterParserUtils.firstNonBlank(img.attr("alt"), fallbackAlt, "image")!!
+        val alt = BookmarkParserUtils.firstNonBlank(img.attr("alt"), fallbackAlt, "image")!!
             .replace("[", "")
             .replace("]", "")
             .replace("\n", " ")

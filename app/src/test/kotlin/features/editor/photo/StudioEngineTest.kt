@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class ImageToolboxEngineTest {
+class ImageStudioEngineTest {
 
     private fun createTestBitmap(width: Int = 120, height: Int = 80): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -45,22 +45,22 @@ class ImageToolboxEngineTest {
 
     @Test
     fun computeTargetDimensions_handlesAllResizeModes() {
-        val keep = ImageToolboxEngine.computeTargetDimensions(
+        val keep = ImageStudioEngine.computeTargetDimensions(
             4000, 3000, ResizeConvertOptions(mode = ResizeMode.KEEP_SIZE)
         )
         assertEquals(4000 to 3000, keep)
 
-        val pct = ImageToolboxEngine.computeTargetDimensions(
+        val pct = ImageStudioEngine.computeTargetDimensions(
             2000, 1000, ResizeConvertOptions(mode = ResizeMode.PERCENTAGE, scalePercent = 50)
         )
         assertEquals(1000 to 500, pct)
 
-        val locked = ImageToolboxEngine.computeTargetDimensions(
+        val locked = ImageStudioEngine.computeTargetDimensions(
             2000, 1000, ResizeConvertOptions(mode = ResizeMode.DIMENSIONS, widthPx = 1000, heightPx = 1000, lockAspectRatio = true)
         )
         assertEquals(1000 to 500, locked)
 
-        val unlocked = ImageToolboxEngine.computeTargetDimensions(
+        val unlocked = ImageStudioEngine.computeTargetDimensions(
             2000, 1000, ResizeConvertOptions(mode = ResizeMode.DIMENSIONS, widthPx = 800, heightPx = 800, lockAspectRatio = false)
         )
         assertEquals(800 to 800, unlocked)
@@ -69,7 +69,7 @@ class ImageToolboxEngineTest {
     @Test
     fun applyTransform_cropsRotatesAndFlips() {
         val src = createTestBitmap(120, 80)
-        val cropped = ImageToolboxEngine.applyTransform(
+        val cropped = ImageStudioEngine.applyTransform(
             src,
             TransformState(
                 cropRect = NormalizedCropRect(0.25f, 0.25f, 0.75f, 0.75f),
@@ -87,7 +87,7 @@ class ImageToolboxEngineTest {
     fun applyAdjustmentsAndFilter_supportsAllPresets() {
         val src = createTestBitmap(64, 48)
         for (preset in ImageFilterPreset.entries) {
-            val out = ImageToolboxEngine.applyAdjustmentsAndFilter(
+            val out = ImageStudioEngine.applyAdjustmentsAndFilter(
                 src,
                 ImageAdjustments(preset = preset, vignette = 0.2f, blurRadius = 1, grain = 0.1f)
             )
@@ -114,7 +114,7 @@ class ImageToolboxEngineTest {
                 widthFraction = 0.08f
             )
         )
-        val out = ImageToolboxEngine.applyMarkupStrokes(src, strokes)
+        val out = ImageStudioEngine.applyMarkupStrokes(src, strokes)
         assertEquals(80, out.width)
         assertEquals(80, out.height)
         out.recycle()
@@ -124,11 +124,11 @@ class ImageToolboxEngineTest {
     @Test
     fun applyWatermark_rendersSingleAndTiled() {
         val src = createTestBitmap(120, 80)
-        val single = ImageToolboxEngine.applyWatermark(
+        val single = ImageStudioEngine.applyWatermark(
             src,
             WatermarkOptions(text = "Emre", tiled = false)
         )
-        val tiled = ImageToolboxEngine.applyWatermark(
+        val tiled = ImageStudioEngine.applyWatermark(
             src,
             WatermarkOptions(text = "Emre", tiled = true, rotationDegrees = -25f)
         )
@@ -145,7 +145,7 @@ class ImageToolboxEngineTest {
         val b = createTestBitmap(80, 100)
         val c = createTestBitmap(100, 100)
         for (layout in StitchCollageLayout.entries) {
-            val composed = ImageToolboxEngine.composeStitchOrCollage(
+            val composed = ImageStudioEngine.composeStitchOrCollage(
                 listOf(a, b, c),
                 StitchCollageOptions(layout = layout, targetMaxEdgePx = 512)
             )
@@ -161,13 +161,13 @@ class ImageToolboxEngineTest {
     @Test
     fun extractDominantPalette_andBase64RoundTrip() {
         val src = createTestBitmap(64, 64)
-        val palette = ImageToolboxEngine.extractDominantPalette(src, maxColors = 5)
+        val palette = ImageStudioEngine.extractDominantPalette(src, maxColors = 5)
         assertTrue(palette.isNotEmpty())
         assertTrue(palette.first().hex.startsWith("#"))
 
-        val dataUri = ImageToolboxEngine.encodeToBase64DataUri(src, OutputImageFormat.PNG, 100)
+        val dataUri = ImageStudioEngine.encodeToBase64DataUri(src, OutputImageFormat.PNG, 100)
         assertTrue(dataUri.startsWith("data:image/png;base64,"))
-        val decoded = ImageToolboxEngine.decodeFromBase64(dataUri)
+        val decoded = ImageStudioEngine.decodeFromBase64(dataUri)
         assertNotNull(decoded)
         assertEquals(64, decoded!!.width)
         assertEquals(64, decoded.height)
@@ -194,19 +194,19 @@ class ImageToolboxEngineTest {
 
     @Test
     fun computeTargetDimensions_respectsPreventUpscale() {
-        val pctNoUpscale = ImageToolboxEngine.computeTargetDimensions(
+        val pctNoUpscale = ImageStudioEngine.computeTargetDimensions(
             800, 600,
             ResizeConvertOptions(mode = ResizeMode.PERCENTAGE, scalePercent = 200, preventUpscale = true)
         )
         assertEquals(800 to 600, pctNoUpscale)
 
-        val dimLockedNoUpscale = ImageToolboxEngine.computeTargetDimensions(
+        val dimLockedNoUpscale = ImageStudioEngine.computeTargetDimensions(
             800, 600,
             ResizeConvertOptions(mode = ResizeMode.DIMENSIONS, widthPx = 1920, heightPx = 1080, lockAspectRatio = true, preventUpscale = true)
         )
         assertEquals(800 to 600, dimLockedNoUpscale)
 
-        val dimUnlockedNoUpscale = ImageToolboxEngine.computeTargetDimensions(
+        val dimUnlockedNoUpscale = ImageStudioEngine.computeTargetDimensions(
             800, 600,
             ResizeConvertOptions(mode = ResizeMode.DIMENSIONS, widthPx = 1920, heightPx = 400, lockAspectRatio = false, preventUpscale = true)
         )
@@ -217,7 +217,7 @@ class ImageToolboxEngineTest {
     fun encodeBitmap_jpegCompositesTransparencyOntoAlphaBackground() {
         val transparent = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
         transparent.eraseColor(Color.TRANSPARENT)
-        val jpegBytes = ImageToolboxEngine.encodeBitmap(transparent, OutputImageFormat.JPEG, 95, alphaBackgroundArgb = Color.WHITE)
+        val jpegBytes = ImageStudioEngine.encodeBitmap(transparent, OutputImageFormat.JPEG, 95, alphaBackgroundArgb = Color.WHITE)
         val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size)
         assertNotNull(decoded)
         val px = decoded!!.getPixel(16, 16)
@@ -229,7 +229,7 @@ class ImageToolboxEngineTest {
     @Test
     fun compressToTargetSize_fallsBackLosslessToJpegAndTracksTargetMet() {
         val src = createTestBitmap(200, 150)
-        val encoded = ImageToolboxEngine.compressToTargetSize(src, OutputImageFormat.PNG, targetSizeKb = 32)
+        val encoded = ImageStudioEngine.compressToTargetSize(src, OutputImageFormat.PNG, targetSizeKb = 32)
         assertEquals(OutputImageFormat.JPEG, encoded.format)
         assertTrue(encoded.bytes.isNotEmpty())
         assertTrue(encoded.targetMet)
@@ -258,7 +258,7 @@ class ImageToolboxEngineTest {
                 colorArgb = Color.GREEN
             )
         )
-        val out = ImageToolboxEngine.applyMarkupStrokes(src, strokes)
+        val out = ImageStudioEngine.applyMarkupStrokes(src, strokes)
         // Midpoint should be averaged (purple-ish) rather than untouched pure red/blue
         val midPx = out.getPixel(60, 20)
         assertTrue(Color.red(midPx) in 40..215 && Color.blue(midPx) in 40..215)
@@ -270,7 +270,7 @@ class ImageToolboxEngineTest {
     fun samplePixelColor_returnsExactHexForSolidBitmap() {
         val red = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
         red.eraseColor(Color.RED)
-        val swatch = ImageToolboxEngine.samplePixelColor(red, 0.5f, 0.5f)
+        val swatch = ImageStudioEngine.samplePixelColor(red, 0.5f, 0.5f)
         assertEquals("#FF0000", swatch.hex)
         red.recycle()
     }
@@ -278,8 +278,8 @@ class ImageToolboxEngineTest {
     @Test
     fun decodeFromBase64_subsamplesLargeImagesWhenMaxEdgeSpecified() {
         val src = createTestBitmap(128, 128)
-        val dataUri = ImageToolboxEngine.encodeToBase64DataUri(src, OutputImageFormat.PNG, 100)
-        val decoded = ImageToolboxEngine.decodeFromBase64(dataUri, maxEdgePx = 32)
+        val dataUri = ImageStudioEngine.encodeToBase64DataUri(src, OutputImageFormat.PNG, 100)
+        val decoded = ImageStudioEngine.decodeFromBase64(dataUri, maxEdgePx = 32)
         assertNotNull(decoded)
         assertTrue(decoded!!.width <= 64 && decoded.height <= 64)
         decoded.recycle()
@@ -295,7 +295,7 @@ class ImageToolboxEngineTest {
                 padded.setPixel(x, y, Color.BLUE)
             }
         }
-        val trimmed = ImageToolboxEngine.autoTrimSolidBorders(padded)
+        val trimmed = ImageStudioEngine.autoTrimSolidBorders(padded)
         assertEquals(70, trimmed.width)
         assertEquals(40, trimmed.height)
         trimmed.recycle()
@@ -307,7 +307,7 @@ class ImageToolboxEngineTest {
         val src = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)
         src.eraseColor(Color.RED)
         for (shape in listOf(CropShape.CIRCLE, CropShape.SQUIRCLE, CropShape.ROUNDED)) {
-            val out = ImageToolboxEngine.applyTransform(src, TransformState(cropShape = shape))
+            val out = ImageStudioEngine.applyTransform(src, TransformState(cropShape = shape))
             assertEquals(0, Color.alpha(out.getPixel(0, 0)))
             assertEquals(255, Color.alpha(out.getPixel(40, 40)))
             out.recycle()
@@ -319,7 +319,7 @@ class ImageToolboxEngineTest {
     fun applyAdjustmentsAndFilter_fadeLiftsBlackPoint() {
         val black = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
         black.eraseColor(Color.BLACK)
-        val out = ImageToolboxEngine.applyAdjustmentsAndFilter(
+        val out = ImageStudioEngine.applyAdjustmentsAndFilter(
             black,
             ImageAdjustments(fade = 0.8f, shadows = 0.4f, highlights = -0.2f)
         )
@@ -353,7 +353,7 @@ class ImageToolboxEngineTest {
                 widthFraction = 0.1f
             )
         )
-        val out = ImageToolboxEngine.applyMarkupStrokes(src, strokes)
+        val out = ImageStudioEngine.applyMarkupStrokes(src, strokes)
         val centerPx = out.getPixel(40, 40)
         assertEquals(Color.BLUE, centerPx)
         out.recycle()
@@ -366,7 +366,7 @@ class ImageToolboxEngineTest {
         src.eraseColor(Color.BLACK)
         val logo = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
         logo.eraseColor(Color.GREEN)
-        val out = ImageToolboxEngine.applyWatermark(
+        val out = ImageStudioEngine.applyWatermark(
             source = src,
             options = WatermarkOptions(
                 text = "",
@@ -387,7 +387,7 @@ class ImageToolboxEngineTest {
     @Test
     fun splitImageGrid_producesExactTileCountAndCoversFullBounds() {
         val src = createTestBitmap(100, 75)
-        val tiles = ImageToolboxEngine.splitImageGrid(src, GridSplitOptions(rows = 2, cols = 3))
+        val tiles = ImageStudioEngine.splitImageGrid(src, GridSplitOptions(rows = 2, cols = 3))
         assertEquals(6, tiles.size)
         val firstRowWidth = tiles[0].width + tiles[1].width + tiles[2].width
         val firstColHeight = tiles[0].height + tiles[3].height

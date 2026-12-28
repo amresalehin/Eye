@@ -215,10 +215,10 @@ internal fun EmreResearchHubContent(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val store = remember(context) { EmreKhojStore.getInstance(context) }
+    val store = remember(context) { ResearchStore.getInstance(context) }
 
     var agents by remember { mutableStateOf<List<EmreAgentProfile>>(emptyList()) }
-    var selectedAgentId by rememberSaveable { mutableStateOf(EmreKhojStore.AGENT_ID_RESEARCHER) }
+    var selectedAgentId by rememberSaveable { mutableStateOf(ResearchStore.AGENT_ID_RESEARCHER) }
     var memories by remember { mutableStateOf<List<EmreMemoryItem>>(emptyList()) }
     var automations by remember { mutableStateOf<List<EmreScheduledAutomation>>(emptyList()) }
     var starterPrompts by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -305,7 +305,7 @@ internal fun EmreResearchHubContent(
     val activeAgent = remember(agents, selectedAgentId) {
         agents.firstOrNull { it.id == selectedAgentId }
             ?: agents.firstOrNull()
-            ?: EmreKhojStore.builtInAgents().first()
+            ?: ResearchStore.builtInAgents().first()
     }
 
     fun launchResearch(prompt: String) {
@@ -366,7 +366,7 @@ internal fun EmreResearchHubContent(
             when (kind) {
                 "mermaid" -> {
                     val res = runCatching {
-                        EmreKhojDiagramAndImageEngine.generateMermaidDiagram(context, clean)
+                        ResearchMediaEngine.generateMermaidDiagram(context, clean)
                     }.getOrNull()
                     isResearching = false
                     statusLabel = ""
@@ -381,7 +381,7 @@ internal fun EmreResearchHubContent(
                 }
                 "excalidraw" -> {
                     val res = runCatching {
-                        EmreKhojDiagramAndImageEngine.generateExcalidrawDiagram(context, clean)
+                        ResearchMediaEngine.generateExcalidrawDiagram(context, clean)
                     }.getOrNull()
                     isResearching = false
                     statusLabel = ""
@@ -396,7 +396,7 @@ internal fun EmreResearchHubContent(
                 }
                 else -> {
                     val res = runCatching {
-                        EmreKhojDiagramAndImageEngine.generateImage(context, clean)
+                        ResearchMediaEngine.generateImage(context, clean)
                     }.getOrNull()
                     isResearching = false
                     statusLabel = ""
@@ -2183,7 +2183,7 @@ private fun AutomationEditorDialog(
     var title by remember { mutableStateOf(initial?.title ?: "") }
     var prompt by remember { mutableStateOf(initial?.prompt ?: "") }
     var cron by remember { mutableStateOf(initial?.cronExpression ?: AutomationSchedulePreset.DAILY_MORNING.cron) }
-    var agentId by remember { mutableStateOf(initial?.agentId ?: EmreKhojStore.AGENT_ID_RESEARCHER) }
+    var agentId by remember { mutableStateOf(initial?.agentId ?: ResearchStore.AGENT_ID_RESEARCHER) }
     var saveToVault by remember { mutableStateOf(initial?.saveToVault ?: true) }
     val cronValid = remember(cron) { EmreCronEngine.isValid(cron) }
 

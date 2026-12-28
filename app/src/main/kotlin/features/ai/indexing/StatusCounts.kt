@@ -221,7 +221,7 @@ internal class IndexingStatusCountsCoordinator(
                     tesseractLanguages = runtime.currentOcrLanguages,
                     mlKitLanguages = runtime.currentMlKitLanguages,
                     ppOcrPacks = runtime.currentPpOcrScriptPacks,
-                    deepReadModelId = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+                    vlmOcrModelId = com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
                 )
                 val selectionSet = TesseractOcr.cachedUriSetForSelection(
                     context, partition.engineId, partition.codes, partition.modelId
@@ -340,7 +340,7 @@ internal class IndexingStatusCountsCoordinator(
                             tesseractLanguages = runtime.currentOcrLanguages,
                             mlKitLanguages = runtime.currentMlKitLanguages,
                             ppOcrPacks = runtime.currentPpOcrScriptPacks,
-                            deepReadModelId = com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager.getSelectedModel(context).id
+                            vlmOcrModelId = com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
                         )
                         val selectionSet = TesseractOcr.cachedUriSetForSelection(
                             context, partition.engineId, partition.codes, partition.modelId

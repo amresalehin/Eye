@@ -8,19 +8,19 @@ import java.io.File
  * Backward-compatible façade for the ReadItLater extraction and annotation pipeline.
  *
  * Delegates to focused internal modules in the same package:
- * - [ReadItLaterSpecialUrlParsers] (YouTube, Reddit, GitHub, and PDF URL dispatch)
- * - [ReadItLaterPdfParser] (PDF download, text/OCR extraction, thumbnail rendering)
- * - [ReadItLaterArticleExtractor] (Jsoup Readability scoring, StackExchange Q&A, noise pruning)
- * - [ReadItLaterHtmlToMarkdown] (recursive HTML-to-Markdown renderer)
- * - [ReadItLaterMetadataExtractor] (JSON-LD, OpenGraph, and `<meta>` extraction)
- * - [ReadItLaterImageCache] (offline hero and inline image caching)
- * - [ReadItLaterAnnotationsParser] (highlights and personal notes preservation)
- * - [ReadItLaterParserUtils] (shared HTTP, URL, srcset, timestamp, and hashing utilities)
+ * - [BookmarkSiteParsers] (YouTube, Reddit, GitHub, and PDF URL dispatch)
+ * - [BookmarkPdfParser] (PDF download, text/OCR extraction, thumbnail rendering)
+ * - [BookmarkArticleExtractor] (Jsoup Readability scoring, StackExchange Q&A, noise pruning)
+ * - [BookmarkHtmlToMarkdown] (recursive HTML-to-Markdown renderer)
+ * - [BookmarkMetadataExtractor] (JSON-LD, OpenGraph, and `<meta>` extraction)
+ * - [BookmarkImageCache] (offline hero and inline image caching)
+ * - [BookmarkAnnotationsParser] (highlights and personal notes preservation)
+ * - [BookmarkParserUtils] (shared HTTP, URL, srcset, timestamp, and hashing utilities)
  */
-object ReadItLaterParsers {
+object BookmarkParsers {
 
-    const val USER_HIGHLIGHTS_MARKER = ReadItLaterAnnotationsParser.USER_HIGHLIGHTS_MARKER
-    const val USER_NOTES_MARKER = ReadItLaterAnnotationsParser.USER_NOTES_MARKER
+    const val USER_HIGHLIGHTS_MARKER = BookmarkAnnotationsParser.USER_HIGHLIGHTS_MARKER
+    const val USER_NOTES_MARKER = BookmarkAnnotationsParser.USER_NOTES_MARKER
 
     data class OfflineImageCacheResult(
         val thumbnailPathOrUrl: String?,
@@ -39,19 +39,19 @@ object ReadItLaterParsers {
         url: String,
         clipId: String
     ): ExtractedWebPage? =
-        ReadItLaterSpecialUrlParsers.tryParseSpecialUrl(context = context, httpClient = httpClient, url = url, clipId = clipId)
+        BookmarkSiteParsers.tryParseSpecialUrl(context = context, httpClient = httpClient, url = url, clipId = clipId)
 
     internal fun extractYouTube(httpClient: OkHttpClient, url: String): ExtractedWebPage? =
-        ReadItLaterSpecialUrlParsers.extractYouTube(httpClient = httpClient, url = url)
+        BookmarkSiteParsers.extractYouTube(httpClient = httpClient, url = url)
 
     internal fun extractReddit(httpClient: OkHttpClient, url: String): ExtractedWebPage? =
-        ReadItLaterSpecialUrlParsers.extractReddit(httpClient = httpClient, url = url)
+        BookmarkSiteParsers.extractReddit(httpClient = httpClient, url = url)
 
     internal fun parseRedditJson(rawJson: String, sourceUrl: String): ExtractedWebPage? =
-        ReadItLaterSpecialUrlParsers.parseRedditJson(rawJson = rawJson, sourceUrl = sourceUrl)
+        BookmarkSiteParsers.parseRedditJson(rawJson = rawJson, sourceUrl = sourceUrl)
 
     internal fun extractGitHubRepo(httpClient: OkHttpClient, url: String): ExtractedWebPage? =
-        ReadItLaterSpecialUrlParsers.extractGitHubRepo(httpClient = httpClient, url = url)
+        BookmarkSiteParsers.extractGitHubRepo(httpClient = httpClient, url = url)
 
     // -------------------------------------------------------------------------
     // PDF extraction & Content-Disposition parsing
@@ -63,7 +63,7 @@ object ReadItLaterParsers {
         url: String,
         clipId: String
     ): ExtractedWebPage? =
-        ReadItLaterPdfParser.extractPdfUrl(context = context, httpClient = httpClient, url = url, clipId = clipId)
+        BookmarkPdfParser.extractPdfUrl(context = context, httpClient = httpClient, url = url, clipId = clipId)
 
     fun extractPdfFromBytes(
         context: Context,
@@ -72,17 +72,17 @@ object ReadItLaterParsers {
         clipId: String,
         suggestedFileName: String? = null
     ): ExtractedWebPage? =
-        ReadItLaterPdfParser.extractPdfFromBytes(context = context, bytes = bytes, url = url, clipId = clipId, suggestedFileName = suggestedFileName)
+        BookmarkPdfParser.extractPdfFromBytes(context = context, bytes = bytes, url = url, clipId = clipId, suggestedFileName = suggestedFileName)
 
     internal fun parseContentDispositionFileName(header: String?): String? =
-        ReadItLaterPdfParser.parseContentDispositionFileName(header = header)
+        BookmarkPdfParser.parseContentDispositionFileName(header = header)
 
     // -------------------------------------------------------------------------
     // Jsoup Readability & HTML-to-Markdown
     // -------------------------------------------------------------------------
 
     fun extractArticleWithJsoup(html: String, baseUrl: String? = null): ExtractedWebPage =
-        ReadItLaterArticleExtractor.extractArticleWithJsoup(html = html, baseUrl = baseUrl)
+        BookmarkArticleExtractor.extractArticleWithJsoup(html = html, baseUrl = baseUrl)
 
     // -------------------------------------------------------------------------
     // Offline image caching
@@ -96,7 +96,7 @@ object ReadItLaterParsers {
         markdown: String,
         refererUrl: String? = null
     ): OfflineImageCacheResult =
-        ReadItLaterImageCache.cacheClipImagesLocally(context = context, httpClient = httpClient, clipId = clipId, thumbnailUrl = thumbnailUrl, markdown = markdown, refererUrl = refererUrl)
+        BookmarkImageCache.cacheClipImagesLocally(context = context, httpClient = httpClient, clipId = clipId, thumbnailUrl = thumbnailUrl, markdown = markdown, refererUrl = refererUrl)
 
     // -------------------------------------------------------------------------
     // User highlights & personal notes
@@ -108,13 +108,13 @@ object ReadItLaterParsers {
         note: String? = null,
         color: String = "yellow"
     ): String =
-        ReadItLaterAnnotationsParser.insertHighlightIntoBody(body = body, highlightText = highlightText, note = note, color = color)
+        BookmarkAnnotationsParser.insertHighlightIntoBody(body = body, highlightText = highlightText, note = note, color = color)
 
     fun extractUserAnnotations(body: String): PreservedUserAnnotations =
-        ReadItLaterAnnotationsParser.extractUserAnnotations(body = body)
+        BookmarkAnnotationsParser.extractUserAnnotations(body = body)
 
     fun mergeUserAnnotations(freshBody: String, preserved: PreservedUserAnnotations?): String =
-        ReadItLaterAnnotationsParser.mergeUserAnnotations(freshBody = freshBody, preserved = preserved)
+        BookmarkAnnotationsParser.mergeUserAnnotations(freshBody = freshBody, preserved = preserved)
 
     fun parseHighlightsFromBody(
         body: String,
@@ -123,18 +123,18 @@ object ReadItLaterParsers {
         clipDomain: String = "",
         clipUrl: String? = null
     ): List<ClipHighlight> =
-        ReadItLaterAnnotationsParser.parseHighlightsFromBody(body = body, clipFile = clipFile, clipTitle = clipTitle, clipDomain = clipDomain, clipUrl = clipUrl)
+        BookmarkAnnotationsParser.parseHighlightsFromBody(body = body, clipFile = clipFile, clipTitle = clipTitle, clipDomain = clipDomain, clipUrl = clipUrl)
 
     fun extractPersonalNoteText(body: String): String =
-        ReadItLaterAnnotationsParser.extractPersonalNoteText(body = body)
+        BookmarkAnnotationsParser.extractPersonalNoteText(body = body)
 
     fun replacePersonalNoteInBody(body: String, newNote: String): String =
-        ReadItLaterAnnotationsParser.replacePersonalNoteInBody(body = body, newNote = newNote)
+        BookmarkAnnotationsParser.replacePersonalNoteInBody(body = body, newNote = newNote)
 
     // -------------------------------------------------------------------------
     // Shared utilities
     // -------------------------------------------------------------------------
 
     internal fun parseFirstSrcsetUrl(srcset: String): String? =
-        ReadItLaterParserUtils.parseFirstSrcsetUrl(srcset = srcset)
+        BookmarkParserUtils.parseFirstSrcsetUrl(srcset = srcset)
 }

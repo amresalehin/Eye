@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopSettings
 
-enum class ImageToolboxCategory(val label: String) {
+enum class ImageStudioCategory(val label: String) {
     ALL("All"),
     EDIT("Edit"),
     TRANSFORM("Transform"),
@@ -13,10 +13,10 @@ enum class ImageToolboxCategory(val label: String) {
     UTILITIES("Utilities")
 }
 
-enum class ImageToolboxTool(
+enum class ImageStudioTool(
     val title: String,
     val shortTitle: String,
-    val category: ImageToolboxCategory,
+    val category: ImageStudioCategory,
     val supportsBatch: Boolean = false,
     val requiresMultipleImages: Boolean = false,
     val canRunWithoutImages: Boolean = false
@@ -24,103 +24,103 @@ enum class ImageToolboxTool(
     SINGLE_EDIT(
         title = "Studio Edit",
         shortTitle = "Studio",
-        category = ImageToolboxCategory.EDIT,
+        category = ImageStudioCategory.EDIT,
         supportsBatch = false
     ),
     CROP_ROTATE(
         title = "Crop & Rotate",
         shortTitle = "Crop",
-        category = ImageToolboxCategory.TRANSFORM,
+        category = ImageStudioCategory.TRANSFORM,
         supportsBatch = true
     ),
     FILTERS_ADJUST(
         title = "Filters & Tone",
         shortTitle = "Filters",
-        category = ImageToolboxCategory.FILTERS,
+        category = ImageStudioCategory.FILTERS,
         supportsBatch = true
     ),
     RESIZE_COMPRESS(
         title = "Resize & Convert",
         shortTitle = "Resize",
-        category = ImageToolboxCategory.TRANSFORM,
+        category = ImageStudioCategory.TRANSFORM,
         supportsBatch = true
     ),
     WEIGHT_RESIZE(
         title = "Target Size",
         shortTitle = "Target KB",
-        category = ImageToolboxCategory.TRANSFORM,
+        category = ImageStudioCategory.TRANSFORM,
         supportsBatch = true
     ),
     DRAW_MARKUP(
         title = "Draw & Markup",
         shortTitle = "Draw",
-        category = ImageToolboxCategory.EDIT,
+        category = ImageStudioCategory.EDIT,
         supportsBatch = false
     ),
     WATERMARK(
         title = "Watermark",
         shortTitle = "Watermark",
-        category = ImageToolboxCategory.COMPOSE,
+        category = ImageStudioCategory.COMPOSE,
         supportsBatch = true
     ),
     COLLAGE_STITCH(
         title = "Stitch & Collage",
         shortTitle = "Collage",
-        category = ImageToolboxCategory.COMPOSE,
+        category = ImageStudioCategory.COMPOSE,
         supportsBatch = true,
         requiresMultipleImages = true
     ),
     COMPARE(
         title = "Compare",
         shortTitle = "Compare",
-        category = ImageToolboxCategory.UTILITIES,
+        category = ImageStudioCategory.UTILITIES,
         supportsBatch = false,
         requiresMultipleImages = true
     ),
     COLOR_PALETTE(
         title = "Color & Palette",
         shortTitle = "Palette",
-        category = ImageToolboxCategory.UTILITIES,
+        category = ImageStudioCategory.UTILITIES,
         supportsBatch = false
     ),
     PDF_EXPORT(
         title = "Image to PDF",
         shortTitle = "PDF",
-        category = ImageToolboxCategory.UTILITIES,
+        category = ImageStudioCategory.UTILITIES,
         supportsBatch = true
     ),
     BASE64_UTILS(
         title = "Base64 & Codec",
         shortTitle = "Base64",
-        category = ImageToolboxCategory.UTILITIES,
+        category = ImageStudioCategory.UTILITIES,
         supportsBatch = false,
         canRunWithoutImages = true
     ),
     IMAGE_SPLITTER(
         title = "Grid Splitter",
         shortTitle = "Split",
-        category = ImageToolboxCategory.TRANSFORM,
+        category = ImageStudioCategory.TRANSFORM,
         supportsBatch = false
     ),
     PDF_TO_IMAGES(
         title = "PDF to Images",
         shortTitle = "PDF→Img",
-        category = ImageToolboxCategory.UTILITIES,
+        category = ImageStudioCategory.UTILITIES,
         supportsBatch = false,
         canRunWithoutImages = true
     ),
     ZIP_EXPORT(
         title = "Batch ZIP",
         shortTitle = "ZIP",
-        category = ImageToolboxCategory.UTILITIES,
+        category = ImageStudioCategory.UTILITIES,
         supportsBatch = true
     )
 }
 
 @Immutable
-data class ImageToolboxRequest(
+data class ImageStudioRequest(
     val items: List<MediaItem> = emptyList(),
-    val initialTool: ImageToolboxTool? = null,
+    val initialTool: ImageStudioTool? = null,
     val returnToViewerOnSave: Boolean = false
 )
 

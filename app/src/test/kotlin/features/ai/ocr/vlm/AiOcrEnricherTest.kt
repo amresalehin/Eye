@@ -25,23 +25,23 @@ class AiOcrEnricherTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         LlamaCppBridge.customBackend = null
-        DeepReadModel.entries.forEach { DeepReadModelManager.deleteModel(context, it) }
+        VlmOcrModel.entries.forEach { VlmModelManager.deleteModel(context, it) }
         AiOcrEnricher.setCustomEnrichmentPrompt(context, "")
     }
 
     @Test
     fun enrichesExistingOcrTextUsingCleanTextOnlyGbnfGrammarAndNoCharCap() {
-        val model = DeepReadModel.LFM2_5_VL_450M
-        val dir = DeepReadModelManager.getModelDir(context, model)
+        val model = VlmOcrModel.LFM2_5_VL_450M
+        val dir = VlmModelManager.getModelDir(context, model)
         dir.mkdirs()
-        writeDummyFile(DeepReadModelManager.ggufFile(context, model), "GGUF", 1_100_000L)
+        writeDummyFile(VlmModelManager.ggufFile(context, model), "GGUF", 1_100_000L)
 
         var capturedGrammar: String? = null
         var capturedPrompt = ""
         val longInput = "BIue Tokai C0ffee\nTotai: ₹240\n" + "Line of OCR text ".repeat(500) + "END_MARKER"
         assertTrue(longInput.length > 8000)
 
-        val fakeBackend = object : DeepReadBackend {
+        val fakeBackend = object : VlmOcrBackend {
             override fun isAvailable(): Boolean = true
             override fun extractDocument(
                 modelPath: String,
@@ -96,7 +96,7 @@ class AiOcrEnricherTest {
         val parsed = AiOcrEnricher.parseEnrichmentJson(
             rawOutput = """{"clean_text":""}""",
             fallbackText = ";;; ###",
-            modelId = DeepReadModel.LFM2_5_VL_450M.id
+            modelId = VlmOcrModel.LFM2_5_VL_450M.id
         )
         assertFalse(parsed.hasMeaningfulText)
         assertEquals("", parsed.cleanText)
@@ -117,7 +117,7 @@ class AiOcrEnricherTest {
         val parsed = AiOcrEnricher.parseEnrichmentJson(
             rawOutput = raw,
             fallbackText = "raw fallback",
-            modelId = DeepReadModel.QWEN3_VL_2B.id
+            modelId = VlmOcrModel.QWEN3_VL_2B.id
         )
         assertTrue(parsed.hasMeaningfulText)
         assertEquals("First paragraph fixed.\n\nSecond paragraph fixed.", parsed.cleanText)
@@ -129,7 +129,7 @@ class AiOcrEnricherTest {
         val parsed = AiOcrEnricher.parseEnrichmentJson(
             rawOutput = truncated,
             fallbackText = "raw fallback",
-            modelId = DeepReadModel.QWEN3_VL_2B.id
+            modelId = VlmOcrModel.QWEN3_VL_2B.id
         )
         assertTrue(parsed.hasMeaningfulText)
         assertEquals("Action item: ship release", parsed.cleanText)
@@ -140,23 +140,23 @@ class AiOcrEnricherTest {
         AiOcrEnricher.enrichText(
             context = context,
             rawOcrText = "Sample text",
-            model = DeepReadModel.GLM_OCR_0_9B
+            model = VlmOcrModel.GLM_OCR_0_9B
         )
     }
 
     @Test
     fun usesCustomEnrichmentPromptAndAppendsRawText() {
-        val model = DeepReadModel.LFM2_5_VL_450M
-        val dir = DeepReadModelManager.getModelDir(context, model)
+        val model = VlmOcrModel.LFM2_5_VL_450M
+        val dir = VlmModelManager.getModelDir(context, model)
         dir.mkdirs()
-        writeDummyFile(DeepReadModelManager.ggufFile(context, model), "GGUF", 1_100_000L)
+        writeDummyFile(VlmModelManager.ggufFile(context, model), "GGUF", 1_100_000L)
 
         val customPrompt = "Clean OCR text and normalize Indian medical prescriptions accurately."
         AiOcrEnricher.setCustomEnrichmentPrompt(context, customPrompt)
         assertEquals(customPrompt, AiOcrEnricher.resolveEnrichmentInstructions(context))
 
         var capturedPrompt = ""
-        val fakeBackend = object : DeepReadBackend {
+        val fakeBackend = object : VlmOcrBackend {
             override fun isAvailable(): Boolean = true
             override fun extractDocument(
                 modelPath: String, mmprojPath: String, imagePath: String,

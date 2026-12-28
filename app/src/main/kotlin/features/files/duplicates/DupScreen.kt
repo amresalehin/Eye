@@ -155,8 +155,8 @@ fun DuplicateFinderScreen(
     onRefreshExplorer: ((List<String>) -> Unit)? = null,
     onMessage: ((String) -> Unit)? = null,
     screenTitle: String = "Duplicates",
-    allowedModes: List<KrokietScanMode> = listOf(KrokietScanMode.DUPLICATES),
-    initialMode: KrokietScanMode = allowedModes.firstOrNull() ?: KrokietScanMode.DUPLICATES,
+    allowedModes: List<CleanupScanMode> = listOf(CleanupScanMode.DUPLICATES),
+    initialMode: CleanupScanMode = allowedModes.firstOrNull() ?: CleanupScanMode.DUPLICATES,
     screenTestTag: String = "files_tool_screen_duplicates"
 ) {
     val context = LocalContext.current
@@ -165,7 +165,7 @@ fun DuplicateFinderScreen(
     val listState = rememberLazyListState()
 
     val effectiveModes = remember(allowedModes) {
-        allowedModes.ifEmpty { listOf(KrokietScanMode.DUPLICATES) }
+        allowedModes.ifEmpty { listOf(CleanupScanMode.DUPLICATES) }
     }
     val canSwitchModes = effectiveModes.size > 1
     val resolvedInitialMode = remember(effectiveModes, initialMode) {
@@ -191,7 +191,7 @@ fun DuplicateFinderScreen(
     var progress by remember { mutableStateOf<DuplicateScanProgress?>(null) }
     var summary by remember(rootPath, resolvedInitialMode) { mutableStateOf<DuplicateScanSummary?>(null) }
     var groups by remember(rootPath, resolvedInitialMode) { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
-    var flatItems by remember(rootPath, resolvedInitialMode) { mutableStateOf<List<KrokietFlatItem>>(emptyList()) }
+    var flatItems by remember(rootPath, resolvedInitialMode) { mutableStateOf<List<CleanupFlatItem>>(emptyList()) }
     var selectedPaths by remember(rootPath, resolvedInitialMode) { mutableStateOf<Set<String>>(emptySet()) }
     var errorMessage by remember(rootPath, resolvedInitialMode) { mutableStateOf<String?>(null) }
 
@@ -320,7 +320,7 @@ fun DuplicateFinderScreen(
 
     val activeFilterCount = remember(config, showHidden) {
         var count = 0
-        if (config.mode != KrokietScanMode.EMPTY_FILES && config.minSizeBytes != 1024L) count++
+        if (config.mode != CleanupScanMode.EMPTY_FILES && config.minSizeBytes != 1024L) count++
         if (config.maxSizeBytes != null) count++
         if (config.categoryFilter != null) count++
         if (config.allowedExtensions.isNotEmpty()) count++
@@ -474,7 +474,7 @@ fun DuplicateFinderScreen(
                                     }
                                 }
 
-                                if (config.mode == KrokietScanMode.BAD_EXTENSIONS) {
+                                if (config.mode == CleanupScanMode.BAD_EXTENSIONS) {
                                     Button(
                                         onClick = {
                                             val targets = selectedPaths
@@ -556,7 +556,7 @@ fun DuplicateFinderScreen(
                                         expanded = showMoreActionsMenu,
                                         onDismissRequest = { showMoreActionsMenu = false }
                                     ) {
-                                        if (config.mode == KrokietScanMode.BAD_EXTENSIONS) {
+                                        if (config.mode == CleanupScanMode.BAD_EXTENSIONS) {
                                             DropdownMenuItem(
                                                 text = { Text("Move to Bin") },
                                                 leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
@@ -595,7 +595,7 @@ fun DuplicateFinderScreen(
                                                 showMoveDialog = true
                                             }
                                         )
-                                        if (hasStartedScan && config.mode == KrokietScanMode.DUPLICATES) {
+                                        if (hasStartedScan && config.mode == CleanupScanMode.DUPLICATES) {
                                             DropdownMenuItem(
                                                 text = { Text("Replace with hardlinks") },
                                                 leadingIcon = { Icon(Icons.Default.CompareArrows, contentDescription = null) },
@@ -856,10 +856,10 @@ fun DuplicateFinderScreen(
                                         ) {
                                             Text(
                                                 text = when (config.mode) {
-                                                    KrokietScanMode.DUPLICATES -> "Matching"
-                                                    KrokietScanMode.SIMILAR_IMAGES,
-                                                    KrokietScanMode.SIMILAR_VIDEOS -> "Similarity"
-                                                    KrokietScanMode.BIG_FILES -> "Limit"
+                                                    CleanupScanMode.DUPLICATES -> "Matching"
+                                                    CleanupScanMode.SIMILAR_IMAGES,
+                                                    CleanupScanMode.SIMILAR_VIDEOS -> "Similarity"
+                                                    CleanupScanMode.BIG_FILES -> "Limit"
                                                     else -> "Filters"
                                                 },
                                                 style = MaterialTheme.typography.titleSmall,
@@ -875,7 +875,7 @@ fun DuplicateFinderScreen(
                                         }
 
                                         when (config.mode) {
-                                            KrokietScanMode.DUPLICATES -> {
+                                            CleanupScanMode.DUPLICATES -> {
                                                 Text(
                                                     text = "Method",
                                                     style = MaterialTheme.typography.labelMedium,
@@ -903,7 +903,7 @@ fun DuplicateFinderScreen(
                                                     )
                                                 }
                                             }
-                                            KrokietScanMode.SIMILAR_IMAGES -> {
+                                            CleanupScanMode.SIMILAR_IMAGES -> {
                                                 Text(
                                                     text = "Algorithm",
                                                     style = MaterialTheme.typography.labelMedium,
@@ -929,7 +929,7 @@ fun DuplicateFinderScreen(
                                                     onSelect = { config = config.copy(imageSimilarityPreset = it) }
                                                 )
                                             }
-                                            KrokietScanMode.SIMILAR_VIDEOS -> {
+                                            CleanupScanMode.SIMILAR_VIDEOS -> {
                                                 Text(
                                                     text = "Threshold",
                                                     style = MaterialTheme.typography.labelMedium,
@@ -943,7 +943,7 @@ fun DuplicateFinderScreen(
                                                     onSelect = { config = config.copy(imageSimilarityPreset = it) }
                                                 )
                                             }
-                                            KrokietScanMode.BIG_FILES -> {
+                                            CleanupScanMode.BIG_FILES -> {
                                                 FileToolScrollableChoicePillRow(
                                                     options = listOf(50, 100, 250, 500),
                                                     selectedOption = config.bigFilesLimit,
@@ -952,7 +952,7 @@ fun DuplicateFinderScreen(
                                                 )
                                             }
                                             else -> {
-                                                if (config.mode != KrokietScanMode.EMPTY_FILES) {
+                                                if (config.mode != CleanupScanMode.EMPTY_FILES) {
                                                     Text(
                                                         text = "Minimum Size",
                                                         style = MaterialTheme.typography.labelMedium,
@@ -1234,7 +1234,7 @@ fun DuplicateFinderScreen(
                                         }
                                     } else {
                                         items(displayedFlatItems, key = { it.entry.path }) { item ->
-                                            KrokietFlatItemRow(
+                                            CleanupFlatItemRow(
                                                 item = item,
                                                 checked = item.entry.path in selectedPaths,
                                                 dateFormatter = dateFormatter,
@@ -1279,7 +1279,7 @@ fun DuplicateFinderScreen(
                                         }
                                     } else {
                                         displayedFlatItems.forEachIndexed { idx, item ->
-                                            val label = if (config.mode == KrokietScanMode.BIG_FILES) {
+                                            val label = if (config.mode == CleanupScanMode.BIG_FILES) {
                                                 formatBytes(item.entry.sizeBytes)
                                             } else {
                                                 fastScrollInitialLabel(item.entry.name)
@@ -1459,16 +1459,16 @@ fun DuplicateFinderScreen(
     }
 }
 
-private fun modeIconFor(mode: KrokietScanMode): ImageVector = when (mode) {
-    KrokietScanMode.DUPLICATES -> Icons.Default.Layers
-    KrokietScanMode.SIMILAR_IMAGES -> Icons.Default.PhotoLibrary
-    KrokietScanMode.SIMILAR_VIDEOS -> Icons.Default.Videocam
-    KrokietScanMode.SAME_MUSIC -> Icons.Default.MusicNote
-    KrokietScanMode.BIG_FILES -> Icons.Default.Storage
-    KrokietScanMode.EMPTY_FILES -> Icons.Default.InsertDriveFile
-    KrokietScanMode.TEMPORARY_FILES -> Icons.Default.DeleteSweep
-    KrokietScanMode.BAD_EXTENSIONS -> Icons.Outlined.Warning
-    KrokietScanMode.BROKEN_FILES -> Icons.Default.ErrorOutline
+private fun modeIconFor(mode: CleanupScanMode): ImageVector = when (mode) {
+    CleanupScanMode.DUPLICATES -> Icons.Default.Layers
+    CleanupScanMode.SIMILAR_IMAGES -> Icons.Default.PhotoLibrary
+    CleanupScanMode.SIMILAR_VIDEOS -> Icons.Default.Videocam
+    CleanupScanMode.SAME_MUSIC -> Icons.Default.MusicNote
+    CleanupScanMode.BIG_FILES -> Icons.Default.Storage
+    CleanupScanMode.EMPTY_FILES -> Icons.Default.InsertDriveFile
+    CleanupScanMode.TEMPORARY_FILES -> Icons.Default.DeleteSweep
+    CleanupScanMode.BAD_EXTENSIONS -> Icons.Outlined.Warning
+    CleanupScanMode.BROKEN_FILES -> Icons.Default.ErrorOutline
 }
 
 private fun categoryIconFor(category: FileCategory): ImageVector = when (category) {
@@ -1889,8 +1889,8 @@ private fun DuplicateGroupCard(
 }
 
 @Composable
-private fun KrokietFlatItemRow(
-    item: KrokietFlatItem,
+private fun CleanupFlatItemRow(
+    item: CleanupFlatItem,
     checked: Boolean,
     dateFormatter: SimpleDateFormat,
     cardBorder: BorderStroke,
@@ -2236,7 +2236,7 @@ private fun DuplicateConfigBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            if (mode != KrokietScanMode.EMPTY_FILES) {
+            if (mode != CleanupScanMode.EMPTY_FILES) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Minimum Size",
@@ -2272,7 +2272,7 @@ private fun DuplicateConfigBottomSheet(
                 }
             }
 
-            if (mode == KrokietScanMode.DUPLICATES || mode == KrokietScanMode.BIG_FILES) {
+            if (mode == CleanupScanMode.DUPLICATES || mode == CleanupScanMode.BIG_FILES) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Category",
@@ -2334,7 +2334,7 @@ private fun DuplicateConfigBottomSheet(
                 DuplicateSwitchCard("Include hidden files", draftConfig.includeHidden) {
                     syncDraft(draftConfig.copy(includeHidden = it))
                 }
-                if (mode == KrokietScanMode.DUPLICATES) {
+                if (mode == CleanupScanMode.DUPLICATES) {
                     DuplicateSwitchCard("Ignore hardlinks", draftConfig.ignoreHardlinks) {
                         syncDraft(draftConfig.copy(ignoreHardlinks = it))
                     }
@@ -2634,24 +2634,24 @@ private fun MoveDuplicatesDialog(defaultDest: String, count: Int, onConfirm: (St
     )
 }
 
-private fun shortLabelFor(mode: KrokietScanMode): String = when (mode) {
-    KrokietScanMode.DUPLICATES -> "Duplicates"
-    KrokietScanMode.SIMILAR_IMAGES -> "Images"
-    KrokietScanMode.SIMILAR_VIDEOS -> "Videos"
-    KrokietScanMode.SAME_MUSIC -> "Music"
-    KrokietScanMode.BIG_FILES -> "Big"
-    KrokietScanMode.EMPTY_FILES -> "Empty"
-    KrokietScanMode.TEMPORARY_FILES -> "Temp"
-    KrokietScanMode.BAD_EXTENSIONS -> "Bad Ext"
-    KrokietScanMode.BROKEN_FILES -> "Broken"
+private fun shortLabelFor(mode: CleanupScanMode): String = when (mode) {
+    CleanupScanMode.DUPLICATES -> "Duplicates"
+    CleanupScanMode.SIMILAR_IMAGES -> "Images"
+    CleanupScanMode.SIMILAR_VIDEOS -> "Videos"
+    CleanupScanMode.SAME_MUSIC -> "Music"
+    CleanupScanMode.BIG_FILES -> "Big"
+    CleanupScanMode.EMPTY_FILES -> "Empty"
+    CleanupScanMode.TEMPORARY_FILES -> "Temp"
+    CleanupScanMode.BAD_EXTENSIONS -> "Bad Ext"
+    CleanupScanMode.BROKEN_FILES -> "Broken"
 }
 
 @Composable
 private fun ScanModeBottomNavigationBar(
-    modes: List<KrokietScanMode>,
-    activeMode: KrokietScanMode,
+    modes: List<CleanupScanMode>,
+    activeMode: CleanupScanMode,
     enabled: Boolean,
-    onSelectMode: (KrokietScanMode) -> Unit,
+    onSelectMode: (CleanupScanMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activePillWidth = if (modes.size >= 5) 44.dp else 52.dp

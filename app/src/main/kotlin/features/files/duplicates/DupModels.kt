@@ -10,7 +10,7 @@ import com.amresalehin.emregallery.files.explorer.FileEntry
 import com.amresalehin.emregallery.files.converter.*
 import com.amresalehin.emregallery.files.disktree.*
 
-enum class KrokietScanMode(val label: String, val isGrouped: Boolean) {
+enum class CleanupScanMode(val label: String, val isGrouped: Boolean) {
     DUPLICATES("Duplicates", true),
     SIMILAR_IMAGES("Similar Images", true),
     SIMILAR_VIDEOS("Similar Videos", true),
@@ -98,7 +98,7 @@ data class DuplicateScanProgress(
 }
 
 @Immutable
-data class KrokietFlatItem(
+data class CleanupFlatItem(
     val entry: FileEntry,
     val badge: String,
     val detail: String,
@@ -114,7 +114,7 @@ data class DuplicateScanConfig(
     val excludedNamePatterns: List<String> = emptyList(),
     val allowedExtensions: Set<String> = emptySet(),
     val categoryFilter: FileCategory? = null,
-    val mode: KrokietScanMode = KrokietScanMode.DUPLICATES,
+    val mode: CleanupScanMode = CleanupScanMode.DUPLICATES,
     val checkMethod: DuplicateCheckMethod = DuplicateCheckMethod.HASH,
     val hashAlgorithm: DuplicateHashAlgorithm = DuplicateHashAlgorithm.BLAKE3,
     val imageHashAlgorithm: ImageHashAlgorithm = ImageHashAlgorithm.GRADIENT,
@@ -132,9 +132,9 @@ data class DuplicateScanConfig(
 
 @Immutable
 data class DuplicateScanSummary(
-    val mode: KrokietScanMode = KrokietScanMode.DUPLICATES,
+    val mode: CleanupScanMode = CleanupScanMode.DUPLICATES,
     val groups: List<DuplicateGroup>,
-    val flatItems: List<KrokietFlatItem> = emptyList(),
+    val flatItems: List<CleanupFlatItem> = emptyList(),
     val totalScannedFiles: Int,
     val totalDuplicateFiles: Int,
     val totalReclaimableBytes: Long,

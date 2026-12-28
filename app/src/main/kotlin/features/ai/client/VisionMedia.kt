@@ -37,7 +37,7 @@ import com.amresalehin.emregallery.ai.settings.*
  * Media metadata/EXIF prompt builders, EXIF-oriented JPEG encoding, vision probe generation,
  * and image/multimodal analysis orchestration.
  */
-internal object CustomAiVisionMediaSupport {
+internal object AiVisionMediaSupport {
 
     suspend fun analyzeImage(
         httpClient: OkHttpClient,
@@ -77,7 +77,7 @@ internal object CustomAiVisionMediaSupport {
                 includePeople = config.includePeopleInPrompt,
                 finalPromptOverride = config.analysisFinalPromptOverride
             )
-            CustomAiHttpSupport.validateCredentials(config)
+            AiHttpSupport.validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
             }
@@ -92,8 +92,8 @@ internal object CustomAiVisionMediaSupport {
                 )
             }
                 ?: error("Could not decode image for AI analysis.")
-            val adapter = CustomAiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
-            val rawResponse = CustomAiProtocolAdapters.executePrompt(
+            val adapter = AiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
+            val rawResponse = AiProtocolAdapters.executePrompt(
                     httpClient = httpClient,
                 adapter = adapter,
                 prompt = prompt,
@@ -103,7 +103,7 @@ internal object CustomAiVisionMediaSupport {
                 systemPrompt = config.analysisSystemPrompt.trim().ifBlank { null }
             )
 
-            CustomAiAnalysisJsonParser.parseAnalysisJson(
+            AiAnalysisJsonParser.parseAnalysisJson(
                 mediaUri = mediaUri,
                 rawText = rawResponse,
                 modelUsed = config.modelId
@@ -130,7 +130,7 @@ internal object CustomAiVisionMediaSupport {
                     config = config
                 )
             }
-            CustomAiHttpSupport.validateCredentials(config)
+            AiHttpSupport.validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
             }
@@ -153,8 +153,8 @@ internal object CustomAiVisionMediaSupport {
                 jpegQuality = config.analysisImageJpegQuality
             )
                 ?: error("Could not decode image.")
-            val adapter = CustomAiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
-            CustomAiProtocolAdapters.executePrompt(
+            val adapter = AiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
+            AiProtocolAdapters.executePrompt(
                     httpClient = httpClient,
                 adapter = adapter,
                 prompt = prompt,
@@ -188,7 +188,7 @@ internal object CustomAiVisionMediaSupport {
                     config = config
                 )
             }
-            CustomAiHttpSupport.validateCredentials(config)
+            AiHttpSupport.validateCredentials(config)
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
             }
@@ -198,8 +198,8 @@ internal object CustomAiVisionMediaSupport {
                 encodeImageToJpegBase64(context, mediaUri)
                     ?: error("Could not decode image for multimodal knowledge extraction.")
             }
-            val adapter = CustomAiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
-            CustomAiProtocolAdapters.executePrompt(
+            val adapter = AiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
+            AiProtocolAdapters.executePrompt(
                     httpClient = httpClient,
                 adapter = adapter,
                 prompt = prompt,

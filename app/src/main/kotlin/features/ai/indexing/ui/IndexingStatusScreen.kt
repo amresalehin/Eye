@@ -300,7 +300,7 @@ fun IndexingStatusScreen(
                 onTogglePpOcrScriptPack = { code ->
                     onTogglePpOcrScriptPack?.invoke(code)
                 },
-                onDeepReadModelChange = viewModel::refreshOcrCountsOnly,
+                onVlmOcrModelChange = viewModel::refreshOcrCountsOnly,
                 availableFolders = ocrAvailableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.ocr.isAllFolders

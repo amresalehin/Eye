@@ -174,10 +174,10 @@ fun NativeVideoEditorScreen(
         allGalleryMedia.filter { it.isVideo && !it.isTrashed }
     }
     var activeUris by remember(request) {
-        mutableStateOf(CapCraftLauncher.extractUris(request?.items.orEmpty()))
+        mutableStateOf(VideoEditorLauncher.extractUris(request?.items.orEmpty()))
     }
     val launchedDirectly = remember(request) {
-        CapCraftLauncher.extractUris(request?.items.orEmpty()).isNotEmpty()
+        VideoEditorLauncher.extractUris(request?.items.orEmpty()).isNotEmpty()
     }
 
     if (activeUris.isEmpty()) {
@@ -501,11 +501,11 @@ private fun VideoEditorStudio(
     // Track whether video effects have been attached so we don't call setVideoEffects(emptyList()) unnecessarily on initial load
     var hasAttachedVideoEffects by remember(uris) { mutableStateOf(false) }
 
-    // Resizable canvas fraction matching ImageToolboxScreen (0.30f..0.80f)
+    // Resizable canvas fraction matching ImageStudioScreen (0.30f..0.80f)
     var previewAreaFraction by remember(uris) { mutableFloatStateOf(0.56f) }
     var workspaceHeightPx by remember { mutableFloatStateOf(1f) }
 
-    // Live pinch-to-zoom & pan state matching ImageToolboxScreen (1f..6f)
+    // Live pinch-to-zoom & pan state matching ImageStudioScreen (1f..6f)
     var previewZoomScale by remember(uris) { mutableFloatStateOf(1f) }
     var previewPanX by remember(uris) { mutableFloatStateOf(0f) }
     var previewPanY by remember(uris) { mutableFloatStateOf(0f) }
@@ -755,7 +755,7 @@ private fun VideoEditorStudio(
                 .padding(top = 72.dp, bottom = 88.dp)
                 .onSizeChanged { workspaceHeightPx = it.height.toFloat().coerceAtLeast(1f) },
         ) {
-            // Single Fixed Outlined Preview Canvas Container (exact ImageToolboxScreen tokens)
+            // Single Fixed Outlined Preview Canvas Container (exact ImageStudioScreen tokens)
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = colors.surfaceContainerLowest,
@@ -789,7 +789,7 @@ private fun VideoEditorStudio(
                     }
                     val rotatedVideoAspect = if (isQuarterTurn) (1f / videoAspect) else videoAspect
 
-                    // Zoomable & pannable TextureView stage (matching ImageToolboxScreen BitmapPreviewCard)
+                    // Zoomable & pannable TextureView stage (matching ImageStudioScreen BitmapPreviewCard)
                     // Using TextureView instead of SurfaceView ensures rotationZ, flip scaleX/Y, zoom, pan,
                     // and rounded/crop clipping all render 100% live on the GPU display list.
                     BoxWithConstraints(
@@ -990,7 +990,7 @@ private fun VideoEditorStudio(
                             }
                         }
 
-                        // Resolution & Zoom indicator pill (matching ImageToolboxScreen; tap when zoomed to reset)
+                        // Resolution & Zoom indicator pill (matching ImageStudioScreen; tap when zoomed to reset)
                         if ((sourceW > 0 && sourceH > 0) || previewZoomScale > 1.05f) {
                             val dimW = if (isQuarterTurn) sourceH else sourceW
                             val dimH = if (isQuarterTurn) sourceW else sourceH
@@ -1023,7 +1023,7 @@ private fun VideoEditorStudio(
                         }
                     }
 
-                    // Floating Compare Original pill (exact ImageToolboxScreen style)
+                    // Floating Compare Original pill (exact ImageStudioScreen style)
                     if (hasEdits && !isProcessing && cutoutPreviewBitmap == null) {
                         ToolboxPillChip(
                             label = if (showOriginalCompare) "Original" else "Compare",
@@ -1239,7 +1239,7 @@ private fun VideoEditorStudio(
                     }
                 }
             }
-            // Drag handle to resize preview canvas and controls (exact ImageToolboxScreen UX)
+            // Drag handle to resize preview canvas and controls (exact ImageStudioScreen UX)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1941,7 +1941,7 @@ private fun VideoEditorStudio(
         }
 
         // =============================================================
-        // FLOATING PILL TOP BAR (exact ImageToolboxScreen design)
+        // FLOATING PILL TOP BAR (exact ImageStudioScreen design)
         // =============================================================
         Box(
             modifier = Modifier
@@ -2083,7 +2083,7 @@ private fun VideoEditorStudio(
         }
 
         // =============================================================
-        // FLOATING BOTTOM NAVIGATION DOCK (exact ImageToolboxScreen design)
+        // FLOATING BOTTOM NAVIGATION DOCK (exact ImageStudioScreen design)
         // =============================================================
         Box(
             modifier = Modifier

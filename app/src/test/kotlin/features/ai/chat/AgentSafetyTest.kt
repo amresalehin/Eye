@@ -33,7 +33,7 @@ import com.amresalehin.emregallery.ai.settings.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class EmrePolangLlmUpgradeTest {
+class AgentSafetyTest {
 
     @Test
     fun `EmreToolLoopGuard trips on periodic A-B cycle and ignores advancing pagination`() {

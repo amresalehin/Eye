@@ -478,7 +478,7 @@ fun HomeSelectionToolbar(
     onAddToAlbum: () -> Unit,
     onRemoveFromAlbum: (() -> Unit)? = null,
     onEditMetadata: (() -> Unit)? = null,
-    onOpenImageToolbox: (() -> Unit)? = null,
+    onOpenImageStudio: (() -> Unit)? = null,
     onOpenVideoEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -541,9 +541,9 @@ fun HomeSelectionToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (onOpenImageToolbox != null) {
+                if (onOpenImageStudio != null) {
                     IconButton(
-                        onClick = onOpenImageToolbox,
+                        onClick = onOpenImageStudio,
                         modifier = Modifier.size(40.dp).testTag("selection_image_toolbox_button")
                     ) {
                         Icon(

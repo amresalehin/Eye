@@ -21,7 +21,7 @@ import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class EmreKhojResearchEngineTest {
+class ResearchEngineTest {
 
     private val utc = ZoneId.of("UTC")
     private val fixedNowMillis = ZonedDateTime.of(2026, 12, 25, 10, 0, 0, 0, utc).toInstant().toEpochMilli()
@@ -29,7 +29,7 @@ class EmreKhojResearchEngineTest {
     @Test
     fun queryFilters_parseDatesFilesWordsAndDefilter() {
         val raw = """constitutional law dt>="2026-12-01" dt<"2026-12-26" file:"notes/*.md" -file:"archive/*" +"Sarkaria" -"draft" """
-        val parsed = EmreKhojQueryFilters.parse(raw, nowMillis = fixedNowMillis, zoneId = utc)
+        val parsed = ResearchQueryFilters.parse(raw, nowMillis = fixedNowMillis, zoneId = utc)
 
         assertEquals("constitutional law", parsed.cleanQuery)
         assertNotNull(parsed.dateBounds)
@@ -40,7 +40,7 @@ class EmreKhojResearchEngineTest {
 
         val dec15 = LocalDate.of(2026, 12, 15).atStartOfDay(utc).toInstant().toEpochMilli()
         assertTrue(
-            EmreKhojQueryFilters.matches(
+            ResearchQueryFilters.matches(
                 parsed = parsed,
                 filePath = "/vault/notes/polity.md",
                 content = "Notes on Sarkaria Commission recommendations dated 15 December 2026.",
@@ -49,7 +49,7 @@ class EmreKhojResearchEngineTest {
             )
         )
         assertFalse(
-            EmreKhojQueryFilters.matches(
+            ResearchQueryFilters.matches(
                 parsed = parsed,
                 filePath = "/vault/archive/old.md",
                 content = "Notes on Sarkaria Commission recommendations.",
@@ -58,7 +58,7 @@ class EmreKhojResearchEngineTest {
             )
         )
         assertFalse(
-            EmreKhojQueryFilters.matches(
+            ResearchQueryFilters.matches(
                 parsed = parsed,
                 filePath = "/vault/notes/polity.md",
                 content = "Notes on Sarkaria Commission draft version.",
@@ -71,7 +71,7 @@ class EmreKhojResearchEngineTest {
     @Test
     fun queryFilters_extractsStructuredAndNaturalDates() {
         val content = "Meeting on 2026-12-20 and follow-up 1st April 1984 plus January 2025 summary."
-        val dates = EmreKhojQueryFilters.extractDatesMillis(content, zoneId = utc)
+        val dates = ResearchQueryFilters.extractDatesMillis(content, zoneId = utc)
         assertTrue(dates.size >= 3)
     }
 
@@ -89,7 +89,7 @@ class EmreKhojResearchEngineTest {
             Enalapril and lisinopril are first-line agents.
         """.trimIndent()
 
-        val chunks = EmreKhojContentChunker.chunkMarkdown(md, "cardiology.md", maxTokens = 64, zoneId = utc)
+        val chunks = ResearchContentChunker.chunkMarkdown(md, "cardiology.md", maxTokens = 64, zoneId = utc)
         assertTrue(chunks.size >= 3)
         assertTrue(chunks.none { it.compiled.contains(longBlob) })
         val pharmChunk = chunks.first { it.compiled.contains("Enalapril") }
@@ -107,7 +107,7 @@ class EmreKhojResearchEngineTest {
             Completed summary on 2026-12-24.
         """.trimIndent()
 
-        val chunks = EmreKhojContentChunker.chunkOrgMode(org, "study.org", maxTokens = 128, zoneId = utc)
+        val chunks = ResearchContentChunker.chunkOrgMode(org, "study.org", maxTokens = 128, zoneId = utc)
         assertEquals(2, chunks.size)
         assertEquals("TODO", chunks[0].todoState)
         assertEquals(listOf("medicine", "exam"), chunks[0].tags)
@@ -119,11 +119,11 @@ class EmreKhojResearchEngineTest {
 
     @Test
     fun contentChunker_cjkTokenizationAndHashDiff() {
-        assertEquals(5, EmreKhojContentChunker.tokenCount("你好世界 test"))
-        val c1 = EmreKhojContentChunker.chunkPlainText("Alpha note", "a.txt", zoneId = utc)
-        val c2 = EmreKhojContentChunker.chunkPlainText("Alpha note", "a.txt", zoneId = utc) +
-            EmreKhojContentChunker.chunkPlainText("Beta note", "b.txt", zoneId = utc)
-        val diff = EmreKhojContentChunker.diffChunks(c1.map { it.contentHash }.toSet(), c2)
+        assertEquals(5, ResearchContentChunker.tokenCount("你好世界 test"))
+        val c1 = ResearchContentChunker.chunkPlainText("Alpha note", "a.txt", zoneId = utc)
+        val c2 = ResearchContentChunker.chunkPlainText("Alpha note", "a.txt", zoneId = utc) +
+            ResearchContentChunker.chunkPlainText("Beta note", "b.txt", zoneId = utc)
+        val diff = ResearchContentChunker.diffChunks(c1.map { it.contentHash }.toSet(), c2)
         assertEquals(1, diff.unchangedHashes.size)
         assertEquals(1, diff.toAdd.size)
         assertTrue(diff.toDeleteHashes.isEmpty())
@@ -146,11 +146,11 @@ class EmreKhojResearchEngineTest {
     @Test
     fun khojStore_persistsAgentsMemoriesAndAutomations() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val store = EmreKhojStore.getInstance(ctx)
+        val store = ResearchStore.getInstance(ctx)
 
         val agents = store.listAgents()
         assertTrue(agents.size >= 5)
-        assertTrue(agents.any { it.id == EmreKhojStore.AGENT_ID_RESEARCHER })
+        assertTrue(agents.any { it.id == ResearchStore.AGENT_ID_RESEARCHER })
 
         val custom = store.saveAgent(
             EmreAgentProfile(
@@ -224,28 +224,28 @@ class EmreKhojResearchEngineTest {
     @Test
     fun webSearchProviders_parseAllSupportedBackends() {
         val searxJson = """{"results":[{"title":"Khoj AI","url":"https://khoj.dev","content":"Open source AI second brain"}]}"""
-        val searxHits = EmreKhojWebSearchProviders.parseSearxngJson(searxJson, 5)
+        val searxHits = ResearchWebSearchProviders.parseSearxngJson(searxJson, 5)
         assertEquals(1, searxHits.size)
         assertEquals("Khoj AI", searxHits[0].title)
         assertEquals("https://khoj.dev", searxHits[0].url)
 
         val searxHtml = """<html><body><article class="result"><h3><a href="https://example.org/a">Alpha</a></h3><p class="content">Snippet A</p></article></body></html>"""
-        val searxHtmlHits = EmreKhojWebSearchProviders.parseSearxngHtml(searxHtml, 5)
+        val searxHtmlHits = ResearchWebSearchProviders.parseSearxngHtml(searxHtml, 5)
         assertEquals(1, searxHtmlHits.size)
         assertEquals("Alpha", searxHtmlHits[0].title)
 
         val exaJson = """{"results":[{"title":"Exa Paper","url":"https://exa.ai/p","text":"Neural search summary"}]}"""
-        val exaHits = EmreKhojWebSearchProviders.parseExaJson(exaJson, 5)
+        val exaHits = ResearchWebSearchProviders.parseExaJson(exaJson, 5)
         assertEquals(1, exaHits.size)
         assertTrue(exaHits[0].snippet.contains("Neural search"))
 
         val firecrawlSearch = """{"data":{"web":[{"title":"FC Doc","url":"https://firecrawl.dev/doc","description":"Markdown scraping"}]}}"""
-        val fcHits = EmreKhojWebSearchProviders.parseFirecrawlSearchJson(firecrawlSearch, 5)
+        val fcHits = ResearchWebSearchProviders.parseFirecrawlSearchJson(firecrawlSearch, 5)
         assertEquals(1, fcHits.size)
         assertEquals("FC Doc", fcHits[0].title)
 
         val firecrawlScrape = """{"success":true,"data":{"markdown":"# Clean Title\nBody paragraph"}}"""
-        val md = EmreKhojWebSearchProviders.parseFirecrawlScrapeMarkdown(firecrawlScrape)
+        val md = ResearchWebSearchProviders.parseFirecrawlScrapeMarkdown(firecrawlScrape)
         assertNotNull(md)
         assertTrue(md!!.contains("# Clean Title"))
 
@@ -253,13 +253,13 @@ class EmreKhojResearchEngineTest {
             "answerBox":{"title":"Direct Answer","link":"https://example.com/ans","answer":"42"},
             "organic":[{"title":"Organic Result","link":"https://example.com/org","snippet":"Details"}]
         }"""
-        val serperHits = EmreKhojWebSearchProviders.parseSerperJson(serperJson, 5)
+        val serperHits = ResearchWebSearchProviders.parseSerperJson(serperJson, 5)
         assertEquals(2, serperHits.size)
         assertEquals("Direct Answer", serperHits[0].title)
         assertEquals("Organic Result", serperHits[1].title)
 
         val cseJson = """{"items":[{"title":"CSE Hit","link":"https://cse.example.com","snippet":"Google CSE snippet"}]}"""
-        val cseHits = EmreKhojWebSearchProviders.parseGoogleCseJson(cseJson, 5)
+        val cseHits = ResearchWebSearchProviders.parseGoogleCseJson(cseJson, 5)
         assertEquals(1, cseHits.size)
         assertEquals("CSE Hit", cseHits[0].title)
     }
@@ -299,19 +299,19 @@ class EmreKhojResearchEngineTest {
 flowchart TD
     A["Input"] --> B["Output"]
 ```"""
-        val extracted = EmreKhojDiagramAndImageEngine.extractAndValidateMermaid(validFence)
+        val extracted = ResearchMediaEngine.extractAndValidateMermaid(validFence)
         assertNotNull(extracted)
         assertTrue(extracted!!.startsWith("flowchart TD"))
-        assertEquals(null, EmreKhojDiagramAndImageEngine.extractAndValidateMermaid("not a mermaid diagram"))
+        assertEquals(null, ResearchMediaEngine.extractAndValidateMermaid("not a mermaid diagram"))
 
-        val fallbackFlow = EmreKhojDiagramAndImageEngine.buildFallbackMermaid("Capture -> Index -> Search", "flowchart")
+        val fallbackFlow = ResearchMediaEngine.buildFallbackMermaid("Capture -> Index -> Search", "flowchart")
         assertTrue(fallbackFlow.startsWith("flowchart TD"))
         assertTrue(fallbackFlow.contains("N0[\"Capture\"]"))
 
-        val fallbackMind = EmreKhojDiagramAndImageEngine.buildFallbackMermaid("Cardiology, Heart Failure, Arrhythmia", "mindmap")
+        val fallbackMind = ResearchMediaEngine.buildFallbackMermaid("Cardiology, Heart Failure, Arrhythmia", "mindmap")
         assertTrue(fallbackMind.startsWith("mindmap"))
 
-        val scene = EmreKhojDiagramAndImageEngine.buildExcalidrawSceneJson(
+        val scene = ResearchMediaEngine.buildExcalidrawSceneJson(
             nodes = listOf("n1" to "Vault", "n2" to "SQLite Int8"),
             edges = listOf("n1" to "n2")
         )
@@ -321,14 +321,14 @@ flowchart TD
         assertTrue(sceneObj.getJSONArray("elements").length() >= 5)
 
         val openAiResp = """{"data":[{"b64_json":"iVBORw0KGgo=","url":"https://cdn.example.com/img.png"}]}"""
-        val (b64, url) = EmreKhojDiagramAndImageEngine.parseOpenAiImageResponse(openAiResp)
+        val (b64, url) = ResearchMediaEngine.parseOpenAiImageResponse(openAiResp)
         assertEquals("iVBORw0KGgo=", b64)
         assertEquals("https://cdn.example.com/img.png", url)
 
         val repArr = """{"output":["https://replicate.delivery/pbxt/test.webp"]}"""
-        assertEquals("https://replicate.delivery/pbxt/test.webp", EmreKhojDiagramAndImageEngine.parseReplicateOutputUrl(repArr))
+        assertEquals("https://replicate.delivery/pbxt/test.webp", ResearchMediaEngine.parseReplicateOutputUrl(repArr))
         val repStr = """{"output":"https://replicate.delivery/pbxt/single.png"}"""
-        assertEquals("https://replicate.delivery/pbxt/single.png", EmreKhojDiagramAndImageEngine.parseReplicateOutputUrl(repStr))
+        assertEquals("https://replicate.delivery/pbxt/single.png", ResearchMediaEngine.parseReplicateOutputUrl(repStr))
     }
 
     @Test
@@ -382,7 +382,7 @@ flowchart TD
         assertEquals(doc.chunks.size, doc.chunkHashes.size)
         assertTrue(doc.chunks.none { it.contains(blob) })
         assertTrue(doc.chunks.any { it.contains("section: Indian Polity > Sarkaria Commission") })
-        assertEquals(EmreKhojContentChunker.sha256(doc.chunks.first()), doc.chunkHashes.first())
+        assertEquals(ResearchContentChunker.sha256(doc.chunks.first()), doc.chunkHashes.first())
     }
 
     @Test
@@ -410,14 +410,14 @@ flowchart TD
     @Test
     fun khojReranker_promotesExactPhraseHeadingAndCrossEncoderMatches() {
         val candidates = listOf(
-            KhojRerankCandidate(
+            ResearchRerankCandidate(
                 payload = "generic",
                 title = "Misc Notes",
                 text = "Mentions article briefly in passing.",
                 baseScore = 0.90f,
                 modifiedAtMillis = fixedNowMillis - 90L * 86_400_000L
             ),
-            KhojRerankCandidate(
+            ResearchRerankCandidate(
                 payload = "exact_heading",
                 title = "Constitutional Law",
                 text = "<document_metadata>\nsection: Part XI > Sarkaria Commission\n</document_metadata>\nSarkaria Commission recommendations on Article 263.",
@@ -425,7 +425,7 @@ flowchart TD
                 modifiedAtMillis = fixedNowMillis - 86_400_000L
             )
         )
-        val ranked = EmreKhojReranker.rerank(
+        val ranked = ResearchReranker.rerank(
             query = "Sarkaria Commission",
             candidates = candidates,
             limit = 2,

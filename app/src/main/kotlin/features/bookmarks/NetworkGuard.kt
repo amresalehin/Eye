@@ -332,7 +332,7 @@ internal object WebClipperNetworkGuard : WebClipperNetworkContract {
                 bytes[3] == 'F'.code.toByte() &&
                 bytes[4] == '-'.code.toByte()
             if (isPdfHeader || hasPdfMagic) {
-                val dispName = ReadItLaterParsers.parseContentDispositionFileName(response.header("Content-Disposition"))
+                val dispName = BookmarkParsers.parseContentDispositionFileName(response.header("Content-Disposition"))
                 return FetchedUrlPayload.Pdf(bytes, dispName)
             }
             if (!isTextOrHtml) return null

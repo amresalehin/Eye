@@ -15,8 +15,8 @@ import com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine
 import com.amresalehin.emregallery.ai.ocr.TesseractModel
 import com.amresalehin.emregallery.ai.ocr.TesseractOcr
 import com.amresalehin.emregallery.ai.ocr.VideoOcrRecognizer
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadOcrEngine
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
 import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,22 +45,22 @@ internal class OcrIndexingRunner(
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
         val appCtx = runnerContext.appContext
 
-        val isDeepRead = engineId.equals(DeepReadOcrEngine.ENGINE_ID, ignoreCase = true) ||
+        val isVlmOcr = engineId.equals(VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
             engineId.equals("deep_read", ignoreCase = true) ||
             engineId.equals("deepread", ignoreCase = true)
-        val isPpOcr = !isDeepRead &&
+        val isPpOcr = !isVlmOcr &&
             (engineId.equals("pp_ocrv5", ignoreCase = true) || engineId.equals("ppocrv5", ignoreCase = true))
-        val isMlKit = !isDeepRead && !isPpOcr &&
+        val isMlKit = !isVlmOcr && !isPpOcr &&
             (engineId.equals("google_mlkit", ignoreCase = true) || engineId.equals("mlkit", ignoreCase = true))
 
         val model = TesseractModel.fromId(modelId)
-        val deepReadModel = DeepReadModelManager.getSelectedModel(appCtx)
-        if (isDeepRead) {
-            if (deepReadModel.supportsGeneralVision) {
-                return "${deepReadModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for Deep Read."
+        val vlmOcrModel = VlmModelManager.getSelectedModel(appCtx)
+        if (isVlmOcr) {
+            if (vlmOcrModel.supportsGeneralVision) {
+                return "${vlmOcrModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for Deep Read."
             }
-            if (!DeepReadModelManager.isModelInstalled(appCtx, deepReadModel)) {
-                return "${deepReadModel.title} is not downloaded. Install it in OCR Settings first."
+            if (!VlmModelManager.isModelInstalled(appCtx, vlmOcrModel)) {
+                return "${vlmOcrModel.title} is not downloaded. Install it in OCR Settings first."
             }
             if (!LlamaCppBridge.isAvailable()) {
                 return "On-device llama.cpp runtime is not bundled in this APK."
@@ -78,19 +78,19 @@ internal class OcrIndexingRunner(
         ) { it.relativePath }
 
         val selectedCodes = when {
-            isDeepRead -> listOf(DeepReadOcrEngine.LANGUAGE_CODE)
+            isVlmOcr -> listOf(VlmOcrEngine.LANGUAGE_CODE)
             isPpOcr -> ppOcrPacks
             isMlKit -> mlKitLanguages
             else -> languages
         }
         val selectedEngineId = when {
-            isDeepRead -> DeepReadOcrEngine.ENGINE_ID
+            isVlmOcr -> VlmOcrEngine.ENGINE_ID
             isPpOcr -> PpOcrV5Engine.ENGINE_ID
             isMlKit -> "google_mlkit"
             else -> "tesseract"
         }
         val selectedModelId = when {
-            isDeepRead -> deepReadModel.id
+            isVlmOcr -> vlmOcrModel.id
             isPpOcr -> PpOcrV5Engine.MODEL_ID
             isMlKit -> ""
             else -> model.id
@@ -136,7 +136,7 @@ internal class OcrIndexingRunner(
         var attempted = 0
         var failedCount = 0
         var lastFailureMessage: String? = null
-        if (isDeepRead) {
+        if (isVlmOcr) {
             runnerContext.acquireNativeVlmUser()
         }
 
@@ -158,13 +158,13 @@ internal class OcrIndexingRunner(
                             engineId = selectedEngineId,
                             languageCodes = selectedCodes,
                             tesseractModel = model,
-                            deepReadModel = deepReadModel
+                            vlmOcrModel = vlmOcrModel
                         )
                     } else {
                         when {
-                            isDeepRead -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                            isVlmOcr -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
                                 UiResponsivenessCoordinator.withBackgroundPriority {
-                                    listOf(DeepReadOcrEngine.recognizeDocument(appCtx, mediaUri, deepReadModel))
+                                    listOf(VlmOcrEngine.recognizeDocument(appCtx, mediaUri, vlmOcrModel))
                                 }
                             }
                             isPpOcr -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
@@ -223,7 +223,7 @@ internal class OcrIndexingRunner(
                 yield()
             }
         } finally {
-            if (isDeepRead) {
+            if (isVlmOcr) {
                 runnerContext.releaseNativeVlmUser()
             }
             if (isMlKit) {

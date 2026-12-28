@@ -431,8 +431,8 @@ fun EmreApp(
                 },
                 onMoveSelectedToBin = { actions.moveToDeviceTrash(it) },
                 onAddSelectedToAlbum = { modalState.openAddToAlbum(it) },
-                onOpenImageToolboxSelected = { selectedImages ->
-                    viewModel.navigation.openImageToolbox(items = selectedImages)
+                onOpenImageStudioSelected = { selectedImages ->
+                    viewModel.navigation.openImageStudio(items = selectedImages)
                 },
                 onOpenVideoEditorSelected = { selectedMedia ->
                     viewModel.navigation.openVideoEditor(items = selectedMedia)

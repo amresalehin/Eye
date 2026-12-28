@@ -78,7 +78,7 @@ import com.amresalehin.emregallery.core.preferences.AiProviderProfile
 import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
 import com.amresalehin.emregallery.ai.graph.GraphPromptSettings
 import com.amresalehin.emregallery.ai.graph.GraphPromptSlot
-import com.amresalehin.emregallery.ai.ocr.vlm.DeepReadModelManager
+import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
 import com.amresalehin.emregallery.ai.research.EmreResearchPromptSettings
 import com.amresalehin.emregallery.ai.research.EmreResearchPromptSlot
 import com.amresalehin.emregallery.ai.rag.AskEmrePromptProfile
@@ -822,7 +822,7 @@ internal fun AiMediaAnalysisScreen(
         }
 
         val defaultMediaPreview = remember(config, promptInput) {
-            CustomAiClient.shared.previewAnalysisPrompt(
+            AiClient.shared.previewAnalysisPrompt(
                 config = config,
                 templateOverride = promptInput,
                 outputRequirementsOverride = "",
@@ -830,7 +830,7 @@ internal fun AiMediaAnalysisScreen(
             )
         }
         val activeMediaPreview = remember(config, promptInput) {
-            CustomAiClient.shared.previewAnalysisPrompt(
+            AiClient.shared.previewAnalysisPrompt(
                 config = config,
                 templateOverride = promptInput,
                 outputRequirementsOverride = ""
@@ -1549,9 +1549,9 @@ internal fun AiOcrScreen(
     var ocrPrompt by remember { mutableStateOf(AiOcrEnricher.resolveEnrichmentInstructions(context)) }
     var ocrSystemPrompt by remember { mutableStateOf(AiOcrEnricher.getCustomSystemPrompt(context)) }
     var ocrFinalPromptOverride by remember { mutableStateOf(AiOcrEnricher.getCustomFinalPromptOverride(context)) }
-    val selectedLocalModel = remember { DeepReadModelManager.getSelectedModel(context) }
-    var localDeepReadPrompt by remember {
-        mutableStateOf(DeepReadModelManager.resolveOcrPrompt(context, selectedLocalModel))
+    val selectedLocalModel = remember { VlmModelManager.getSelectedModel(context) }
+    var localVlmOcrPrompt by remember {
+        mutableStateOf(VlmModelManager.resolveOcrPrompt(context, selectedLocalModel))
     }
     var feedback by remember { mutableStateOf<String?>(null) }
 
@@ -1627,8 +1627,8 @@ internal fun AiOcrScreen(
                     }
                 } else {
                     EmreTextField(
-                        value = localDeepReadPrompt,
-                        onValueChange = { localDeepReadPrompt = it; feedback = null },
+                        value = localVlmOcrPrompt,
+                        onValueChange = { localVlmOcrPrompt = it; feedback = null },
                         label = { Text("Deep Read prompt") },
                         minLines = 3,
                         maxLines = 8,
@@ -1640,8 +1640,8 @@ internal fun AiOcrScreen(
                         OutlinedButton(
                             onClick = {
                                 keyboardController?.hide()
-                                DeepReadModelManager.setCustomOcrPrompt(context, "")
-                                localDeepReadPrompt = selectedLocalModel.defaultPrompt
+                                VlmModelManager.setCustomOcrPrompt(context, "")
+                                localVlmOcrPrompt = selectedLocalModel.defaultPrompt
                                 feedback = "Reset"
                             },
                             shape = RoundedCornerShape(20.dp),
@@ -1650,12 +1650,12 @@ internal fun AiOcrScreen(
                         Button(
                             onClick = {
                                 keyboardController?.hide()
-                                val clean = localDeepReadPrompt.trim()
-                                DeepReadModelManager.setCustomOcrPrompt(
+                                val clean = localVlmOcrPrompt.trim()
+                                VlmModelManager.setCustomOcrPrompt(
                                     context,
                                     if (clean == selectedLocalModel.defaultPrompt) "" else clean
                                 )
-                                localDeepReadPrompt = DeepReadModelManager.resolveOcrPrompt(context, selectedLocalModel)
+                                localVlmOcrPrompt = VlmModelManager.resolveOcrPrompt(context, selectedLocalModel)
                                 feedback = "Saved"
                             },
                             shape = RoundedCornerShape(20.dp),
@@ -1712,19 +1712,19 @@ internal fun AiOcrScreen(
             AiExactPromptPreviewCard(
                 title = "Prompt Preview",
                 promptLabel = "Final prompt",
-                promptText = localDeepReadPrompt,
-                isCustomOverride = DeepReadModelManager.getCustomOcrPrompt(context).isNotBlank(),
+                promptText = localVlmOcrPrompt,
+                isCustomOverride = VlmModelManager.getCustomOcrPrompt(context).isNotBlank(),
                 onSave = { _, finalPrompt ->
                     val clean = finalPrompt.trim()
-                    DeepReadModelManager.setCustomOcrPrompt(
+                    VlmModelManager.setCustomOcrPrompt(
                         context,
                         if (clean == selectedLocalModel.defaultPrompt) "" else clean
                     )
-                    localDeepReadPrompt = DeepReadModelManager.resolveOcrPrompt(context, selectedLocalModel)
+                    localVlmOcrPrompt = VlmModelManager.resolveOcrPrompt(context, selectedLocalModel)
                 },
                 onReset = {
-                    DeepReadModelManager.setCustomOcrPrompt(context, "")
-                    localDeepReadPrompt = selectedLocalModel.defaultPrompt
+                    VlmModelManager.setCustomOcrPrompt(context, "")
+                    localVlmOcrPrompt = selectedLocalModel.defaultPrompt
                 },
                 testTag = "ai_deep_read_exact_prompt_preview"
             )

@@ -11,21 +11,21 @@ import com.amresalehin.emregallery.ai.settings.*
  * Unified custom API client façade.
  *
  * Delegates to focused internal modules in the same package:
- * - [CustomAiHttpSupport] (OkHttp timeouts, credential validation, custom headers, error extraction)
- * - [CustomAiProtocolAdapters] (OpenAI-compatible, Gemini native, and Anthropic native adapters)
- * - [CustomAiChatStreaming] (SSE streaming chat across all three protocols)
- * - [CustomAiToolChatStreaming] (tool-calling SSE streaming chat across all three protocols)
- * - [CustomAiEndpointDiscovery] (model listing and live text/vision capability probing)
- * - [CustomAiVisionMediaSupport] (EXIF/metadata prompts, JPEG encoding, and vision analysis)
- * - [CustomAiAnalysisJsonParser] (resilient JSON/truncated-JSON analysis response parsing)
+ * - [AiHttpSupport] (OkHttp timeouts, credential validation, custom headers, error extraction)
+ * - [AiProtocolAdapters] (OpenAI-compatible, Gemini native, and Anthropic native adapters)
+ * - [AiChatStreaming] (SSE streaming chat across all three protocols)
+ * - [AiToolChatStreaming] (tool-calling SSE streaming chat across all three protocols)
+ * - [AiEndpointDiscovery] (model listing and live text/vision capability probing)
+ * - [AiVisionMediaSupport] (EXIF/metadata prompts, JPEG encoding, and vision analysis)
+ * - [AiAnalysisJsonParser] (resilient JSON/truncated-JSON analysis response parsing)
  */
-class CustomAiClient(
+class AiClient(
     private val httpClient: OkHttpClient = defaultHttpClient()
 ) {
 
-    private val endpointDiscovery = CustomAiEndpointDiscovery(httpClient)
-    private val chatStreaming = CustomAiChatStreaming(httpClient)
-    private val toolChatStreaming = CustomAiToolChatStreaming(httpClient)
+    private val endpointDiscovery = AiEndpointDiscovery(httpClient)
+    private val chatStreaming = AiChatStreaming(httpClient)
+    private val toolChatStreaming = AiToolChatStreaming(httpClient)
 
     internal interface ProtocolAdapter {
         val kind: ProtocolAdapterKind
@@ -53,7 +53,7 @@ class CustomAiClient(
         config: AiConfig,
         relativePathHint: String? = null
     ): Result<AiMediaAnalysis> =
-        CustomAiVisionMediaSupport.analyzeImage(httpClient = httpClient, context = context, mediaUri = mediaUri, config = config, relativePathHint = relativePathHint)
+        AiVisionMediaSupport.analyzeImage(httpClient = httpClient, context = context, mediaUri = mediaUri, config = config, relativePathHint = relativePathHint)
 
     suspend fun askAboutImage(
         context: Context,
@@ -61,7 +61,7 @@ class CustomAiClient(
         question: String,
         config: AiConfig
     ): Result<String> =
-        CustomAiVisionMediaSupport.askAboutImage(httpClient = httpClient, context = context, mediaUri = mediaUri, question = question, config = config)
+        AiVisionMediaSupport.askAboutImage(httpClient = httpClient, context = context, mediaUri = mediaUri, question = question, config = config)
 
     suspend fun extractMultimodalKnowledge(
         context: Context,
@@ -70,7 +70,7 @@ class CustomAiClient(
         prompt: String,
         config: AiConfig
     ): Result<String> =
-        CustomAiVisionMediaSupport.extractMultimodalKnowledge(httpClient = httpClient, context = context, mediaUri = mediaUri, isVideo = isVideo, prompt = prompt, config = config)
+        AiVisionMediaSupport.extractMultimodalKnowledge(httpClient = httpClient, context = context, mediaUri = mediaUri, isVideo = isVideo, prompt = prompt, config = config)
 
     suspend fun streamChat(
         config: AiConfig,
@@ -97,7 +97,7 @@ class CustomAiClient(
         rawBaseUrl: String,
         protocolOverride: String = "auto"
     ): ProtocolAdapter =
-        CustomAiProtocolAdapters.selectAdapter(rawBaseUrl = rawBaseUrl, protocolOverride = protocolOverride)
+        AiProtocolAdapters.selectAdapter(rawBaseUrl = rawBaseUrl, protocolOverride = protocolOverride)
 
     internal fun previewAnalysisPrompt(
         config: AiConfig,
@@ -105,7 +105,7 @@ class CustomAiClient(
         outputRequirementsOverride: String = config.analysisOutputRequirements,
         finalPromptOverride: String = config.analysisFinalPromptOverride
     ): String =
-        CustomAiVisionMediaSupport.previewAnalysisPrompt(config = config, templateOverride = templateOverride, outputRequirementsOverride = outputRequirementsOverride, finalPromptOverride = finalPromptOverride)
+        AiVisionMediaSupport.previewAnalysisPrompt(config = config, templateOverride = templateOverride, outputRequirementsOverride = outputRequirementsOverride, finalPromptOverride = finalPromptOverride)
 
     internal fun buildAnalysisPrompt(
         template: String,
@@ -119,35 +119,35 @@ class CustomAiClient(
         includePeople: Boolean = true,
         finalPromptOverride: String = ""
     ): String =
-        CustomAiVisionMediaSupport.buildAnalysisPrompt(template = template, mediaMetadata = mediaMetadata, outputRequirements = outputRequirements, includeMetadataContext = includeMetadataContext, includeFileName = includeFileName, includeLocalPath = includeLocalPath, includeDateTime = includeDateTime, includeLocation = includeLocation, includePeople = includePeople, finalPromptOverride = finalPromptOverride)
+        AiVisionMediaSupport.buildAnalysisPrompt(template = template, mediaMetadata = mediaMetadata, outputRequirements = outputRequirements, includeMetadataContext = includeMetadataContext, includeFileName = includeFileName, includeLocalPath = includeLocalPath, includeDateTime = includeDateTime, includeLocation = includeLocation, includePeople = includePeople, finalPromptOverride = finalPromptOverride)
 
     internal fun parseAnalysisJson(
         mediaUri: String,
         rawText: String,
         modelUsed: String
     ): AiMediaAnalysis =
-        CustomAiAnalysisJsonParser.parseAnalysisJson(mediaUri = mediaUri, rawText = rawText, modelUsed = modelUsed)
+        AiAnalysisJsonParser.parseAnalysisJson(mediaUri = mediaUri, rawText = rawText, modelUsed = modelUsed)
 
     internal fun extractJsonObject(rawText: String): JSONObject =
-        CustomAiAnalysisJsonParser.extractJsonObject(rawText = rawText)
+        AiAnalysisJsonParser.extractJsonObject(rawText = rawText)
 
     companion object {
-        val shared: CustomAiClient by lazy { CustomAiClient() }
+        val shared: AiClient by lazy { AiClient() }
 
         internal fun parseCustomHeaders(raw: String): Map<String, String> =
-            CustomAiHttpSupport.parseCustomHeaders(raw = raw)
+            AiHttpSupport.parseCustomHeaders(raw = raw)
 
         fun defaultHttpClient(): OkHttpClient =
-            CustomAiHttpSupport.defaultHttpClient()
+            AiHttpSupport.defaultHttpClient()
 
         internal fun parseAnalysisJson(
             mediaUri: String,
             rawText: String,
             modelUsed: String
         ): AiMediaAnalysis =
-            CustomAiAnalysisJsonParser.parseAnalysisJson(mediaUri = mediaUri, rawText = rawText, modelUsed = modelUsed)
+            AiAnalysisJsonParser.parseAnalysisJson(mediaUri = mediaUri, rawText = rawText, modelUsed = modelUsed)
 
         internal fun extractJsonObject(rawText: String): JSONObject =
-            CustomAiAnalysisJsonParser.extractJsonObject(rawText = rawText)
+            AiAnalysisJsonParser.extractJsonObject(rawText = rawText)
     }
 }

@@ -30,7 +30,7 @@ data class PendingExportRequest(
 )
 
 data class BackupRestoreUiState(
-    val summary: LocalIntelligenceSummary? = IntelligenceBackupManager.peekCachedLocalSummary(),
+    val summary: LocalIntelligenceSummary? = AiBackupManager.peekCachedLocalSummary(),
     val isRefreshingSummary: Boolean = false,
     val selectedExportCategories: Set<BackupCategory> = BackupCategory.defaultExportSelection,
     val encryptBackup: Boolean = false,
@@ -139,7 +139,7 @@ object BackupRestoreUiController {
         _uiState.update { it.copy(isRefreshingSummary = true) }
         summaryJob = scope.launch {
             try {
-                val fresh = runCatching { IntelligenceBackupManager.inspectLocalSummary(appCtx) }.getOrNull()
+                val fresh = runCatching { AiBackupManager.inspectLocalSummary(appCtx) }.getOrNull()
                 _uiState.update { state ->
                     state.copy(
                         summary = fresh ?: state.summary,
@@ -284,7 +284,7 @@ object BackupRestoreUiController {
         postBackupProgress(appCtx, "Backup", "Preparing…", 0f, force = true)
         operationJob = scope.launch {
             try {
-                val result = IntelligenceBackupManager.exportBackup(
+                val result = AiBackupManager.exportBackup(
                     context = appCtx,
                     outputUri = uri,
                     currentMedia = media,
@@ -369,7 +369,7 @@ object BackupRestoreUiController {
 
         operationJob = scope.launch {
             try {
-                val preview = IntelligenceBackupManager.inspectBackupFile(
+                val preview = AiBackupManager.inspectBackupFile(
                     context = appCtx,
                     inputUri = uri,
                     passphrase = passphrase,
@@ -523,7 +523,7 @@ object BackupRestoreUiController {
         postBackupProgress(appCtx, "Restore", "Preparing…", 0f, force = true)
         operationJob = scope.launch {
             try {
-                val res = IntelligenceBackupManager.restoreBackup(
+                val res = AiBackupManager.restoreBackup(
                     context = appCtx,
                     inputUri = restoreUri,
                     currentMedia = media,

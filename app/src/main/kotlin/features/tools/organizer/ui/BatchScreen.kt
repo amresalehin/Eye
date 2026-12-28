@@ -51,7 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.files.duplicates.KrokietScanMode
+import com.amresalehin.emregallery.files.duplicates.CleanupScanMode
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -95,7 +95,7 @@ fun BatchOrganizerScreen(
     val isWatcherServiceRunning by BatchFolderWatcherService.isRunning.collectAsStateWithLifecycle()
 
     var activeTab by remember(request) { mutableStateOf(request.initialTab) }
-    var activeDuplicateMode by remember { mutableStateOf<KrokietScanMode?>(null) }
+    var activeDuplicateMode by remember { mutableStateOf<CleanupScanMode?>(null) }
 
     val isStandaloneTool = request.standaloneMode &&
         request.initialTool != null &&
@@ -226,7 +226,7 @@ fun BatchOrganizerScreen(
             onBack = { activeDuplicateMode = null },
             onRefreshExplorer = { _ -> onFilesChanged() },
             onMessage = onShowMessage,
-            screenTitle = if (dupMode == KrokietScanMode.SIMILAR_IMAGES) "Similar Images" else "Duplicates",
+            screenTitle = if (dupMode == CleanupScanMode.SIMILAR_IMAGES) "Similar Images" else "Duplicates",
             allowedModes = listOf(dupMode),
             initialMode = dupMode
         )
@@ -663,9 +663,9 @@ fun BatchOrganizerScreen(
                                         onClick = {
                                             when {
                                                 action == null && label == "Duplicates" ->
-                                                    activeDuplicateMode = KrokietScanMode.DUPLICATES
+                                                    activeDuplicateMode = CleanupScanMode.DUPLICATES
                                                 action == null ->
-                                                    activeDuplicateMode = KrokietScanMode.SIMILAR_IMAGES
+                                                    activeDuplicateMode = CleanupScanMode.SIMILAR_IMAGES
                                                 action == BatchActionType.MANUAL_REVIEW -> {
                                                     if (request.initialPaths.isNotEmpty()) {
                                                         manualReviewItems = request.initialPaths.map { p ->

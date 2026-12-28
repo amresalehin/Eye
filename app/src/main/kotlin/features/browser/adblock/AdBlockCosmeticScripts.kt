@@ -1,6 +1,6 @@
 package com.amresalehin.emregallery.browser.adblock
 
-import com.amresalehin.emregallery.core.preferences.BraveFingerprintingMode
+import com.amresalehin.emregallery.core.preferences.ShieldsFingerprintingMode
 
 /** Cosmetic CSS hiding, scriptlet injection, fingerprinting defense, YouTube cleanup, and reader-mode scripts. */
 internal object AdBlockCosmeticScripts {
@@ -16,9 +16,9 @@ internal object AdBlockCosmeticScripts {
         }
 
         val cssParts = mutableListOf<String>()
-        if (AdBlockStatsTracker.braveReady) {
+        if (AdBlockStatsTracker.adBlockReady) {
             val nativeCss = runCatching {
-                BraveAdBlockNative.nativeGetCosmeticHideCss(pageUrl)
+                AdBlockNative.nativeGetCosmeticHideCss(pageUrl)
             }.getOrNull()?.takeIf { it.isNotBlank() }
             if (nativeCss != null) cssParts.add(nativeCss)
         }
@@ -45,11 +45,11 @@ internal object AdBlockCosmeticScripts {
 
     fun getCosmeticScriptlet(pageUrl: String): String? {
         val cfg = AdBlockStatsTracker.activeConfig
-        if (!AdBlockStatsTracker.braveReady || !AdBlockStatsTracker.isShieldsEnabledForUrl(pageUrl) || !cfg.cosmeticFilteringEnabled || pageUrl.isBlank()) {
+        if (!AdBlockStatsTracker.adBlockReady || !AdBlockStatsTracker.isShieldsEnabledForUrl(pageUrl) || !cfg.cosmeticFilteringEnabled || pageUrl.isBlank()) {
             return null
         }
         return runCatching {
-            BraveAdBlockNative.nativeGetCosmeticScriptlet(pageUrl)
+            AdBlockNative.nativeGetCosmeticScriptlet(pageUrl)
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
@@ -57,11 +57,11 @@ internal object AdBlockCosmeticScripts {
      * Brave Shields anti-fingerprinting + Do Not Track / Global Privacy Control script.
      */
     fun getFingerprintingProtectionScript(
-        mode: BraveFingerprintingMode,
+        mode: ShieldsFingerprintingMode,
         sendDoNotTrack: Boolean,
         blockWebRtcLeaks: Boolean = false
     ): String? {
-        if (mode == BraveFingerprintingMode.DISABLED && !sendDoNotTrack && !blockWebRtcLeaks) return null
+        if (mode == ShieldsFingerprintingMode.DISABLED && !sendDoNotTrack && !blockWebRtcLeaks) return null
         val sb = StringBuilder("(function(){try{")
         if (blockWebRtcLeaks) {
             sb.append(
@@ -75,8 +75,8 @@ internal object AdBlockCosmeticScripts {
                 "Object.defineProperty(navigator,'globalPrivacyControl',{get:function(){return true;},configurable:true});"
             )
         }
-        if (mode != BraveFingerprintingMode.DISABLED) {
-            val strict = mode == BraveFingerprintingMode.STRICT
+        if (mode != ShieldsFingerprintingMode.DISABLED) {
+            val strict = mode == ShieldsFingerprintingMode.STRICT
             sb.append(
                 "if(window.__emreBraveFpApplied)return;window.__emreBraveFpApplied=true;" +
                 "var seed=(Math.floor(Math.random()*97)+3);" +

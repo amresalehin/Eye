@@ -348,6 +348,7 @@ fun SearchScreen(
     var ocrIndexTick by remember { mutableIntStateOf(0) }
     val noteDataVersion by MediaNoteEvents.dataVersion.collectAsState()
     var colorUpdateTick by remember { mutableIntStateOf(0) }
+    var metadataUpdateTick by remember { mutableIntStateOf(0) }
     val customPlaces by remember(context) { CustomPlaceStore.getInstance(context).places }.collectAsState()
     val searchSettings by remember(context) { SearchSettingsStore.settingsFlow(context) }.collectAsState()
     val randomSortSeed by RandomSortOrder.seed.collectAsState()
@@ -377,6 +378,7 @@ fun SearchScreen(
         ocrIndexTick,
         noteDataVersion,
         colorUpdateTick,
+        metadataUpdateTick,
         customPlaces,
         faceStoreUpdateTick
     ) { Any() }
@@ -455,6 +457,21 @@ fun SearchScreen(
                     return@collectLatest
                 }
                 colorUpdateTick++
+            }
+    }
+
+    // React (debounced) to UnifiedMetadataStore background FTS4 indexing and EXIF edits
+    // so instant full-text EXIF/Gear/C2PA results refresh live without cancelling in-flight passes.
+    LaunchedEffect(context) {
+        var first = true
+        com.amresalehin.emre.metadata.MetadataSyncEvents.version
+            .debounce(250L)
+            .collectLatest {
+                if (first) {
+                    first = false
+                    return@collectLatest
+                }
+                metadataUpdateTick++
             }
     }
 

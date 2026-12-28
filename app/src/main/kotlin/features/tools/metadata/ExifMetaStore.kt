@@ -8,6 +8,8 @@ import com.amresalehin.emre.core.catalog.MediaItem
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Persistent WAL-mode SQLite store (`emre_metadata.db`) holding unified EXIF/XMP/IPTC/Video/C2PA
@@ -167,8 +169,41 @@ class UnifiedMetadataStore(context: Context) :
         }
     }
 
+    fun getBatch(mediaUris: Collection<String>): Map<String, UnifiedMediaMetadata> {
+        if (mediaUris.isEmpty()) return emptyMap()
+        val uniqueUris = mediaUris.asSequence().filter { it.isNotBlank() }.distinct().toList()
+        if (uniqueUris.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, UnifiedMediaMetadata>(uniqueUris.size)
+        runCatching {
+            uniqueUris.chunked(400).forEach { chunk ->
+                val placeholders = chunk.joinToString(",") { "?" }
+                readableDatabase.query(
+                    TABLE_METADATA,
+                    null,
+                    "media_uri IN ($placeholders)",
+                    chunk.toTypedArray(),
+                    null, null, null
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val meta = readRow(c)
+                        result[meta.mediaUri] = meta
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     fun scanMissing(context: Context, candidates: List<MediaItem>) {
-        if (candidates.isEmpty()) return
+        scanMissingBounded(context, candidates, maxNewPerPass = Int.MAX_VALUE)
+    }
+
+    fun scanMissingBounded(
+        context: Context,
+        candidates: List<MediaItem>,
+        maxNewPerPass: Int = 250
+    ): Int {
+        if (candidates.isEmpty() || maxNewPerPass <= 0) return 0
         val existing = HashMap<String, Pair<Long, Long>>()
         runCatching {
             readableDatabase.query(
@@ -182,31 +217,37 @@ class UnifiedMetadataStore(context: Context) :
             }
         }
 
-        val toScan = candidates.filter { item ->
-            val sig = existing[item.uri]
-            sig == null || sig.first != item.sizeBytes || sig.second != item.dateModifiedSeconds
-        }
-        if (toScan.isEmpty()) return
+        val toScan = candidates.asSequence()
+            .filter { item ->
+                val sig = existing[item.uri]
+                sig == null || sig.first != item.sizeBytes || sig.second != item.dateModifiedSeconds
+            }
+            .take(maxNewPerPass)
+            .toList()
+        if (toScan.isEmpty()) return 0
 
+        var indexedCount = 0
         val batch = ArrayList<UnifiedMediaMetadata>(32)
         for (item in toScan) {
             val meta = runCatching {
                 UnifiedMetadataExtractor.extract(context, item, includeAllTags = false)
             }.getOrNull() ?: continue
             batch.add(meta)
+            indexedCount++
             if (batch.size >= 32) {
                 saveBatch(batch)
                 batch.clear()
             }
         }
         if (batch.isNotEmpty()) saveBatch(batch)
+        if (indexedCount > 0) {
+            MetadataSyncEvents.notifyMutated(null)
+        }
+        return indexedCount
     }
 
     fun searchFts(query: String): Set<String> {
-        val clean = query.trim().replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").trim()
-        if (clean.isBlank()) return emptySet()
-        val ftsQuery = clean.split(Regex("\\s+")).filter { it.isNotBlank() }.joinToString(" ") { "$it*" }
-        if (ftsQuery.isBlank()) return emptySet()
+        val ftsQuery = buildFtsMatchQuery(query) ?: return emptySet()
         val results = LinkedHashSet<String>()
         runCatching {
             readableDatabase.rawQuery(
@@ -416,9 +457,9 @@ class UnifiedMetadataStore(context: Context) :
             put("city", m.city)
             put("country", m.country)
             put("label", m.label)
-            put("camera", "${m.cameraDisplayName} ${m.lens} ${m.software}".trim())
+            put("camera", buildCameraFtsText(m))
             put("video_codec", "${m.video?.videoCodec.orEmpty()} ${m.video?.hdrFormat.orEmpty()} ${m.video?.audioCodec.orEmpty()}".trim())
-            put("c2pa_text", "${m.c2pa.claimGenerator} ${m.c2pa.signerName}".trim())
+            put("c2pa_text", buildC2paFtsText(m.c2pa))
         }
         db.insert(TABLE_FTS, null, fts)
     }
@@ -607,6 +648,157 @@ class UnifiedMetadataStore(context: Context) :
         private const val DB_VERSION = 1
         private const val TABLE_METADATA = "unified_metadata"
         private const val TABLE_FTS = "unified_metadata_fts"
+        private val FTS_RESERVED_OPERATORS = setOf("and", "or", "not", "near")
+
+        /**
+         * Builds a crash-safe SQLite FTS4 MATCH expression for free-text EXIF/Gear/C2PA search.
+         * Strips punctuation, filters FTS4 boolean operator keywords, and applies prefix matching.
+         */
+        fun buildFtsMatchQuery(query: String): String? {
+            val clean = query.trim().replace(Regex("[^\p{L}\p{N}\s]"), " ").trim()
+            if (clean.isBlank()) return null
+            val tokens = clean.split(Regex("\s+"))
+                .asSequence()
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { tok ->
+                    tok.isNotEmpty() &&
+                        tok !in FTS_RESERVED_OPERATORS &&
+                        (tok.length >= 2 || tok.all { it.isDigit() })
+                }
+                .distinct()
+                .take(8)
+                .toList()
+            if (tokens.isEmpty()) return null
+            return tokens.joinToString(" ") { "$it*" }
+        }
+
+        /**
+         * Builds the searchable FTS4 `camera` column covering camera body, lens, software,
+         * focal length, aperture, ISO, and computational photo flags.
+         */
+        fun buildCameraFtsText(m: UnifiedMediaMetadata): String {
+            val parts = ArrayList<String>(10)
+            if (m.cameraDisplayName.isNotBlank()) parts.add(m.cameraDisplayName)
+            if (m.lens.isNotBlank()) parts.add(m.lens)
+            if (m.software.isNotBlank()) parts.add(m.software)
+            m.focalLength35mm?.takeIf { it > 0 }?.let { parts.add("${it}mm") }
+                ?: m.focalLengthMm?.takeIf { it > 0.0 && it.isFinite() }?.let { parts.add("${it.roundToInt()}mm") }
+            m.aperture?.takeIf { it > 0.0 && it.isFinite() }?.let {
+                val formatted = String.format(Locale.US, "%.1f", it).removeSuffix(".0")
+                parts.add("f$formatted")
+            }
+            m.iso?.takeIf { it > 0 }?.let { parts.add("iso $it iso$it") }
+            if (m.computational.isUltraHdr) parts.add("ultra hdr ultrahdr")
+            if (m.computational.isMotionPhoto) parts.add("motion photo")
+            return parts.joinToString(" ").trim()
+        }
+
+        /**
+         * Builds the searchable FTS4 `c2pa_text` column covering C2PA presence, claim generator,
+         * signer, software agents, and AI-generated credentials.
+         */
+        fun buildC2paFtsText(c2pa: C2paManifestInfo): String {
+            if (!c2pa.present && c2pa.claimGenerator.isBlank() && c2pa.signerName.isBlank()) return ""
+            val parts = LinkedHashSet<String>()
+            if (c2pa.present) parts.add("c2pa content credentials")
+            if (c2pa.claimGenerator.isNotBlank()) parts.add(c2pa.claimGenerator)
+            if (c2pa.signerName.isNotBlank()) parts.add(c2pa.signerName)
+            c2pa.actions.forEach { act ->
+                if (act.softwareAgent.isNotBlank()) parts.add(act.softwareAgent)
+            }
+            if (c2pa.aiGenerated) parts.add("ai generated")
+            return parts.joinToString(" ").trim()
+        }
+
+        /**
+         * Returns a compact single-line metadata summary explaining why [meta] matched [query]
+         * (e.g. `C2PA · Adobe Photoshop · AI` or `EXIF · Sony ILCE-7M4 · FE 35mm f/1.4 GM`).
+         */
+        fun buildMetadataMatchSnippet(meta: UnifiedMediaMetadata, query: String): String? {
+            val tokens = query.trim()
+                .replace(Regex("[^\p{L}\p{N}\s]"), " ")
+                .trim()
+                .split(Regex("\s+"))
+                .map { it.lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() && it !in FTS_RESERVED_OPERATORS && (it.length >= 2 || it.all(Char::isDigit)) }
+                .distinct()
+            if (tokens.isEmpty()) return null
+
+            fun matchesAny(vararg fields: String): Boolean {
+                val hay = fields.joinToString(" ").lowercase(Locale.ROOT)
+                return hay.isNotBlank() && tokens.any { hay.contains(it) }
+            }
+
+            val c2paHay = buildC2paFtsText(meta.c2pa)
+            if (c2paHay.isNotBlank() && matchesAny(c2paHay)) {
+                val summary = listOfNotNull(
+                    "C2PA",
+                    meta.c2pa.claimGenerator.takeIf { it.isNotBlank() } ?: meta.c2pa.signerName.takeIf { it.isNotBlank() },
+                    "AI".takeIf { meta.c2pa.aiGenerated }
+                ).joinToString(" · ")
+                return summary.take(88)
+            }
+
+            val cameraHay = buildCameraFtsText(meta)
+            if (cameraHay.isNotBlank() && matchesAny(cameraHay)) {
+                val details = ArrayList<String>(4)
+                if (meta.cameraDisplayName.isNotBlank()) details.add(meta.cameraDisplayName)
+                if (meta.lens.isNotBlank()) details.add(meta.lens)
+                if (meta.software.isNotBlank() && matchesAny(meta.software)) details.add(meta.software)
+                if (details.isEmpty()) {
+                    meta.focalLength35mm?.takeIf { it > 0 }?.let { details.add("${it}mm") }
+                        ?: meta.focalLengthMm?.takeIf { it > 0.0 && it.isFinite() }?.let { details.add("${it.roundToInt()}mm") }
+                    meta.aperture?.takeIf { it > 0.0 && it.isFinite() }?.let {
+                        details.add("f/${String.format(Locale.US, "%.1f", it).removeSuffix(".0")}")
+                    }
+                    meta.iso?.takeIf { it > 0 }?.let { details.add("ISO $it") }
+                    if (meta.computational.isUltraHdr && matchesAny("ultra hdr ultrahdr")) details.add("Ultra HDR")
+                    if (meta.computational.isMotionPhoto && matchesAny("motion photo")) details.add("Motion Photo")
+                }
+                if (details.isNotEmpty()) {
+                    return ("EXIF · " + details.distinct().take(3).joinToString(" · ")).take(88)
+                }
+            }
+
+            val video = meta.video
+            if (video != null && matchesAny(video.videoCodec, video.hdrFormat, video.audioCodec)) {
+                val vParts = listOfNotNull(
+                    video.videoCodec.takeIf { it.isNotBlank() },
+                    video.hdrFormat.takeIf { it.isNotBlank() },
+                    video.audioCodec.takeIf { it.isNotBlank() }
+                ).distinct()
+                if (vParts.isNotEmpty()) {
+                    return ("Video · " + vParts.take(3).joinToString(" · ")).take(88)
+                }
+            }
+
+            if (matchesAny(meta.author, meta.copyright)) {
+                val value = meta.author.ifBlank { meta.copyright }
+                val prefix = if (meta.author.isNotBlank()) "Author" else "Copyright"
+                return "$prefix · $value".take(88)
+            }
+
+            if (matchesAny(meta.title, meta.description, meta.keywords.joinToString(" "), meta.label)) {
+                val value = when {
+                    meta.title.isNotBlank() && matchesAny(meta.title) -> meta.title
+                    meta.keywords.isNotEmpty() && matchesAny(meta.keywords.joinToString(" ")) ->
+                        meta.keywords.filter { kw -> tokens.any { kw.lowercase(Locale.ROOT).contains(it) } }
+                            .ifEmpty { meta.keywords }
+                            .take(4)
+                            .joinToString(", ")
+                    meta.label.isNotBlank() && matchesAny(meta.label) -> meta.label
+                    else -> meta.description
+                }
+                if (value.isNotBlank()) return "Meta · $value".take(88)
+            }
+
+            if (matchesAny(meta.city, meta.country)) {
+                val loc = listOf(meta.city, meta.country).filter { it.isNotBlank() }.joinToString(", ")
+                if (loc.isNotBlank()) return "Location · $loc".take(88)
+            }
+
+            return null
+        }
 
         @Volatile
         private var instance: UnifiedMetadataStore? = null

@@ -131,6 +131,7 @@ internal class SearchResultPostProcessor(
         val customPlaceMatchUris = indexResult.customPlaceMatchUris
         val noteMatchUris = indexResult.noteMatchUris
         val colorMatchUris = indexResult.colorMatchUris
+        val exifFtsMatchUris = indexResult.exifFtsMatchUris
         // Categorize every search result based on how it was matched.
         val hasTextClause = parsedQuery.filterClauses.any { !it.negated && it.key == SearchOperatorKey.TEXT }
         val hasAiClause = parsedQuery.filterClauses.any {
@@ -150,6 +151,27 @@ internal class SearchResultPostProcessor(
         val hasColorClause = parsedQuery.filterClauses.any { !it.negated && it.key == SearchOperatorKey.COLOR }
         val hasNameOrFolderClause = parsedQuery.filterClauses.any {
             !it.negated && it.key in setOf(SearchOperatorKey.NAME, SearchOperatorKey.FOLDER, SearchOperatorKey.ALBUM)
+        }
+        val hasExifClause = parsedQuery.filterClauses.any {
+            !it.negated && it.key in setOf(
+                SearchOperatorKey.CAMERA,
+                SearchOperatorKey.MAKE,
+                SearchOperatorKey.MODEL,
+                SearchOperatorKey.LENS,
+                SearchOperatorKey.ISO,
+                SearchOperatorKey.APERTURE,
+                SearchOperatorKey.SHUTTER,
+                SearchOperatorKey.FOCAL,
+                SearchOperatorKey.FLASH,
+                SearchOperatorKey.SOFTWARE,
+                SearchOperatorKey.AUTHOR,
+                SearchOperatorKey.COPYRIGHT,
+                SearchOperatorKey.KEYWORD,
+                SearchOperatorKey.CODEC,
+                SearchOperatorKey.HDR,
+                SearchOperatorKey.AUDIOCODEC,
+                SearchOperatorKey.METADATA
+            )
         }
         val matchCategoriesByUri = if (!includeHeavyEnrichment || !searchSettings.showMatchBadges) {
             emptyMap()
@@ -199,6 +221,9 @@ internal class SearchResultPostProcessor(
             if (hasColorClause || filter.selectedColor != null || uri in colorMatchUris) {
                 cats.add(SearchMatchCategory.COLOR)
             }
+            if (hasExifClause || uri in exifFtsMatchUris) {
+                cats.add(SearchMatchCategory.EXIF_METADATA)
+            }
             if (cats.isNotEmpty()) {
                 outCats[uri] = cats
             }
@@ -208,49 +233,75 @@ internal class SearchResultPostProcessor(
         return matchCategoriesByUri
     }
 
-    suspend fun loadOcrSnippets(
+    suspend fun loadMatchSnippets(
         finalList: List<MediaItem>,
         freeText: String,
         ocrMatchUris: Set<String>,
+        exifFtsMatchUris: Set<String>,
         includeHeavyEnrichment: Boolean,
         @Suppress("UNUSED_PARAMETER")
         searchSettings: SearchSettings
     ): Map<String, String> {
-        val ocrSnippetsByUri: Map<String, String> = if (
-            includeHeavyEnrichment &&
-            freeText.isNotBlank() &&
-            ocrMatchUris.isNotEmpty()
-        ) {
+        if (!includeHeavyEnrichment || freeText.isBlank()) return emptyMap()
+
+        val merged = LinkedHashMap<String, String>()
+
+        if (ocrMatchUris.isNotEmpty()) {
             val matchedOcrResultUris = finalList
                 .asSequence()
                 .map { it.uri }
                 .filter { it in ocrMatchUris }
                 .toList()
-            if (matchedOcrResultUris.isEmpty()) {
-                emptyMap()
-            } else {
-                withContext(Dispatchers.IO) {
+            if (matchedOcrResultUris.isNotEmpty()) {
+                val ocrSnippets = withContext(Dispatchers.IO) {
                     runCatchingNonCancellation {
                         val index = com.amresalehin.emre.ai.ocr.OcrSearchIndex.get(context)
                         val matchedSet = matchedOcrResultUris.toHashSet()
-                        val merged = LinkedHashMap<String, String>(matchedOcrResultUris.size)
+                        val out = LinkedHashMap<String, String>(matchedOcrResultUris.size)
                         index.searchSnippets(freeText).forEach { (uri, snippet) ->
                             if (uri in matchedSet && snippet.isNotBlank()) {
-                                merged[uri] = snippet
+                                out[uri] = snippet
                             }
                         }
-                        val missing = matchedOcrResultUris.filter { it !in merged }
+                        val missing = matchedOcrResultUris.filter { it !in out }
                         if (missing.isNotEmpty()) {
-                            merged.putAll(index.searchSnippetsForUris(freeText, missing))
+                            out.putAll(index.searchSnippetsForUris(freeText, missing))
                         }
-                        merged
+                        out
                     }.getOrDefault(emptyMap())
                 }
+                merged.putAll(ocrSnippets)
             }
-        } else {
-            emptyMap()
         }
 
-        return ocrSnippetsByUri
+        if (exifFtsMatchUris.isNotEmpty()) {
+            val matchedExifUris = finalList
+                .asSequence()
+                .map { it.uri }
+                .filter { it in exifFtsMatchUris && it !in merged }
+                .take(150)
+                .toList()
+            if (matchedExifUris.isNotEmpty()) {
+                val exifSnippets = withContext(Dispatchers.IO) {
+                    runCatchingNonCancellation {
+                        val store = com.amresalehin.emre.metadata.UnifiedMetadataStore.getInstance(context)
+                        val metas = store.getBatch(matchedExifUris)
+                        val out = LinkedHashMap<String, String>(metas.size)
+                        for (uri in matchedExifUris) {
+                            val meta = metas[uri] ?: continue
+                            val snippet = com.amresalehin.emre.metadata.UnifiedMetadataStore
+                                .buildMetadataMatchSnippet(meta, freeText)
+                            if (!snippet.isNullOrBlank()) {
+                                out[uri] = snippet
+                            }
+                        }
+                        out
+                    }.getOrDefault(emptyMap())
+                }
+                merged.putAll(exifSnippets)
+            }
+        }
+
+        return merged
     }
 }

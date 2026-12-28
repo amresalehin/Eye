@@ -112,7 +112,8 @@ enum class SearchMatchCategory(val label: String) {
     PEOPLE("People"),
     LOCATION("Places"),
     NOTES("Notes"),
-    COLOR("Color")
+    COLOR("Color"),
+    EXIF_METADATA("EXIF & Gear")
 }
 
 data class SearchFilterState(

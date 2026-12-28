@@ -31,6 +31,7 @@ internal class SearchMediaExecutor(
     private val snapshotCache: LibrarySnapshotCache,
     private val structuredQueryEvaluator: StructuredQueryEvaluator,
     paletteExtractor: BackgroundColorPaletteExtractor,
+    metadataIndexer: BackgroundMetadataIndexer,
     private val faceStoreProvider: () -> FaceClusterStore,
     private val locationCacheProvider: () -> PhotoMapLocationCache,
     aiStoreProvider: () -> AiMetadataStore,
@@ -44,6 +45,7 @@ internal class SearchMediaExecutor(
     private val indexQuerier = SearchIndexQuerier(
         context = context,
         paletteExtractor = paletteExtractor,
+        metadataIndexer = metadataIndexer,
         faceStoreProvider = faceStoreProvider,
         locationCacheProvider = locationCacheProvider,
         aiStoreProvider = aiStoreProvider,
@@ -173,6 +175,7 @@ internal class SearchMediaExecutor(
             matchingUris.addAll(indexResult.noteMatchUris)
             matchingUris.addAll(indexResult.colorMatchUris)
             matchingUris.addAll(indexResult.customPlaceMatchUris)
+            matchingUris.addAll(indexResult.exifFtsMatchUris)
             matchingUris.addAll(indexResult.customAlbumMatchUris)
             matchingUris.addAll(indexResult.cachedPlaceMatchUris)
             matchingUris.mapNotNull(snapshot.nonTrashByUri::get)
@@ -286,10 +289,11 @@ internal class SearchMediaExecutor(
             searchSettings = searchSettings
         )
 
-        val ocrSnippetsByUri = postProcessor.loadOcrSnippets(
+        val ocrSnippetsByUri = postProcessor.loadMatchSnippets(
             finalList = finalList,
             freeText = freeText,
             ocrMatchUris = indexResult.ocrMatchUris,
+            exifFtsMatchUris = indexResult.exifFtsMatchUris,
             includeHeavyEnrichment = includeHeavyEnrichment,
             searchSettings = searchSettings
         )
@@ -369,8 +373,9 @@ internal class SearchMediaExecutor(
                 45 + (colorRatio.coerceIn(0f, 1f) * 65f).toInt()
             } else 0
             val customPlaceScore = if (item.uri in indexResult.customPlaceMatchUris) 80 else 0
+            val exifFtsScore = if (item.uri in indexResult.exifFtsMatchUris) 90 else 0
             val score = coreScore + enrichmentScore + semanticScore + knowledgeScore +
-                noteScore + colorScore + customPlaceScore
+                noteScore + colorScore + customPlaceScore + exifFtsScore
             if (score > 0) item to score else null
         }
         return scoredItems.sortedByDescending { it.second }.map { it.first }

@@ -16,6 +16,7 @@ import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.metadata.UnifiedMetadataStore
 import com.amresalehin.emre.people.data.FaceClusterStore
 import com.amresalehin.emre.people.data.PersonSummary
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,7 @@ internal data class ParallelSearchIndexResult(
     val noteMatchUris: Set<String>,
     val colorMatchScores: Map<String, Float>,
     val customPlaceMatchUris: Set<String>,
+    val exifFtsMatchUris: Set<String>,
     val cachedPlaceMatchUris: Set<String>,
     val coreMatchScores: Map<String, Int>,
     val customTagMatchUris: Set<String>,
@@ -56,6 +58,7 @@ internal data class ParallelSearchIndexResult(
 internal class SearchIndexQuerier(
     private val context: Context,
     private val paletteExtractor: BackgroundColorPaletteExtractor,
+    private val metadataIndexer: BackgroundMetadataIndexer,
     private val faceStoreProvider: () -> FaceClusterStore,
     private val locationCacheProvider: () -> PhotoMapLocationCache,
     private val aiStoreProvider: () -> AiMetadataStore,
@@ -102,7 +105,8 @@ internal class SearchIndexQuerier(
             val facePersonUris: Set<String>,
             val noteUris: Set<String>,
             val colorScores: Map<String, Float>,
-            val customPlaceUris: Set<String>
+            val customPlaceUris: Set<String>,
+            val exifFtsUris: Set<String>
         )
         val activeSemanticProfile = SemanticIndexingSettings.getSelectedProfile(context)
         val preFilteredVectorCandidateUris: Set<String>? = if (
@@ -165,7 +169,8 @@ internal class SearchIndexQuerier(
                 facePersonUris = emptySet(),
                 noteUris = emptySet(),
                 colorScores = emptyMap(),
-                customPlaceUris = emptySet()
+                customPlaceUris = emptySet(),
+                exifFtsUris = emptySet()
             )
         } else {
             coroutineScope {
@@ -308,6 +313,18 @@ internal class SearchIndexQuerier(
                         }.getOrDefault(emptySet())
                     }
                 }
+                val exifFts = async(Dispatchers.IO) {
+                    if (!searchSettings.includeExifMetadata || freeText.isBlank()) emptySet()
+                    else runCatchingNonCancellation {
+                        val store = UnifiedMetadataStore.getInstance(context)
+                        if (includeHeavyEnrichment) {
+                            metadataIndexer.trigger(snapshot.nonTrashMedia)
+                        }
+                        store.searchFts(freeText)
+                    }.onFailure { e ->
+                        runCatching { android.util.Log.w(SEARCH_ENGINE_TAG, "EXIF FTS search failed: ${e.message}", e) }
+                    }.getOrDefault(emptySet())
+                }
                 QueryIndexHits(
                     ai = ai.await(),
                     ocr = ocr.await(),
@@ -316,7 +333,8 @@ internal class SearchIndexQuerier(
                     facePersonUris = facePeople.await(),
                     noteUris = notes.await(),
                     colorScores = colors.await(),
-                    customPlaceUris = customPlaces.await()
+                    customPlaceUris = customPlaces.await(),
+                    exifFtsUris = exifFts.await()
                 )
             }
         }
@@ -331,6 +349,7 @@ internal class SearchIndexQuerier(
         val colorMatchScores = indexHits.colorScores
         val colorMatchUris: Set<String> = colorMatchScores.keys
         val customPlaceMatchUris = indexHits.customPlaceUris
+        val exifFtsMatchUris = indexHits.exifFtsUris
 
         // O(unique folders) + zero-allocation lowerNames filename scoring with cooperative cancellation
         val coreMatchScores: Map<String, Int> = if (!searchSettings.includeFilenameAndFolder || freeText.isBlank()) {
@@ -429,6 +448,7 @@ internal class SearchIndexQuerier(
             noteMatchUris = noteMatchUris,
             colorMatchScores = colorMatchScores,
             customPlaceMatchUris = customPlaceMatchUris,
+            exifFtsMatchUris = exifFtsMatchUris,
             cachedPlaceMatchUris = cachedPlaceMatchUris,
             coreMatchScores = coreMatchScores,
             customTagMatchUris = customTagMatchUris,

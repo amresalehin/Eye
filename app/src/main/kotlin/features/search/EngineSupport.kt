@@ -241,3 +241,31 @@ internal class BackgroundColorPaletteExtractor(
         }
     }
 }
+
+/**
+ * Triggers non-blocking background EXIF/Gear/C2PA metadata indexing so free-text
+ * FTS4 metadata searches return cached hits immediately and stream newly indexed
+ * records via MetadataSyncEvents.
+ */
+internal class BackgroundMetadataIndexer(
+    private val appContext: Context
+) {
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val running = AtomicBoolean(false)
+
+    fun trigger(candidates: List<MediaItem>) {
+        if (candidates.isEmpty()) return
+        if (!running.compareAndSet(false, true)) return
+        val batch = candidates.toList()
+        ioScope.launch {
+            try {
+                com.amresalehin.emre.metadata.UnifiedMetadataStore.getInstance(appContext)
+                    .scanMissingBounded(appContext, batch, maxNewPerPass = 250)
+            } catch (_: Throwable) {
+                // Best-effort background indexing; MetadataSyncEvents refreshes results when ready.
+            } finally {
+                running.set(false)
+            }
+        }
+    }
+}

@@ -32,6 +32,7 @@ class SearchEngine(private val context: Context) {
 
     private val snapshotCache = LibrarySnapshotCache()
     private val paletteExtractor = BackgroundColorPaletteExtractor(appContext)
+    private val metadataIndexer = BackgroundMetadataIndexer(appContext)
 
     private val discoveryService = SearchDiscoveryService(
         context = context,
@@ -70,6 +71,7 @@ class SearchEngine(private val context: Context) {
         snapshotCache = snapshotCache,
         structuredQueryEvaluator = structuredQueryEvaluator,
         paletteExtractor = paletteExtractor,
+        metadataIndexer = metadataIndexer,
         faceStoreProvider = { faceStore },
         locationCacheProvider = { locationCache },
         aiStoreProvider = { aiStore },

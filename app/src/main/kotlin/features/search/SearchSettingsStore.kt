@@ -26,6 +26,7 @@ data class SearchSettings(
     val includeColors: Boolean = true,
     val includeAlbumsAndTags: Boolean = true,
     val includeAudioTranscripts: Boolean = true,
+    val includeExifMetadata: Boolean = true,
 
     // Matching & intelligence
     val fuzzyMatchingEnabled: Boolean = true,
@@ -58,6 +59,7 @@ object SearchSettingsStore {
     private const val KEY_COLORS = "include_colors"
     private const val KEY_ALBUMS_TAGS = "include_albums_tags"
     private const val KEY_AUDIO_TRANSCRIPTS = "include_audio_transcripts"
+    private const val KEY_EXIF_METADATA = "include_exif_metadata"
 
     private const val KEY_FUZZY = "fuzzy_matching_enabled"
     private const val KEY_NL_PARSING = "nl_parsing_enabled"
@@ -126,6 +128,7 @@ object SearchSettingsStore {
             includeColors = p.getBoolean(KEY_COLORS, true),
             includeAlbumsAndTags = p.getBoolean(KEY_ALBUMS_TAGS, true),
             includeAudioTranscripts = p.getBoolean(KEY_AUDIO_TRANSCRIPTS, true),
+            includeExifMetadata = p.getBoolean(KEY_EXIF_METADATA, true),
             fuzzyMatchingEnabled = p.getBoolean(KEY_FUZZY, true),
             naturalLanguageParsingEnabled = p.getBoolean(KEY_NL_PARSING, true),
             showMatchBadges = p.getBoolean(KEY_MATCH_BADGES, true),
@@ -150,6 +153,7 @@ object SearchSettingsStore {
             .putBoolean(KEY_COLORS, s.includeColors)
             .putBoolean(KEY_ALBUMS_TAGS, s.includeAlbumsAndTags)
             .putBoolean(KEY_AUDIO_TRANSCRIPTS, s.includeAudioTranscripts)
+            .putBoolean(KEY_EXIF_METADATA, s.includeExifMetadata)
             .putBoolean(KEY_FUZZY, s.fuzzyMatchingEnabled)
             .putBoolean(KEY_NL_PARSING, s.naturalLanguageParsingEnabled)
             .putBoolean(KEY_MATCH_BADGES, s.showMatchBadges)

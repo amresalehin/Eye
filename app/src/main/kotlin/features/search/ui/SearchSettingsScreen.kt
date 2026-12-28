@@ -449,6 +449,13 @@ private fun SearchSourceTilesGrid(
             selected = settings.includeAudioTranscripts,
             testTag = "search_source_audio",
             onClick = { onUpdate { it.copy(includeAudioTranscripts = !it.includeAudioTranscripts) } }
+        ),
+        SearchSourceOption(
+            label = "EXIF & Gear",
+            icon = Icons.Outlined.CameraAlt,
+            selected = settings.includeExifMetadata,
+            testTag = "search_source_exif",
+            onClick = { onUpdate { it.copy(includeExifMetadata = !it.includeExifMetadata) } }
         )
     )
 

@@ -83,6 +83,14 @@ internal object NavShortcutAndSearchTransitions {
         pendingSearchFilter = SearchFilterState(selectedTag = tag)
     )
 
+    fun prepareSearchColorFromViewer(s: EmreNavigationState, colorKey: String): EmreNavigationState = s.copy(
+        showDetails = false,
+        returnToViewerOnSearchFilterBack = true,
+        searchQuery = "",
+        searchStage = SearchStage.DISCOVERY,
+        pendingSearchFilter = SearchFilterState(selectedColor = colorKey)
+    )
+
     fun updateSearchQuery(s: EmreNavigationState, query: String): EmreNavigationState = s.copy(
         searchQuery = query,
         searchStage = if (query.isBlank()) SearchStage.DISCOVERY else SearchStage.TYPING

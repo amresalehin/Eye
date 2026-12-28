@@ -161,6 +161,14 @@ class EmreNavigationController {
         navigateTo(Destination.SEARCH, rememberPrevious = true, newSelectedMedia = null)
     }
 
+    fun openSearchColorFromViewer(colorKey: String) {
+        val normalized = com.amresalehin.emre.core.catalog.MediaColorPaletteStore.normalizeColorKey(colorKey)
+            ?: colorKey.trim().lowercase(java.util.Locale.ROOT).takeIf { it.isNotBlank() }
+            ?: return
+        _state.update { NavShortcutAndSearchTransitions.prepareSearchColorFromViewer(it, normalized) }
+        navigateTo(Destination.SEARCH, rememberPrevious = true, newSelectedMedia = null)
+    }
+
     fun openAiSettings(initialDestination: AiSettingsDestination = AiSettingsDestination.HUB) {
         _state.update { it.copy(aiSettingsInitialDestination = initialDestination) }
         navigateTo(Destination.AI_SETTINGS)

@@ -5,9 +5,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,9 +24,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -224,12 +232,15 @@ fun ViewerNoteCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ViewerMajorColorsCard(
     item: MediaItem,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSearchColor: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val colorStore = remember(context) { MediaColorPaletteStore.getInstance(context.applicationContext) }
     var palette by remember(item.uri) { mutableStateOf<MediaColorPalette?>(null) }
     var copiedHex by remember(item.uri) { mutableStateOf<String?>(null) }
@@ -265,11 +276,20 @@ fun ViewerMajorColorsCard(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            if (copiedHex != null) {
+            val statusLabel = when {
+                copiedHex != null -> "Copied $copiedHex"
+                onSearchColor != null -> "Tap to search"
+                else -> null
+            }
+            if (statusLabel != null) {
                 Text(
-                    text = "Copied",
+                    text = statusLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (copiedHex != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -278,20 +298,39 @@ fun ViewerMajorColorsCard(
         DetailCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 swatches.forEach { swatch ->
-                    Box(
-                        contentAlignment = Alignment.Center,
+                    val colorKey = MediaColorPaletteStore.normalizeColorKey(swatch.name) ?: swatch.name
+                    val colorLabel = colorKey.replaceFirstChar { ch ->
+                        if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
+                    }
+                    fun copyHex() {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("Color hex", swatch.hex))
+                        copiedHex = swatch.hex
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("Color hex", swatch.hex))
-                                copiedHex = swatch.hex
-                            }
-                            .padding(vertical = 6.dp)
+                            .combinedClickable(
+                                onClick = {
+                                    if (onSearchColor != null && colorKey.isNotBlank()) {
+                                        onSearchColor(colorKey)
+                                    } else {
+                                        copyHex()
+                                    }
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    copyHex()
+                                }
+                            )
+                            .padding(vertical = 6.dp, horizontal = 2.dp)
+                            .testTag("viewer_color_swatch_$colorKey")
                     ) {
                         Box(
                             modifier = Modifier
@@ -304,6 +343,15 @@ fun ViewerMajorColorsCard(
                                     CircleShape
                                 )
                         )
+                        if (colorLabel.isNotBlank()) {
+                            Text(
+                                text = colorLabel,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

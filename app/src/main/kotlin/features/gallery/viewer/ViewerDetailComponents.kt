@@ -796,6 +796,7 @@ fun OverviewTabContent(
     onAddTags: (Collection<String>) -> Unit = {},
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
     onOpenTag: (String) -> Unit = {},
+    onSearchColor: ((String) -> Unit)? = null,
     onOpenAlbum: (String) -> Unit = {},
     onOpenRelatedMedia: ((String) -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null,
@@ -1367,7 +1368,10 @@ fun OverviewTabContent(
         }
 
         item(key = "overview_colors") {
-            ViewerMajorColorsCard(item = item)
+            ViewerMajorColorsCard(
+                item = item,
+                onSearchColor = onSearchColor
+            )
         }
 
         // 3b. Similar Media & Connected Knowledge Section (directly above Metadata)

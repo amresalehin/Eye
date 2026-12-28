@@ -195,6 +195,7 @@ fun ViewerScreen(
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     onOpenTag: (String) -> Unit = {},
+    onSearchColor: ((String) -> Unit)? = null,
     onOpenAlbum: (String) -> Unit = {},
     onKeepOnlyStackPhoto: ((List<MediaItem>) -> Unit)? = null,
     onConvertCompress: (() -> Unit)? = null,
@@ -1484,6 +1485,7 @@ fun ViewerScreen(
                     onAddToNamedAlbum = onAddToNamedAlbum,
                     onOpenAiSettings = onOpenAiSettings,
                     onOpenTag = onOpenTag,
+                    onSearchColor = onSearchColor,
                     onOpenAlbum = onOpenAlbum,
                     onSeekVideo = if (item.isVideo) ({ positionMs -> videoState.seekTo(positionMs) }) else null,
                     onOpenRelatedMedia = { targetUri ->

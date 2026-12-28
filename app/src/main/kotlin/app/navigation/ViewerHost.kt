@@ -78,6 +78,7 @@ fun EmreViewerHost(
             onAddTag = { tag -> viewModel.addTagForMedia(activeViewerMedia.uri, tag) },
             onAddTags = { tags -> viewModel.addTagsForMedia(activeViewerMedia.uri, tags) },
             onOpenTag = { tag -> viewModel.openTagCollection(tag, null, Destination.VIEWER) },
+            onSearchColor = { colorKey -> viewModel.navigation.openSearchColorFromViewer(colorKey) },
             onOpenAlbum = { albumId -> viewModel.openCollection(albumId, Destination.VIEWER) },
             onAddToNamedAlbum = { albumNames -> actions.addToNamedAlbums(albumNames, activeViewerMedia.uri) },
             onOpenAiSettings = { viewModel.navigation.openAiSettingsFromViewer() },

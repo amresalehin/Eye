@@ -408,6 +408,7 @@ fun ViewerDetailsDrawer(
     onAddToNamedAlbum: (Collection<String>) -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
     onOpenTag: (String) -> Unit = {},
+    onSearchColor: ((String) -> Unit)? = null,
     onOpenAlbum: (String) -> Unit = {},
     onOpenRelatedMedia: ((String) -> Unit)? = null,
     onSeekVideo: ((Long) -> Unit)? = null,
@@ -888,6 +889,7 @@ fun ViewerDetailsDrawer(
                             onAddTags = onAddTags,
                             onAddToNamedAlbum = onAddToNamedAlbum,
                             onOpenTag = onOpenTag,
+                            onSearchColor = onSearchColor,
                             onOpenAlbum = onOpenAlbum,
                             onOpenRelatedMedia = onOpenRelatedMedia,
                             onOpenAiSettings = onOpenAiSettings?.let { openSettings ->

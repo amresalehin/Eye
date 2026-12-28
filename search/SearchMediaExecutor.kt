@@ -188,7 +188,8 @@ internal class SearchMediaExecutor(
             customPeopleMap = customPeopleMap,
             favourites = favourites,
             faceEngineId = faceEngineId,
-            includeHeavyEnrichment = includeHeavyEnrichment
+            includeHeavyEnrichment = includeHeavyEnrichment,
+            searchSettings = searchSettings
         )
         var candidateList = filterResult.candidates
         val colorOperatorScores = HashMap<String, Float>()

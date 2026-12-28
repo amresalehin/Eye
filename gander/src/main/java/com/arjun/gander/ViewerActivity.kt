@@ -114,7 +114,6 @@ open class ViewerActivity : AppCompatActivity() {
 
     /** A video or a track, while one is on show. See [PlayerScreen]. Read by tests. */
     internal var playerScreen: PlayerScreen? = null
-        private set
 
     /** The list of what is in a zip, when this is one. */
     internal var archiveBrowser: ArchiveBrowser? = null
@@ -129,7 +128,6 @@ open class ViewerActivity : AppCompatActivity() {
     /** Whether the PDF on show asked for a password. See [PortMessage.Locked]. Read by tests. */
     @androidx.annotation.VisibleForTesting
     internal var printLocked = false
-        private set
 
     /** Whether the reader asked for a PDF's simple view, which the viewer is rebuilt to show. */
     internal var simpleAsked = false
@@ -155,7 +153,6 @@ open class ViewerActivity : AppCompatActivity() {
 
     /** The title bar over a document, which goes up out of sight as it is read. See [DocumentChrome]. Read by tests. */
     internal var documentChrome: DocumentChrome? = null
-        private set
 
     /** The double tap of a document's pages or a picture in the WebView. See [DoubleTapZoom]. */
     internal var doubleTapZoom: DoubleTapZoom? = null

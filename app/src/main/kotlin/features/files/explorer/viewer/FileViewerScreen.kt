@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Apps
@@ -579,6 +580,7 @@ private fun PdfViewerContent(
     var errorMessage by remember(entry.path) { mutableStateOf<String?>(null) }
     var showControls by remember(entry.path) { mutableStateOf(true) }
     var showOcrSheet by remember(entry.path) { mutableStateOf(false) }
+    var showPageExtractSheet by remember(entry.path) { mutableStateOf(false) }
 
     var zoom by remember(entry.path, currentPage) { mutableFloatStateOf(1f) }
     var panX by remember(entry.path, currentPage) { mutableFloatStateOf(0f) }
@@ -660,6 +662,12 @@ private fun PdfViewerContent(
                 modifier = Modifier.size(40.dp).testTag("pdf_viewer_extract_text_button")
             ) {
                 Icon(Icons.Outlined.Description, contentDescription = "Extract text (OCR)", modifier = Modifier.size(20.dp))
+            }
+            IconButton(
+                onClick = { showPageExtractSheet = true },
+                modifier = Modifier.size(40.dp).testTag("pdf_viewer_extract_pages_button")
+            ) {
+                Icon(Icons.Default.AutoAwesomeMosaic, contentDescription = "Extract pages as images", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenInDocumentViewer, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
@@ -803,6 +811,14 @@ private fun PdfViewerContent(
         PdfOcrExtractBottomSheet(
             entry = entry,
             onDismiss = { showOcrSheet = false },
+            onShowMessage = onShowMessage
+        )
+    }
+
+    if (showPageExtractSheet) {
+        PdfPageExtractBottomSheet(
+            entry = entry,
+            onDismiss = { showPageExtractSheet = false },
             onShowMessage = onShowMessage
         )
     }

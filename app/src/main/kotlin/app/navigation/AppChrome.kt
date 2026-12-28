@@ -1,6 +1,7 @@
 package com.amresalehin.emre.navigation
 
 import androidx.compose.animation.AnimatedVisibility
+import com.amresalehin.emre.gallery.collections.GalleryBatchExportBottomSheet
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
@@ -78,6 +79,7 @@ fun BoxScope.GalleryChromeAndOverlays(
 ) {
     val destination = navState.destination
     var bulkMetadataEditItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var batchExportItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     val overlayContext = androidx.compose.ui.platform.LocalContext.current
     val baseDestination = navState.baseDestination
 
@@ -239,6 +241,14 @@ fun BoxScope.GalleryChromeAndOverlays(
                             }
                             onSelectionChange(updated)
                         },
+                        onExportPdfOrCollage = if (visibleMediaForCurrentFilter.any { it.uri in navState.homeSelectedUris && !it.isVideo }) {
+                            {
+                                val selectedImages = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris && !it.isVideo }
+                                if (selectedImages.isNotEmpty()) {
+                                    batchExportItems = selectedImages
+                                }
+                            }
+                        } else null,
                         onOpenImageStudio = if (visibleMediaForCurrentFilter.any { it.uri in navState.homeSelectedUris && !it.isVideo }) {
                             {
                                 val selectedImages = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris && !it.isVideo }
@@ -344,6 +354,17 @@ fun BoxScope.GalleryChromeAndOverlays(
                 onSelectionChange(emptySet())
                 bulkMetadataEditItems = emptyList()
                 android.widget.Toast.makeText(overlayContext, "Applied: $summary", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    if (batchExportItems.isNotEmpty()) {
+        GalleryBatchExportBottomSheet(
+            selectedItems = batchExportItems,
+            onDismiss = { batchExportItems = emptyList() },
+            onExportCompleted = { summary ->
+                onSelectionChange(emptySet())
+                android.widget.Toast.makeText(overlayContext, summary, android.widget.Toast.LENGTH_SHORT).show()
             }
         )
     }

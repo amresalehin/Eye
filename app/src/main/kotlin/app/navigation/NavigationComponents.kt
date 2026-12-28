@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.DriveFileMove
@@ -478,6 +479,7 @@ fun HomeSelectionToolbar(
     onAddToAlbum: () -> Unit,
     onRemoveFromAlbum: (() -> Unit)? = null,
     onEditMetadata: (() -> Unit)? = null,
+    onExportPdfOrCollage: (() -> Unit)? = null,
     onOpenImageStudio: (() -> Unit)? = null,
     onOpenVideoEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -541,6 +543,19 @@ fun HomeSelectionToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (onExportPdfOrCollage != null) {
+                    IconButton(
+                        onClick = onExportPdfOrCollage,
+                        modifier = Modifier.size(40.dp).testTag("selection_export_collage_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesomeMosaic,
+                            contentDescription = "Export PDF or Collage",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
                 if (onOpenImageStudio != null) {
                     IconButton(
                         onClick = onOpenImageStudio,

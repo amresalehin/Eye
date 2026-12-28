@@ -466,6 +466,7 @@ fun FilesScreen(
     var multiPropertiesTargets by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
     var passphraseTarget by remember { mutableStateOf<Pair<FileEntry, Boolean>?>(null) }
     var transcribeTarget by remember { mutableStateOf<FileEntry?>(null) }
+    var pdfExtractTarget by remember { mutableStateOf<FileEntry?>(null) }
 
     // Properties & multi-hash state
     var propertiesTarget by remember { mutableStateOf<FileEntry?>(null) }
@@ -1631,6 +1632,7 @@ fun FilesScreen(
                         onOpen = { openEntry(entry) },
                         onOpenDocumentView = { onOpenFileInViewer(entry, FileViewerMode.DOCUMENT) },
                         onTranscribeAudio = { transcribeTarget = entry },
+                        onExtractPdfPages = { pdfExtractTarget = entry },
                         onInspectHex = { onOpenFileInViewer(entry, FileViewerMode.HEX) },
                         onOpenInNewTab = { openNewTab(path = entry.path) },
                         onAnalyzeTree = {
@@ -2330,6 +2332,14 @@ fun FilesScreen(
         )
     }
 
+    pdfExtractTarget?.let { target ->
+        PdfPageExtractBottomSheet(
+            entry = target,
+            onDismiss = { pdfExtractTarget = null },
+            onShowMessage = onShowMessage
+        )
+    }
+
     if (showSortSheet) {
         FileSortAndViewSheet(
             sortOrder = sortOrder,
@@ -2674,7 +2684,7 @@ fun FilesScreen(
 }
 
 private enum class SingleFileAction {
-    OPEN, OPEN_IN_DOCUMENT_VIEWER, TRANSCRIBE_AUDIO, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, TOGGLE_KNOWLEDGE_INDEX, TAGS_AND_NOTE, PROPERTIES, DELETE
+    OPEN, OPEN_IN_DOCUMENT_VIEWER, TRANSCRIBE_AUDIO, EXTRACT_PDF_PAGES, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, TOGGLE_KNOWLEDGE_INDEX, TAGS_AND_NOTE, PROPERTIES, DELETE
 }
 
 private fun handleSingleFileAction(
@@ -2686,6 +2696,7 @@ private fun handleSingleFileAction(
     onOpen: () -> Unit,
     onOpenDocumentView: () -> Unit,
     onTranscribeAudio: () -> Unit,
+    onExtractPdfPages: () -> Unit,
     onInspectHex: () -> Unit,
     onOpenInNewTab: () -> Unit,
     onAnalyzeTree: () -> Unit,
@@ -2708,6 +2719,7 @@ private fun handleSingleFileAction(
         SingleFileAction.OPEN -> onOpen()
         SingleFileAction.OPEN_IN_DOCUMENT_VIEWER -> onOpenDocumentView()
         SingleFileAction.TRANSCRIBE_AUDIO -> onTranscribeAudio()
+        SingleFileAction.EXTRACT_PDF_PAGES -> onExtractPdfPages()
         SingleFileAction.OPEN_WITH -> {
             if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
                 onMessage("No app found to open ${entry.name}")
@@ -3380,6 +3392,9 @@ private fun FileItemOptionsMenu(
     val isTranscribableAudio = remember(entry.path, entry.name, entry.extension, entry.category, entry.mimeType, entry.isDirectory) {
         AudioTranscriptionHelper.isTranscribableAudio(entry)
     }
+    val isPdfFile = remember(entry.path, entry.name, entry.extension, entry.mimeType, entry.isDirectory) {
+        PdfPageExtractHelper.isPdfEntry(entry)
+    }
 
     DropdownMenu(
         expanded = expanded,
@@ -3414,6 +3429,13 @@ private fun FileItemOptionsMenu(
                     text = { Text("Transcribe audio") },
                     leadingIcon = { Icon(Icons.Default.ClosedCaption, contentDescription = null) },
                     onClick = { onDismiss(); onAction(SingleFileAction.TRANSCRIBE_AUDIO) }
+                )
+            }
+            if (!isSaf && isPdfFile) {
+                DropdownMenuItem(
+                    text = { Text("Extract pages as images") },
+                    leadingIcon = { Icon(Icons.Default.AutoAwesomeMosaic, contentDescription = null) },
+                    onClick = { onDismiss(); onAction(SingleFileAction.EXTRACT_PDF_PAGES) }
                 )
             }
             DropdownMenuItem(

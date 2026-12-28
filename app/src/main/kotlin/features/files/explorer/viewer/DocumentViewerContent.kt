@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesomeMosaic
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
@@ -127,6 +128,7 @@ internal fun DocumentViewerContent(
     var showContentsSheet by remember { mutableStateOf(false) }
     var showGoToPageDialog by remember { mutableStateOf(false) }
     var showOcrSheet by remember(entry.path) { mutableStateOf(false) }
+    var showPageExtractSheet by remember(entry.path) { mutableStateOf(false) }
     var showTranscribeSheet by remember(entry.path) { mutableStateOf(false) }
 
     val resolvedUri = remember(entry.path, directUri) { directUri ?: DocumentViewerBridge.resolveDocumentUri(context, entry) }
@@ -217,9 +219,10 @@ internal fun DocumentViewerContent(
         }
     }
 
-    BackHandler(enabled = showSearchBar || showContentsSheet || showOcrSheet || showTranscribeSheet || pageCovered) {
+    BackHandler(enabled = showSearchBar || showContentsSheet || showOcrSheet || showPageExtractSheet || showTranscribeSheet || pageCovered) {
         when {
             showTranscribeSheet -> showTranscribeSheet = false
+            showPageExtractSheet -> showPageExtractSheet = false
             showOcrSheet -> showOcrSheet = false
             showContentsSheet -> showContentsSheet = false
             showSearchBar -> {
@@ -352,6 +355,14 @@ internal fun DocumentViewerContent(
                             onClick = {
                                 showOverflowMenu = false
                                 showOcrSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Extract pages as images") },
+                            leadingIcon = { Icon(Icons.Default.AutoAwesomeMosaic, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showPageExtractSheet = true
                             }
                         )
                     }
@@ -640,6 +651,14 @@ internal fun DocumentViewerContent(
         PdfOcrExtractBottomSheet(
             entry = entry,
             onDismiss = { showOcrSheet = false },
+            onShowMessage = onShowMessage
+        )
+    }
+
+    if (showPageExtractSheet) {
+        PdfPageExtractBottomSheet(
+            entry = entry,
+            onDismiss = { showPageExtractSheet = false },
             onShowMessage = onShowMessage
         )
     }

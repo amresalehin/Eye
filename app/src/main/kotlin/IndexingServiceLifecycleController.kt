@@ -74,7 +74,7 @@ internal class IndexingServiceLifecycleController(
 
     private val runnerContext: IndexingRunnerContext by lazy {
         object : IndexingRunnerContext {
-            override val appContext: Context get() = appContext
+            override val appContext: Context get() = this@IndexingServiceLifecycleController.appContext
 
             override fun pauseSignalFor(task: String): StateFlow<Boolean> =
                 this@IndexingServiceLifecycleController.pauseSignalFor(task)

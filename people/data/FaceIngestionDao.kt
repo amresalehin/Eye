@@ -380,7 +380,7 @@ internal class FaceIngestionDao(
         return set
     }
 
-    fun getFaceClusterStore.MediaIndexedInfo(
+    fun getMediaIndexedInfo(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): FaceClusterStore.MediaIndexedInfo? {
@@ -402,7 +402,7 @@ internal class FaceIngestionDao(
         return null
     }
 
-    fun getFaceClusterStore.EngineIndexingSnapshot(
+    fun getEngineIndexingSnapshot(
         scopedUris: Collection<String>,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): FaceClusterStore.EngineIndexingSnapshot {
@@ -436,7 +436,7 @@ internal class FaceIngestionDao(
         uris: Collection<String>,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): Int {
-        val withFaces = getMediaUrisWithFaces(engineId)
+        val withFaces = queryDao.getMediaUrisWithFaces(engineId)
         return if (uris.isEmpty()) withFaces.size else uris.count { it in withFaces }
     }
 

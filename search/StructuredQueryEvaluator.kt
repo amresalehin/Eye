@@ -54,8 +54,7 @@ internal class StructuredQueryEvaluator(
 
         val ctx = contextLoader.load(
             candidates = candidates,
-            clauses = clauses,
-            excludedTerms = excludedTerms,
+            parsed = parsed,
             nowMillis = nowMillis,
             customAlbums = customAlbums,
             customTagsMap = customTagsMap,

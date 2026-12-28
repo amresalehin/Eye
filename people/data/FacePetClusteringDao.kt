@@ -12,11 +12,12 @@ import java.util.UUID
  */
 internal class FacePetClusteringDao(
     private val writableDb: () -> SQLiteDatabase,
-    private val cache: FaceClusterCache
+    private val cache: FaceClusterCache,
+    private val queryDao: FacePeopleQueryDao
 ) {
     fun setPersonIsPet(personId: String, isPet: Boolean) {
         val db = writableDb()
-        val engineId = resolvePersonEngineId(db, personId)
+        val engineId = queryDao.resolvePersonEngineId(db, personId)
         db.update(
             "people",
             ContentValues().apply {

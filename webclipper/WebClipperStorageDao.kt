@@ -98,8 +98,8 @@ internal object WebClipperStorageDao {
             ?.filter { it.isFile && it.extension.equals("md", ignoreCase = true) }
             ?: return emptyList()
         val appCtx = context.applicationContext
-        val migrationPrefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (!migrationPrefs.getBoolean(KEY_BOOKMARK_CATEGORY_MIGRATION, false)) {
+        val migrationPrefs = appCtx.getSharedPreferences(WebClipperSettingsStore.PREFS_NAME, Context.MODE_PRIVATE)
+        if (!migrationPrefs.getBoolean(WebClipperSettingsStore.KEY_BOOKMARK_CATEGORY_MIGRATION, false)) {
             var migrationComplete = true
             files.forEach { file ->
                 val metadata = runCatching {
@@ -120,7 +120,7 @@ internal object WebClipperStorageDao {
                 }
             }
             if (migrationComplete) {
-                migrationPrefs.edit().putBoolean(KEY_BOOKMARK_CATEGORY_MIGRATION, true).apply()
+                migrationPrefs.edit().putBoolean(WebClipperSettingsStore.KEY_BOOKMARK_CATEGORY_MIGRATION, true).apply()
             }
         }
 

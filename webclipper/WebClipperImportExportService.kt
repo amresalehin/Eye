@@ -187,9 +187,9 @@ internal object WebClipperImportExportService {
                 if (href.isBlank()) continue
                 val addDate = clip.createdMillis / 1000L
                 val tagsAttr = WebClipperNetworkGuard.escapeHtml(clip.tags.joinToString(","))
-                appendLine("        <DT><A HREF=\"$href\" ADD_DATE=\"$addDate\" TAGS=\"$tagsAttr\">${escapeHtml(clip.title)}</A>")
+                appendLine("        <DT><A HREF=\"$href\" ADD_DATE=\"$addDate\" TAGS=\"$tagsAttr\">${WebClipperNetworkGuard.escapeHtml(clip.title)}</A>")
                 if (!clip.summary.isNullOrBlank()) {
-                    appendLine("        <DD>${escapeHtml(clip.summary)}")
+                    appendLine("        <DD>${WebClipperNetworkGuard.escapeHtml(clip.summary)}")
                 }
             }
             appendLine("    </DL><p>")

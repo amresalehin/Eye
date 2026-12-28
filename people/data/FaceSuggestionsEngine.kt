@@ -16,10 +16,10 @@ internal class FaceSuggestionsEngine(
     private val queryDao: FacePeopleQueryDao,
     private val mutationDao: FacePersonMutationDao
 ) {
-    private fun defaultMergeMaxDistance(engineId: String): Double =
+    internal fun defaultMergeMaxDistance(engineId: String): Double =
         FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.18
 
-    private fun defaultReviewMaxDistance(engineId: String): Double =
+    internal fun defaultReviewMaxDistance(engineId: String): Double =
         (FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.32).coerceAtMost(0.78)
 
     /**
@@ -308,7 +308,7 @@ internal class FaceSuggestionsEngine(
         ).use { c ->
             while (c.moveToNext()) {
                 val uri = c.getString(0)
-                if (!looksLikeVideoUriString(uri)) ownStillMediaUris.add(uri)
+                if (!queryDao.looksLikeVideoUriString(uri)) ownStillMediaUris.add(uri)
             }
         }
 

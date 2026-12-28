@@ -93,13 +93,13 @@ internal object WebClipperUrlClipper {
         // Reject unsafe targets before site-specific parsers or any network access,
         // while distinguishing transient DNS/network errors from genuinely blocked IPs.
         when (WebClipperNetworkGuard.checkPublicHttpUrl(url)) {
-            UrlSafetyCheck.BLOCKED_UNSAFE -> return@withContext WebClipResult.Failed(
+            WebClipperEngine.UrlSafetyCheck.BLOCKED_UNSAFE -> return@withContext WebClipResult.Failed(
                 "Blocked unsafe URL: only public HTTP/HTTPS URLs are supported"
             )
-            UrlSafetyCheck.DNS_ERROR -> return@withContext WebClipResult.Failed(
+            WebClipperEngine.UrlSafetyCheck.DNS_ERROR -> return@withContext WebClipResult.Failed(
                 "Could not resolve host (network or DNS error)"
             )
-            UrlSafetyCheck.SAFE -> Unit
+            WebClipperEngine.UrlSafetyCheck.SAFE -> Unit
         }
         val appCtx = context.applicationContext
         val settings = WebClipperSettingsStore.getSettings(appCtx)

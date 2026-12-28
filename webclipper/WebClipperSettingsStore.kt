@@ -11,7 +11,7 @@ import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 
 internal object WebClipperSettingsStore {
 
-    private const val PREFS_NAME = "emre_web_clipper_prefs"
+    internal const val PREFS_NAME = "emre_web_clipper_prefs"
     private const val KEY_DUPLICATE_POLICY = "duplicate_policy"
     private const val KEY_SEARCH_MODE = "search_mode"
     private const val KEY_AUTO_AI = "auto_ai_enrichment"
@@ -24,7 +24,7 @@ internal object WebClipperSettingsStore {
     private const val KEY_AI_ENRICHMENT_MAX_TOKENS = "ai_enrichment_max_tokens"
     private const val KEY_AI_ENRICHMENT_MAX_EXCERPT_CHARS = "ai_enrichment_max_excerpt_chars"
     private const val KEY_AI_ENRICHMENT_MAX_TAGS = "ai_enrichment_max_tags"
-    private const val KEY_BOOKMARK_CATEGORY_MIGRATION = "bookmark_category_migration_v1"
+    internal const val KEY_BOOKMARK_CATEGORY_MIGRATION = "bookmark_category_migration_v1"
     private const val KEY_SAVE_ARCHIVE = "save_offline_archive"
     private const val KEY_DOWNLOAD_IMAGES_OFFLINE = "download_images_offline"
     private const val KEY_AUTO_ARCHIVE_ON_READ = "auto_archive_on_read"

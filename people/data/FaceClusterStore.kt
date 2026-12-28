@@ -48,6 +48,7 @@ class FaceClusterStore private constructor(context: Context) :
     data class MediaFacesBatchEntry(
         val mediaUri: String,
         val detections: List<RawFaceDetection>,
+        val creationTimeMs: Long = System.currentTimeMillis(),
         val mediaModifiedSec: Long = 0L,
         val status: String = "DONE",
         val errorMessage: String? = null
@@ -64,6 +65,7 @@ class FaceClusterStore private constructor(context: Context) :
     private val queryDao = FacePeopleQueryDao(
         appContext = appContext,
         readableDb = { readableDatabase },
+        writableDb = { writableDatabase },
         cache = cache
     )
 
@@ -93,7 +95,8 @@ class FaceClusterStore private constructor(context: Context) :
 
     private val petDao = FacePetClusteringDao(
         writableDb = { writableDatabase },
-        cache = cache
+        cache = cache,
+        queryDao = queryDao
     )
 
     private val suggestionsEngine = FaceSuggestionsEngine(
@@ -414,7 +417,7 @@ class FaceClusterStore private constructor(context: Context) :
 
     fun findMergeSuggestions(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        maxDistance: Double = defaultMergeMaxDistance(engineId),
+        maxDistance: Double = suggestionsEngine.defaultMergeMaxDistance(engineId),
         limit: Int = Int.MAX_VALUE
     ): List<MergeSuggestion> =
         suggestionsEngine.findMergeSuggestions(engineId, maxDistance, limit)
@@ -435,7 +438,7 @@ class FaceClusterStore private constructor(context: Context) :
     fun findReviewSuggestionsForPerson(
         personId: String,
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        maxDistance: Double = defaultReviewMaxDistance(engineId),
+        maxDistance: Double = suggestionsEngine.defaultReviewMaxDistance(engineId),
         limit: Int = Int.MAX_VALUE
     ): List<PersonReviewSuggestion> =
         suggestionsEngine.findReviewSuggestionsForPerson(personId, engineId, maxDistance, limit)

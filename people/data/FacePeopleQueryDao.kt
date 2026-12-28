@@ -12,6 +12,7 @@ import com.amresalehin.emregallery.people.engine.YoloFaceConstants
 internal class FacePeopleQueryDao(
     private val appContext: Context,
     private val readableDb: () -> SQLiteDatabase,
+    private val writableDb: () -> SQLiteDatabase,
     private val cache: FaceClusterCache
 ) {
     fun prewarmActivePeopleCache(context: Context) {
@@ -226,7 +227,7 @@ internal class FacePeopleQueryDao(
         return result
     }
 
-    private fun looksLikeVideoUriString(uri: String): Boolean {
+    internal fun looksLikeVideoUriString(uri: String): Boolean {
         if (uri.contains("/video/", ignoreCase = true)) return true
         val lower = uri.lowercase()
         return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".mov") ||

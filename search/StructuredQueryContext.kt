@@ -87,8 +87,7 @@ internal class StructuredQueryContextLoader(
 
     suspend fun load(
         candidates: List<MediaItem>,
-        clauses: List<SearchQueryClause>,
-        excludedTerms: List<String>,
+        parsed: ParsedSearchQuery,
         nowMillis: Long,
         customAlbums: List<CustomAlbum>,
         customTagsMap: Map<String, Set<String>>,
@@ -99,6 +98,8 @@ internal class StructuredQueryContextLoader(
         includeHeavyEnrichment: Boolean,
         outColorOperatorScores: MutableMap<String, Float>?
     ): StructuredQueryContext {
+        val clauses = parsed.filterClauses
+        val excludedTerms = parsed.excludedTerms
         // Lazily load only the auxiliary stores actually referenced by the query clauses.
         val needsAllAi = clauses.any { clause ->
             clause.key == SearchOperatorKey.TAG ||

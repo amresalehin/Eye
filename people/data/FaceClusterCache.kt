@@ -35,7 +35,6 @@ internal class FaceClusterCache(
     val mergeSuggestionsCacheByEngine = ConcurrentHashMap<String, MergeSuggestionsCacheEntry>()
     val reviewSuggestionsCacheByPerson = ConcurrentHashMap<String, ReviewSuggestionsCacheEntry>()
     val personFacesCache = ConcurrentHashMap<String, List<StoredFace>>()
-    @Volatile
 
     fun invalidateCaches(engineId: String? = null) {
         if (engineId == null) {
@@ -66,7 +65,7 @@ internal class FaceClusterCache(
         val engine = FaceRecognitionSettings.normalizeEngineId(engineId)
         val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engine)
         val cached = visibleCacheByEngine[engine] ?: return false
-        return cached.first == FaceStoreEvents.currentPeopleVersion() && cached.second == minFaces
+        return cached.first == FaceStoreEvents.currentVersion() && cached.second == minFaces
     }
 
     fun getCachedFacesForPerson(personId: String): List<StoredFace>? = personFacesCache[personId]

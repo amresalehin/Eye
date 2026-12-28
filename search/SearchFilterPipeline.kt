@@ -78,6 +78,7 @@ internal class SearchFilterPipeline(
                 val personName = filter.selectedPersonId.removePrefix("name:")
                 candidateList = candidateList.filter { customPeopleMap[it.uri]?.contains(personName) == true }
             } else {
+                val searchSettings = SearchSettingsStore.get(appContext)
                 val eligiblePersonUris = candidateList.asSequence()
                     .filterNot { !searchSettings.includeVideoFaces && it.isVideo }
                     .map { it.uri }

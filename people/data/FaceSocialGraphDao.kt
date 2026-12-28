@@ -475,7 +475,7 @@ internal class FaceSocialGraphDao(
         if (parts.size >= 2) {
             val resolvedGroups = parts.map { resolveClause(it) }
             if (resolvedGroups.all { it.isNotEmpty() }) {
-                val index = personMediaIndex(engineId, eligibleSet)
+                val index = queryDao.personMediaIndex(engineId, eligibleSet)
                 // If each part resolved to a single person and exactOnly is requested, enforce exact N-people combo
                 if (exactOnly && resolvedGroups.all { it.size == 1 }) {
                     val exactIds = resolvedGroups.map { it.first() }
@@ -512,7 +512,7 @@ internal class FaceSocialGraphDao(
             return filterEligible(groupUris)
         }
 
-        val index = personMediaIndex(engineId, eligibleSet)
+        val index = queryDao.personMediaIndex(engineId, eligibleSet)
         val uris = matchedIds.flatMapTo(LinkedHashSet()) { pid -> index[pid]?.mediaUris.orEmpty() }
         return filterEligible(uris)
     }

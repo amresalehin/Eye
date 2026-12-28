@@ -157,6 +157,7 @@ internal class SearchDiscoveryService(
     ): DiscoveryData = withContext(Dispatchers.IO) {
         val snapshot = snapshotCache.getOrBuild(media)
         val nonTrashMedia = snapshot.nonTrashMedia
+        val photoMedia = nonTrashMedia.filter { !it.isVideo }
         val visiblePhotoUris = snapshot.visiblePhotoUris
         // Photo counts are optional display metadata only; they never determine
         // whether a face-card person is included in Search discovery.

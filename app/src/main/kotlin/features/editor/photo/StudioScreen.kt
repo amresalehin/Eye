@@ -136,6 +136,8 @@ import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.people.ui.PeopleMinimalPill
 import com.amresalehin.emre.imagestudio.develop.DevelopHistogram
+import com.amresalehin.emre.imagestudio.develop.DevelopLutRegistry
+import com.amresalehin.emre.imagestudio.develop.DevelopLutSettings
 import com.amresalehin.emre.imagestudio.develop.EmreDevelopControls
 import com.amresalehin.emre.imagestudio.develop.EmreDevelopEngine
 import com.amresalehin.emre.imagestudio.develop.EmreDevelopPresets
@@ -330,6 +332,66 @@ fun ImageStudioScreen(
     var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
     var pdfPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pdfPageCount by remember { mutableIntStateOf(0) }
+    var developLutRevision by remember { mutableIntStateOf(0) }
+
+    val openDevelopLutLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { lutUri ->
+        if (lutUri != null) {
+            scope.launch {
+                val displayName = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.query(
+                            lutUri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null
+                        )?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                    }.getOrNull() ?: lutUri.lastPathSegment?.substringAfterLast('/') ?: "Custom LUT"
+                }
+                val parsed = withContext(Dispatchers.IO) {
+                    DevelopLutRegistry.loadAndRegister(context, lutUri, displayName)
+                }
+                if (parsed != null) {
+                    val nextDevelop = snapshot.develop.copy(
+                        lut = DevelopLutSettings(
+                            uri = lutUri.toString(),
+                            name = displayName,
+                            intensity = 100f
+                        ),
+                        disabledSections = snapshot.develop.disabledSections - "lut"
+                    )
+                    pushSnapshot(snapshot.copy(develop = nextDevelop))
+                    developLutRevision++
+                    onShowMessage("Loaded LUT: $displayName")
+                } else {
+                    onShowMessage("Unsupported or invalid .cube / .3dl LUT file")
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(snapshot.develop.lut.uri) {
+        val uriStr = snapshot.develop.lut.uri ?: return@LaunchedEffect
+        if (DevelopLutRegistry.resolve(uriStr) == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    DevelopLutRegistry.loadAndRegister(
+                        context = context,
+                        uri = android.net.Uri.parse(uriStr),
+                        fileName = snapshot.develop.lut.name.takeIf { it.isNotBlank() }
+                    )
+                }.getOrNull()
+            }
+            if (loaded != null) {
+                developLutRevision++
+            }
+        }
+    }
+
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -543,7 +605,7 @@ fun ImageStudioScreen(
 
     // Keep the workspace preview synchronized with every edit and resize option.
     // Rendering is isolated from the UI thread and cancelled when newer state arrives.
-    LaunchedEffect(primarySourceBitmap, snapshot, watermarkLogoBitmap, activeTool, studioSubTab, resizeOptions) {
+    LaunchedEffect(primarySourceBitmap, snapshot, watermarkLogoBitmap, activeTool, studioSubTab, resizeOptions, developLutRevision) {
         val src = primarySourceBitmap
         if (src == null || src.isRecycled) {
             renderedPreviewBitmap = null
@@ -1247,7 +1309,8 @@ fun ImageStudioScreen(
                                             onShowMessage("Develop recipe pasted")
                                         }
                                     },
-                                    hasCopiedRecipe = hasCopied
+                                    hasCopiedRecipe = hasCopied,
+                                    onImportLut = { openDevelopLutLauncher.launch(arrayOf("*/*")) }
                                 )
                             }
 

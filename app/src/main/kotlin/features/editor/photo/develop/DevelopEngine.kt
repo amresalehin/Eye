@@ -1,6 +1,10 @@
 package com.amresalehin.emre.imagestudio.develop
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
+import com.amresalehin.emre.video.cinema.EmreFilmColorPipeline
+import java.util.concurrent.ConcurrentHashMap
 import android.graphics.Color
 import java.util.concurrent.Callable
 import java.util.concurrent.ForkJoinPool
@@ -35,6 +39,41 @@ import kotlin.math.sqrt
  *  9. Post-Crop Highlight-Priority Vignette + Resolution-Independent Film Grain
  * 10. Linear Rec.2020 -> Linear sRGB -> Gamut-Preserving Clip -> Sqrt-LUT sRGB 8-bit + Bayer Dither
  */
+/**
+ * Thread-safe in-memory registry of parsed `.cube` / `.3dl` LUTs keyed by URI string,
+ * allowing [EmreDevelopEngine.render] to apply tetrahedral 3D LUTs without requiring a [Context].
+ */
+object DevelopLutRegistry {
+    private val cache = ConcurrentHashMap<String, EmreFilmColorPipeline.ParsedLut>()
+
+    fun register(uriKey: String, lut: EmreFilmColorPipeline.ParsedLut) {
+        if (uriKey.isNotBlank()) {
+            cache[uriKey] = lut
+        }
+    }
+
+    fun resolve(uriKey: String?): EmreFilmColorPipeline.ParsedLut? {
+        if (uriKey.isNullOrBlank()) return null
+        return cache[uriKey]
+    }
+
+    fun loadAndRegister(
+        context: Context,
+        uri: Uri,
+        fileName: String? = null
+    ): EmreFilmColorPipeline.ParsedLut? {
+        val key = uri.toString()
+        cache[key]?.let { return it }
+        val parsed = EmreFilmColorPipeline.loadLutFromUri(context, uri, fileName) ?: return null
+        cache[key] = parsed
+        return parsed
+    }
+
+    fun clearForTests() {
+        cache.clear()
+    }
+}
+
 object EmreDevelopEngine {
 
     private const val EXPOSURE_KNEE = 0.50f
@@ -312,9 +351,13 @@ object EmreDevelopEngine {
             applyDetailStage(rPlane, gPlane, bPlane, w, h, settings.detail, draft)
         }
 
-        // Stage 8 & 9: Post-Crop Vignette + Film Grain + Rec.2020 -> sRGB + Bayer Ordered Dither
+        // Stage 8 & 9: Post-Crop Vignette + Custom 3D/1D LUT + Film Grain + Rec.2020 -> sRGB + Bayer Ordered Dither
         val useVignette = settings.sectionEnabled("vignette") && !settings.vignette.isIdentity
         val useGrain = settings.sectionEnabled("grain") && !settings.grain.isIdentity
+        val activeLut = if (settings.sectionEnabled("lut") && settings.lut.isActive) {
+            DevelopLutRegistry.resolve(settings.lut.uri)
+        } else null
+        val lutIntensity = (settings.lut.intensity / 100f).coerceIn(0f, 1f)
         val toSrgb = EmreColorScience.REC2020_TO_SRGB
         val s00 = toSrgb[0]; val s01 = toSrgb[1]; val s02 = toSrgb[2]
         val s10 = toSrgb[3]; val s11 = toSrgb[4]; val s12 = toSrgb[5]
@@ -339,6 +382,7 @@ object EmreDevelopEngine {
         val invH = 1f / h.toFloat()
 
         parallelRows(h) { yStart, yEnd ->
+            val lutScratch = if (activeLut != null) FloatArray(3) else null
             for (y in yStart until yEnd) {
                 val ny = (y + 0.5f) * invH
                 val cy = (ny - 0.5f) * 2f
@@ -406,6 +450,13 @@ object EmreDevelopEngine {
                         }
                     }
 
+                    if (activeLut != null && lutScratch != null && lutIntensity > 0f) {
+                        applyLutToLinearSrgb(sr, sg, sb, activeLut, lutIntensity, lutScratch)
+                        sr = lutScratch[0]
+                        sg = lutScratch[1]
+                        sb = lutScratch[2]
+                    }
+
                     if (useGrain) {
                         val nx = (x + 0.5f) * invW
                         val nVal = EmreDevelopFilters.grainNoise(nx, ny, grainScale, grainRoughness)
@@ -430,6 +481,35 @@ object EmreDevelopEngine {
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
             setPixels(pixels, 0, w, 0, 0, w, h)
         }
+    }
+
+    /**
+     * Evaluates a display-referred `.cube` / `.3dl` [lut] on a linear sRGB triplet `(sr, sg, sb)`,
+     * blending by [intensity] in `[0f, 1f]` and writing the resulting linear sRGB triplet into [out].
+     */
+    internal fun applyLutToLinearSrgb(
+        sr: Float,
+        sg: Float,
+        sb: Float,
+        lut: EmreFilmColorPipeline.ParsedLut,
+        intensity: Float,
+        out: FloatArray
+    ) {
+        val k = intensity.coerceIn(0f, 1f)
+        if (k <= 0f) {
+            out[0] = sr; out[1] = sg; out[2] = sb
+            return
+        }
+        val dispR = EmreColorScience.linearToSrgb(sr.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        val dispG = EmreColorScience.linearToSrgb(sg.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        val dispB = EmreColorScience.linearToSrgb(sb.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        lut.apply(dispR, dispG, dispB, out)
+        val blendedR = (dispR + (out[0] - dispR) * k).coerceIn(0f, 1f)
+        val blendedG = (dispG + (out[1] - dispG) * k).coerceIn(0f, 1f)
+        val blendedB = (dispB + (out[2] - dispB) * k).coerceIn(0f, 1f)
+        out[0] = EmreColorScience.srgbToLinear(blendedR)
+        out[1] = EmreColorScience.srgbToLinear(blendedG)
+        out[2] = EmreColorScience.srgbToLinear(blendedB)
     }
 
     // -------------------------------------------------------------------------

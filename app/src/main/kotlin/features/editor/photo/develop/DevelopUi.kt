@@ -87,6 +87,7 @@ internal fun EmreDevelopControls(
     onCopyRecipe: () -> Unit,
     onPasteRecipe: () -> Unit,
     hasCopiedRecipe: Boolean,
+    onImportLut: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(DevelopSection.LIGHT) }
@@ -164,7 +165,8 @@ internal fun EmreDevelopControls(
                     settings = settings,
                     selectedCategory = presetCategory,
                     onSelectCategory = { presetCategory = it },
-                    onChange = onChange
+                    onChange = onChange,
+                    onImportLut = onImportLut
                 )
             }
 
@@ -346,7 +348,8 @@ private fun PresetsSection(
     settings: EmreDevelopSettings,
     selectedCategory: String,
     onSelectCategory: (String) -> Unit,
-    onChange: (EmreDevelopSettings) -> Unit
+    onChange: (EmreDevelopSettings) -> Unit,
+    onImportLut: () -> Unit = {}
 ) {
     val categories = remember { listOf("All", "Color", "Film", "Creative", "B&W") }
     val filtered = remember(selectedCategory) {
@@ -398,6 +401,69 @@ private fun PresetsSection(
                 valueText = "${settings.presetAmount.roundToInt()}%",
                 onValueChange = { amt ->
                     onChange(EmreDevelopPresets.applyScaled(activePreset, amt))
+                }
+            )
+        }
+    }
+
+    DevelopSectionCard {
+        val hasLut = !settings.lut.uri.isNullOrBlank()
+        val lutEnabled = settings.sectionEnabled("lut")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Custom LUT",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (hasLut) {
+                        settings.lut.name.ifBlank { "Loaded LUT" }
+                    } else {
+                        "Import .cube or .3dl 3D LUT"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            StudioPillChip(
+                label = if (hasLut) "Change" else "Import LUT",
+                selected = hasLut && lutEnabled,
+                onClick = onImportLut
+            )
+        }
+
+        if (hasLut) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StudioPillChip(
+                    label = if (lutEnabled) "Enabled" else "Bypassed",
+                    selected = lutEnabled,
+                    onClick = { onChange(settings.withSectionToggled("lut")) }
+                )
+                StudioPillChip(
+                    label = "Clear",
+                    selected = false,
+                    onClick = { onChange(settings.copy(lut = DevelopLutSettings())) }
+                )
+            }
+            StudioSliderRow(
+                label = "LUT Intensity",
+                value = settings.lut.intensity,
+                valueRange = 0f..100f,
+                valueText = "${settings.lut.intensity.roundToInt()}%",
+                onValueChange = { pct ->
+                    onChange(settings.copy(lut = settings.lut.copy(intensity = pct)))
                 }
             )
         }

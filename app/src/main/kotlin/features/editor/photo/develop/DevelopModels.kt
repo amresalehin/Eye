@@ -279,6 +279,16 @@ data class DetailSettings(
 }
 
 @Immutable
+data class DevelopLutSettings(
+    val uri: String? = null,
+    val name: String = "",
+    val intensity: Float = 100f // 0..100%
+) {
+    val isActive: Boolean
+        get() = !uri.isNullOrBlank() && intensity > 0.5f
+}
+
+@Immutable
 data class EmreDevelopSettings(
     val treatment: DevelopTreatment = DevelopTreatment.COLOR,
     val wb: WhiteBalanceSettings = WhiteBalanceSettings(),
@@ -301,6 +311,7 @@ data class EmreDevelopSettings(
     val calibration: CameraCalibrationSettings = CameraCalibrationSettings(),
     val channelMixer: ChannelMixerSettings = ChannelMixerSettings.IDENTITY,
     val negative: NegativeSettings = NegativeSettings(),
+    val lut: DevelopLutSettings = DevelopLutSettings(),
     val disabledSections: Set<String> = emptySet(),
     val activePresetId: String? = null,
     val presetAmount: Float = 100f // 0..200%
@@ -331,7 +342,8 @@ data class EmreDevelopSettings(
             (!sectionEnabled("lensBlur") || !lensBlur.isActive) &&
             (!sectionEnabled("calibration") || calibration.isIdentity) &&
             (!sectionEnabled("channelMixer") || channelMixer.isIdentity) &&
-            (!sectionEnabled("negative") || !negative.isActive)
+            (!sectionEnabled("negative") || !negative.isActive) &&
+            (!sectionEnabled("lut") || !lut.isActive)
 
     fun toJsonString(): String {
         val root = JSONObject()
@@ -545,6 +557,13 @@ data class EmreDevelopSettings(
                         put("petEye", re.petEye)
                     })
                 }
+            })
+        }
+        if (!lut.uri.isNullOrBlank()) {
+            root.put("lut", JSONObject().apply {
+                put("uri", lut.uri)
+                put("name", lut.name)
+                put("intensity", lut.intensity.toDouble())
             })
         }
         if (disabledSections.isNotEmpty()) {
@@ -915,6 +934,15 @@ data class EmreDevelopSettings(
                 }
             }
 
+            val lutObj = root.optJSONObject("lut")
+            val lut = if (lutObj != null) {
+                DevelopLutSettings(
+                    uri = lutObj.optString("uri").takeIf { it.isNotBlank() },
+                    name = lutObj.optString("name", ""),
+                    intensity = lutObj.optDouble("intensity", 100.0).toFloat().coerceIn(0f, 100f)
+                )
+            } else DevelopLutSettings()
+
             EmreDevelopSettings(
                 treatment = treatment,
                 wb = wb,
@@ -937,6 +965,7 @@ data class EmreDevelopSettings(
                 calibration = calibration,
                 channelMixer = channelMixer,
                 negative = negative,
+                lut = lut,
                 disabledSections = disabledSections,
                 activePresetId = root.optString("activePresetId").takeIf { it.isNotBlank() },
                 presetAmount = root.optDouble("presetAmount", 100.0).toFloat().coerceIn(0f, 200f)

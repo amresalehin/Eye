@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LocationOn
@@ -119,7 +120,9 @@ fun SearchBarCapsule(
     isDark: Boolean = false,
     placeholder: String = "Search naturally, e.g. beach last summer…",
     activeFilterLabel: String? = null,
-    onClearActiveFilter: () -> Unit = {}
+    onClearActiveFilter: () -> Unit = {},
+    onReverseImageSearch: (() -> Unit)? = null,
+    isReverseImageSearchActive: Boolean = false
 ) {
     val barColor = searchBarSurfaceColor(isDark)
     val textColor = searchPrimaryTextColor(isDark)
@@ -287,6 +290,23 @@ fun SearchBarCapsule(
                 }
             }
 
+
+            // Reverse Image Search (CLIP / SigLIP2 embeddings with dHash + colour fallback)
+            if (onReverseImageSearch != null) {
+                IconButton(
+                    onClick = onReverseImageSearch,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("search_reverse_image_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Image,
+                        contentDescription = "Reverse image search",
+                        tint = if (isReverseImageSearchActive) textColor else secondaryText,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
 
             // Multilingual Voice Search (Local Whisper ONNX / Cloud / On-device)
             IconButton(

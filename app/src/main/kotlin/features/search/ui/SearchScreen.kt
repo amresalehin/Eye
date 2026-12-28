@@ -1,6 +1,11 @@
 package com.amresalehin.emre.search
 
 import android.Manifest
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -98,6 +103,8 @@ import com.amresalehin.emre.core.catalog.MediaNoteEvents
 import com.amresalehin.emre.core.catalog.NamedColorFilter
 import com.amresalehin.emre.core.catalog.RandomSortOrder
 import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.SimilarMediaFinder
+import com.amresalehin.emre.core.media.SimilarMediaMatch
 import com.amresalehin.emre.core.media.hasMediaLocationPermission
 import com.amresalehin.emre.core.ui.rememberAutoHideFilterRow
 import com.amresalehin.emre.core.ui.shouldInterceptSearchBack
@@ -221,6 +228,45 @@ fun SearchScreen(
                 searchEngine.prewarmSnapshot(allMedia, allMediaByUri)
             }
         }
+    }
+
+    // Reverse Image Search State (uses SimilarMediaFinder embeddings + dHash/colour fallback)
+    var reverseImageQueryUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var reverseImageMatches by remember { mutableStateOf<List<SimilarMediaMatch>>(emptyList()) }
+    var isReverseImageSearching by remember { mutableStateOf(false) }
+    val reverseImagePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { pickedUri ->
+        if (pickedUri != null) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            reverseImageQueryUri = pickedUri.toString()
+        }
+    }
+    val launchReverseImagePicker: () -> Unit = {
+        reverseImagePickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+    LaunchedEffect(reverseImageQueryUri, allMedia) {
+        val uriStr = reverseImageQueryUri
+        if (uriStr == null) {
+            reverseImageMatches = emptyList()
+            isReverseImageSearching = false
+            return@LaunchedEffect
+        }
+        isReverseImageSearching = true
+        val parsedUri = runCatching { Uri.parse(uriStr) }.getOrNull()
+        reverseImageMatches = if (parsedUri != null) {
+            SimilarMediaFinder.findSimilarByUri(
+                context = context,
+                imageUri = parsedUri,
+                candidates = allMedia
+            )
+        } else {
+            emptyList()
+        }
+        isReverseImageSearching = false
     }
 
     // Search & Filter State
@@ -626,8 +672,11 @@ fun SearchScreen(
         stage = stage,
         query = query
     )
-    BackHandler(enabled = shouldInterceptSearchBack) {
+    BackHandler(enabled = shouldInterceptSearchBack || reverseImageQueryUri != null) {
         when {
+            reverseImageQueryUri != null -> {
+                reverseImageQueryUri = null
+            }
             !filterState.isDefault -> {
                 clearFilterAndReturnToDiscoveryIfNeeded()
             }
@@ -665,20 +714,28 @@ fun SearchScreen(
             SearchBarCapsule(
                 query = query,
                 onQueryChange = { newQuery ->
+                    if (reverseImageQueryUri != null && newQuery.isNotEmpty()) {
+                        reverseImageQueryUri = null
+                    }
                     onQueryChange(newQuery)
                 },
                 onSearchSubmit = { submittedQuery ->
+                    reverseImageQueryUri = null
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     onSubmitSearch(submittedQuery)
                 },
                 onClearQuery = {
+                    reverseImageQueryUri = null
                     onQueryChange("")
                 },
                 onBack = {
                     focusManager.clearFocus()
                     keyboardController?.hide()
                     when {
+                        reverseImageQueryUri != null -> {
+                            reverseImageQueryUri = null
+                        }
                         shouldExitSearchToOriginOnBack(
                             returnToOriginOnActiveFilter = returnToOriginOnActiveFilterBack,
                             hasActiveFilter = !filterState.isDefault
@@ -693,12 +750,14 @@ fun SearchScreen(
                 focusRequester = focusRequester,
                 isDark = isDark,
                 activeFilterLabel = activeFilterTitle,
-                onClearActiveFilter = { clearFilterAndReturnToDiscoveryIfNeeded() }
+                onClearActiveFilter = { clearFilterAndReturnToDiscoveryIfNeeded() },
+                onReverseImageSearch = launchReverseImagePicker,
+                isReverseImageSearchActive = reverseImageQueryUri != null
             )
 
             // Keep quick filters visible while browsing submitted results, even with the keyboard dismissed.
             AnimatedVisibility(
-                visible = WindowInsets.isImeVisible || (isResultsScreen && showResultFilterRow),
+                visible = reverseImageQueryUri == null && (WindowInsets.isImeVisible || (isResultsScreen && showResultFilterRow)),
                 enter = expandVertically(tween(200)) + fadeIn(tween(150)),
                 exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
                 modifier = Modifier.clipToBounds()
@@ -778,6 +837,19 @@ fun SearchScreen(
                 }
             ) {
                 when {
+                    reverseImageQueryUri != null -> {
+                        ReverseImageSearchResultsContent(
+                            queryImageUri = reverseImageQueryUri!!,
+                            matches = reverseImageMatches,
+                            isSearching = isReverseImageSearching,
+                            gridColumns = gridColumns,
+                            onChangeImage = launchReverseImagePicker,
+                            onClear = { reverseImageQueryUri = null },
+                            onOpenMedia = onOpenMedia,
+                            isDark = isDark
+                        )
+                    }
+
                     stage == SearchStage.RESULTS || (!filterState.isDefault && stage == SearchStage.DISCOVERY) -> {
                         Column(modifier = Modifier.fillMaxSize()) {
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

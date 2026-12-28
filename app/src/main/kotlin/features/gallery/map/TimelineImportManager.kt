@@ -753,7 +753,11 @@ object TimelineImportManager {
                     )
                 }
 
-                val ext = if (displayName.endsWith(".zip", ignoreCase = true)) "zip" else "json"
+                val ext = when {
+                    displayName.endsWith(".gpx", ignoreCase = true) -> "gpx"
+                    displayName.endsWith(".zip", ignoreCase = true) -> "zip"
+                    else -> "json"
+                }
                 val outFile = File(sessionDir(appCtx), "timeline_import_${System.currentTimeMillis()}.$ext")
                 var copied = 0L
                 appCtx.contentResolver.openInputStream(uri)?.use { input ->
@@ -855,7 +859,8 @@ object TimelineImportManager {
         manualOffsetMinutes: Int?,
         deviceTag: String?
     ) {
-        _state.update { it.copy(statusMessage = "Inspecting Timeline backup…") }
+        val isGpx = path.endsWith(".gpx", ignoreCase = true)
+        _state.update { it.copy(statusMessage = if (isGpx) "Reading GPX track…" else "Inspecting Timeline backup…") }
         val summary = TrajectoryLocationEstimator.inspectBackup(
             context = appCtx,
             timelineFilePath = path,

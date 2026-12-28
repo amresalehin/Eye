@@ -513,7 +513,21 @@ fun PhotoMapScreen(
     }
 
     val launchTimelinePicker: () -> Unit = {
-        timelinePickerLauncher.launch(arrayOf("application/json", "application/zip", "text/plain", "*/*"))
+        timelinePickerLauncher.launch(
+            arrayOf(
+                "application/json",
+                "application/zip",
+                "application/gpx+xml",
+                "application/xml",
+                "text/xml",
+                "text/plain",
+                "*/*"
+            )
+        )
+    }
+
+    val launchGpxPicker: () -> Unit = {
+        timelinePickerLauncher.launch(arrayOf("application/gpx+xml", "application/xml", "text/xml", "*/*"))
     }
 
     LaunchedEffect(Unit) {
@@ -1640,6 +1654,7 @@ fun PhotoMapScreen(
                             TimelineImportManager.cancelAndClear(context)
                         },
                         onPickFile = { launchTimelinePicker() },
+                        onPickGpxFile = { launchGpxPicker() },
                         onApplyEstimates = {
                             if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@PhotoMapTimelineTabContent
                             val writeMode = timelineApplyTarget.writeMode

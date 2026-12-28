@@ -2177,6 +2177,7 @@ fun TimelineImportDialog(
         "takeout_records_json" -> "Takeout Records.json"
         "takeout_semantic_json" -> "Takeout Semantic History"
         "takeout_bundle" -> "Takeout Archive"
+        GpxTrajectoryAdapter.FORMAT_GPX_TRACK -> "GPX Track"
         else -> "Timeline Backup"
     }
 
@@ -2832,6 +2833,7 @@ fun PhotoMapTimelineTabContent(
     statusMessage: String? = null,
     onCancelWork: (() -> Unit)? = null,
     onPickFile: () -> Unit,
+    onPickGpxFile: (() -> Unit)? = null,
     onApplyEstimates: () -> Unit,
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
@@ -3085,28 +3087,53 @@ fun PhotoMapTimelineTabContent(
                         }
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "Google Timeline",
+                            text = "Timeline & GPX",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Geotag unlocated media from a Google Timeline backup or a .gpx track.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
                         Spacer(Modifier.height(16.dp))
-                        Button(
-                            onClick = onPickFile,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                            ),
-                            modifier = Modifier.testTag("photo_map_timeline_import_button")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Import file", fontWeight = FontWeight.SemiBold)
+                            Button(
+                                onClick = onPickFile,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                modifier = Modifier.testTag("photo_map_timeline_import_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.FolderOpen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Timeline", fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = { (onPickGpxFile ?: onPickFile)() },
+                                shape = CircleShape,
+                                modifier = Modifier.testTag("photo_map_gpx_import_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Import GPX", fontWeight = FontWeight.SemiBold)
+                            }
                         }
                         if (activeMapOnlyPinCount > 0) {
                             Spacer(Modifier.height(10.dp))

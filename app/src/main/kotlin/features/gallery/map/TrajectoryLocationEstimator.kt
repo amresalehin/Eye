@@ -525,6 +525,9 @@ object TrajectoryLocationEstimator {
                 error = "Timeline backup is missing or unreadable: $timelineFilePath"
             )
         }
+        if (GpxTrajectoryAdapter.isGpxFile(file)) {
+            return@withContext GpxTrajectoryAdapter.inspectGpxBackup(file)
+        }
         val pyError = ensurePythonStarted(context)
         if (pyError != null) {
             return@withContext TimelineBackupSummary(success = false, error = pyError)
@@ -578,6 +581,14 @@ object TrajectoryLocationEstimator {
                 success = false,
                 queryCount = queries.size,
                 error = "Timeline backup is missing or unreadable: $timelineFilePath"
+            )
+        }
+        if (GpxTrajectoryAdapter.isGpxFile(file)) {
+            return@withContext GpxTrajectoryAdapter.estimateLocationsFromGpx(
+                file = file,
+                queries = queries,
+                anchors = anchors,
+                options = options
             )
         }
         val pyError = ensurePythonStarted(context)
@@ -667,6 +678,14 @@ object TrajectoryLocationEstimator {
             return@withContext TrajectoryPolylinesReport(
                 success = false,
                 error = "Timeline backup is missing or unreadable: $timelineFilePath"
+            )
+        }
+        if (GpxTrajectoryAdapter.isGpxFile(file)) {
+            return@withContext GpxTrajectoryAdapter.reconstructGpxPolylines(
+                file = file,
+                startTimestampMs = startTimestampMs,
+                endTimestampMs = endTimestampMs,
+                maxGapSeconds = maxGapSeconds
             )
         }
         val pyError = ensurePythonStarted(context)

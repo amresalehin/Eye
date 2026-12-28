@@ -150,7 +150,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         onNeedsModelDownload: (rescanAll: Boolean) -> Unit,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ) =
-        faceController.toggleFaceFinding(onNeedsModelDownload = onNeedsModelDownload)
+        faceController.toggleFaceFinding(onNeedsModelDownload = onNeedsModelDownload, engineId = engineId)
 
     fun setFaceIndexingFolders(allFolders: Boolean, folders: Set<String>) =
         faceController.setFaceIndexingFolders(allFolders = allFolders, folders = folders)
@@ -162,7 +162,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         onNeedsModelDownload: () -> Unit,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ) =
-        faceController.clearAndRescanFaces(onNeedsModelDownload = onNeedsModelDownload)
+        faceController.clearAndRescanFaces(onNeedsModelDownload = onNeedsModelDownload, engineId = engineId)
 
     fun startModelDownload(
         force: Boolean = false,

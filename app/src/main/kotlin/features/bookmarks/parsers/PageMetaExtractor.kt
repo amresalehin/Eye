@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import org.json.JSONArray
 import org.json.JSONObject

@@ -1,16 +1,16 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.navigation.Destination
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 

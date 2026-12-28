@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.gallery.collections
+package com.amresalehin.emre.gallery.collections
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
-import com.amresalehin.emregallery.ai.embeddings.QuantizedVector
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.people.engine.FaceImageDecoder
+import com.amresalehin.emre.ai.embeddings.QuantizedVector
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -25,9 +25,9 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.media.PreparedThumbnailCache
-import com.amresalehin.emregallery.gallery.locked.*
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.PreparedThumbnailCache
+import com.amresalehin.emre.gallery.locked.*
 
 /**
  * Loads and caches visual signals (semantic embeddings + persisted perceptual fingerprints)

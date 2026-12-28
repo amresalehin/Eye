@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.imagestudio
+package com.amresalehin.emre.imagestudio
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -120,7 +120,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
@@ -130,17 +130,17 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.max
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.people.ui.PeopleMinimalPill
-import com.amresalehin.emregallery.imagestudio.develop.DevelopHistogram
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopControls
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopEngine
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopPresets
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopRecipeClipboard
-import com.amresalehin.emregallery.people.ui.formatHistoryRelativeTime
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.people.ui.PeopleMinimalPill
+import com.amresalehin.emre.imagestudio.develop.DevelopHistogram
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopControls
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopEngine
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopPresets
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopRecipeClipboard
+import com.amresalehin.emre.people.ui.formatHistoryRelativeTime
 
 private enum class StudioSubTab(val label: String) {
     DEVELOP("Develop"),
@@ -842,7 +842,7 @@ fun ImageStudioScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         pair.forEach { tool ->
-                            ToolboxToolCard(
+                            StudioToolCard(
                                 title = tool.title,
                                 badge = when {
                                     tool.requiresMultipleImages -> "Multi-image"
@@ -1133,7 +1133,7 @@ fun ImageStudioScreen(
                                         }
 
                                         if (snapshot.hasChanges && !(activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab in setOf(StudioSubTab.CROP, StudioSubTab.DRAW, StudioSubTab.COMPARE, StudioSubTab.PALETTE, StudioSubTab.SPLIT, StudioSubTab.BASE64))) {
-                                            ToolboxPillChip(
+                                            StudioPillChip(
                                                 label = if (showOriginalCompare) "Original" else "Compare",
                                                 selected = showOriginalCompare,
                                                 icon = Icons.Outlined.Visibility,
@@ -1388,14 +1388,14 @@ fun ImageStudioScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    ToolboxAdaptivePillRow(
+                                    StudioAdaptivePillRow(
                                         items = PdfPageSizing.entries,
                                         label = { it.label },
                                         selected = { pdfPageSizing == it },
                                         onClick = { pdfPageSizing = it }
                                     )
                                     if (pdfPageSizing != PdfPageSizing.FIT_IMAGE) {
-                                        ToolboxSliderRow(
+                                        StudioSliderRow(
                                             label = "Page Margin",
                                             value = pdfMarginDp.toFloat(),
                                             valueRange = 0f..72f,
@@ -1422,28 +1422,28 @@ fun ImageStudioScreen(
                                         "2×3" to GridSplitOptions(2, 3),
                                         "3×2" to GridSplitOptions(3, 2)
                                     )
-                                    ToolboxAdaptivePillRow(
+                                    StudioAdaptivePillRow(
                                         items = presets,
                                         label = { it.first },
                                         selected = { it.second == gridSplitOptions },
                                         minItemWidth = 64.dp,
                                         onClick = { (_, opt) -> gridSplitOptions = opt }
                                     )
-                                    ToolboxSliderRow(
+                                    StudioSliderRow(
                                         label = "Rows",
                                         value = gridSplitOptions.rows.toFloat(),
                                         valueRange = 1f..6f,
                                         valueText = "${gridSplitOptions.rows}",
                                         onValueChange = { gridSplitOptions = gridSplitOptions.copy(rows = it.roundToInt()) }
                                     )
-                                    ToolboxSliderRow(
+                                    StudioSliderRow(
                                         label = "Columns",
                                         value = gridSplitOptions.cols.toFloat(),
                                         valueRange = 1f..6f,
                                         valueText = "${gridSplitOptions.cols}",
                                         onValueChange = { gridSplitOptions = gridSplitOptions.copy(cols = it.roundToInt()) }
                                     )
-                                    ToolboxAdaptivePillRow(
+                                    StudioAdaptivePillRow(
                                         items = OutputImageFormat.entries,
                                         label = { it.label },
                                         selected = { resizeOptions.format == it },
@@ -1455,21 +1455,21 @@ fun ImageStudioScreen(
 
                             activeTool == ImageStudioTool.PDF_TO_IMAGES -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    ToolboxPillChip(
+                                    StudioPillChip(
                                         label = if (selectedPdfUri != null) "Change PDF ($pdfPageCount pages)" else "Choose PDF Document",
                                         selected = true,
                                         icon = Icons.Default.PictureAsPdf,
                                         onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
                                         modifier = Modifier.fillMaxWidth()
                                     )
-                                    ToolboxSliderRow(
+                                    StudioSliderRow(
                                         label = "Render Scale",
                                         value = pdfExtractOptions.scaleFactor,
                                         valueRange = 1f..3f,
                                         valueText = String.format(java.util.Locale.US, "%.1fx", pdfExtractOptions.scaleFactor),
                                         onValueChange = { pdfExtractOptions = pdfExtractOptions.copy(scaleFactor = it) }
                                     )
-                                    ToolboxAdaptivePillRow(
+                                    StudioAdaptivePillRow(
                                         items = OutputImageFormat.entries,
                                         label = { it.label },
                                         selected = { pdfExtractOptions.format == it },
@@ -1483,11 +1483,11 @@ fun ImageStudioScreen(
                                 (activeTool == ImageStudioTool.SINGLE_EDIT && studioSubTab == StudioSubTab.ZIP) -> {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
-                                        text = "Archive ${selectedItems.size} ${if (selectedItems.size == 1) "image" else "images"} into a ZIP in Documents/EmreGallery",
+                                        text = "Archive ${selectedItems.size} ${if (selectedItems.size == 1) "image" else "images"} into a ZIP in Documents/Emre",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    ToolboxAdaptivePillRow(
+                                    StudioAdaptivePillRow(
                                         items = OutputImageFormat.entries,
                                         label = { it.label },
                                         selected = { resizeOptions.format == it },
@@ -1495,7 +1495,7 @@ fun ImageStudioScreen(
                                         onClick = { fmt -> resizeOptions = resizeOptions.copy(format = fmt) }
                                     )
                                     if (resizeOptions.format.supportsQuality) {
-                                        ToolboxSliderRow(
+                                        StudioSliderRow(
                                             label = "Quality",
                                             value = resizeOptions.quality.toFloat(),
                                             valueRange = 10f..100f,
@@ -1513,7 +1513,7 @@ fun ImageStudioScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        ToolboxPillChip(
+                                        StudioPillChip(
                                             label = "Encode",
                                             selected = true,
                                             icon = Icons.Default.Code,
@@ -1533,7 +1533,7 @@ fun ImageStudioScreen(
                                             },
                                             modifier = Modifier.weight(1f)
                                         )
-                                        ToolboxPillChip(
+                                        StudioPillChip(
                                             label = "Decode",
                                             selected = false,
                                             icon = Icons.Default.Image,
@@ -1553,7 +1553,7 @@ fun ImageStudioScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         if (base64Text.isNotBlank()) {
-                                            ToolboxPillChip(
+                                            StudioPillChip(
                                                 label = "Copy",
                                                 selected = false,
                                                 icon = Icons.Default.ContentCopy,
@@ -1631,7 +1631,7 @@ fun ImageStudioScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             if (activeTool != ImageStudioTool.SINGLE_EDIT) {
                                 Text(
-                                    text = activeTool?.title ?: "Image Toolbox",
+                                    text = activeTool?.title ?: "Image Studio",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -1765,7 +1765,7 @@ fun ImageStudioScreen(
                                     }
                                 }
                             } else if (canSaveCurrentTool) {
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = when {
                                         activeTool == ImageStudioTool.PDF_EXPORT -> "Export PDF"
                                         activeTool == ImageStudioTool.PDF_TO_IMAGES -> "Extract ($pdfPageCount)"
@@ -1851,7 +1851,7 @@ fun ImageStudioScreen(
         }
 
         if (showPickerSheet) {
-            ToolboxMediaPickerSheet(
+            StudioMediaPickerSheet(
                 allImages = galleryImages,
                 initialSelectedUris = if (pickingWatermarkLogo) {
                     setOfNotNull(snapshot.watermark.imageUri)
@@ -2285,7 +2285,7 @@ private fun CropTransformControls(
 ) {
     val transform = snapshot.transform
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = CropAspectRatio.entries,
             label = { it.label },
             selected = { transform.aspectRatio == it },
@@ -2311,7 +2311,7 @@ private fun CropTransformControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Rotate 90°",
                 selected = false,
                 icon = Icons.Outlined.ScreenRotation,
@@ -2324,7 +2324,7 @@ private fun CropTransformControls(
                 },
                 modifier = Modifier.weight(1f)
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Flip H",
                 selected = transform.flipHorizontal,
                 icon = Icons.Default.CompareArrows,
@@ -2333,7 +2333,7 @@ private fun CropTransformControls(
                 },
                 modifier = Modifier.weight(1f)
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Flip V",
                 selected = transform.flipVertical,
                 icon = Icons.Default.SwapVert,
@@ -2344,7 +2344,7 @@ private fun CropTransformControls(
             )
         }
 
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Straighten",
             value = transform.straightenDegrees,
             valueRange = -45f..45f,
@@ -2354,7 +2354,7 @@ private fun CropTransformControls(
             }
         )
 
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = CropShape.entries,
             label = { it.label },
             selected = { transform.cropShape == it },
@@ -2365,7 +2365,7 @@ private fun CropTransformControls(
         )
 
         if (transform.cropShape == CropShape.ROUNDED) {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Corner Radius",
                 value = transform.shapeCornerRadiusFraction,
                 valueRange = 0.02f..0.45f,
@@ -2401,7 +2401,7 @@ private fun FiltersAndAdjustControls(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showFiltersFirst) {
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = ImageFilterPreset.entries,
                 label = { it.label },
                 selected = { adjustments.preset == it },
@@ -2410,98 +2410,98 @@ private fun FiltersAndAdjustControls(
             )
         }
 
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Brightness",
             value = adjustments.brightness,
             valueRange = -0.8f..0.8f,
             valueText = "${(adjustments.brightness * 100f).roundToInt()}",
             onValueChange = { onChange(adjustments.copy(brightness = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Contrast",
             value = adjustments.contrast,
             valueRange = 0.3f..2.0f,
             valueText = "${(adjustments.contrast * 100f).roundToInt()}%",
             onValueChange = { onChange(adjustments.copy(contrast = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Saturation",
             value = adjustments.saturation,
             valueRange = 0f..2.0f,
             valueText = "${(adjustments.saturation * 100f).roundToInt()}%",
             onValueChange = { onChange(adjustments.copy(saturation = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Exposure",
             value = adjustments.exposure,
             valueRange = -1.5f..1.5f,
             valueText = String.format(java.util.Locale.US, "%.1f EV", adjustments.exposure),
             onValueChange = { onChange(adjustments.copy(exposure = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Warmth",
             value = adjustments.warmth,
             valueRange = -1f..1f,
             valueText = "${(adjustments.warmth * 100f).roundToInt()}",
             onValueChange = { onChange(adjustments.copy(warmth = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Tint",
             value = adjustments.tint,
             valueRange = -1f..1f,
             valueText = "${(adjustments.tint * 100f).roundToInt()}",
             onValueChange = { onChange(adjustments.copy(tint = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Highlights",
             value = adjustments.highlights,
             valueRange = -1f..1f,
             valueText = "${(adjustments.highlights * 100f).roundToInt()}",
             onValueChange = { onChange(adjustments.copy(highlights = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Shadows",
             value = adjustments.shadows,
             valueRange = -1f..1f,
             valueText = "${(adjustments.shadows * 100f).roundToInt()}",
             onValueChange = { onChange(adjustments.copy(shadows = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Fade",
             value = adjustments.fade,
             valueRange = 0f..1f,
             valueText = "${(adjustments.fade * 100f).roundToInt()}%",
             onValueChange = { onChange(adjustments.copy(fade = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Vignette",
             value = adjustments.vignette,
             valueRange = 0f..1f,
             valueText = "${(adjustments.vignette * 100f).roundToInt()}%",
             onValueChange = { onChange(adjustments.copy(vignette = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Blur",
             value = adjustments.blurRadius.toFloat(),
             valueRange = 0f..18f,
             valueText = "${adjustments.blurRadius}px",
             onValueChange = { onChange(adjustments.copy(blurRadius = it.roundToInt())) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Sharpen",
             value = adjustments.sharpen,
             valueRange = 0f..1f,
             valueText = "${(adjustments.sharpen * 100f).roundToInt()}%",
             onValueChange = { onChange(adjustments.copy(sharpen = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Grain",
             value = adjustments.grain,
             valueRange = 0f..1f,
             valueText = "${(adjustments.grain * 100f).roundToInt()}%",
             onValueChange = { onChange(adjustments.copy(grain = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Pixelate",
             value = adjustments.pixelateSize.toFloat(),
             valueRange = 0f..48f,
@@ -2523,7 +2523,7 @@ private fun DrawMarkupControls(
     onClearStrokes: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = MarkupToolType.entries,
             label = { it.label },
             selected = { activeTool == it },
@@ -2555,7 +2555,7 @@ private fun DrawMarkupControls(
             }
         }
 
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Stroke Size",
             value = widthFraction,
             valueRange = 0.004f..0.04f,
@@ -2564,7 +2564,7 @@ private fun DrawMarkupControls(
         )
 
         if (strokeCount > 0) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Clear Markup ($strokeCount)",
                 selected = false,
                 icon = Icons.Outlined.Delete,
@@ -2595,7 +2595,7 @@ private fun WatermarkControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = if (watermark.imageUri.isNullOrBlank()) "Add Logo" else "Change Logo",
                 selected = !watermark.imageUri.isNullOrBlank(),
                 icon = Icons.Default.Image,
@@ -2603,7 +2603,7 @@ private fun WatermarkControls(
                 modifier = Modifier.weight(1f)
             )
             if (!watermark.imageUri.isNullOrBlank()) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Remove Logo",
                     selected = false,
                     icon = Icons.Outlined.Close,
@@ -2611,7 +2611,7 @@ private fun WatermarkControls(
                     modifier = Modifier.weight(1f)
                 )
             } else {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Date Stamp",
                     selected = false,
                     icon = Icons.Default.History,
@@ -2621,7 +2621,7 @@ private fun WatermarkControls(
             }
         }
         if (!watermark.imageUri.isNullOrBlank()) {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Logo Size",
                 value = watermark.imageScaleRatio,
                 valueRange = 0.08f..0.55f,
@@ -2629,21 +2629,21 @@ private fun WatermarkControls(
                 onValueChange = { onChange(watermark.copy(imageScaleRatio = it)) }
             )
         }
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Size",
             value = watermark.fontSizeRatio,
             valueRange = 0.02f..0.14f,
             valueText = "${(watermark.fontSizeRatio * 100f).roundToInt()}%",
             onValueChange = { onChange(watermark.copy(fontSizeRatio = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Opacity",
             value = watermark.opacity,
             valueRange = 0.1f..1f,
             valueText = "${(watermark.opacity * 100f).roundToInt()}%",
             onValueChange = { onChange(watermark.copy(opacity = it)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Rotation",
             value = watermark.rotationDegrees,
             valueRange = -90f..90f,
@@ -2654,19 +2654,19 @@ private fun WatermarkControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Tiled",
                 selected = watermark.tiled,
                 onClick = { onChange(watermark.copy(tiled = !watermark.tiled)) },
                 modifier = Modifier.weight(1f)
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = if (watermark.darkInk) "Dark Ink" else "Light Ink",
                 selected = watermark.darkInk,
                 onClick = { onChange(watermark.copy(darkInk = !watermark.darkInk)) },
                 modifier = Modifier.weight(1f)
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Pill",
                 selected = watermark.withPillBackdrop,
                 onClick = { onChange(watermark.copy(withPillBackdrop = !watermark.withPillBackdrop)) },
@@ -2674,7 +2674,7 @@ private fun WatermarkControls(
             )
         }
         if (!watermark.tiled) {
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = WatermarkAnchor.entries,
                 label = { it.label },
                 selected = { watermark.anchor == it },
@@ -2704,7 +2704,7 @@ private fun ResizeConvertControls(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Output Format
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = OutputImageFormat.entries,
             label = { it.label },
             selected = { options.format == it },
@@ -2713,7 +2713,7 @@ private fun ResizeConvertControls(
         )
 
         // Resize Mode
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = ResizeMode.entries,
             label = { it.label },
             selected = { options.mode == it },
@@ -2759,7 +2759,7 @@ private fun ResizeConvertControls(
             }
 
             ResizeMode.PERCENTAGE -> {
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Scale (${computedDims.first} × ${computedDims.second})",
                     value = options.scalePercent.toFloat(),
                     valueRange = 10f..200f,
@@ -2777,7 +2777,7 @@ private fun ResizeConvertControls(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
-                ToolboxAdaptivePillRow(
+                StudioAdaptivePillRow(
                     items = listOf(100, 250, 500, 1024, 2048),
                     label = { presetKb -> if (presetKb >= 1024) "${presetKb / 1024} MB" else "$presetKb KB" },
                     selected = { options.targetSizeKb == it },
@@ -2790,7 +2790,7 @@ private fun ResizeConvertControls(
         }
 
         if (options.format.supportsQuality && options.mode != ResizeMode.TARGET_SIZE_KB) {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Compression Quality",
                 value = options.quality.toFloat(),
                 valueRange = 10f..100f,
@@ -2833,21 +2833,21 @@ private fun CollageStitchControls(
     onChange: (StitchCollageOptions) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = StitchCollageLayout.entries,
             label = { it.label },
             selected = { options.layout == it },
             minItemWidth = 86.dp,
             onClick = { layout -> onChange(options.copy(layout = layout)) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Spacing",
             value = options.spacingPx.toFloat(),
             valueRange = 0f..48f,
             valueText = "${options.spacingPx}px",
             onValueChange = { onChange(options.copy(spacingPx = it.roundToInt())) }
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Corner Radius",
             value = options.cornerRadiusPx.toFloat(),
             valueRange = 0f..64f,
@@ -2858,13 +2858,13 @@ private fun CollageStitchControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Black BG",
                 selected = options.backgroundArgb == 0xFF121212.toInt(),
                 onClick = { onChange(options.copy(backgroundArgb = 0xFF121212.toInt())) },
                 modifier = Modifier.weight(1f)
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "White BG",
                 selected = options.backgroundArgb == AndroidColor.WHITE,
                 onClick = { onChange(options.copy(backgroundArgb = AndroidColor.WHITE)) },

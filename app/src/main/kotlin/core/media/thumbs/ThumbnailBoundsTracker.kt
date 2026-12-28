@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf

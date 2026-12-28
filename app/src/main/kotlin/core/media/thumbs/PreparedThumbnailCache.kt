@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 
 /**
  * Disk-backed thumbnail preparation for the gallery.
@@ -261,7 +261,7 @@ object PreparedThumbnailCache {
                 // bitmap.copy() and async WebP queueing on visible requests so the decoded
                 // bitmap reaches Coil immediately with zero GPU readback, zero extra RAM
                 // allocation, and zero GC pressure. Idle prewarm handles disk persistence.
-                val uiBusy = com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.isUiBusy.value
+                val uiBusy = com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.isUiBusy.value
                 val canPersistAsync = !(retainBitmapForCaller && uiBusy) &&
                     !inFlightWrites.containsKey(key) &&
                     (!retainBitmapForCaller || inFlightWrites.size < MAX_PENDING_ASYNC_WRITES)
@@ -301,7 +301,7 @@ object PreparedThumbnailCache {
                         try {
                             // Never run CPU-intensive WebP compression while scrolling; wait
                             // until scroll actually settles instead of timing out mid-fling.
-                            val uiBusyFlow = com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.isUiBusy
+                            val uiBusyFlow = com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.isUiBusy
                             if (uiBusyFlow.value) {
                                 uiBusyFlow.first { !it }
                             }
@@ -581,7 +581,7 @@ object PreparedThumbnailCache {
         }
         val periodicCheck = afterWrite && writesSinceTrim.incrementAndGet() >= CACHE_TRIM_WRITE_INTERVAL
         if (!periodicCheck) return
-        if (com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.isUiBusy.value) return
+        if (com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.isUiBusy.value) return
         trimCacheLocked(context)
     }
 
@@ -687,7 +687,7 @@ object ThumbnailPrewarmManager {
 
     private fun canRunLocked(): Boolean =
         shouldAllowBackgroundThumbnailPreparation(activeVisibleRequests, isGalleryActive) &&
-            !com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.isUiBusy.value
+            !com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.isUiBusy.value
 
     fun setActive(context: Context, active: Boolean) {
         synchronized(lock) {
@@ -766,7 +766,7 @@ object ThumbnailPrewarmManager {
                     val prepared = PreparedThumbnailCache.prepareIfMissing(
                         context = context,
                         uri = item.uri,
-                        cacheVersion = com.amresalehin.emregallery.core.media.ThumbnailUtils.thumbnailVersionToken(item)
+                        cacheVersion = com.amresalehin.emre.core.media.ThumbnailUtils.thumbnailVersionToken(item)
                     )
                     if (!prepared && !PreparedThumbnailCache.hasStorageHeadroom(context)) {
                         synchronized(lock) {

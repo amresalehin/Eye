@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import android.Manifest
 import android.content.Context
@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,10 +37,10 @@ fun hasNotificationPermission(context: Context): Boolean {
 }
 
 fun areAppNotificationsEnabled(context: Context): Boolean =
-    com.amresalehin.emregallery.AppNotifications.canPostNotifications(context)
+    com.amresalehin.emre.AppNotifications.canPostNotifications(context)
 
 fun isNotificationChannelEnabled(context: Context, channelId: String): Boolean =
-    com.amresalehin.emregallery.AppNotifications.isChannelEnabled(context, channelId)
+    com.amresalehin.emre.AppNotifications.isChannelEnabled(context, channelId)
 
 fun openNotificationSettings(context: Context, channelId: String? = null) {
     val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -131,7 +131,7 @@ fun reverseGeocodeLocation(context: Context, latitude: Double, longitude: Double
 }
 
 fun getPlaceDisplayName(context: Context, latitude: Double, longitude: Double): String? {
-    com.amresalehin.emregallery.gallery.map.CustomPlaceStore.getInstance(context)
+    com.amresalehin.emre.gallery.map.CustomPlaceStore.getInstance(context)
         .findMatchingPlace(latitude, longitude)
         ?.name
         ?.takeIf { it.isNotBlank() }
@@ -170,7 +170,7 @@ fun getPlaceDisplayName(context: Context, latitude: Double, longitude: Double): 
 }
 
 fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
-    val unified = com.amresalehin.emregallery.metadata.UnifiedMetadataExtractor.extract(
+    val unified = com.amresalehin.emre.metadata.UnifiedMetadataExtractor.extract(
         context = context,
         item = item,
         includeAllTags = false
@@ -194,13 +194,13 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
     unified.rating?.let { values["rating"] = it.toString() }
     if (unified.label.isNotBlank()) values["label"] = unified.label
     unified.captureDateMillis?.let {
-        values["capture_date"] = com.amresalehin.emregallery.metadata.UnifiedMetadataExtractor.formatIsoUtc(it)
+        values["capture_date"] = com.amresalehin.emre.metadata.UnifiedMetadataExtractor.formatIsoUtc(it)
         values["capture_date_source"] = unified.captureDateSource.displayName
     }
 
     val timelineEstimate = if (unified.latitude == null || unified.longitude == null) {
-        com.amresalehin.emregallery.gallery.map.TimelineImportManager.ensureRestoredBlocking(context)
-        com.amresalehin.emregallery.gallery.map.TimelineImportManager.state.value.report?.estimates
+        com.amresalehin.emre.gallery.map.TimelineImportManager.ensureRestoredBlocking(context)
+        com.amresalehin.emre.gallery.map.TimelineImportManager.state.value.report?.estimates
             ?.firstOrNull { it.id == item.uri }
     } else {
         null
@@ -208,7 +208,7 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
     val cachedFallback = if (unified.latitude == null || unified.longitude == null) {
         if (timelineEstimate == null) {
             runCatching {
-                com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.getInstance(context.applicationContext)
+                com.amresalehin.emre.gallery.map.PhotoMapLocationCache.getInstance(context.applicationContext)
                     .get(item.uri)
             }.getOrNull()
         } else {
@@ -222,7 +222,7 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
     val resolvedLon = unified.longitude ?: timelineEstimate?.longitude ?: cachedFallback?.point?.longitude
     val isEstimatedLocation = (unified.latitude == null || unified.longitude == null) && (
         timelineEstimate != null ||
-            cachedFallback?.source == com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.SOURCE_ESTIMATED
+            cachedFallback?.source == com.amresalehin.emre.gallery.map.PhotoMapLocationCache.SOURCE_ESTIMATED
         )
     val estimatedAccuracyMeters = timelineEstimate?.accuracyMeters ?: cachedFallback?.accuracyMeters
 
@@ -237,7 +237,7 @@ fun readMediaMetadata(context: Context, item: MediaItem): Map<String, String> {
         }
         val placeFromMeta = listOf(unified.city, unified.state, unified.country)
             .filter { it.isNotBlank() }.distinct().joinToString(", ")
-        val customPlaceName = com.amresalehin.emregallery.gallery.map.CustomPlaceStore.getInstance(context)
+        val customPlaceName = com.amresalehin.emre.gallery.map.CustomPlaceStore.getInstance(context)
             .findMatchingPlace(resolvedLat, resolvedLon)
             ?.name
             ?.takeIf { it.isNotBlank() }

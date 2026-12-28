@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import android.database.sqlite.SQLiteOpenHelper
-import com.amresalehin.emregallery.files.explorer.FileExplorerSqlHelpers.toFileEntry
+import com.amresalehin.emre.files.explorer.FileExplorerSqlHelpers.toFileEntry
 
 /**
  * DAO for SQLite-pushed filename/path search (`indexed_files_fts` + B-tree range scans),

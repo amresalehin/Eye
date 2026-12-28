@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.settings
+package com.amresalehin.emre.ai.settings
 
 /**
  * Keeps provider creation separate from editing the currently selected provider.

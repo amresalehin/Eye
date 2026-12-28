@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,7 +31,7 @@ data class OcrModelInventory(
 
 /**
  * Lightweight, lock-free reactive sync bus for OCR results, model inventory,
- * Deep Read model selection, and OCR folder scope changes across all screens.
+ * VLM OCR model selection, and OCR folder scope changes across all screens.
  */
 object OcrSyncEvents {
     private val _dataVersion = MutableStateFlow(0L)

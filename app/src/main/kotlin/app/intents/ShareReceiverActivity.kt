@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
 import android.content.ContentValues
 import android.content.Intent
@@ -48,18 +48,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.browser.downloader.DownloaderResultsPage
-import com.amresalehin.emregallery.core.ui.EmreTheme
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.browser.downloader.DownloaderResultsPage
+import com.amresalehin.emre.core.ui.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.ai.indexing.service.*
-import com.amresalehin.emregallery.gallery.viewer.pip.*
+import com.amresalehin.emre.ai.indexing.service.*
+import com.amresalehin.emre.gallery.viewer.pip.*
 
 /**
  * Translucent share-sheet target that opens directly over the sharing app
@@ -89,7 +89,7 @@ class ShareReceiverActivity : ComponentActivity() {
                 val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
                 lifecycleScope.launch {
                     val clipFile = withContext(Dispatchers.IO) {
-                        val file = com.amresalehin.emregallery.notes.KnowledgeVaultManager.clipWebContentToVault(
+                        val file = com.amresalehin.emre.notes.KnowledgeVaultManager.clipWebContentToVault(
                             context = applicationContext,
                             url = null,
                             title = subject,
@@ -98,7 +98,7 @@ class ShareReceiverActivity : ComponentActivity() {
                             tags = listOf("quick-note")
                         )
                         runCatching {
-                            com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.indexSingleFile(
+                            com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.indexSingleFile(
                                 context = applicationContext,
                                 file = file,
                                 isVaultRoot = true
@@ -212,9 +212,9 @@ class ShareReceiverActivity : ComponentActivity() {
                         MediaStore.Images.Media.EXTERNAL_CONTENT_URI
                     }
                     val targetDir = if (isVideo) {
-                        "${Environment.DIRECTORY_MOVIES}/EmreGallery"
+                        "${Environment.DIRECTORY_MOVIES}/Emre"
                     } else {
-                        "${Environment.DIRECTORY_PICTURES}/EmreGallery"
+                        "${Environment.DIRECTORY_PICTURES}/Emre"
                     }
                     val cv = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -412,12 +412,12 @@ private fun ShareReceiverScreen(
                         isClipping = true
                         scope.launch {
                             val appCtx = context.applicationContext
-                            val msg = when (val res = com.amresalehin.emregallery.bookmarks.WebClipperEngine.enqueueDurableUrlClip(appCtx, url)) {
-                                is com.amresalehin.emregallery.bookmarks.WebClipResult.Saved ->
+                            val msg = when (val res = com.amresalehin.emre.bookmarks.WebClipperEngine.enqueueDurableUrlClip(appCtx, url)) {
+                                is com.amresalehin.emre.bookmarks.WebClipResult.Saved ->
                                     if (res.updatedExisting) "Refreshing bookmark in background…" else "Saved! Enriching in background…"
-                                is com.amresalehin.emregallery.bookmarks.WebClipResult.DuplicateSkipped ->
+                                is com.amresalehin.emre.bookmarks.WebClipResult.DuplicateSkipped ->
                                     "Already bookmarked: ${res.existing.title}"
-                                is com.amresalehin.emregallery.bookmarks.WebClipResult.Failed ->
+                                is com.amresalehin.emre.bookmarks.WebClipResult.Failed ->
                                     "Clip failed: ${res.message}"
                             }
                             Toast.makeText(appCtx, msg, Toast.LENGTH_SHORT).show()

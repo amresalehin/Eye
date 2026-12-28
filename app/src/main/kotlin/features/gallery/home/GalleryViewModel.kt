@@ -1,25 +1,25 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.amresalehin.emregallery.core.catalog.DeviceFolderCollectionLoader
-import com.amresalehin.emregallery.core.catalog.EmreMediaLoader
-import com.amresalehin.emregallery.core.catalog.MediaLibraryState
-import com.amresalehin.emregallery.core.catalog.MediaRepository
-import com.amresalehin.emregallery.core.preferences.EmrePreferencesCoordinator
-import com.amresalehin.emregallery.core.preferences.EmrePreferencesStateHolder
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.gallery.locked.LockedVaultManager
-import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.EmreNavigationController
-import com.amresalehin.emregallery.navigation.EmreNavigationState
+import com.amresalehin.emre.core.catalog.DeviceFolderCollectionLoader
+import com.amresalehin.emre.core.catalog.EmreMediaLoader
+import com.amresalehin.emre.core.catalog.MediaLibraryState
+import com.amresalehin.emre.core.catalog.MediaRepository
+import com.amresalehin.emre.core.preferences.EmrePreferencesCoordinator
+import com.amresalehin.emre.core.preferences.EmrePreferencesStateHolder
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.gallery.locked.LockedVaultManager
+import com.amresalehin.emre.navigation.Destination
+import com.amresalehin.emre.navigation.EmreNavigationController
+import com.amresalehin.emre.navigation.EmreNavigationState
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Top-level ViewModel for EmreGallery, wiring media loading/pagination, navigation state,
+ * Top-level ViewModel for Emre, wiring media loading/pagination, navigation state,
  * preferences, hidden-folder scanning, and derived visible media coordinators.
  */
 class EmreViewModel(application: Application) : AndroidViewModel(application) {

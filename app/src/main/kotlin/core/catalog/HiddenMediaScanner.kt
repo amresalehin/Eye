@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

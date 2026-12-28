@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Context
 import android.os.PowerManager
@@ -9,7 +9,7 @@ import android.os.PowerManager
  */
 internal class IndexingWakeLockManager(
     private val appContext: Context,
-    private val tag: String = "emregallery:indexing_wakelock",
+    private val tag: String = "emre:indexing_wakelock",
     private val leaseDurationMs: Long = 30L * 60L * 1000L
 ) {
     private val lock = Any()

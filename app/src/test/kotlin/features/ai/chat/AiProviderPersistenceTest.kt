@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.core.preferences.galleryDataStore
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.core.preferences.galleryDataStore
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -16,8 +16,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.amresalehin.emregallery.ai.client.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.client.*
+import com.amresalehin.emre.ai.settings.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

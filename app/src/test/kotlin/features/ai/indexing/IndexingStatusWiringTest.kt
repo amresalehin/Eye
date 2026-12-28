@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.app.Application
 import android.content.Context
@@ -7,18 +7,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.ai.ocr.OcrLanguageResult
-import com.amresalehin.emregallery.ai.ocr.OcrResultStatus
-import com.amresalehin.emregallery.ai.ocr.OcrResultStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.engine.YoloFacePipeline
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.ai.ocr.OcrLanguageResult
+import com.amresalehin.emre.ai.ocr.OcrResultStatus
+import com.amresalehin.emre.ai.ocr.OcrResultStore
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.engine.RawFaceDetection
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFacePipeline
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -308,7 +308,7 @@ class IndexingStatusWiringTest {
         )
         val allMedia = listOf(photoOk, photoFail, videoItem)
 
-        com.amresalehin.emregallery.ai.ocr.OcrIndexingSettings.setVideoOcrEnabled(context, true)
+        com.amresalehin.emre.ai.ocr.OcrIndexingSettings.setVideoOcrEnabled(context, true)
         val ocrStore = OcrResultStore.get(context)
         ocrStore.upsert(
             photoOk.uri,
@@ -349,7 +349,7 @@ class IndexingStatusWiringTest {
         val prefs = context.getSharedPreferences("indexing_service_state", Context.MODE_PRIVATE)
         prefs.edit().putInt("processed_${IndexingForegroundService.TASK_OCR}", 1).apply()
 
-        com.amresalehin.emregallery.ai.ocr.TesseractOcr.clearCachedResults(context)
+        com.amresalehin.emre.ai.ocr.TesseractOcr.clearCachedResults(context)
 
         assertFalse(prefs.contains("processed_${IndexingForegroundService.TASK_OCR}"))
         waitUntil(message = { "Expected ocr reset to 0 after global clear, got ${viewModel.uiState.value.ocr}" }) {
@@ -369,21 +369,21 @@ class IndexingStatusWiringTest {
         java.io.File(folderB, "gamma.txt").writeText("Gamma text file")
 
         try {
-            com.amresalehin.emregallery.notes.KnowledgeVaultManager.setCustomVaultRoot(context, vaultDir.absolutePath)
-            com.amresalehin.emregallery.notes.KnowledgeVaultManager.setFullStorageIndexingEnabled(context, false)
-            com.amresalehin.emregallery.notes.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderA.absolutePath))
+            com.amresalehin.emre.notes.KnowledgeVaultManager.setCustomVaultRoot(context, vaultDir.absolutePath)
+            com.amresalehin.emre.notes.KnowledgeVaultManager.setFullStorageIndexingEnabled(context, false)
+            com.amresalehin.emre.notes.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderA.absolutePath))
 
             // Populate 15s count cache with folderA (2 files)
-            assertEquals(2, com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            assertEquals(2, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
 
             // Switching to folderB via replaceIndexedFolders must drop folderA and invalidate cache immediately
-            com.amresalehin.emregallery.notes.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderB.absolutePath))
-            val activeFolders = com.amresalehin.emregallery.notes.KnowledgeVaultManager.getIndexedFolders(context)
+            com.amresalehin.emre.notes.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderB.absolutePath))
+            val activeFolders = com.amresalehin.emre.notes.KnowledgeVaultManager.getIndexedFolders(context)
             assertEquals(listOf(folderB.absolutePath), activeFolders.map { it.absolutePath })
-            assertEquals(1, com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            assertEquals(1, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
 
             // Narrowing extensions to .md must immediately invalidate count cache to 0
-            com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings.saveIndexingTuning(
+            com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.saveIndexingTuning(
                 context = context,
                 maxFileSizeMb = 8,
                 maxChunksPerFile = 24,
@@ -391,15 +391,15 @@ class IndexingStatusWiringTest {
                 extraExcludedFoldersRaw = "",
                 extensionsRaw = "md"
             )
-            assertEquals(0, com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            assertEquals(0, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
 
             // Resetting tuning must immediately restore .txt count to 1
-            com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings.resetIndexingTuning(context)
-            assertEquals(1, com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.resetIndexingTuning(context)
+            assertEquals(1, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
         } finally {
-            com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings.resetIndexingTuning(context)
-            com.amresalehin.emregallery.notes.KnowledgeVaultManager.setCustomVaultRoot(context, null)
-            com.amresalehin.emregallery.notes.KnowledgeVaultManager.setFullStorageIndexingEnabled(context, true)
+            com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.resetIndexingTuning(context)
+            com.amresalehin.emre.notes.KnowledgeVaultManager.setCustomVaultRoot(context, null)
+            com.amresalehin.emre.notes.KnowledgeVaultManager.setFullStorageIndexingEnabled(context, true)
             baseDir.deleteRecursively()
         }
     }
@@ -408,7 +408,7 @@ class IndexingStatusWiringTest {
     fun knowledgeWiring_clearKnowledgeIndexRemovesOnlyKnowledgeDocsAndClearsSnapshot() {
         val profile = SemanticIndexingSettings.getSelectedProfile(context)
         val modelId = profile.knowledgeModelId
-        val store = com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore.getInstance(context)
+        val store = com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.getInstance(context)
         store.clearForModel(modelId)
 
         val photoUri = "content://media/external/images/media/901"
@@ -417,7 +417,7 @@ class IndexingStatusWiringTest {
         val failedFileUri = "file:///storage/emulated/0/Documents/broken.pdf"
         val vec = listOf(floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f))
 
-        fun fakeDoc(uri: String, text: String) = com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeDocument(
+        fun fakeDoc(uri: String, text: String) = com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocument(
             mediaUri = uri,
             fullText = text,
             chunks = listOf(text),
@@ -432,7 +432,7 @@ class IndexingStatusWiringTest {
         val prefs = context.getSharedPreferences("indexing_service_state", Context.MODE_PRIVATE)
         prefs.edit().putInt("processed_${IndexingForegroundService.TASK_KNOWLEDGE}", 2).apply()
 
-        val cleared = com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.clearKnowledgeIndex(context, modelId)
+        val cleared = com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.clearKnowledgeIndex(context, modelId)
 
         assertEquals(3, cleared)
         val remainingIndexed = store.getIndexedHashes(modelId)

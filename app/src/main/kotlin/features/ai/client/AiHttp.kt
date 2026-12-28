@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.isOllamaEndpoint
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.isOllamaEndpoint
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Shared OkHttp client configuration, credential validation, custom header parsing,
@@ -45,7 +45,7 @@ internal object AiHttpSupport {
         require(
             config.apiKey.isNotBlank() ||
                 isOllamaEndpoint(config.baseUrl) ||
-                com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+                com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
         ) {
             "API key is required unless this is an Ollama or on-device endpoint."
         }

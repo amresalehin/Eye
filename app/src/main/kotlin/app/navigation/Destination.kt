@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 enum class Destination {
     HOME,
@@ -17,7 +17,7 @@ enum class Destination {
     PEOPLE,
     CONSTELLATION,
     VISUAL_GRAPH,
-    IMAGE_TOOLBOX,
+    IMAGE_STUDIO,
     VIDEO_EDITOR,
     BATCH_ORGANIZER,
     DATE_FIXER,

@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
-import com.amresalehin.emregallery.people.engine.*
+import com.amresalehin.emre.people.engine.*
 
 class FacePipelineAndStoreTest {
 

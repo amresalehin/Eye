@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import java.text.Normalizer
 import java.util.Locale

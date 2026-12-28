@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import android.net.Uri
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicInteger

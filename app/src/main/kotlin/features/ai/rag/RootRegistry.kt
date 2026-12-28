@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
 import android.os.Environment
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.notes.*
 
 /** Vault root resolution, custom root preferences, indexed local folders, and full-storage root discovery. */
 internal object VaultRootAndIndexRegistry {

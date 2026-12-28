@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
@@ -48,8 +48,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.max
-import com.amresalehin.emregallery.ai.client.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.client.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Rich generative UI artifacts rendered inline inside Ask Emre chat bubbles

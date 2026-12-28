@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.util.Locale
 
 /**

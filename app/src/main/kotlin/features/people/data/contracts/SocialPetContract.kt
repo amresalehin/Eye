@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.Context
-import com.amresalehin.emregallery.people.engine.PetDetection
-import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.PetDetection
+import com.amresalehin.emre.people.engine.PetRecognitionEngine
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 
 /** Me-person, relations, facts, co-appearances, natural-language people queries, and pet clustering contract. */
 interface FaceClusterSocialAndPetContract : FaceClusterStoreContext {
@@ -52,7 +52,7 @@ interface FaceClusterSocialAndPetContract : FaceClusterStoreContext {
     fun compareEnginesOnMedia(
         mediaUri: String,
         @Suppress("UNUSED_PARAMETER") context: Context? = null,
-        engineA: String = com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID,
+        engineA: String = com.amresalehin.emre.people.engine.BuffaloLFaceEngine.ENGINE_ID,
         engineB: String = YoloFaceConstants.ENGINE_ID
     ) : EngineComparisonResult
 }

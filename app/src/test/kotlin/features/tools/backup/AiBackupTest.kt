@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -311,11 +311,11 @@ class AiBackupTest {
         val ctx = RuntimeEnvironment.getApplication()
         val tempDir = Files.createTempDirectory("emrebak_ai_fts_test_").toFile()
         try {
-            val store = com.amresalehin.emregallery.ai.settings.AiMetadataStore(ctx)
+            val store = com.amresalehin.emre.ai.settings.AiMetadataStore(ctx)
             try {
                 store.clearAll()
                 store.saveAnalysis(
-                    com.amresalehin.emregallery.ai.settings.AiMediaAnalysis(
+                    com.amresalehin.emre.ai.settings.AiMediaAnalysis(
                         mediaUri = "content://media/external/images/media/old_1",
                         title = "Golden Sunset",
                         description = "Sunset over calm ocean waves",

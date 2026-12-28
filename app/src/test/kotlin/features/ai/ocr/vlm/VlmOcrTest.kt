@@ -1,15 +1,15 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.ocr.OcrEngine
-import com.amresalehin.emregallery.ai.ocr.OcrLanguageResult
-import com.amresalehin.emregallery.ai.ocr.OcrResultStore
-import com.amresalehin.emregallery.ai.ocr.OcrSearchIndex
-import com.amresalehin.emregallery.ai.ocr.OcrResultStatus
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.OcrEngine
+import com.amresalehin.emre.ai.ocr.OcrLanguageResult
+import com.amresalehin.emre.ai.ocr.OcrResultStore
+import com.amresalehin.emre.ai.ocr.OcrSearchIndex
+import com.amresalehin.emre.ai.ocr.OcrResultStatus
+import com.amresalehin.emre.ai.ocr.TesseractOcr
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -43,8 +43,8 @@ class VlmOcrTest {
 
     @Test
     fun resolvesModelsAndPersistsSelection() {
-        assertEquals(OcrEngine.DEEP_READ_VLM, OcrEngine.fromId("deep_read_vlm"))
-        assertEquals(OcrEngine.DEEP_READ_VLM, OcrEngine.fromId("deep_read"))
+        assertEquals(OcrEngine.VLM_OCR, OcrEngine.fromId("deep_read_vlm"))
+        assertEquals(OcrEngine.VLM_OCR, OcrEngine.fromId("deep_read"))
         assertEquals(VlmOcrModel.GLM_OCR_0_9B, VlmOcrModel.fromId(null))
         assertEquals(VlmOcrModel.LFM2_5_VL_450M, VlmOcrModel.fromId("lfm2_5_vl_450m_q4_0"))
         assertEquals("LFM2.5-VL-450M-Q4_0.gguf", VlmOcrModel.LFM2_5_VL_450M.ggufFileName)
@@ -63,7 +63,7 @@ class VlmOcrTest {
         VlmModelManager.setSelectedModel(context, VlmOcrModel.PADDLE_OCR_VL_1_6)
         assertEquals(VlmOcrModel.PADDLE_OCR_VL_1_6, VlmModelManager.getSelectedModel(context))
 
-        // General VLMs are excluded from Deep Read OCR and fall back to GLM-OCR.
+        // General VLMs are excluded from VLM OCR and fall back to GLM-OCR.
         assertEquals(listOf(VlmOcrModel.GLM_OCR_0_9B, VlmOcrModel.PADDLE_OCR_VL_1_6), VlmOcrModel.OCR_ONLY_MODELS)
         VlmModelManager.setSelectedModel(context, VlmOcrModel.LFM2_5_VL_450M)
         assertEquals(VlmOcrModel.GLM_OCR_0_9B, VlmModelManager.getSelectedModel(context))
@@ -163,7 +163,7 @@ class VlmOcrTest {
         )
         val tier2 = OcrLanguageResult(
             languageCode = VlmOcrEngine.LANGUAGE_CODE,
-            languageName = "Deep Read (GLM-OCR 0.9B)",
+            languageName = "VLM OCR (GLM-OCR 0.9B)",
             engine = VlmOcrEngine.ENGINE_ID,
             modelId = VlmOcrModel.GLM_OCR_0_9B.id,
             status = OcrResultStatus.SUCCESS,

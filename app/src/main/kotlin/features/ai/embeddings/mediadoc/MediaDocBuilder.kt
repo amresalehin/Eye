@@ -1,16 +1,16 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.ai.research.ResearchContentChunker
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.ai.research.ResearchContentChunker
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 data class MediaKnowledgeDocument(
     val mediaUri: String,

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.settings
+package com.amresalehin.emre.settings
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -30,9 +30,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
-import com.amresalehin.emregallery.R
+import com.amresalehin.emre.R
 import kotlinx.coroutines.delay
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 private const val CREATOR_EMAIL = "amresalehin@gmail.com"
 private const val CREATOR_GITHUB_URL = "https://github.com/amresalehin"

@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import org.json.JSONArray
 import org.json.JSONObject
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.ai.client.*
 
 /**
  * Four-slot rolling conversation summary, ported from PoLang's `SessionCompaction` /

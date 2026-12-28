@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.CustomAlbum
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow

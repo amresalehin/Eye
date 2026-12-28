@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaKind
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaKind
 
 data class MediaProvenance(
     val extractorEngine: String = "Static HTML",

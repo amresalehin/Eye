@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import android.content.Intent
 import android.graphics.Bitmap
@@ -154,9 +154,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
-import com.amresalehin.emregallery.AskEmreIntent
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.notes.KnowledgeUri
+import com.amresalehin.emre.AskEmreIntent
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.notes.KnowledgeUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -178,15 +178,15 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
-import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.notes.InAppMarkdownNoteDialog
-import com.amresalehin.emregallery.notes.isInAppEditableTextFile
-import com.amresalehin.emregallery.batchorganizer.FileToolTextField
+import com.amresalehin.emre.core.ui.EmreMicIcon
+import com.amresalehin.emre.core.ui.rememberVoiceInputController
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.notes.InAppMarkdownNoteDialog
+import com.amresalehin.emre.notes.isInAppEditableTextFile
+import com.amresalehin.emre.batchorganizer.FileToolTextField
 
 private const val VISUAL_MIN_ZOOM = 0.015f
 private const val VISUAL_MAX_ZOOM = 8.0f

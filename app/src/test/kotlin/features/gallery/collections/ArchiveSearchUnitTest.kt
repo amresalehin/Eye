@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.gallery.collections
+package com.amresalehin.emre.gallery.collections
 
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.gallery.locked.*
+import com.amresalehin.emre.gallery.locked.*
 
 class ArchiveSearchUnitTest {
 

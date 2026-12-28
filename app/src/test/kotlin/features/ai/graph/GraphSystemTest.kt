@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeDocument
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocument
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

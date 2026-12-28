@@ -1,23 +1,23 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
-import com.amresalehin.emregallery.core.media.ThumbnailBoundsTracker
-import com.amresalehin.emregallery.core.media.isHighResolutionVideo
-import com.amresalehin.emregallery.core.media.shouldUseAudioOnlyFallbackForHighResolutionVideo
-import com.amresalehin.emregallery.gallery.viewer.pip.displayOrientedVideoDimensions
+import com.amresalehin.emre.core.media.ThumbnailBoundsTracker
+import com.amresalehin.emre.core.media.isHighResolutionVideo
+import com.amresalehin.emre.core.media.shouldUseAudioOnlyFallbackForHighResolutionVideo
+import com.amresalehin.emre.gallery.viewer.pip.displayOrientedVideoDimensions
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
-import com.amresalehin.emregallery.gallery.viewer.pip.PictureInPictureVideoGeometry
-import com.amresalehin.emregallery.gallery.viewer.pip.PipPlaybackSession
-import com.amresalehin.emregallery.gallery.viewer.pip.computeFittedSourceRect
-import com.amresalehin.emregallery.gallery.viewer.pip.resolvePictureInPictureVideoGeometry
-import com.amresalehin.emregallery.gallery.viewer.pip.safePictureInPictureAspectRatio
-import com.amresalehin.emregallery.gallery.viewer.pip.shouldAutoEnterPictureInPicture
-import com.amresalehin.emregallery.gallery.viewer.pip.shouldFinishPipActivityOnModeChange
-import com.amresalehin.emregallery.gallery.viewer.pip.shouldPausePlaybackForLifecycle
+import com.amresalehin.emre.gallery.viewer.pip.PictureInPictureVideoGeometry
+import com.amresalehin.emre.gallery.viewer.pip.PipPlaybackSession
+import com.amresalehin.emre.gallery.viewer.pip.computeFittedSourceRect
+import com.amresalehin.emre.gallery.viewer.pip.resolvePictureInPictureVideoGeometry
+import com.amresalehin.emre.gallery.viewer.pip.safePictureInPictureAspectRatio
+import com.amresalehin.emre.gallery.viewer.pip.shouldAutoEnterPictureInPicture
+import com.amresalehin.emre.gallery.viewer.pip.shouldFinishPipActivityOnModeChange
+import com.amresalehin.emre.gallery.viewer.pip.shouldPausePlaybackForLifecycle
 
 class ViewerPlaybackStateTest {
 

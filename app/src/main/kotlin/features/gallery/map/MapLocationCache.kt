@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.Manifest
 import android.content.ContentResolver
@@ -15,7 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import org.osmdroid.util.GeoPoint
 import java.io.File
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 
 /**
  * Explicit location access state so permission-blocked reads are never conflated with confirmed missing GPS.

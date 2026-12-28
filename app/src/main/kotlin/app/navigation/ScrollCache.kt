@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
-import com.amresalehin.emregallery.gallery.home.HomeScreenGridState
+import com.amresalehin.emre.gallery.home.HomeScreenGridState
 
 /**
  * Holds composition-scoped scroll and grid state for Home, Albums, and Device Folders.

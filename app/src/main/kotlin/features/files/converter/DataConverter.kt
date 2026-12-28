@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import org.json.JSONArray
 import org.json.JSONObject
@@ -6,7 +6,7 @@ import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.io.File
 import java.util.zip.ZipFile
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.disktree.*
 
 /**
  * Structured tabular data parsing and serialization (JSON, CSV, TSV, XML, YAML, INI, XLSX).

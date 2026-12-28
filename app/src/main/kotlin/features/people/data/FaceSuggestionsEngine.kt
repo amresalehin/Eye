@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.ContentValues
 import android.content.Context

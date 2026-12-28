@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.content.Context
 import android.net.Uri
@@ -26,19 +26,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusManager
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
-import com.amresalehin.emregallery.browser.downloader.DownloaderSession
-import com.amresalehin.emregallery.core.media.ExtractionSource
-import com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
-import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
-import com.amresalehin.emregallery.core.storage.StorageSyncEvents
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
-import com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager
-import com.amresalehin.emregallery.bookmarks.ExtractedWebPage
-import com.amresalehin.emregallery.bookmarks.WebClipResult
-import com.amresalehin.emregallery.bookmarks.WebClipperEngine
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.browser.downloader.DownloaderSession
+import com.amresalehin.emre.core.media.ExtractionSource
+import com.amresalehin.emre.browser.downloader.MediaCaptureEngine
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.network.OkHttpDownloader
+import com.amresalehin.emre.browser.downloader.ScrapedMediaItem
+import com.amresalehin.emre.core.storage.StorageSyncEvents
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.core.preferences.DownloaderPreferencesManager
+import com.amresalehin.emre.bookmarks.ExtractedWebPage
+import com.amresalehin.emre.bookmarks.WebClipResult
+import com.amresalehin.emre.bookmarks.WebClipperEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,8 +52,8 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
-import com.amresalehin.emregallery.browser.adblock.ShieldsSettingsRoute
-import com.amresalehin.emregallery.browser.adblock.ClearBrowsingDataSelection
+import com.amresalehin.emre.browser.adblock.ShieldsSettingsRoute
+import com.amresalehin.emre.browser.adblock.ClearBrowsingDataSelection
 
 @Stable
 internal class DirectBrowserState(

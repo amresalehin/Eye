@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
-import com.amresalehin.emregallery.notes.KnowledgeUri
+import com.amresalehin.emre.notes.KnowledgeUri
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos

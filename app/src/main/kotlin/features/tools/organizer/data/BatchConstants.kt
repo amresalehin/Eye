@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 import android.content.Context
 import android.content.Intent
@@ -9,7 +9,7 @@ import android.content.Intent
  */
 object BatchOrganizerConstants {
 
-    const val ACTION_FINISHED = "com.amresalehin.emregallery.batch.ACTION_FINISHED"
+    const val ACTION_FINISHED = "com.amresalehin.emre.batch.ACTION_FINISHED"
     const val EXTRA_ACTION_TYPE = "ACTION_TYPE"
     const val EXTRA_ACTION_PRESET = "ACTION_PRESET"
     const val EXTRA_PROCESSED_COUNT = "PROCESSED_COUNT"

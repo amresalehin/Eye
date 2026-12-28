@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.video.cinema
+package com.amresalehin.emre.video.cinema
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C

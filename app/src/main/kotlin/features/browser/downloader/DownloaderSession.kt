@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.URL
 import java.util.concurrent.atomic.AtomicLong
-import com.amresalehin.emregallery.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaClassifier
 
 /**
  * Single source of truth for downloader sessions across:

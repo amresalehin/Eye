@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import android.content.Context
 import android.graphics.Bitmap

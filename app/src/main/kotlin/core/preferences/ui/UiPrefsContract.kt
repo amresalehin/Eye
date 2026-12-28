@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import kotlinx.coroutines.flow.Flow
 

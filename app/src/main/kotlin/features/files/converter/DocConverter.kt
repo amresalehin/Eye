@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import android.graphics.Color
 import android.graphics.Paint
@@ -15,8 +15,8 @@ import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 /**
  * Document & subtitle conversion pipeline (TXT, MD, HTML, RTF, DOCX, ODT, EPUB, PDF, SRT, VTT).

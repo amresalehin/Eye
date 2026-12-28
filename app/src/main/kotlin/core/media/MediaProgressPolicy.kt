@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 internal const val MEDIA_PROGRESS_PUBLISH_THRESHOLD = 3072
 internal const val MEDIA_TAIL_PROGRESS_PUBLISH_THRESHOLD = 64

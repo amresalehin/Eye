@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.datefixer
+package com.amresalehin.emre.datefixer
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -31,14 +31,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.util.TimeZone
-import com.amresalehin.emregallery.core.ui.PredictiveBackSubScreenContainer
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.batchorganizer.FileToolTextField
-import com.amresalehin.emregallery.batchorganizer.ToolMediaThumbnail
-import com.amresalehin.emregallery.batchorganizer.buildAlphaFastScrollSections
+import com.amresalehin.emre.core.ui.PredictiveBackSubScreenContainer
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.batchorganizer.FileToolTextField
+import com.amresalehin.emre.batchorganizer.ToolMediaThumbnail
+import com.amresalehin.emre.batchorganizer.buildAlphaFastScrollSections
 
 private enum class PreviewFilter(val label: String) {
     ALL("All"),

@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.files.explorer.FileContentSearchEngine
-import com.amresalehin.emregallery.files.explorer.FileEntry
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.files.explorer.FileContentSearchEngine
+import com.amresalehin.emre.files.explorer.FileEntry
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -19,20 +19,20 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore
-import com.amresalehin.emregallery.ai.graph.TemporalDateRange
-import com.amresalehin.emregallery.ai.graph.TemporalQueryParser
-import com.amresalehin.emregallery.ai.research.EmreDeepResearchEngine
-import com.amresalehin.emregallery.ai.research.ResearchMediaEngine
-import com.amresalehin.emregallery.ai.research.ResearchStore
-import com.amresalehin.emregallery.ai.research.ResearchWebSearchProviders
-import com.amresalehin.emregallery.ai.research.EmreMemoryItem
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
-import com.amresalehin.emregallery.ai.chat.EmreChatArtifact
-import com.amresalehin.emregallery.ai.research.EmreWebSearchSettings
-import com.amresalehin.emregallery.ai.rag.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.graph.KnowledgeGraphStore
+import com.amresalehin.emre.ai.graph.TemporalDateRange
+import com.amresalehin.emre.ai.graph.TemporalQueryParser
+import com.amresalehin.emre.ai.research.EmreDeepResearchEngine
+import com.amresalehin.emre.ai.research.ResearchMediaEngine
+import com.amresalehin.emre.ai.research.ResearchStore
+import com.amresalehin.emre.ai.research.ResearchWebSearchProviders
+import com.amresalehin.emre.ai.research.EmreMemoryItem
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.ai.chat.EmreChatArtifact
+import com.amresalehin.emre.ai.research.EmreWebSearchSettings
+import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.notes.*
 
 data class ToolExecutionScope(
     val workspaceName: String? = null,
@@ -124,7 +124,7 @@ object VaultToolRegistry {
             GenerateMermaidDiagramTool(),
             GenerateExcalidrawDiagramTool(),
             GenerateImageTool()
-        ) + EmreGalleryAgentTools.allTools() + listOf(EmreWebViewBrowserTool)
+        ) + EmreAgentTools.allTools() + listOf(EmreWebViewBrowserTool)
     }
 
     fun defaultWebClient(): OkHttpClient = sharedWebClient
@@ -254,7 +254,7 @@ object VaultToolRegistry {
     // 1. vault_search
     class VaultSearchTool : VaultAgentTool {
         override val name = "vault_search"
-        override val description = "Search files and documents across device storage. Supports Khoj filters: dt>=\"last week\", file:\"*.md\", +\"exact\", -\"exclude\"."
+        override val description = "Search files and documents across device storage. Supports search filters: dt>=\"last week\", file:\"*.md\", +\"exact\", -\"exclude\"."
         override val statusLabel = "Searching storage…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()
@@ -441,7 +441,7 @@ object VaultToolRegistry {
     // 5. vault_tag_files
     class VaultTagFilesTool : VaultAgentTool {
         override val name = "vault_tag_files"
-        override val description = "Apply TagSpaces sidecar tags to cited local files in this conversation."
+        override val description = "Apply sidecar tags to cited local files in this conversation."
         override val statusLabel = "Tagging cited files…"
         override val requiresUserConfirmation = false
         override val parametersSchema: JSONObject = JSONObject()

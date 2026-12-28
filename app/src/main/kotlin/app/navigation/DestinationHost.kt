@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -25,40 +25,40 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.AskEmreOpenRequest
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
-import com.amresalehin.emregallery.files.explorer.FileExplorerToolsEngine
-import com.amresalehin.emregallery.video.VideoEditorRequest
-import com.amresalehin.emregallery.video.VideoEditorScreen
-import com.amresalehin.emregallery.imagestudio.ImageStudioRequest
-import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
-import com.amresalehin.emregallery.core.catalog.MediaLibraryState
-import com.amresalehin.emregallery.core.preferences.PresentationOptions
-import com.amresalehin.emregallery.core.ui.MediaActionsController
-import com.amresalehin.emregallery.core.ui.predictiveBackForegroundLayer
-import com.amresalehin.emregallery.files.explorer.FileViewerScreen
-import com.amresalehin.emregallery.files.explorer.FilesScreen
-import com.amresalehin.emregallery.gallery.albums.AlbumCatalogScreen
-import com.amresalehin.emregallery.gallery.albums.AlbumsScreen
-import com.amresalehin.emregallery.gallery.albums.DeviceFoldersScreen
-import com.amresalehin.emregallery.gallery.albums.normalizeDeviceFolderPath
-import com.amresalehin.emregallery.gallery.collections.ArchiveScreen
-import com.amresalehin.emregallery.gallery.collections.BinScreen
-import com.amresalehin.emregallery.gallery.collections.FavouritesScreen
-import com.amresalehin.emregallery.gallery.locked.LockedFolderScreen
-import com.amresalehin.emregallery.gallery.home.EmreViewModel
-import com.amresalehin.emregallery.gallery.home.HomeScreen
-import com.amresalehin.emregallery.gallery.home.VisibleMediaUiState
-import com.amresalehin.emregallery.gallery.map.PhotoMapScreen
-import com.amresalehin.emregallery.ai.graph.VisualGraphScreen
-import com.amresalehin.emregallery.ai.constellation.ConstellationScreen
-import com.amresalehin.emregallery.people.ui.PeopleScreen
-import com.amresalehin.emregallery.notes.TagTreeScreen
-import com.amresalehin.emregallery.batchorganizer.BatchOrganizerScreen
-import com.amresalehin.emregallery.datefixer.DateFixerScreen
-import com.amresalehin.emregallery.imagestudio.ImageStudioScreen
+import com.amresalehin.emre.AskEmreOpenRequest
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.files.explorer.FileExplorerEngine
+import com.amresalehin.emre.files.explorer.FileExplorerToolsEngine
+import com.amresalehin.emre.video.VideoEditorRequest
+import com.amresalehin.emre.video.VideoEditorScreen
+import com.amresalehin.emre.imagestudio.ImageStudioRequest
+import com.amresalehin.emre.core.catalog.EmreMediaFilter
+import com.amresalehin.emre.core.catalog.MediaLibraryState
+import com.amresalehin.emre.core.preferences.PresentationOptions
+import com.amresalehin.emre.core.ui.MediaActionsController
+import com.amresalehin.emre.core.ui.predictiveBackForegroundLayer
+import com.amresalehin.emre.files.explorer.FileViewerScreen
+import com.amresalehin.emre.files.explorer.FilesScreen
+import com.amresalehin.emre.gallery.albums.AlbumCatalogScreen
+import com.amresalehin.emre.gallery.albums.AlbumsScreen
+import com.amresalehin.emre.gallery.albums.DeviceFoldersScreen
+import com.amresalehin.emre.gallery.albums.normalizeDeviceFolderPath
+import com.amresalehin.emre.gallery.collections.ArchiveScreen
+import com.amresalehin.emre.gallery.collections.BinScreen
+import com.amresalehin.emre.gallery.collections.FavouritesScreen
+import com.amresalehin.emre.gallery.locked.LockedFolderScreen
+import com.amresalehin.emre.gallery.home.EmreViewModel
+import com.amresalehin.emre.gallery.home.HomeScreen
+import com.amresalehin.emre.gallery.home.VisibleMediaUiState
+import com.amresalehin.emre.gallery.map.PhotoMapScreen
+import com.amresalehin.emre.ai.graph.VisualGraphScreen
+import com.amresalehin.emre.ai.constellation.ConstellationScreen
+import com.amresalehin.emre.people.ui.PeopleScreen
+import com.amresalehin.emre.notes.TagTreeScreen
+import com.amresalehin.emre.batchorganizer.BatchOrganizerScreen
+import com.amresalehin.emre.datefixer.DateFixerScreen
+import com.amresalehin.emre.imagestudio.ImageStudioScreen
 
 /**
  * Routes and hosts all non-viewer app destinations, keeping persistent off-screen subtrees
@@ -518,7 +518,7 @@ fun EmreDestinationHost(
             )
         }
 
-        Destination.IMAGE_TOOLBOX -> {
+        Destination.IMAGE_STUDIO -> {
             val toolboxRequest = navState.imageStudioRequest ?: ImageStudioRequest()
             ImageStudioScreen(
                 request = toolboxRequest,
@@ -544,7 +544,7 @@ fun EmreDestinationHost(
                             sizeBytes = result.totalOutputBytes,
                             width = result.savedWidth,
                             height = result.savedHeight,
-                            relativePath = "Pictures/EmreGallery/ImageToolbox",
+                            relativePath = "Pictures/Emre/ImageStudio",
                             isVideo = false
                         )
                         onBack()
@@ -556,7 +556,7 @@ fun EmreDestinationHost(
 
         Destination.BATCH_ORGANIZER -> {
             val batchRequest = navState.batchOrganizerRequest
-                ?: com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest()
+                ?: com.amresalehin.emre.batchorganizer.BatchOrganizerRequest()
             BatchOrganizerScreen(
                 request = batchRequest,
                 onBack = onBack,
@@ -570,7 +570,7 @@ fun EmreDestinationHost(
 
         Destination.DATE_FIXER -> {
             val dateFixerRequest = navState.dateFixerRequest
-                ?: com.amresalehin.emregallery.datefixer.DateFixerRequest()
+                ?: com.amresalehin.emre.datefixer.DateFixerRequest()
             DateFixerScreen(
                 request = dateFixerRequest,
                 onBack = onBack,
@@ -609,7 +609,7 @@ fun EmreDestinationHost(
                             sizeBytes = saved.sizeBytes,
                             width = 0,
                             height = 0,
-                            relativePath = "Movies/EmreGallery/VideoEditor",
+                            relativePath = "Movies/Emre/VideoEditor",
                             isVideo = true
                         )
                         onBack()
@@ -1206,7 +1206,7 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Tag Tree",
     "Constellation",
     "Visual",
-    "Image Toolbox",
+    "Image Studio",
     "Video Editor",
     "Favourites",
     "Bin",

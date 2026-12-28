@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
 import android.location.Geocoder
-import com.amresalehin.emregallery.gallery.map.CustomPlaceStore
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.gallery.map.CustomPlaceStore
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.CancellationException
 
 /**

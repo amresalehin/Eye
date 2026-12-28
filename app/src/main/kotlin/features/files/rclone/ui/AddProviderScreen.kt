@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -36,10 +36,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 /**
  * Full-screen Round Sync–style provider picker.

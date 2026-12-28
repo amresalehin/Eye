@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -11,8 +11,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
 import java.util.zip.ZipFile
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 @RunWith(RobolectricTestRunner::class)
 class FileConverterEngineTest {

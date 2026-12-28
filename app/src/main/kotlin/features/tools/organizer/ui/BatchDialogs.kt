@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -56,20 +56,20 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Archive
-import com.amresalehin.emregallery.files.rclone.RcloneEngine
-import com.amresalehin.emregallery.files.rclone.RcloneRemote
+import com.amresalehin.emre.files.rclone.RcloneEngine
+import com.amresalehin.emre.files.rclone.RcloneRemote
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.amresalehin.emregallery.core.ui.PredictiveBackSubScreenContainer
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.files.duplicates.FolderPickerDialog
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.core.ui.PredictiveBackSubScreenContainer
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.files.duplicates.FolderPickerDialog
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

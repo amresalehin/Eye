@@ -1,18 +1,18 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.MediaNoteStore
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.gallery.map.CustomMapPlace
-import com.amresalehin.emregallery.gallery.map.CustomPlaceStore
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.people.data.FaceClusterStore
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaNoteStore
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.gallery.map.CustomMapPlace
+import com.amresalehin.emre.gallery.map.CustomPlaceStore
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.people.data.FaceClusterStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -44,7 +44,7 @@ internal class StructuredQueryContext(
     val cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
     val hasLocationPermission: Boolean,
     val exifByUri: Map<String, ExifMetadataCache.CachedExif>,
-    val unifiedMetaByUri: Map<String, com.amresalehin.emregallery.metadata.UnifiedMediaMetadata>,
+    val unifiedMetaByUri: Map<String, com.amresalehin.emre.metadata.UnifiedMediaMetadata>,
     val personClusterUrisByName: List<Pair<String, Set<String>>>,
     val ocrQueryHitMap: Map<String, Set<String>>,
     val aiQueryHitMap: Map<String, Set<String>>,
@@ -131,7 +131,7 @@ internal class StructuredQueryContextLoader(
         val ocrCachedUris: Set<String> = if (needsOcrPresence) {
             withContext(Dispatchers.IO) {
                 runCatchingNonCancellation {
-                    com.amresalehin.emregallery.ai.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                    com.amresalehin.emre.ai.ocr.OcrResultStore.get(context).mediaUrisWithText()
                 }.getOrDefault(emptySet())
             }
         } else {
@@ -199,11 +199,11 @@ internal class StructuredQueryContextLoader(
             emptyMap()
         }
 
-        val unifiedMetaByUri: Map<String, com.amresalehin.emregallery.metadata.UnifiedMediaMetadata> =
+        val unifiedMetaByUri: Map<String, com.amresalehin.emre.metadata.UnifiedMediaMetadata> =
             if (parsed.requiresUnifiedMetadata) {
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        val store = com.amresalehin.emregallery.metadata.UnifiedMetadataStore.getInstance(context)
+                        val store = com.amresalehin.emre.metadata.UnifiedMetadataStore.getInstance(context)
                         store.scanMissing(context, candidates)
                         store.loadAll()
                     }.getOrDefault(emptyMap())

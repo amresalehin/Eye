@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.gallery.viewer.pip
+package com.amresalehin.emre.gallery.viewer.pip
 
 import android.graphics.Rect
-import com.amresalehin.emregallery.gallery.viewer.ViewerVideoState
-import com.amresalehin.emregallery.*
-import com.amresalehin.emregallery.ai.indexing.service.*
+import com.amresalehin.emre.gallery.viewer.ViewerVideoState
+import com.amresalehin.emre.*
+import com.amresalehin.emre.ai.indexing.service.*
 
 /**
  * Process-scoped handoff store that transfers a live [ViewerVideoState] from [MainActivity]'s

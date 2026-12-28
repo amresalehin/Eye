@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.develop
+package com.amresalehin.emre.imagestudio.develop
 
 import android.graphics.Bitmap
 import android.graphics.Color

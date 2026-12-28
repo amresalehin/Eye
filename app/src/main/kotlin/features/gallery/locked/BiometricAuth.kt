@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.gallery.locked
+package com.amresalehin.emre.gallery.locked
 
 import android.content.Context
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
-import com.amresalehin.emregallery.core.storage.*
+import com.amresalehin.emre.core.storage.*
 
 object BiometricAuthHelper {
 

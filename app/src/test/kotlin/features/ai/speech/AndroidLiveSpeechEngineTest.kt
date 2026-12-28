@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.ai.speech
+package com.amresalehin.emre.ai.speech
 
 import android.speech.SpeechRecognizer
-import com.amresalehin.emregallery.core.ui.speechErrorMessage
+import com.amresalehin.emre.core.ui.speechErrorMessage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

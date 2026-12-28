@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import java.io.File
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 /**
  * Canonical typed-URI layer bridging Emre's MediaStore items, local filesystem

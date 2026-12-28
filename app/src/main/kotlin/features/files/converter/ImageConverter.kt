@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -20,8 +20,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 /**
  * Image decoding, EXIF-aware transforms, compressed encoding (JPG/PNG/WebP/BMP/ICO),

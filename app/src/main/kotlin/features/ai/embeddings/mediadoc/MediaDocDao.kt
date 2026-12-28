@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
-import com.amresalehin.emregallery.ai.research.ResearchContentChunker
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.research.ResearchContentChunker
+import com.amresalehin.emre.ai.constellation.*
 
 /** Document/chunk persistence, failure tracking, metadata reads, and deletion for [MediaKnowledgeStore]. */
 internal class MediaKnowledgeDocumentDao(

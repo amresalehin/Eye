@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
-import com.amresalehin.emregallery.ai.constellation.EmbeddingCluster
+import com.amresalehin.emre.ai.constellation.EmbeddingCluster
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext

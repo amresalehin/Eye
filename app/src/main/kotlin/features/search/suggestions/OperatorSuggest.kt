@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.people.data.PersonSummary
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.people.data.PersonSummary
 import java.util.Calendar
 import java.util.Locale
 import java.io.File

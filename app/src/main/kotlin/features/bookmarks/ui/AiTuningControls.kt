@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row

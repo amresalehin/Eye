@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import android.net.Uri
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
@@ -279,10 +279,10 @@ internal object TesseractOcrCacheManager {
             OcrSearchIndex.get(context).clear()
         }
         runCatching {
-            com.amresalehin.emregallery.ai.indexing.IndexingStatusCountsCache.clear(context)
-            com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
+            com.amresalehin.emre.ai.indexing.IndexingStatusCountsCache.clear(context)
+            com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
                 context,
-                com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.TASK_OCR
+                com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.TASK_OCR
             )
         }
         OcrSyncEvents.notifyBulkDataChanged()

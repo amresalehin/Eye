@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.activity.BackEventCompat
 import org.junit.Assert.assertEquals
@@ -6,15 +6,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
-import com.amresalehin.emregallery.core.ui.computePredictiveBackTransform
-import com.amresalehin.emregallery.core.ui.resolvePredictivePeekDestination
-import com.amresalehin.emregallery.core.ui.shouldEnableRootPredictiveBack
-import com.amresalehin.emregallery.core.ui.shouldInterceptLockedFolderBack
-import com.amresalehin.emregallery.core.ui.shouldInterceptMediaInboxBack
-import com.amresalehin.emregallery.core.ui.shouldInterceptPeopleBack
-import com.amresalehin.emregallery.core.ui.shouldInterceptSearchBack
-import com.amresalehin.emregallery.people.ui.PeopleTab
+import com.amresalehin.emre.browser.downloader.DownloaderViewMode
+import com.amresalehin.emre.core.ui.computePredictiveBackTransform
+import com.amresalehin.emre.core.ui.resolvePredictivePeekDestination
+import com.amresalehin.emre.core.ui.shouldEnableRootPredictiveBack
+import com.amresalehin.emre.core.ui.shouldInterceptLockedFolderBack
+import com.amresalehin.emre.core.ui.shouldInterceptMediaInboxBack
+import com.amresalehin.emre.core.ui.shouldInterceptPeopleBack
+import com.amresalehin.emre.core.ui.shouldInterceptSearchBack
+import com.amresalehin.emre.people.ui.PeopleTab
 
 class PredictiveNavigationFixesTest {
 

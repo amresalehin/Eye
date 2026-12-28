@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Context
 import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
+import com.amresalehin.emre.people.engine.FaceProcessingCoordinator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

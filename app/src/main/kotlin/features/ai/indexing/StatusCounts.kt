@@ -1,22 +1,22 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.content.Context
 import android.net.Uri
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngineFactory
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
-import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
-import com.amresalehin.emregallery.people.data.FaceIndexingRepository
-import com.amresalehin.emregallery.ai.settings.AiIndexingSettings
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.ocr.OcrIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngineFactory
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFaceEngineFactory
+import com.amresalehin.emre.people.engine.FaceEngineRegistry
+import com.amresalehin.emre.people.data.FaceIndexingRepository
+import com.amresalehin.emre.ai.settings.AiIndexingSettings
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.OcrIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -215,13 +215,13 @@ internal class IndexingStatusCountsCoordinator(
             }
             val ocrPhotos = OcrIndexingSettings.filterMediaForOcrIndexing(context, ocrCandidateMedia) { it.relativePath }
             val (processedForSelection, cachedTotal, failedForSelection) = withContext(Dispatchers.IO) {
-                val partition = com.amresalehin.emregallery.ai.ocr.OcrBackgroundWorker.resolvePartition(
+                val partition = com.amresalehin.emre.ai.ocr.OcrBackgroundWorker.resolvePartition(
                     engineId = runtime.currentOcrEngine,
                     tesseractModelId = runtime.currentOcrModel,
                     tesseractLanguages = runtime.currentOcrLanguages,
                     mlKitLanguages = runtime.currentMlKitLanguages,
                     ppOcrPacks = runtime.currentPpOcrScriptPacks,
-                    vlmOcrModelId = com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
+                    vlmOcrModelId = com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
                 )
                 val selectionSet = TesseractOcr.cachedUriSetForSelection(
                     context, partition.engineId, partition.codes, partition.modelId
@@ -236,7 +236,7 @@ internal class IndexingStatusCountsCoordinator(
                     }
                 }
                 val failedSet = runCatching {
-                    com.amresalehin.emregallery.ai.ocr.OcrResultStore.get(context)
+                    com.amresalehin.emre.ai.ocr.OcrResultStore.get(context)
                         .failedMediaUrisForSelection(partition.engineId, partition.modelId, partition.codes)
                 }.getOrDefault(emptySet())
                 val failed = ocrPhotos.count { it.uri in failedSet && (selectionSet == null || it.uri !in selectionSet) }
@@ -284,9 +284,9 @@ internal class IndexingStatusCountsCoordinator(
         if (userInitiated) {
             IndexingStatusCountsCache.clear(context)
             scope.launch(Dispatchers.IO) {
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.refreshModelInventory(context)
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.refreshModelInventory(context)
             }
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
             syncImmediateSnapshot(
                 media = runtime.currentAllMedia.ifEmpty { runtime.currentPhotos },
                 ocrEngine = runtime.currentOcrEngine,
@@ -334,13 +334,13 @@ internal class IndexingStatusCountsCoordinator(
             val result = withContext(Dispatchers.IO) {
                 coroutineScope {
                     val ocrDeferred = async {
-                        val partition = com.amresalehin.emregallery.ai.ocr.OcrBackgroundWorker.resolvePartition(
+                        val partition = com.amresalehin.emre.ai.ocr.OcrBackgroundWorker.resolvePartition(
                             engineId = runtime.currentOcrEngine,
                             tesseractModelId = runtime.currentOcrModel,
                             tesseractLanguages = runtime.currentOcrLanguages,
                             mlKitLanguages = runtime.currentMlKitLanguages,
                             ppOcrPacks = runtime.currentPpOcrScriptPacks,
-                            vlmOcrModelId = com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
+                            vlmOcrModelId = com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
                         )
                         val selectionSet = TesseractOcr.cachedUriSetForSelection(
                             context, partition.engineId, partition.codes, partition.modelId
@@ -355,7 +355,7 @@ internal class IndexingStatusCountsCoordinator(
                             }
                         }
                         val failedSet = runCatching {
-                            com.amresalehin.emregallery.ai.ocr.OcrResultStore.get(context)
+                            com.amresalehin.emre.ai.ocr.OcrResultStore.get(context)
                                 .failedMediaUrisForSelection(partition.engineId, partition.modelId, partition.codes)
                         }.getOrDefault(emptySet())
                         val failedForSelection = ocrPhotos.count {
@@ -372,7 +372,7 @@ internal class IndexingStatusCountsCoordinator(
                             runtime.faceStore.summaries(YoloFaceConstants.ENGINE_ID)
                     }
                     val locDeferred = async {
-                        val locCache = com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.getInstance(context.applicationContext)
+                        val locCache = com.amresalehin.emre.gallery.map.PhotoMapLocationCache.getInstance(context.applicationContext)
                         val locMap = locCache.loadAll()
                         photos.count { locMap.containsKey(it.uri) } to locMap.values.count { it.point != null }
                     }
@@ -552,13 +552,13 @@ internal class IndexingStatusCountsCoordinator(
         val buffaloWithFaces: Int,
         val buffaloDetected: Int,
         val buffaloFailures: Int,
-        val buffaloSummaries: List<com.amresalehin.emregallery.people.data.FaceClusterSummary>,
+        val buffaloSummaries: List<com.amresalehin.emre.people.data.FaceClusterSummary>,
         val buffaloFailedItems: List<Pair<String, String>>,
         val yoloProcessed: Int,
         val yoloWithFaces: Int,
         val yoloDetected: Int,
         val yoloFailures: Int,
-        val yoloSummaries: List<com.amresalehin.emregallery.people.data.FaceClusterSummary>,
+        val yoloSummaries: List<com.amresalehin.emre.people.data.FaceClusterSummary>,
         val yoloFailedItems: List<Pair<String, String>>,
         val locProcessed: Int,
         val locLocated: Int,

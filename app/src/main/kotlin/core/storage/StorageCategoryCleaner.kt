@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.core.storage
+package com.amresalehin.emre.core.storage
 
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
-import com.amresalehin.emregallery.backup.AiBackupManager
-import com.amresalehin.emregallery.gallery.map.PhotoMapBackgroundIndexer
+import com.amresalehin.emre.backup.AiBackupManager
+import com.amresalehin.emre.gallery.map.PhotoMapBackgroundIndexer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -15,22 +15,22 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.osmdroid.config.Configuration
 import java.io.File
 import kotlin.coroutines.resume
-import com.amresalehin.emregallery.browser.downloader.DownloadActivityManager
-import com.amresalehin.emregallery.browser.downloader.MediaInboxSearchHistory
-import com.amresalehin.emregallery.browser.web.BrowserBlobCaptureStore
-import com.amresalehin.emregallery.browser.web.BrowserFaviconCache
-import com.amresalehin.emregallery.browser.web.BrowserHistoryManager
-import com.amresalehin.emregallery.browser.web.LiveBrowserWebViewRegistry
-import com.amresalehin.emregallery.core.catalog.MediaCatalogCache
-import com.amresalehin.emregallery.core.catalog.MediaCatalogDatabase
-import com.amresalehin.emregallery.core.catalog.MediaSnapshotCache
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.core.media.PreparedThumbnailCache
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.people.data.FaceThumbnailFetcher
-import com.amresalehin.emregallery.core.network.*
-import com.amresalehin.emregallery.gallery.locked.*
+import com.amresalehin.emre.browser.downloader.DownloadActivityManager
+import com.amresalehin.emre.browser.downloader.MediaInboxSearchHistory
+import com.amresalehin.emre.browser.web.BrowserBlobCaptureStore
+import com.amresalehin.emre.browser.web.BrowserFaviconCache
+import com.amresalehin.emre.browser.web.BrowserHistoryManager
+import com.amresalehin.emre.browser.web.LiveBrowserWebViewRegistry
+import com.amresalehin.emre.core.catalog.MediaCatalogCache
+import com.amresalehin.emre.core.catalog.MediaCatalogDatabase
+import com.amresalehin.emre.core.catalog.MediaSnapshotCache
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.core.media.PreparedThumbnailCache
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.people.data.FaceThumbnailFetcher
+import com.amresalehin.emre.core.network.*
+import com.amresalehin.emre.gallery.locked.*
 
 /**
  * Executes category-level cache, temp, metadata, map tile, and browser history cleanups.
@@ -185,7 +185,7 @@ internal object AppStorageCategoryCleaner {
         // force expensive EXIF/XMP/Takeout capture-date recalculations across the entire library.
         runCatching { MediaCatalogDatabase.clearPersistedCatalog(context) }
         runCatching { ExifMetadataCache.clearIfPresent(context) }
-        runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.clearIfPresent(context) }
+        runCatching { com.amresalehin.emre.metadata.UnifiedMetadataStore.clearIfPresent(context) }
         runCatching { PhotoMapLocationCache.clearIfPresent(context) }
         runCatching { PhotoMapBackgroundIndexer.resetForRestore() }
 

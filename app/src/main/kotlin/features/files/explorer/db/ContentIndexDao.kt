@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import android.database.sqlite.SQLiteOpenHelper
-import com.amresalehin.emregallery.files.explorer.FileExplorerSqlHelpers.toFileEntry
+import com.amresalehin.emre.files.explorer.FileExplorerSqlHelpers.toFileEntry
 
 /**
  * DAO for the persistent full-storage FTS4 content index (`file_content_meta` + `file_content_fts`):

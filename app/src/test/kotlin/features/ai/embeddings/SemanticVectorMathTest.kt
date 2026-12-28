@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 class SemanticVectorMathTest {
 

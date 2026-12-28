@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import androidx.compose.runtime.Immutable
-import com.amresalehin.emregallery.LaunchState
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
+import com.amresalehin.emre.LaunchState
+import com.amresalehin.emre.core.catalog.CustomAlbum
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import com.amresalehin.emregallery.gallery.home.normalizeHomeGridStyle
+import com.amresalehin.emre.gallery.home.normalizeHomeGridStyle
 
 @Immutable
 data class PresentationOptions(

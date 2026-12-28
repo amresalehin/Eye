@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import android.content.Context
 import android.graphics.ImageDecoder
@@ -23,8 +23,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.Coil
 import coil.request.SuccessResult
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -32,7 +32,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.ThumbnailUtils
 
 /**
  * Returns true when the fullscreen viewer should route this item through [ViewerGifPlayer].
@@ -160,10 +160,10 @@ private suspend fun decodeAnimatedDrawable(context: Context, uri: String): Drawa
             val source = when (parsedUri.scheme) {
                 "file" -> parsedUri.path?.let { path ->
                     val file = File(path)
-                    if (com.amresalehin.emregallery.gallery.locked.VaultCrypto.isVaultFile(appContext, file) &&
-                        com.amresalehin.emregallery.gallery.locked.VaultCrypto.isEncrypted(file)
+                    if (com.amresalehin.emre.gallery.locked.VaultCrypto.isVaultFile(appContext, file) &&
+                        com.amresalehin.emre.gallery.locked.VaultCrypto.isEncrypted(file)
                     ) {
-                        val bytes = com.amresalehin.emregallery.gallery.locked.VaultCrypto.readDecryptedBytesBounded(file)
+                        val bytes = com.amresalehin.emre.gallery.locked.VaultCrypto.readDecryptedBytesBounded(file)
                         bytes?.let { ImageDecoder.createSource(java.nio.ByteBuffer.wrap(it)) }
                     } else {
                         ImageDecoder.createSource(file)

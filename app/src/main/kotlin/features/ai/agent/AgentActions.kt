@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import android.content.Context
 import android.content.Intent
@@ -6,8 +6,8 @@ import android.net.Uri
 import android.provider.CalendarContract
 import org.json.JSONObject
 import java.io.File
-import com.amresalehin.emregallery.ai.rag.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.notes.*
 
 enum class VaultActionType(val wire: String) {
     SAVE_AS_NOTE("save_note"),

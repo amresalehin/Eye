@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -41,8 +41,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
-import com.amresalehin.emregallery.datefixer.DateFixerRequest
+import com.amresalehin.emre.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emre.datefixer.DateFixerRequest
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Apps
@@ -55,7 +55,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Videocam
-import com.amresalehin.emregallery.files.converter.ConvertCategory
+import com.amresalehin.emre.files.converter.ConvertCategory
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -85,7 +85,7 @@ import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -112,25 +112,25 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.Warning
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.core.media.hasAllFilesAccess
-import com.amresalehin.emregallery.core.media.requestAllFilesAccess
-import com.amresalehin.emregallery.core.ui.LocalScreenBackActive
-import com.amresalehin.emregallery.core.ui.predictiveBackForegroundLayer
-import com.amresalehin.emregallery.files.rclone.RcloneIcons
-import com.amresalehin.emregallery.files.rclone.RcloneScreen
-import com.amresalehin.emregallery.files.disktree.DiskTreeEngine
-import com.amresalehin.emregallery.files.disktree.DiskTreeScreen
-import com.amresalehin.emregallery.files.duplicates.DuplicateFinderScreen
-import com.amresalehin.emregallery.files.converter.FileConverterScreen
-import com.amresalehin.emregallery.files.duplicates.CleanupScanMode
-import com.amresalehin.emregallery.gallery.albums.CollectionTile
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.ObserveScrollBusy
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.notes.FileSidecarEditorDialog
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.core.media.hasAllFilesAccess
+import com.amresalehin.emre.core.media.requestAllFilesAccess
+import com.amresalehin.emre.core.ui.LocalScreenBackActive
+import com.amresalehin.emre.core.ui.predictiveBackForegroundLayer
+import com.amresalehin.emre.files.rclone.RcloneIcons
+import com.amresalehin.emre.files.rclone.RcloneScreen
+import com.amresalehin.emre.files.disktree.DiskTreeEngine
+import com.amresalehin.emre.files.disktree.DiskTreeScreen
+import com.amresalehin.emre.files.duplicates.DuplicateFinderScreen
+import com.amresalehin.emre.files.converter.FileConverterScreen
+import com.amresalehin.emre.files.duplicates.CleanupScanMode
+import com.amresalehin.emre.gallery.albums.CollectionTile
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.ObserveScrollBusy
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.notes.FileSidecarEditorDialog
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -470,8 +470,8 @@ fun FilesScreen(
         if (isVisible) {
             val (resolvedVaultPath, count) = withContext(Dispatchers.IO) {
                 val appCtx = context.applicationContext
-                val rootPath = com.amresalehin.emregallery.notes.KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
-                val notes = com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(appCtx)
+                val rootPath = com.amresalehin.emre.notes.KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
+                val notes = com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(appCtx)
                 rootPath to notes
             }
             vaultRootPath = resolvedVaultPath
@@ -1381,13 +1381,13 @@ fun FilesScreen(
                 )
 
                 var folderSidecar by remember(currentPath, refreshNonce) {
-                    mutableStateOf<com.amresalehin.emregallery.notes.FileSidecarMeta?>(null)
+                    mutableStateOf<com.amresalehin.emre.notes.FileSidecarMeta?>(null)
                 }
                 LaunchedEffect(currentPath, refreshNonce) {
                     folderSidecar = withContext(Dispatchers.IO) {
                         val dir = File(currentPath)
                         if (dir.exists() && dir.isDirectory) {
-                            com.amresalehin.emregallery.notes.SidecarTagCodec.readFileSidecar(dir)
+                            com.amresalehin.emre.notes.SidecarTagCodec.readFileSidecar(dir)
                         } else null
                     }
                 }
@@ -1643,11 +1643,11 @@ fun FilesScreen(
                             scope.launch {
                                 val added = withContext(Dispatchers.IO) {
                                     val appCtx = context.applicationContext
-                                    if (com.amresalehin.emregallery.notes.KnowledgeVaultManager.isFolderIndexed(appCtx, entry.path)) {
-                                        com.amresalehin.emregallery.notes.KnowledgeVaultManager.removeIndexedFolder(appCtx, entry.path)
+                                    if (com.amresalehin.emre.notes.KnowledgeVaultManager.isFolderIndexed(appCtx, entry.path)) {
+                                        com.amresalehin.emre.notes.KnowledgeVaultManager.removeIndexedFolder(appCtx, entry.path)
                                         false
                                     } else {
-                                        com.amresalehin.emregallery.notes.KnowledgeVaultManager.addIndexedFolder(appCtx, entry.path)
+                                        com.amresalehin.emre.notes.KnowledgeVaultManager.addIndexedFolder(appCtx, entry.path)
                                     }
                                 }
                                 onShowMessage(
@@ -1754,7 +1754,7 @@ fun FilesScreen(
                                     onOpenVault = {
                                         scope.launch {
                                             val vaultRoot = withContext(Dispatchers.IO) {
-                                                com.amresalehin.emregallery.notes.KnowledgeVaultManager.resolveVaultRoot(context.applicationContext)
+                                                com.amresalehin.emre.notes.KnowledgeVaultManager.resolveVaultRoot(context.applicationContext)
                                             }
                                             vaultRootPath = vaultRoot.absolutePath
                                             navigateToPath(
@@ -1767,9 +1767,9 @@ fun FilesScreen(
                                         scope.launch {
                                             val result = withContext(Dispatchers.IO) {
                                                 runCatching {
-                                                    val dailyFile = com.amresalehin.emregallery.notes.KnowledgeVaultManager.ensureDailyNoteFile(context.applicationContext)
+                                                    val dailyFile = com.amresalehin.emre.notes.KnowledgeVaultManager.ensureDailyNoteFile(context.applicationContext)
                                                     val dailyEntry = FileExplorerEngine.toFileEntry(dailyFile)
-                                                    val count = com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(context.applicationContext)
+                                                    val count = com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(context.applicationContext)
                                                     dailyEntry to count
                                                 }.getOrNull()
                                             }
@@ -2350,7 +2350,7 @@ fun FilesScreen(
 
     if (showNewVaultNoteDialog) {
         val vaultRoot = remember(context) {
-            com.amresalehin.emregallery.notes.KnowledgeVaultManager.resolveVaultRoot(context)
+            com.amresalehin.emre.notes.KnowledgeVaultManager.resolveVaultRoot(context)
         }
         val targetVaultDir = remember(currentPath, vaultRoot) {
             val cur = File(currentPath)
@@ -2378,7 +2378,7 @@ fun FilesScreen(
                             val savedFile = withContext(Dispatchers.IO) {
                                 val appCtx = context.applicationContext
                                 if (targetVaultDir != null && targetVaultDir.exists() && targetVaultDir.isDirectory) {
-                                    com.amresalehin.emregallery.notes.KnowledgeVaultManager.saveMarkdownNote(
+                                    com.amresalehin.emre.notes.KnowledgeVaultManager.saveMarkdownNote(
                                         context = appCtx,
                                         title = cleanTitle,
                                         body = "# $cleanTitle\n\n",
@@ -2386,7 +2386,7 @@ fun FilesScreen(
                                         vaultRootOverride = targetVaultDir
                                     )
                                 } else {
-                                    com.amresalehin.emregallery.notes.KnowledgeVaultManager.saveMarkdownNote(
+                                    com.amresalehin.emre.notes.KnowledgeVaultManager.saveMarkdownNote(
                                         context = appCtx,
                                         title = cleanTitle,
                                         body = "# $cleanTitle\n\n"
@@ -2398,7 +2398,7 @@ fun FilesScreen(
                             }
                             triggerRefresh(listOf(savedFile.absolutePath))
                             vaultNoteCount = withContext(Dispatchers.IO) {
-                                com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(context)
+                                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(context)
                             }
                             onOpenFileInViewer(entry, FileViewerMode.TEXT)
                         }
@@ -3342,7 +3342,7 @@ private fun FileItemOptionsMenu(
             } else {
                 val contextForMenu = LocalContext.current
                 val isKnowledgeIndexed = remember(entry.path, expanded) {
-                    com.amresalehin.emregallery.notes.KnowledgeVaultManager.isFolderIndexed(
+                    com.amresalehin.emre.notes.KnowledgeVaultManager.isFolderIndexed(
                         contextForMenu,
                         entry.path
                     )

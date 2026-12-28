@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.amresalehin.emregallery.files.explorer.FileExplorerSqlHelpers.toFileEntry
+import com.amresalehin.emre.files.explorer.FileExplorerSqlHelpers.toFileEntry
 
 /**
  * DAO for `indexed_files`, `indexed_files_fts`, `index_sync_state`, and `directory_snapshots`:

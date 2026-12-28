@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map

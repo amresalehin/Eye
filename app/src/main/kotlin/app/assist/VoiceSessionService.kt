@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.assist
+package com.amresalehin.emre.assist
 
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession

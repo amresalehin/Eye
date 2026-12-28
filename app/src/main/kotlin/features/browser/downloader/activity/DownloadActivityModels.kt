@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
@@ -12,9 +12,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaKind
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaKind
 
 enum class DownloadActivityStatus {
     DOWNLOADING,

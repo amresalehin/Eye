@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
 import android.net.Uri
-import com.amresalehin.emregallery.core.preferences.ShieldsHttpsUpgradeMode
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.core.preferences.ShieldsHttpsUpgradeMode
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
 import java.util.Locale
 
 /** Navigation URL sanitization: AMP unwrapping, tracking-parameter stripping, and HTTPS upgrade. */

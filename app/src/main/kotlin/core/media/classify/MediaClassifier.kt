@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
-import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.browser.downloader.*
+import com.amresalehin.emre.browser.downloader.ScrapedMediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.browser.downloader.*
 
 /**
  * Normalizes, classifies, and deduplicates media URLs discovered via static HTML scraping

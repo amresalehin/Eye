@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.RawFaceDetection
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import kotlinx.coroutines.runBlocking
 import java.util.Calendar
 import org.junit.Assert.*
@@ -22,13 +22,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.DominantColorSwatch
-import com.amresalehin.emregallery.core.catalog.MediaColorPalette
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.DominantColorSwatch
+import com.amresalehin.emre.core.catalog.MediaColorPalette
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

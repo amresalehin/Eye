@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking

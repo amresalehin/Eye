@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -201,7 +201,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         aiVisionController.selectAiProvider(providerId = providerId)
 
     fun downloadLocalVlmForVision(
-        model: com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.LFM2_5_VL_450M
+        model: com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.LFM2_5_VL_450M
     ) =
         aiVisionController.downloadLocalVlmForVision(model = model)
 

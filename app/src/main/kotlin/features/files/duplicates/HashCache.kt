@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.files.duplicates
+package com.amresalehin.emre.files.duplicates
 
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.disktree.*
 
 /**
  * Bulk RAM-backed SQLite hash cache:

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -338,7 +338,7 @@ internal object TesseractRecognitionRunner {
     }
 
     private fun decodeBitmap(context: Context, uri: Uri): Bitmap {
-        val decoded = com.amresalehin.emregallery.people.engine.FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200, exactScale = true)
+        val decoded = com.amresalehin.emre.people.engine.FaceImageDecoder.decodeOrientedImage(context, uri, maxDimension = 2200, exactScale = true)
             ?: error("Could not decode image at URI: $uri. Check the file permissions and format.")
         val orientedBitmap = decoded.bitmap
 

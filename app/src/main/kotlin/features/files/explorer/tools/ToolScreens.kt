@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.ScrollState
@@ -72,11 +72,11 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.core.ui.LocalScreenBackActive
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.core.ui.LocalScreenBackActive
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 private fun distributeAdaptivePillWidths(
     naturalWidths: List<Int>,

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -59,7 +59,7 @@ internal object BookmarkParserUtils {
         return runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "EmreGallery-ReadItLater/2.0 (Android)")
+                .header("User-Agent", "Emre-Bookmarks/2.0 (Android)")
                 .header("Accept", accept)
                 .get()
                 .build()

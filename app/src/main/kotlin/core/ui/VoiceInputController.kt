@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import android.Manifest
 import android.app.Activity
@@ -25,12 +25,12 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.amresalehin.emregallery.ai.speech.AndroidLiveSpeechEngine
-import com.amresalehin.emregallery.ai.speech.SpeechEngineMode
-import com.amresalehin.emregallery.ai.speech.SpeechLanguage
-import com.amresalehin.emregallery.ai.speech.SpeechToTextEngine
-import com.amresalehin.emregallery.ai.speech.SpeechToTextSettings
-import com.amresalehin.emregallery.ai.speech.WhisperOnnxEngine
+import com.amresalehin.emre.ai.speech.AndroidLiveSpeechEngine
+import com.amresalehin.emre.ai.speech.SpeechEngineMode
+import com.amresalehin.emre.ai.speech.SpeechLanguage
+import com.amresalehin.emre.ai.speech.SpeechToTextEngine
+import com.amresalehin.emre.ai.speech.SpeechToTextSettings
+import com.amresalehin.emre.ai.speech.WhisperOnnxEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -267,7 +267,7 @@ fun rememberVoiceInputController(
         return false
     }
 
-    fun startAndroidLiveSession(ctx: Context, cfg: com.amresalehin.emregallery.ai.speech.SpeechToTextConfig) {
+    fun startAndroidLiveSession(ctx: Context, cfg: com.amresalehin.emre.ai.speech.SpeechToTextConfig) {
         val preferOffline = cfg.engineMode == SpeechEngineMode.DEVICE || cfg.engineMode == SpeechEngineMode.LOCAL
         if (!AndroidLiveSpeechEngine.isAnyRecognitionAvailable(ctx)) {
             runCatching {

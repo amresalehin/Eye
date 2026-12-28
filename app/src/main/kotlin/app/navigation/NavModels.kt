@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.compose.runtime.Immutable
-import com.amresalehin.emregallery.browser.downloader.MediaInboxStack
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.SearchFilterState
-import com.amresalehin.emregallery.core.catalog.StoryGroup
-import com.amresalehin.emregallery.video.VideoEditorRequest
-import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
-import com.amresalehin.emregallery.datefixer.DateFixerRequest
-import com.amresalehin.emregallery.imagestudio.ImageStudioRequest
-import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
-import com.amresalehin.emregallery.files.explorer.FileViewerRequest
-import com.amresalehin.emregallery.ai.settings.AiSettingsDestination
+import com.amresalehin.emre.browser.downloader.MediaInboxStack
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.SearchFilterState
+import com.amresalehin.emre.core.catalog.StoryGroup
+import com.amresalehin.emre.video.VideoEditorRequest
+import com.amresalehin.emre.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emre.datefixer.DateFixerRequest
+import com.amresalehin.emre.imagestudio.ImageStudioRequest
+import com.amresalehin.emre.browser.downloader.DownloaderViewMode
+import com.amresalehin.emre.files.explorer.FileViewerRequest
+import com.amresalehin.emre.ai.settings.AiSettingsDestination
 
 data class NavBackStackEntry(
     val destination: Destination,

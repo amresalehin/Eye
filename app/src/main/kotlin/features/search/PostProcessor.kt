@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.RandomSortOrder
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.RandomSortOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -231,7 +231,7 @@ internal class SearchResultPostProcessor(
             } else {
                 withContext(Dispatchers.IO) {
                     runCatchingNonCancellation {
-                        com.amresalehin.emregallery.ai.ocr.OcrSearchIndex.get(context)
+                        com.amresalehin.emre.ai.ocr.OcrSearchIndex.get(context)
                             .searchSnippetsForUris(freeText, matchedOcrResultUris)
                     }.getOrDefault(emptyMap())
                 }

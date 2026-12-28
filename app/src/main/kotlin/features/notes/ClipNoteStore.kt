@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import android.content.Context
 import java.io.File
-import com.amresalehin.emregallery.bookmarks.WebClipperEngine
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.bookmarks.WebClipperEngine
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 /** Canonical-URL web-clip deduplication and vault persistence for clipped web content. */
 internal object VaultWebClipStore {

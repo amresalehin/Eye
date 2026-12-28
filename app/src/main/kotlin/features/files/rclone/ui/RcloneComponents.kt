@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -54,11 +54,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.files.explorer.fastScrollInitialLabel
-import com.amresalehin.emregallery.files.explorer.resolveFileTypeIcon
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.files.explorer.fastScrollInitialLabel
+import com.amresalehin.emre.files.explorer.resolveFileTypeIcon
+import com.amresalehin.emre.gallery.home.FastScrollSection
 
 private const val MAX_PREVIEW_IMAGE_BYTES = 25L * 1024L * 1024L
 private const val MAX_PREVIEW_VIDEO_BYTES = 512L * 1024L * 1024L

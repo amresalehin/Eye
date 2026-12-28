@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -31,8 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.search.SearchSettingsSheetSection
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.search.SearchSettingsSheetSection
 
 /** Keeps persisted/legacy view-mode values aligned with the Home renderer. */
 internal fun normalizeHomeGridStyle(value: String): String = when (value.trim().lowercase()) {
@@ -75,7 +75,7 @@ fun HomeViewOptionsBottomSheet(
 
     val initialField = when {
         sortOrder == "relevance" -> "relevance"
-        com.amresalehin.emregallery.core.catalog.RandomSortOrder.isRandom(sortOrder) -> "random"
+        com.amresalehin.emre.core.catalog.RandomSortOrder.isRandom(sortOrder) -> "random"
         sortOrder.startsWith("date_added") -> "date_added"
         sortOrder.startsWith("name") -> "name"
         sortOrder.startsWith("size") -> "size"
@@ -103,7 +103,7 @@ fun HomeViewOptionsBottomSheet(
         if (showListOption) onListViewSelected(tempListView)
         val mappedSortOrder = when (tempSortField) {
             "relevance" -> "relevance"
-            "random" -> com.amresalehin.emregallery.core.catalog.RandomSortOrder.SORT_KEY
+            "random" -> com.amresalehin.emre.core.catalog.RandomSortOrder.SORT_KEY
             "date_taken" -> if (tempSortDirection == "asc") "date_taken_asc" else "date_taken_desc"
             "date_added" -> if (tempSortDirection == "asc") "date_added_asc" else "date_added_desc"
             "name" -> if (tempSortDirection == "asc") "name_asc" else "name_desc"
@@ -367,7 +367,7 @@ fun HomeViewOptionsBottomSheet(
                 Surface(
                     onClick = {
                         if (isRandomSortSelected) {
-                            com.amresalehin.emregallery.core.catalog.RandomSortOrder.reshuffle()
+                            com.amresalehin.emre.core.catalog.RandomSortOrder.reshuffle()
                         } else {
                             tempSortField = "random"
                         }
@@ -412,7 +412,7 @@ fun HomeViewOptionsBottomSheet(
                                     )
                                     .clickable {
                                         tempSortField = "random"
-                                        com.amresalehin.emregallery.core.catalog.RandomSortOrder.reshuffle()
+                                        com.amresalehin.emre.core.catalog.RandomSortOrder.reshuffle()
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -642,7 +642,7 @@ fun HomeViewOptionsBottomSheet(
                     Surface(
                         onClick = {
                             if (isFolderRandom) {
-                                com.amresalehin.emregallery.core.catalog.RandomSortOrder.reshuffle()
+                                com.amresalehin.emre.core.catalog.RandomSortOrder.reshuffle()
                             } else {
                                 tempFolderSortOrder = "random"
                             }
@@ -687,7 +687,7 @@ fun HomeViewOptionsBottomSheet(
                                         )
                                         .clickable {
                                             tempFolderSortOrder = "random"
-                                            com.amresalehin.emregallery.core.catalog.RandomSortOrder.reshuffle()
+                                            com.amresalehin.emre.core.catalog.RandomSortOrder.reshuffle()
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -715,7 +715,7 @@ fun HomeViewOptionsBottomSheet(
             if (!folderCatalogueMode) {
                 val sheetContext = androidx.compose.ui.platform.LocalContext.current
                 val sheetPrefsRepo = remember(sheetContext) {
-                    com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(sheetContext.applicationContext)
+                    com.amresalehin.emre.core.preferences.PreferencesRepository.getInstance(sheetContext.applicationContext)
                 }
                 val photoStacksEnabled by sheetPrefsRepo.photoStacksEnabled.collectAsState(initial = false)
                 val stackScope = rememberCoroutineScope()

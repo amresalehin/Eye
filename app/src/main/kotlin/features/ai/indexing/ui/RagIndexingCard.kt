@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
@@ -23,8 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
@@ -62,13 +62,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.notes.KnowledgeLinkEvents
-import com.amresalehin.emregallery.notes.KnowledgeUri
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.SidecarTagCodec
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.notes.KnowledgeLinkEvents
+import com.amresalehin.emre.notes.KnowledgeUri
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.SidecarTagCodec
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,11 +79,11 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.people.ui.IndexingCardAction
-import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
-import com.amresalehin.emregallery.notes.AddIndexedFolderDialog
-import com.amresalehin.emregallery.notes.VaultFolderPickerDialog
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.people.ui.IndexingCardAction
+import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emre.notes.AddIndexedFolderDialog
+import com.amresalehin.emre.notes.VaultFolderPickerDialog
 
 @Composable
 private fun KnowledgeVaultIcon(

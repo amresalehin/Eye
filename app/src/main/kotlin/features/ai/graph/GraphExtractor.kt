@@ -1,19 +1,19 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.ai.embeddings.SemanticVectorMath
+import com.amresalehin.emre.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.embeddings.SemanticVectorMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.notes.KnowledgeUri
+import com.amresalehin.emre.notes.KnowledgeUri
 
 data class ExtractedTriple(
     val subject: String,

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -130,7 +130,7 @@ object LlamaCppBridge : VlmOcrBackend {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeFile(imagePath, decodeOptions)
-            ?: error("Could not decode image at $imagePath for Deep Read.")
+            ?: error("Could not decode image at $imagePath for VLM OCR.")
         return try {
             val rgb = bitmapToRgbBytes(decoded)
             nativeExtractDocumentRgb(

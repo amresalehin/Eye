@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -56,41 +56,41 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.settings.AiStoreEvents
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.people.data.DetectedMediaFace
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.settings.AiStoreEvents
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.people.data.DetectedMediaFace
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.engine.FaceProcessingCoordinator
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.ai.ocr.OcrLanguageResult
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelManager
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack
-import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelFamily
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.ocr.TesseractModel
+import com.amresalehin.emre.ai.ocr.OcrLanguageResult
+import com.amresalehin.emre.ai.ocr.PpOcrV5Engine
+import com.amresalehin.emre.ai.ocr.PpOcrV5ModelManager
+import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.PpOcrV5ModelFamily
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.TesseractModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.testTag
 import kotlin.math.abs
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.formatDuration
-import com.amresalehin.emregallery.core.media.formatMediaSubtitle
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.ai.ocr.LanguageChip
-import com.amresalehin.emregallery.ai.ocr.LanguageChipAvailability
-import com.amresalehin.emregallery.ai.ocr.SegmentOption
-import com.amresalehin.emregallery.people.ui.PeopleMinimalPill
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.formatDuration
+import com.amresalehin.emre.core.media.formatMediaSubtitle
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.ai.ocr.LanguageChip
+import com.amresalehin.emre.ai.ocr.LanguageChipAvailability
+import com.amresalehin.emre.ai.ocr.SegmentOption
+import com.amresalehin.emre.people.ui.PeopleMinimalPill
 
 enum class DetailDrawerTab {
     OVERVIEW, ACTIONS
@@ -838,9 +838,9 @@ fun OverviewTabContent(
         buildMetadataRows(item, metadata, localPath)
     }
 
-    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
-    val noteStore = remember(context) { com.amresalehin.emregallery.core.catalog.MediaNoteStore.getInstance(context.applicationContext) }
-    val noteDataVersion by com.amresalehin.emregallery.core.catalog.MediaNoteEvents.dataVersion.collectAsStateWithLifecycle()
+    val restoreVersion by com.amresalehin.emre.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val noteStore = remember(context) { com.amresalehin.emre.core.catalog.MediaNoteStore.getInstance(context.applicationContext) }
+    val noteDataVersion by com.amresalehin.emre.core.catalog.MediaNoteEvents.dataVersion.collectAsStateWithLifecycle()
     var hasSavedNote by remember(item.uri) { mutableStateOf(false) }
     LaunchedEffect(item.uri, noteDataVersion) {
         hasSavedNote = withContext(Dispatchers.IO) {
@@ -1600,7 +1600,7 @@ private fun ExtractedTextCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 when (result?.status) {
-                    com.amresalehin.emregallery.ai.ocr.OcrResultStatus.SUCCESS -> {
+                    com.amresalehin.emre.ai.ocr.OcrResultStatus.SUCCESS -> {
                         Text(
                             text = result.text,
                             style = MaterialTheme.typography.bodyMedium,
@@ -1641,13 +1641,13 @@ private fun ExtractedTextCard(
                             }
                         }
                     }
-                    com.amresalehin.emregallery.ai.ocr.OcrResultStatus.EMPTY ->
+                    com.amresalehin.emre.ai.ocr.OcrResultStatus.EMPTY ->
                         Text(
                             "No text detected by ${result.languageName}.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    com.amresalehin.emregallery.ai.ocr.OcrResultStatus.FAILED ->
+                    com.amresalehin.emre.ai.ocr.OcrResultStatus.FAILED ->
                         Text(
                             result.errorMessage ?: "Recognition failed for ${result.languageName}.",
                             style = MaterialTheme.typography.bodySmall,
@@ -1694,8 +1694,8 @@ fun ActionsTabContent(
     onTagFace: (() -> Unit)? = null,
     onAddPersonClick: (() -> Unit)? = null,
     allMediaByUri: Map<String, MediaItem> = emptyMap(),
-    onOpenMetadataExplorer: ((com.amresalehin.emregallery.metadata.UnifiedMediaMetadata) -> Unit)? = null,
-    onOpenMetadataEditor: ((com.amresalehin.emregallery.metadata.UnifiedMediaMetadata) -> Unit)? = null,
+    onOpenMetadataExplorer: ((com.amresalehin.emre.metadata.UnifiedMediaMetadata) -> Unit)? = null,
+    onOpenMetadataEditor: ((com.amresalehin.emre.metadata.UnifiedMediaMetadata) -> Unit)? = null,
     onOpenMetadataUndoHistory: (() -> Unit)? = null,
     onPrivacyShare: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -1712,10 +1712,10 @@ fun ActionsTabContent(
         TesseractModel.FAST
     }
     val ocrInventory by remember(appContext) {
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryFlow(appContext)
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.modelInventoryFlow(appContext)
     }.collectAsStateWithLifecycle()
-    val sharedOcrPreparingKey by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.preparingKey.collectAsStateWithLifecycle()
-    val ocrRestoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val sharedOcrPreparingKey by com.amresalehin.emre.ai.ocr.OcrSyncEvents.preparingKey.collectAsStateWithLifecycle()
+    val ocrRestoreVersion by com.amresalehin.emre.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     var ocrResumeTick by remember { mutableIntStateOf(0) }
     val ocrLifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(ocrLifecycleOwner) {
@@ -1737,25 +1737,25 @@ fun ActionsTabContent(
         ?.takeIf { it.startsWith("tess:${viewerTesseractModel.id}:") }
         ?.removePrefix("tess:${viewerTesseractModel.id}:")
 
-    val ocrModelInventoryVersion by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryVersion.collectAsStateWithLifecycle()
-    val syncedVlmOcrModelId by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collectAsStateWithLifecycle()
+    val ocrModelInventoryVersion by com.amresalehin.emre.ai.ocr.OcrSyncEvents.modelInventoryVersion.collectAsStateWithLifecycle()
+    val syncedVlmOcrModelId by com.amresalehin.emre.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collectAsStateWithLifecycle()
 
     LaunchedEffect(appContext, ocrModelInventoryVersion, ocrRestoreVersion, ocrResumeTick) {
         withContext(Dispatchers.IO) {
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
         }
     }
 
     suspend fun prepareViewerTesseractLanguage(code: String): Boolean {
         if (code in readyViewerTesseractLanguages.orEmpty()) return true
-        val prepKey = com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.tesseractPreparingKey(viewerTesseractModel, code)
+        val prepKey = com.amresalehin.emre.ai.ocr.OcrSyncEvents.tesseractPreparingKey(viewerTesseractModel, code)
         if (sharedOcrPreparingKey != null && sharedOcrPreparingKey != prepKey) return false
 
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.setPreparingKey(prepKey)
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.setPreparingKey(prepKey)
         return try {
             withContext(Dispatchers.IO) {
                 TesseractOcr.prepareLanguages(appContext, listOf(code), viewerTesseractModel)
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
             }
             true
         } catch (err: Exception) {
@@ -1763,15 +1763,15 @@ fun ActionsTabContent(
             detailsState.ocrError = err.message ?: "Failed to install language data"
             false
         } finally {
-            if (com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.setPreparingKey(null)
+            if (com.amresalehin.emre.ai.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.setPreparingKey(null)
             }
         }
     }
     val isProcessingActive by FaceProcessingCoordinator.isProcessingActive.collectAsStateWithLifecycle()
     val isBusy = isProcessingActive || FaceProcessingCoordinator.isBusy(context)
-    val noteStore = remember(context) { com.amresalehin.emregallery.core.catalog.MediaNoteStore.getInstance(context.applicationContext) }
-    val noteDataVersion by com.amresalehin.emregallery.core.catalog.MediaNoteEvents.dataVersion.collectAsStateWithLifecycle()
+    val noteStore = remember(context) { com.amresalehin.emre.core.catalog.MediaNoteStore.getInstance(context.applicationContext) }
+    val noteDataVersion by com.amresalehin.emre.core.catalog.MediaNoteEvents.dataVersion.collectAsStateWithLifecycle()
     var hasSavedNote by remember(item.uri) { mutableStateOf(false) }
     LaunchedEffect(item.uri, noteDataVersion) {
         hasSavedNote = withContext(Dispatchers.IO) {
@@ -1879,13 +1879,13 @@ fun ActionsTabContent(
                 }
                 suspend fun prepareViewerVlmOcrModel(model: VlmOcrModel): Boolean {
                     if (model.id in readyVlmOcrModels.orEmpty()) return true
-                    val prepKey = com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.vlmOcrPreparingKey(model.id)
+                    val prepKey = com.amresalehin.emre.ai.ocr.OcrSyncEvents.vlmOcrPreparingKey(model.id)
                     if (sharedOcrPreparingKey != null && sharedOcrPreparingKey != prepKey) return false
-                    com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.setPreparingKey(prepKey)
+                    com.amresalehin.emre.ai.ocr.OcrSyncEvents.setPreparingKey(prepKey)
                     return try {
                         withContext(Dispatchers.IO) {
                             VlmModelManager.downloadModel(appContext, model)
-                            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
+                            com.amresalehin.emre.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
                         }
                         true
                     } catch (err: Exception) {
@@ -1893,21 +1893,21 @@ fun ActionsTabContent(
                         detailsState.vlmOcrError = err.message ?: "Failed to download ${model.shortName}"
                         false
                     } finally {
-                        if (com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
-                            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.setPreparingKey(null)
+                        if (com.amresalehin.emre.ai.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
+                            com.amresalehin.emre.ai.ocr.OcrSyncEvents.setPreparingKey(null)
                         }
                     }
                 }
                 suspend fun prepareViewerPpOcrPack(pack: PpOcrV5ScriptPack): Boolean {
                     val familyCode = pack.modelFamily.code
                     if (familyCode in readyPpOcrPacks.orEmpty()) return true
-                    val prepKey = com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.ppOcrPreparingKey(familyCode)
+                    val prepKey = com.amresalehin.emre.ai.ocr.OcrSyncEvents.ppOcrPreparingKey(familyCode)
                     if (sharedOcrPreparingKey != null && sharedOcrPreparingKey != prepKey) return false
-                    com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.setPreparingKey(prepKey)
+                    com.amresalehin.emre.ai.ocr.OcrSyncEvents.setPreparingKey(prepKey)
                     return try {
                         withContext(Dispatchers.IO) {
                             PpOcrV5ModelManager.prepareCoreAndPacks(appContext, listOf(pack))
-                            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
+                            com.amresalehin.emre.ai.ocr.OcrSyncEvents.refreshModelInventory(appContext)
                         }
                         true
                     } catch (err: Exception) {
@@ -1915,8 +1915,8 @@ fun ActionsTabContent(
                         detailsState.ocrError = err.message ?: "Failed to install ${pack.title}"
                         false
                     } finally {
-                        if (com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
-                            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.setPreparingKey(null)
+                        if (com.amresalehin.emre.ai.ocr.OcrSyncEvents.preparingKey.value == prepKey) {
+                            com.amresalehin.emre.ai.ocr.OcrSyncEvents.setPreparingKey(null)
                         }
                     }
                 }
@@ -2011,7 +2011,7 @@ fun ActionsTabContent(
                         outlinedRow = false
                     ) {
                         SegmentOption(
-                            text = "Deep Read",
+                            text = "VLM OCR",
                             isSelected = isVlmOcr,
                             onClick = {
                                 if (!detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage) {
@@ -2163,7 +2163,7 @@ fun ActionsTabContent(
                         rowModifier = Modifier.testTag("viewer_ocr_languages_mlkit_row"),
                         spacing = 8.dp
                     ) {
-                        com.amresalehin.emregallery.ai.ocr.MlKitLanguage.entries.forEach { language ->
+                        com.amresalehin.emre.ai.ocr.MlKitLanguage.entries.forEach { language ->
                             val selected = language.code in detailsState.mlKitLanguages
                             LanguageChip(
                                 label = language.title,
@@ -2257,7 +2257,7 @@ fun ActionsTabContent(
                         modifier = Modifier.padding(top = 2.dp)
                     )
                     detailsState.selectedOcrResults
-                        .filter { it.status == com.amresalehin.emregallery.ai.ocr.OcrResultStatus.FAILED }
+                        .filter { it.status == com.amresalehin.emre.ai.ocr.OcrResultStatus.FAILED }
                         .forEach { failedResult ->
                             ExtractedTextCard(
                                 result = failedResult,
@@ -2278,11 +2278,11 @@ fun ActionsTabContent(
                 val sourceOcrText = detailsState.ocrText
                 if (sourceOcrText.isNotBlank()) {
                     val ocrAiPrefs = remember(context) {
-                        com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context.applicationContext)
+                        com.amresalehin.emre.core.preferences.PreferencesRepository.getInstance(context.applicationContext)
                     }
                     val ocrAiConfig by ocrAiPrefs
-                        .aiConfigFor(com.amresalehin.emregallery.core.preferences.AiFeatureSlot.OCR_DEEP_READ)
-                        .collectAsStateWithLifecycle(initialValue = com.amresalehin.emregallery.core.preferences.AiConfig())
+                        .aiConfigFor(com.amresalehin.emre.core.preferences.AiFeatureSlot.OCR_VLM)
+                        .collectAsStateWithLifecycle(initialValue = com.amresalehin.emre.core.preferences.AiConfig())
                     val installedAiOcrModel = remember(ocrInventory.installedAiOcrModelId) {
                         ocrInventory.installedAiOcrModelId?.let { VlmOcrModel.fromId(it) }
                     }

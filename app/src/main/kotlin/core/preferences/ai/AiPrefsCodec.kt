@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -64,7 +64,7 @@ internal object AiPreferencesKeysAndCodec {
     fun profilesOf(context: Context, prefs: androidx.datastore.preferences.core.Preferences): List<AiProviderProfile> {
         val stored = storedProfilesOf(prefs)
         val onDevice = runCatching {
-            com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+            com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
         }.getOrDefault(emptyList())
         return stored + onDevice
     }

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect

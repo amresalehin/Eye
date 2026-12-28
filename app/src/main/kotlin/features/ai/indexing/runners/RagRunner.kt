@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.ai.indexing.runners
+package com.amresalehin.emre.ai.indexing.runners
 
 import android.os.Process
 import android.util.Log
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_KNOWLEDGE
-import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.notes.KnowledgeLinkEvents
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.TASK_KNOWLEDGE
+import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.notes.KnowledgeLinkEvents
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext

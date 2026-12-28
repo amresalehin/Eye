@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -10,10 +10,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.gallery.albums.filterDeviceFolderMediaProgressively
-import com.amresalehin.emregallery.gallery.albums.matchesDeviceFolderPath
-import com.amresalehin.emregallery.gallery.albums.normalizeDeviceFolderPath
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.gallery.albums.filterDeviceFolderMediaProgressively
+import com.amresalehin.emre.gallery.albums.matchesDeviceFolderPath
+import com.amresalehin.emre.gallery.albums.normalizeDeviceFolderPath
+import com.amresalehin.emre.navigation.Destination
 
 data class PreparedFolderCollection(
     val folderPath: String,

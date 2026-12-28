@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import android.content.Context
 import android.os.Environment
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.MediaNoteStore
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaNoteStore
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import java.io.File
 import java.util.Locale
 
@@ -237,7 +237,7 @@ object SidecarSyncManager {
         writeMode: MetadataWriteMode = MetadataWriteMode.AUTO
     ): MetadataEditPatch? {
         val dir = resolveStorageDir(item.relativePath) ?: return null
-        val candidates = com.amresalehin.emregallery.core.catalog.MediaCaptureDateResolver.takeoutSidecarNames(item.name)
+        val candidates = com.amresalehin.emre.core.catalog.MediaCaptureDateResolver.takeoutSidecarNames(item.name)
         val jsonFile = candidates.asSequence()
             .map { File(dir, it) }
             .firstOrNull { it.isFile && it.canRead() }

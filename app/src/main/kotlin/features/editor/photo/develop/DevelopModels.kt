@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.develop
+package com.amresalehin.emre.imagestudio.develop
 
 import androidx.compose.runtime.Immutable
 import org.json.JSONArray

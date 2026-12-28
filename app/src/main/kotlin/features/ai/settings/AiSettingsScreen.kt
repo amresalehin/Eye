@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.settings
+package com.amresalehin.emre.ai.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -80,20 +80,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiProviderProfile
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiProviderProfile
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.ai.client.*
 
 enum class AiSettingsDestination(val title: String) {
     HUB("AI"),
@@ -103,7 +103,7 @@ enum class AiSettingsDestination(val title: String) {
     ASK_EMRE("Ask Emre"),
     RESEARCH("Research"),
     BOOKMARKS("Bookmarks"),
-    OCR_DEEP_READ("OCR & Deep Read"),
+    OCR_VLM("OCR & VLM"),
     GRAPH("Graph"),
     SPEECH("Speech"),
     KNOWLEDGE_INDEXING("Knowledge Indexing")
@@ -263,9 +263,9 @@ fun AiSettingsScreen(
                     AiCardDivider()
                     AiNavRow(
                         icon = Icons.Filled.TextFields,
-                        title = "OCR & Deep Read",
-                        trailingValue = assignedName(AiFeatureSlot.OCR_DEEP_READ),
-                        onClick = { destination = AiSettingsDestination.OCR_DEEP_READ },
+                        title = "OCR & VLM",
+                        trailingValue = assignedName(AiFeatureSlot.OCR_VLM),
+                        onClick = { destination = AiSettingsDestination.OCR_VLM },
                         modifier = Modifier.testTag("ai_nav_ocr_deep_read")
                     )
                     AiCardDivider()
@@ -344,9 +344,9 @@ fun AiSettingsScreen(
             bottomBar = topLevelBottomBar
         )
 
-        AiSettingsDestination.OCR_DEEP_READ -> AiOcrScreen(
+        AiSettingsDestination.OCR_VLM -> AiOcrScreen(
             configuredProviders = configuredProviders,
-            assignedProviderId = featureAssignments[AiFeatureSlot.OCR_DEEP_READ],
+            assignedProviderId = featureAssignments[AiFeatureSlot.OCR_VLM],
             defaultProvider = defaultProvider,
             prefs = prefs,
             onBack = navigateBack,
@@ -523,7 +523,7 @@ private fun AiBottomNavigationBar(
         Triple(AiSettingsDestination.ASK_EMRE, "Ask", Icons.Outlined.Search),
         Triple(AiSettingsDestination.RESEARCH, "Research", Icons.Outlined.Tune),
         Triple(AiSettingsDestination.BOOKMARKS, "Bookmarks", Icons.Filled.Language),
-        Triple(AiSettingsDestination.OCR_DEEP_READ, "OCR", Icons.Filled.TextFields),
+        Triple(AiSettingsDestination.OCR_VLM, "OCR", Icons.Filled.TextFields),
         Triple(AiSettingsDestination.GRAPH, "Graph", Icons.Outlined.Layers),
         Triple(AiSettingsDestination.SPEECH, "Speech", Icons.Outlined.Audiotrack)
     )

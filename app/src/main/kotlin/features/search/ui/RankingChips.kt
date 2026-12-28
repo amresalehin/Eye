@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.gallery.map.CustomPlaceStore
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.gallery.map.CustomPlaceStore
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
 import java.util.Locale
-import com.amresalehin.emregallery.gallery.map.CustomMapPlace
+import com.amresalehin.emre.gallery.map.CustomMapPlace
 
 /**
  * Scoring, similarity normalization, and dynamic entity chip extraction for search results.

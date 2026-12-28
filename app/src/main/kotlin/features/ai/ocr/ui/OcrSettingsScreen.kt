@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
@@ -32,17 +32,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
-import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,9 +111,9 @@ fun OcrSettingsScreen(
         }
     }
 
-    val ocrDataVersion by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.dataVersion.collectAsState()
-    val modelInventoryVersion by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
-    val syncedVlmOcrModelId by com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collectAsState()
+    val ocrDataVersion by com.amresalehin.emre.ai.ocr.OcrSyncEvents.dataVersion.collectAsState()
+    val modelInventoryVersion by com.amresalehin.emre.ai.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
+    val syncedVlmOcrModelId by com.amresalehin.emre.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collectAsState()
 
     LaunchedEffect(currentModel, currentEngine, ocrDataVersion, modelInventoryVersion, syncedVlmOcrModelId) {
         selectedVlmOcrModel = VlmModelManager.getSelectedModel(context)
@@ -162,7 +162,7 @@ fun OcrSettingsScreen(
                         )
                         Text(
                             when {
-                                isVlmOcr -> "Deep Read (${selectedVlmOcrModel.shortName})"
+                                isVlmOcr -> "VLM OCR (${selectedVlmOcrModel.shortName})"
                                 isPpOcr -> "PP-OCRv5 Mobile (ONNX Runtime)"
                                 isMlKit -> "Google ML Kit (Multi-Language)"
                                 else -> "Tesseract Neural Engine"
@@ -254,7 +254,7 @@ fun OcrSettingsScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "Choose between Deep Read (VLM), PP-OCRv5 Mobile, Google ML Kit, or Tesseract LSTM.",
+                    "Choose between VLM OCR, PP-OCRv5 Mobile, Google ML Kit, or Tesseract LSTM.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
@@ -276,7 +276,7 @@ fun OcrSettingsScreen(
                     selectedOption = selectedEngineOption,
                     labelFor = {
                         when (it) {
-                            VlmOcrEngine.ENGINE_ID -> "Deep Read"
+                            VlmOcrEngine.ENGINE_ID -> "VLM OCR"
                             PpOcrV5Engine.ENGINE_ID -> "PP-OCRv5"
                             "google_mlkit" -> "ML Kit"
                             else -> "Tesseract"
@@ -319,7 +319,7 @@ fun OcrSettingsScreen(
             }
 
             if (isVlmOcr) {
-                // Tier-2 Deep Read model cards render directly below.
+                // Tier-2 VLM OCR model cards render directly below.
             } else if (isPpOcr) {
                 item {
                     ElevatedCard(
@@ -1014,11 +1014,11 @@ fun OcrSettingsScreen(
                 }
             }
 
-            // Tier 2: Optional On-Device "Deep Read" VLM Add-on
+            // Tier 2: Optional On-Device "VLM OCR" VLM Add-on
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "Tier 2: Deep Read (Optional On-Device VLM)",
+                        "Tier 2: VLM OCR (Optional On-Device VLM)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -1084,7 +1084,7 @@ fun OcrSettingsScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete Deep Read model")
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete VLM OCR model")
                             }
                             else -> IconButton(
                                 enabled = downloadingVlmOcrModel == null,
@@ -1121,7 +1121,7 @@ fun OcrSettingsScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = "Download Deep Read model")
+                                Icon(Icons.Default.Download, contentDescription = "Download VLM OCR model")
                             }
                         }
                     }
@@ -1144,8 +1144,8 @@ fun OcrSettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val ocrActive = com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.taskStates.value[
-                            com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.TASK_OCR
+                        val ocrActive = com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.taskStates.value[
+                            com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.TASK_OCR
                         ]?.running == true
                         if (ocrActive) {
                             actionMessageIsError = true

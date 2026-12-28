@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.engine
+package com.amresalehin.emre.people.engine
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment

@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.notes.KnowledgeLinkEvents
-import com.amresalehin.emregallery.notes.KnowledgeLinkStore
-import com.amresalehin.emregallery.notes.KnowledgeUri
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.notes.KnowledgeLinkEvents
+import com.amresalehin.emre.notes.KnowledgeLinkStore
+import com.amresalehin.emre.notes.KnowledgeUri
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
 
 internal object WebClipperTrashManager : WebClipperTrashContract {
 

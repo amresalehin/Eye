@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import androidx.exifinterface.media.ExifInterface
 import java.io.File

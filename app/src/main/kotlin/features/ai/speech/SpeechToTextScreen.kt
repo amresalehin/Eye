@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.speech
+package com.amresalehin.emre.ai.speech
 
 import android.Manifest
 import android.content.ClipData
@@ -136,7 +136,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 
 private enum class SpeechStudioTab(val label: String, val icon: ImageVector) {
     TRANSCRIBE("Transcribe", Icons.Outlined.Audiotrack),
@@ -601,7 +601,7 @@ fun SpeechToTextScreen(
                     )
                 }
                 val result = if (isDevicePrimary && liveFallbackText.isNotBlank()) {
-                    com.amresalehin.emregallery.ai.speech.SpeechTranscriptResult(
+                    com.amresalehin.emre.ai.speech.SpeechTranscriptResult(
                         text = liveFallbackText.trim(),
                         engineUsed = liveEngineLabel
                     )
@@ -610,7 +610,7 @@ fun SpeechToTextScreen(
                     if (primary.text.isNotBlank()) {
                         primary
                     } else if (liveFallbackText.isNotBlank()) {
-                        com.amresalehin.emregallery.ai.speech.SpeechTranscriptResult(
+                        com.amresalehin.emre.ai.speech.SpeechTranscriptResult(
                             text = liveFallbackText.trim(),
                             engineUsed = liveEngineLabel
                         )

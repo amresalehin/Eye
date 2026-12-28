@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
-import com.amresalehin.emregallery.core.preferences.ShieldsFingerprintingMode
+import com.amresalehin.emre.core.preferences.ShieldsFingerprintingMode
 
 /** Cosmetic CSS hiding, scriptlet injection, fingerprinting defense, YouTube cleanup, and reader-mode scripts. */
 internal object AdBlockCosmeticScripts {
@@ -36,7 +36,7 @@ internal object AdBlockCosmeticScripts {
             .replace("'", "\\'")
             .replace("</style", "<\\/style", ignoreCase = true)
         return "(function(){try{" +
-            "var id='emre-brave-cosmetic';" +
+            "var id='emre-shields-cosmetic';" +
             "var s=document.getElementById(id);" +
             "if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s);}" +
             "s.textContent='$escapedCss';" +
@@ -109,7 +109,7 @@ internal object AdBlockCosmeticScripts {
             "#related,#comments,ytm-comment-section-renderer,.ytp-ce-element,.ytp-endscreen-content," +
             "ytm-promoted-sparkles-web-renderer,ytd-merch-shelf-renderer{display:none!important;}"
         val escaped = css.replace("'", "\\'")
-        return "(function(){try{var id='emre-brave-yt-clean';var s=document.getElementById(id);" +
+        return "(function(){try{var id='emre-shields-yt-clean';var s=document.getElementById(id);" +
             "if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s);}" +
             "s.textContent='$escaped';}catch(e){}})();"
     }
@@ -143,7 +143,7 @@ internal object AdBlockCosmeticScripts {
      */
     fun getReaderModeScript(): String =
         "(function(){try{" +
-            "var existing=document.getElementById('emre-brave-reader');" +
+            "var existing=document.getElementById('emre-shields-reader');" +
             "if(existing){existing.remove();document.body.style.overflow='';return;}" +
             "var title=document.title||'Article';" +
             "var root=document.querySelector('article,main,[role=main],.post-content,.article-content')||document.body;" +
@@ -154,7 +154,7 @@ internal object AdBlockCosmeticScripts {
             "if(!paras){paras='<p>'+(document.body.innerText||'').slice(0,12000).replace(/</g,'&lt;')+'</p>';}" +
             "var dark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;" +
             "var bg=dark?'#101010':'#FFFFFF';var fg=dark?'#F0F0F0':'#101010';" +
-            "var ov=document.createElement('div');ov.id='emre-brave-reader';" +
+            "var ov=document.createElement('div');ov.id='emre-shields-reader';" +
             "ov.style.cssText='position:fixed;inset:0;z-index:2147483647;overflow-y:auto;background:'+bg+';color:'+fg+';padding:24px 20px 64px;font-family:Georgia,serif;line-height:1.7;font-size:18px;';" +
             "ov.innerHTML='<div style=\"max-width:680px;margin:0 auto;\">'+" +
             "'<div style=\"display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;font-family:sans-serif;\">'+" +

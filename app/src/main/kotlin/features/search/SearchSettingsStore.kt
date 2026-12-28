@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow

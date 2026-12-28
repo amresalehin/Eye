@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Box
@@ -43,9 +43,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.files.explorer.FileTypeIconBadge
-import com.amresalehin.emregallery.files.explorer.resolveFileExtensionBadge
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.files.explorer.FileTypeIconBadge
+import com.amresalehin.emre.files.explorer.resolveFileExtensionBadge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

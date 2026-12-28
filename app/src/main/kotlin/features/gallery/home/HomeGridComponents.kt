@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import android.net.Uri
 import androidx.compose.animation.core.*
@@ -78,7 +78,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Size
 import coil.size.Precision
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
@@ -100,10 +100,10 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.core.media.ThumbnailBoundsTracker
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.trackThumbnailBounds
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.media.ThumbnailBoundsTracker
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.trackThumbnailBounds
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 
 val LocalPhotoStackCounts = androidx.compose.runtime.compositionLocalOf<Map<String, Int>> { emptyMap() }
 
@@ -226,7 +226,7 @@ internal fun PrefetchUpcomingMediaThumbnails(
                 // briefly so speculative prefetch never steals Coil fetcher slots from the viewport.
                 if (fastJump) {
                     delay(80)
-                } else if (com.amresalehin.emregallery.core.media.ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
+                } else if (com.amresalehin.emre.core.media.ThumbnailPrewarmManager.hasActiveVisibleRequests()) {
                     delay(40)
                 }
                 val effectiveAhead = if (fastJump) minOf(prefetchCount, 12) else prefetchCount
@@ -253,13 +253,13 @@ internal fun PrefetchUpcomingMediaThumbnails(
 
                 // Move filesystem stat / SHA-256 / MIME checks off the main thread.
                 val toWarm = withContext(Dispatchers.Default) {
-                    val hasVisible = com.amresalehin.emregallery.core.media.ThumbnailPrewarmManager.hasActiveVisibleRequests()
+                    val hasVisible = com.amresalehin.emre.core.media.ThumbnailPrewarmManager.hasActiveVisibleRequests()
                     window.filter { item ->
                         val version = ThumbnailUtils.thumbnailVersionToken(item)
                         val cacheId = "${item.uri}|$version"
                         cacheId !in prefetchedUris &&
                             !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri, version) &&
-                            (!hasVisible || com.amresalehin.emregallery.core.media.PreparedThumbnailCache.hasPreparedFileFast(
+                            (!hasVisible || com.amresalehin.emre.core.media.PreparedThumbnailCache.hasPreparedFileFast(
                                 context = appContext,
                                 uri = item.uri,
                                 widthPx = tileWidthPx,
@@ -3254,7 +3254,7 @@ fun MosaicMediaItem(
                 delay(500L * (videoRetryState.attempt + 1))
                 // Evict any bad prepared WebP before retrying so the extractor regenerates it.
                 withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.core.media.PreparedThumbnailCache.invalidatePrepared(
+                    com.amresalehin.emre.core.media.PreparedThumbnailCache.invalidatePrepared(
                         context = context,
                         uri = item.uri,
                         widthPx = thumbnailSizePx,

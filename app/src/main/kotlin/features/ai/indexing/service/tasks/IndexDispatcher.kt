@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.amresalehin.emregallery.ai.indexing.service.IndexingStateStore
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -17,22 +17,22 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal object IndexingServiceCommandDispatcher {
 
-    const val ACTION_PAUSE = "com.amresalehin.emregallery.indexing.PAUSE"
-    const val ACTION_RESUME = "com.amresalehin.emregallery.indexing.RESUME"
-    const val ACTION_CANCEL = "com.amresalehin.emregallery.indexing.CANCEL"
+    const val ACTION_PAUSE = "com.amresalehin.emre.indexing.PAUSE"
+    const val ACTION_RESUME = "com.amresalehin.emre.indexing.RESUME"
+    const val ACTION_CANCEL = "com.amresalehin.emre.indexing.CANCEL"
 
-    const val ACTION_START_OCR = "com.amresalehin.emregallery.indexing.START_OCR"
-    const val ACTION_START_FACE = "com.amresalehin.emregallery.indexing.START_FACE"
-    const val ACTION_START_LOCATION = "com.amresalehin.emregallery.indexing.START_LOCATION"
-    const val ACTION_DOWNLOAD_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_MODEL"
-    const val ACTION_START_AI = "com.amresalehin.emregallery.indexing.START_AI"
-    const val ACTION_START_SEMANTIC = "com.amresalehin.emregallery.indexing.START_SEMANTIC"
-    const val ACTION_DOWNLOAD_SEMANTIC_MODEL = "com.amresalehin.emregallery.indexing.DOWNLOAD_SEMANTIC_MODEL"
-    const val ACTION_START_KNOWLEDGE = "com.amresalehin.emregallery.indexing.START_KNOWLEDGE"
-    const val ACTION_START_SPEECH = "com.amresalehin.emregallery.indexing.START_SPEECH"
-    const val ACTION_START_VISUAL_GRAPH = "com.amresalehin.emregallery.indexing.START_VISUAL_GRAPH"
-    const val ACTION_START_BOOKMARKS = "com.amresalehin.emregallery.indexing.START_BOOKMARKS"
-    const val ACTION_STATUS = "com.amresalehin.emregallery.indexing.STATUS"
+    const val ACTION_START_OCR = "com.amresalehin.emre.indexing.START_OCR"
+    const val ACTION_START_FACE = "com.amresalehin.emre.indexing.START_FACE"
+    const val ACTION_START_LOCATION = "com.amresalehin.emre.indexing.START_LOCATION"
+    const val ACTION_DOWNLOAD_MODEL = "com.amresalehin.emre.indexing.DOWNLOAD_MODEL"
+    const val ACTION_START_AI = "com.amresalehin.emre.indexing.START_AI"
+    const val ACTION_START_SEMANTIC = "com.amresalehin.emre.indexing.START_SEMANTIC"
+    const val ACTION_DOWNLOAD_SEMANTIC_MODEL = "com.amresalehin.emre.indexing.DOWNLOAD_SEMANTIC_MODEL"
+    const val ACTION_START_KNOWLEDGE = "com.amresalehin.emre.indexing.START_KNOWLEDGE"
+    const val ACTION_START_SPEECH = "com.amresalehin.emre.indexing.START_SPEECH"
+    const val ACTION_START_VISUAL_GRAPH = "com.amresalehin.emre.indexing.START_VISUAL_GRAPH"
+    const val ACTION_START_BOOKMARKS = "com.amresalehin.emre.indexing.START_BOOKMARKS"
+    const val ACTION_STATUS = "com.amresalehin.emre.indexing.STATUS"
 
     const val EXTRA_LANGUAGES = "languages"
     const val EXTRA_MLKIT_LANGUAGES = "mlkit_languages"

@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -11,7 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

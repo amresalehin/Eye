@@ -1,16 +1,16 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.files.explorer.FileCategory
-import com.amresalehin.emregallery.files.explorer.FileEntry
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.files.explorer.FileCategory
+import com.amresalehin.emre.files.explorer.FileEntry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
-import com.amresalehin.emregallery.files.explorer.FileViewerMode
+import com.amresalehin.emre.core.catalog.EmreMediaFilter
+import com.amresalehin.emre.files.explorer.FileViewerMode
 
 class EmreNavigationAndFilterTest {
 

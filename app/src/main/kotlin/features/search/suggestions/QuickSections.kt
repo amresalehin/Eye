@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
 import android.widget.Toast
@@ -56,11 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.NamedColorFilter
-import com.amresalehin.emregallery.notes.KnowledgeUri
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeHit
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.NamedColorFilter
+import com.amresalehin.emre.notes.KnowledgeUri
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeHit
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -68,7 +68,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.random.Random
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 data class SearchRediscoverItem(
     val media: MediaItem,

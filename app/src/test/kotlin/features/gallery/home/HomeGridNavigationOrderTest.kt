@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue

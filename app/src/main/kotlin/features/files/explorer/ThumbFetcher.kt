@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import android.content.Context
 import android.content.pm.PackageManager
@@ -22,7 +22,7 @@ import coil.fetch.Fetcher
 import coil.key.Keyer
 import coil.request.Options
 import coil.size.Dimension
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -47,9 +47,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollStateScrollbar
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.gallery.home.HomeFastScrollStateScrollbar
 
 /**
  * Full-screen Round Sync–style Remote Details & Storage Quota subscreen.

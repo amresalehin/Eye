@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 import java.security.SecureRandom
 import java.text.SimpleDateFormat

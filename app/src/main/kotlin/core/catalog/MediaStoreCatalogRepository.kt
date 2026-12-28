@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 import android.content.ContentResolver
 import android.content.ContentUris
@@ -166,7 +166,7 @@ class MediaStoreCatalogRepository(
             }
 
             if (allRemovedUris.isNotEmpty()) {
-                com.amresalehin.emregallery.core.ui.cleanupDeletedMediaIndexes(context, allRemovedUris)
+                com.amresalehin.emre.core.ui.cleanupDeletedMediaIndexes(context, allRemovedUris)
             }
 
             val items = if (!anyDatabaseMutation && previousItems.isNotEmpty()) {

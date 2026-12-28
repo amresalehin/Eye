@@ -1,28 +1,28 @@
-package com.amresalehin.emregallery.imagestudio
+package com.amresalehin.emre.imagestudio
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.net.Uri
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopEngine
-import com.amresalehin.emregallery.imagestudio.engine.ImageBitmapIO
-import com.amresalehin.emregallery.imagestudio.engine.ImageCodecAndColor
-import com.amresalehin.emregallery.imagestudio.engine.ImageCollageComposer
-import com.amresalehin.emregallery.imagestudio.engine.ImageFilterProcessor
-import com.amresalehin.emregallery.imagestudio.engine.ImageMarkupProcessor
-import com.amresalehin.emregallery.imagestudio.engine.ImageTransformProcessor
-import com.amresalehin.emregallery.imagestudio.engine.ImageWatermarkProcessor
-import com.amresalehin.emregallery.imagestudio.engine.StudioPdfProcessor
-import com.amresalehin.emregallery.imagestudio.engine.StudioStorageExporter
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopEngine
+import com.amresalehin.emre.imagestudio.engine.ImageBitmapIO
+import com.amresalehin.emre.imagestudio.engine.ImageCodecAndColor
+import com.amresalehin.emre.imagestudio.engine.ImageCollageComposer
+import com.amresalehin.emre.imagestudio.engine.ImageFilterProcessor
+import com.amresalehin.emre.imagestudio.engine.ImageMarkupProcessor
+import com.amresalehin.emre.imagestudio.engine.ImageTransformProcessor
+import com.amresalehin.emre.imagestudio.engine.ImageWatermarkProcessor
+import com.amresalehin.emre.imagestudio.engine.StudioPdfProcessor
+import com.amresalehin.emre.imagestudio.engine.StudioStorageExporter
 
 /**
  * Pure Android-native image processing & MediaStore persistence facade for Emre's
- * bundled Image Toolbox suite.
+ * bundled Image Studio suite.
  *
  * Delegates domain-specific processing to cohesive internal engines under
- * [com.amresalehin.emregallery.imagestudio.engine] while preserving
+ * [com.amresalehin.emre.imagestudio.engine] while preserving
  * 100% source and binary compatibility for all callers.
  *
  * Uses zero third-party native dependencies so APK size, 16 KB page alignment, R8 shrinking,

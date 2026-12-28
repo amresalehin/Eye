@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
@@ -22,12 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
-import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.EmreNavigationState
-import com.amresalehin.emregallery.navigation.SearchStage
-import com.amresalehin.emregallery.people.ui.PeopleTab
-import com.amresalehin.emregallery.search.shouldExitSearchToOriginOnBack
+import com.amresalehin.emre.browser.downloader.DownloaderViewMode
+import com.amresalehin.emre.navigation.Destination
+import com.amresalehin.emre.navigation.EmreNavigationState
+import com.amresalehin.emre.navigation.SearchStage
+import com.amresalehin.emre.people.ui.PeopleTab
+import com.amresalehin.emre.search.shouldExitSearchToOriginOnBack
 
 /**
  * Propagates whether the enclosing persistent screen host is currently eligible to

@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.gallery.collections
+package com.amresalehin.emre.gallery.collections
 
-import com.amresalehin.emregallery.ai.embeddings.QuantizedVector
-import com.amresalehin.emregallery.ai.embeddings.SemanticVectorMath
+import com.amresalehin.emre.ai.embeddings.QuantizedVector
+import com.amresalehin.emre.ai.embeddings.SemanticVectorMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.gallery.locked.*
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.gallery.locked.*
 
 class PhotoStackEngineTest {
 

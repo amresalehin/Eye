@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.content.Context
 import android.os.Build
@@ -6,10 +6,10 @@ import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
-import com.amresalehin.emregallery.core.media.ExtractionSource
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
-import com.amresalehin.emregallery.core.preferences.ShieldsCookieBlockingMode
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.core.media.ExtractionSource
+import com.amresalehin.emre.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.preferences.ShieldsCookieBlockingMode
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener

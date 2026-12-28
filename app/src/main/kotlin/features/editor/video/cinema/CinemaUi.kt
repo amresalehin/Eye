@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.video.cinema
+package com.amresalehin.emre.video.cinema
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -49,16 +49,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.imagestudio.ToolboxAdaptivePillRow
-import com.amresalehin.emregallery.imagestudio.ToolboxPillChip
-import com.amresalehin.emregallery.imagestudio.ToolboxSliderRow
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.imagestudio.StudioAdaptivePillRow
+import com.amresalehin.emre.imagestudio.StudioPillChip
+import com.amresalehin.emre.imagestudio.StudioSliderRow
 import kotlin.math.abs
 import kotlin.math.min
 
 /**
  * Minimalist monochrome Compose UI for Emre Cinema (FilmCraft video engine).
- * Follows Emre Gallery's design system: borderless CircleShape pills, 18.dp surfaceContainerLow
+ * Follows Emre's design system: borderless CircleShape pills, 18.dp surfaceContainerLow
  * cards, Icons.Outlined.*, and zero explanatory clutter.
  */
 
@@ -124,14 +124,14 @@ fun EmreFilmGradeControls(
             spacing = 8.dp,
             outlinedRow = true,
         ) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Copy",
                 selected = false,
                 icon = Icons.Outlined.ContentCopy,
                 onClick = onCopyRecipe,
             )
             if (copiedRecipeJson != null) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Paste",
                     selected = false,
                     icon = Icons.Outlined.AutoAwesome,
@@ -139,7 +139,7 @@ fun EmreFilmGradeControls(
                 )
             }
             if (!grade.isIdentity || !filmSpec.vfx.isIdentity) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Reset",
                     selected = false,
                     icon = Icons.Outlined.Restore,
@@ -156,7 +156,7 @@ fun EmreFilmGradeControls(
         }
 
         // Sub-section pills
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = CinemaGradeSubTab.entries,
             label = { it.label },
             selected = { subTab == it },
@@ -169,7 +169,7 @@ fun EmreFilmGradeControls(
         when (subTab) {
             CinemaGradeSubTab.PRESETS -> {
                 CinemaCard {
-                    ToolboxAdaptivePillRow(
+                    StudioAdaptivePillRow(
                         items = FilmPresetCategory.entries,
                         label = { it.label },
                         selected = { presetCategory == it },
@@ -178,7 +178,7 @@ fun EmreFilmGradeControls(
                     val presets = remember(presetCategory) {
                         EmreFilmPresets.ALL.filter { it.category == presetCategory }
                     }
-                    ToolboxAdaptivePillRow(
+                    StudioAdaptivePillRow(
                         items = presets,
                         label = { it.name },
                         selected = { grade.activePresetId == it.id },
@@ -200,7 +200,7 @@ fun EmreFilmGradeControls(
                     )
                     val activePreset = EmreFilmPresets.ALL.firstOrNull { it.id == grade.activePresetId }
                     if (activePreset != null) {
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Look Strength",
                             value = grade.presetIntensity,
                             valueRange = 0f..100f,
@@ -225,7 +225,7 @@ fun EmreFilmGradeControls(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                     )
-                    ToolboxAdaptivePillRow(
+                    StudioAdaptivePillRow(
                         items = FilmLogProfile.entries,
                         label = { it.label },
                         selected = { grade.logProfile == it },
@@ -234,7 +234,7 @@ fun EmreFilmGradeControls(
                         },
                     )
                     if (grade.logProfile != FilmLogProfile.NONE) {
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "De-Log Mix",
                             value = grade.logStrength,
                             valueRange = 0f..100f,
@@ -257,14 +257,14 @@ fun EmreFilmGradeControls(
                         spacing = 8.dp,
                         outlinedRow = true,
                     ) {
-                        ToolboxPillChip(
+                        StudioPillChip(
                             label = grade.customLutName ?: "Import LUT",
                             selected = grade.customLutUri != null,
                             icon = Icons.Outlined.Add,
                             onClick = onPickLutFile,
                         )
                         if (grade.customLutUri != null) {
-                            ToolboxPillChip(
+                            StudioPillChip(
                                 label = "Clear",
                                 selected = false,
                                 icon = Icons.Outlined.Close,
@@ -279,7 +279,7 @@ fun EmreFilmGradeControls(
                         }
                     }
                     if (grade.customLutUri != null) {
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "LUT Intensity",
                             value = grade.lutIntensity,
                             valueRange = 0f..100f,
@@ -300,42 +300,42 @@ fun EmreFilmGradeControls(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Exposure",
                         value = grade.exposure,
                         valueRange = -2.5f..2.5f,
                         valueText = "%+.2f EV".format(grade.exposure),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(exposure = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Contrast",
                         value = grade.contrast,
                         valueRange = -100f..100f,
                         valueText = "%+.0f".format(grade.contrast),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(contrast = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Highlights",
                         value = grade.highlights,
                         valueRange = -100f..100f,
                         valueText = "%+.0f".format(grade.highlights),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(highlights = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Shadows",
                         value = grade.shadows,
                         valueRange = -100f..100f,
                         valueText = "%+.0f".format(grade.shadows),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(shadows = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Whites",
                         value = grade.whites,
                         valueRange = -100f..100f,
                         valueText = "%+.0f".format(grade.whites),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(whites = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Blacks",
                         value = grade.blacks,
                         valueRange = -100f..100f,
@@ -350,28 +350,28 @@ fun EmreFilmGradeControls(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Temperature",
                         value = grade.temperature,
                         valueRange = -100f..100f,
                         valueText = "%+.0f".format(grade.temperature),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(temperature = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Tint",
                         value = grade.tint,
                         valueRange = -100f..100f,
                         valueText = "%+.0f".format(grade.tint),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(tint = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Vibrance",
                         value = grade.vibrance,
                         valueRange = -100f..100f,
                         valueText = "%+.0f".format(grade.vibrance),
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(vibrance = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Saturation",
                         value = grade.saturation,
                         valueRange = 0f..200f,
@@ -406,14 +406,14 @@ fun EmreFilmGradeControls(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ToolboxAdaptivePillRow(
+                        StudioAdaptivePillRow(
                             items = FilmCurveChannel.entries,
                             label = { it.label },
                             selected = { activeCurveChannel == it },
                             onClick = { activeCurveChannel = it },
                             modifier = Modifier.weight(1f),
                         )
-                        ToolboxPillChip(
+                        StudioPillChip(
                             label = "Reset",
                             selected = false,
                             onClick = {
@@ -443,21 +443,21 @@ fun EmreFilmGradeControls(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Faded Film",
                         value = grade.fadedFilm,
                         valueRange = 0f..100f,
                         valueText = "${grade.fadedFilm.toInt()}%",
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(fadedFilm = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Silver Retention",
                         value = grade.bleachBypass,
                         valueRange = 0f..100f,
                         valueText = "${grade.bleachBypass.toInt()}%",
                         onValueChange = { onFilmSpecChange(filmSpec.copy(grade = grade.copy(bleachBypass = it))) },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Cinema Vignette",
                         value = filmSpec.vfx.vignetteAmount,
                         valueRange = 0f..100f,
@@ -474,7 +474,7 @@ fun EmreFilmGradeControls(
                         fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                     )
-                    ToolboxAdaptivePillRow(
+                    StudioAdaptivePillRow(
                         items = FilmLetterboxAspect.entries,
                         label = { it.label },
                         selected = { filmSpec.vfx.letterbox == it },
@@ -482,7 +482,7 @@ fun EmreFilmGradeControls(
                             onFilmSpecChange(filmSpec.copy(vfx = filmSpec.vfx.copy(letterbox = lb)))
                         },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Video Fade In",
                         value = filmSpec.vfx.fadeInVideoMs / 1000f,
                         valueRange = 0f..3f,
@@ -491,7 +491,7 @@ fun EmreFilmGradeControls(
                             onFilmSpecChange(filmSpec.copy(vfx = filmSpec.vfx.copy(fadeInVideoMs = (it * 1000f).toLong())))
                         },
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Video Fade Out",
                         value = filmSpec.vfx.fadeOutVideoMs / 1000f,
                         valueRange = 0f..3f,
@@ -527,14 +527,14 @@ fun EmreFilmGradeControls(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ToolboxAdaptivePillRow(
+                        StudioAdaptivePillRow(
                             items = FilmScopeKind.entries,
                             label = { it.label },
                             selected = { activeScopeKind == it },
                             onClick = { activeScopeKind = it },
                             modifier = Modifier.weight(1f),
                         )
-                        ToolboxPillChip(
+                        StudioPillChip(
                             label = "Sample",
                             selected = false,
                             onClick = onRefreshScopes,
@@ -575,28 +575,28 @@ private fun WheelCard(
         ) {
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
             if (!wheel.isIdentity) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Reset",
                     selected = false,
                     onClick = { onChange(FilmColorWheel()) },
                 )
             }
         }
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Hue",
             value = wheel.hueDeg,
             valueRange = 0f..360f,
             valueText = "${wheel.hueDeg.toInt()}°",
             onValueChange = { onChange(wheel.copy(hueDeg = it)) },
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Tint",
             value = wheel.strength,
             valueRange = 0f..100f,
             valueText = "${wheel.strength.toInt()}%",
             onValueChange = { onChange(wheel.copy(strength = it)) },
         )
-        ToolboxSliderRow(
+        StudioSliderRow(
             label = "Luma",
             value = wheel.luma,
             valueRange = -100f..100f,
@@ -873,24 +873,24 @@ fun EmreFilmAudioDspControls(
             ) {
                 Text("Mastering", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
                 if (!audioDsp.isIdentity) {
-                    ToolboxPillChip(label = "Reset", selected = false, onClick = { onChange(FilmAudioDspSpec()) })
+                    StudioPillChip(label = "Reset", selected = false, onClick = { onChange(FilmAudioDspSpec()) })
                 }
             }
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Gain",
                 value = audioDsp.gainDb,
                 valueRange = -24f..18f,
                 valueText = "%+.1f dB".format(audioDsp.gainDb),
                 onValueChange = { onChange(audioDsp.copy(gainDb = it)) },
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Audio Fade In",
                 value = audioDsp.fadeInMs / 1000f,
                 valueRange = 0f..5f,
                 valueText = "%.1fs".format(audioDsp.fadeInMs / 1000f),
                 onValueChange = { onChange(audioDsp.copy(fadeInMs = (it * 1000f).toLong())) },
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Audio Fade Out",
                 value = audioDsp.fadeOutMs / 1000f,
                 valueRange = 0f..5f,
@@ -898,7 +898,7 @@ fun EmreFilmAudioDspControls(
                 onValueChange = { onChange(audioDsp.copy(fadeOutMs = (it * 1000f).toLong())) },
             )
             Text("Loudness Target", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = FilmLoudnessTarget.entries,
                 label = { it.label },
                 selected = { audioDsp.loudnessTarget == it },
@@ -908,34 +908,34 @@ fun EmreFilmAudioDspControls(
 
         CinemaCard {
             Text("EQ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = hpOptions,
                 label = { if (it == 0) "HPF Off" else "${it}Hz" },
                 selected = { audioDsp.highPassHz == it },
                 onClick = { onChange(audioDsp.copy(highPassHz = it)) },
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Low",
                 value = audioDsp.eqLowDb,
                 valueRange = -12f..12f,
                 valueText = "%+.1f dB".format(audioDsp.eqLowDb),
                 onValueChange = { onChange(audioDsp.copy(eqLowDb = it)) },
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Mid",
                 value = audioDsp.eqMidDb,
                 valueRange = -12f..12f,
                 valueText = "%+.1f dB".format(audioDsp.eqMidDb),
                 onValueChange = { onChange(audioDsp.copy(eqMidDb = it)) },
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "High",
                 value = audioDsp.eqHighDb,
                 valueRange = -12f..12f,
                 valueText = "%+.1f dB".format(audioDsp.eqHighDb),
                 onValueChange = { onChange(audioDsp.copy(eqHighDb = it)) },
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Voice Clarity",
                 value = audioDsp.voiceClarity,
                 valueRange = 0f..100f,
@@ -946,7 +946,7 @@ fun EmreFilmAudioDspControls(
 
         CinemaCard {
             Text("Dynamics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Comp Threshold",
                 value = audioDsp.compressorThresholdDb,
                 valueRange = -36f..0f,
@@ -954,7 +954,7 @@ fun EmreFilmAudioDspControls(
                 onValueChange = { onChange(audioDsp.copy(compressorThresholdDb = it)) },
             )
             if (audioDsp.compressorThresholdDb <= -0.5f) {
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Comp Ratio",
                     value = audioDsp.compressorRatio,
                     valueRange = 1.5f..12f,
@@ -962,7 +962,7 @@ fun EmreFilmAudioDspControls(
                     onValueChange = { onChange(audioDsp.copy(compressorRatio = it)) },
                 )
             }
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Limiter Ceiling",
                 value = audioDsp.limiterCeilingDb,
                 valueRange = -6f..0f,
@@ -970,7 +970,7 @@ fun EmreFilmAudioDspControls(
                 onValueChange = { onChange(audioDsp.copy(limiterCeilingDb = it)) },
             )
             if (hasBgm) {
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "BGM Volume",
                     value = audioDsp.bgmVolume,
                     valueRange = 0f..1.5f,
@@ -1009,7 +1009,7 @@ fun EmreFilmCaptionsControls(
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Import",
                 selected = false,
                 icon = Icons.Outlined.Add,
@@ -1017,7 +1017,7 @@ fun EmreFilmCaptionsControls(
             )
         }
 
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = FilmCaptionStyle.entries,
             label = { it.label },
             selected = { filmSpec.captionStyle == it },
@@ -1055,7 +1055,7 @@ fun EmreFilmCaptionsControls(
                 ),
                 modifier = Modifier.weight(1f),
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Add",
                 selected = newCueText.isNotBlank(),
                 onClick = {
@@ -1144,21 +1144,21 @@ fun EmreFilmTimecodeAndMarkersCard(
                 spacing = 8.dp,
                 outlinedRow = true,
             ) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "-1f",
                     selected = false,
                     onClick = {
                         onSeekTo(EmreFilmCaptionsAndTime.stepFrames(currentPositionMs, -1, filmSpec.frameRate, durationMs))
                     },
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "+1f",
                     selected = false,
                     onClick = {
                         onSeekTo(EmreFilmCaptionsAndTime.stepFrames(currentPositionMs, +1, filmSpec.frameRate, durationMs))
                     },
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Mark",
                     selected = false,
                     icon = Icons.Outlined.Add,
@@ -1175,7 +1175,7 @@ fun EmreFilmTimecodeAndMarkersCard(
             }
         }
 
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = FilmFrameRate.entries,
             label = { "${it.label} fps" },
             selected = { filmSpec.frameRate == it },
@@ -1183,7 +1183,7 @@ fun EmreFilmTimecodeAndMarkersCard(
         )
 
         if (filmSpec.markers.isNotEmpty()) {
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = filmSpec.markers,
                 label = { "${it.label} · ${EmreFilmCaptionsAndTime.formatTimecode(it.timeMs, filmSpec.frameRate)}" },
                 selected = { abs(it.timeMs - currentPositionMs) < 120L },

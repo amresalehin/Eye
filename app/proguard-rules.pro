@@ -13,7 +13,7 @@
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
--keep class com.amresalehin.emregallery.browser.web.BrowserMediaExtractor$EmreMediaBridge {
+-keep class com.amresalehin.emre.browser.web.BrowserMediaExtractor$EmreMediaBridge {
     public <init>(...);
     @android.webkit.JavascriptInterface public *;
 }
@@ -21,12 +21,12 @@
 # Chaquopy Python SDK & Kotlin <-> Python JNI reflective bridges
 -keep class com.chaquo.python.** { *; }
 -dontwarn com.chaquo.python.**
--keep class com.amresalehin.emregallery.browser.downloader.PythonProgressBridge {
+-keep class com.amresalehin.emre.browser.downloader.PythonProgressBridge {
     public <init>(...);
     public void onProgress(long, long, long);
     *;
 }
--keep class com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer {
+-keep class com.amresalehin.emre.browser.downloader.AndroidMediaMuxer {
     public static ** INSTANCE;
     public static boolean hasAudioTrack(java.io.File);
     public static boolean hasVideoTrack(java.io.File);
@@ -34,10 +34,10 @@
     public static boolean muxVideoAndAudio(java.io.File, java.io.File, java.io.File);
     *;
 }
--keep class com.amresalehin.emregallery.browser.downloader.GalleryDlEngine { *; }
+-keep class com.amresalehin.emre.browser.downloader.GalleryDlEngine { *; }
 
-# Deep Read Tier-2 llama.cpp JNI bridge
--keep class com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge {
+# VLM OCR Tier-2 llama.cpp JNI bridge
+-keep class com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge {
     native <methods>;
     *;
 }
@@ -46,10 +46,10 @@
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
--keep class com.amresalehin.emregallery.browser.downloader.MediaDownloadWorker {
+-keep class com.amresalehin.emre.browser.downloader.MediaDownloadWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
--keep class com.amresalehin.emregallery.bookmarks.WebClipWorker {
+-keep class com.amresalehin.emre.bookmarks.WebClipWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
@@ -100,7 +100,7 @@
 }
 
 # Background OCR WorkManager worker
--keep class com.amresalehin.emregallery.ai.ocr.OcrBackgroundWorker {
+-keep class com.amresalehin.emre.ai.ocr.OcrBackgroundWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
@@ -121,26 +121,26 @@
 -dontwarn com.adobe.internal.xmp.**
 
 # File Explorer background foreground service
--keep class com.amresalehin.emregallery.files.explorer.FileTransferService {
+-keep class com.amresalehin.emre.files.explorer.FileTransferService {
     public <init>();
 }
 
 # Real Phil Harvey ExifTool Perl JNI bridge
--keep class com.amresalehin.emregallery.metadata.RealExifToolBridge {
+-keep class com.amresalehin.emre.metadata.RealExifToolBridge {
     private static native int nativeRunExifTool(java.lang.String, java.lang.String, java.lang.String, java.lang.String);
 }
 
 # Bundled Rclone librclone JNI bridge
--keep class com.amresalehin.emregallery.files.rclone.RcloneNativeBridge {
+-keep class com.amresalehin.emre.files.rclone.RcloneNativeBridge {
     native <methods>;
     *;
 }
--keep class com.amresalehin.emregallery.files.rclone.RcloneTransferService {
+-keep class com.amresalehin.emre.files.rclone.RcloneTransferService {
     public <init>();
 }
 
 # Bundled Brave adblock-rust JNI bridge
--keep class com.amresalehin.emregallery.browser.adblock.AdBlockNative {
+-keep class com.amresalehin.emre.browser.adblock.AdBlockNative {
     native <methods>;
     *;
 }
@@ -153,9 +153,9 @@
 
 
 # Keep JNI streaming callback interface for llama_ocr_jni.cpp
--keep interface com.amresalehin.emregallery.ai.ocr.vlm.LlamaTokenCallback {
+-keep interface com.amresalehin.emre.ai.ocr.vlm.LlamaTokenCallback {
     public boolean onToken(java.lang.String);
 }
--keep class * implements com.amresalehin.emregallery.ai.ocr.vlm.LlamaTokenCallback {
+-keep class * implements com.amresalehin.emre.ai.ocr.vlm.LlamaTokenCallback {
     public boolean onToken(java.lang.String);
 }

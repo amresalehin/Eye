@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 import org.json.JSONArray
 import org.json.JSONObject

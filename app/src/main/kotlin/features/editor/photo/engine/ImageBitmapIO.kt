@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -7,8 +7,8 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.imagestudio.ResizeConvertOptions
-import com.amresalehin.emregallery.imagestudio.ResizeMode
+import com.amresalehin.emre.imagestudio.ResizeConvertOptions
+import com.amresalehin.emre.imagestudio.ResizeMode
 import java.io.File
 import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 
 /**
  * Safe EXIF-aware bitmap decoding, software-config conversion, and resize math
- * shared across Image Toolbox processors.
+ * shared across Image Studio processors.
  */
 internal object ImageBitmapIO {
 

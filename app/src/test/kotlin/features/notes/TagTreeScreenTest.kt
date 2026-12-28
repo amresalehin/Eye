@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
-import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
+import com.amresalehin.emre.core.catalog.MetadataNameNormalizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.ai.agent.*
+import com.amresalehin.emre.ai.agent.*
 
 class TagTreeScreenTest {
 

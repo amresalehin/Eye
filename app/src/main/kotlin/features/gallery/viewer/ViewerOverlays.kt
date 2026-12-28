@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -50,7 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,9 +79,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import java.io.File
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.gallery.albums.CollectionTile
-import com.amresalehin.emregallery.people.ui.PeopleSheetSearchField
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.gallery.albums.CollectionTile
+import com.amresalehin.emre.people.ui.PeopleSheetSearchField
 
 /**
  * Top action bar with back, share, favorite, and more options.

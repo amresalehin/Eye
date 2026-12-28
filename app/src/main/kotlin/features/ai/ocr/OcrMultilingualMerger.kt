@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import java.util.Locale
 import kotlin.math.max

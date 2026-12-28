@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
-import com.amresalehin.emregallery.imagestudio.CropShape
-import com.amresalehin.emregallery.imagestudio.GridSplitOptions
-import com.amresalehin.emregallery.imagestudio.TransformState
+import com.amresalehin.emre.imagestudio.CropShape
+import com.amresalehin.emre.imagestudio.GridSplitOptions
+import com.amresalehin.emre.imagestudio.TransformState
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min

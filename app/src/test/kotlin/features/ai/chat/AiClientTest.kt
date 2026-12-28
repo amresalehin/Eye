@@ -1,18 +1,18 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.search.AiFilter
-import com.amresalehin.emregallery.core.preferences.MediaCollectionsPreferencesManager
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.SearchEngine
-import com.amresalehin.emregallery.search.SearchFilterState
-import com.amresalehin.emregallery.search.SearchSortMode
-import com.amresalehin.emregallery.search.SuggestionType
-import com.amresalehin.emregallery.core.preferences.AiConfig
+import com.amresalehin.emre.search.AiFilter
+import com.amresalehin.emre.core.preferences.MediaCollectionsPreferencesManager
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.SearchEngine
+import com.amresalehin.emre.search.SearchFilterState
+import com.amresalehin.emre.search.SearchSortMode
+import com.amresalehin.emre.search.SuggestionType
+import com.amresalehin.emre.core.preferences.AiConfig
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
@@ -33,8 +33,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileOutputStream
-import com.amresalehin.emregallery.ai.client.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.client.*
+import com.amresalehin.emre.ai.settings.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -131,7 +131,7 @@ class AiClientTest {
         assertEquals("http://ollama:11434/v1", config.normalizedBaseUrl)
         assertTrue(config.hasCredentials)
         assertTrue(
-            com.amresalehin.emregallery.core.preferences.AiProviderProfile(
+            com.amresalehin.emre.core.preferences.AiProviderProfile(
                 name = "Ollama",
                 baseUrl = "http://ollama:11434",
                 modelId = "qwen2.5vl:3b"
@@ -405,7 +405,7 @@ class AiClientTest {
     fun analysisPrompt_includesGpsAndNamedPeopleOnlyWhenAvailable() {
         val prompt = client.buildAnalysisPrompt(
             AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
-            com.amresalehin.emregallery.ai.client.AiPromptMediaMetadata(
+            com.amresalehin.emre.ai.client.AiPromptMediaMetadata(
                 fileName = "family.jpg",
                 localPath = "/storage/emulated/0/DCIM/Camera/family.jpg",
                 dateTime = "2026-12-04 09:30:00 IST",
@@ -423,7 +423,7 @@ class AiClientTest {
 
         val promptWithoutOptionalMetadata = client.buildAnalysisPrompt(
             AiConfig.DEFAULT_ANALYSIS_PROMPT_TEMPLATE,
-            com.amresalehin.emregallery.ai.client.AiPromptMediaMetadata(
+            com.amresalehin.emre.ai.client.AiPromptMediaMetadata(
                 fileName = "plain.jpg",
                 localPath = "Pictures/plain.jpg",
                 dateTime = "Not available"

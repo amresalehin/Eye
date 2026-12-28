@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.metadata.RealExifToolBridge
+import com.amresalehin.emre.metadata.RealExifToolBridge
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer

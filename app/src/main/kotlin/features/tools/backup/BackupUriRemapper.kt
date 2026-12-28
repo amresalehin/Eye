@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale

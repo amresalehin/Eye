@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.ui
+package com.amresalehin.emre.people.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -10,12 +10,12 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.snapshotFlow
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeSlideSelectionController
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.HomeSlideSelectionController
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.rememberScrollState
@@ -31,16 +31,16 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.testTag
-import com.amresalehin.emregallery.core.catalog.RandomSortOrder
-import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.gallery.home.PrefetchUpcomingMediaThumbnails
-import com.amresalehin.emregallery.gallery.home.SectionSelectAllHeader
-import com.amresalehin.emregallery.gallery.home.normalizeHomeGridStyle
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.catalog.RandomSortOrder
+import com.amresalehin.emre.gallery.home.HomeViewOptionsBottomSheet
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.gallery.home.PrefetchUpcomingMediaThumbnails
+import com.amresalehin.emre.gallery.home.SectionSelectAllHeader
+import com.amresalehin.emre.gallery.home.normalizeHomeGridStyle
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureModifier
-import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
+import com.amresalehin.emre.gallery.home.rememberSlideSelectionGestureModifier
+import com.amresalehin.emre.gallery.home.rememberSlideSelectionTargetModifier
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.background
@@ -112,7 +112,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import com.amresalehin.emregallery.navigation.GalleryFloatingSnackbarHost
+import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -145,28 +145,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.core.ui.shouldInterceptPeopleBack
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.ui.EmreMicIcon
+import com.amresalehin.emre.core.ui.rememberVoiceInputController
+import com.amresalehin.emre.core.ui.shouldInterceptPeopleBack
 import androidx.compose.foundation.lazy.LazyColumn
-import com.amresalehin.emregallery.people.data.CoAppearanceSummary
-import com.amresalehin.emregallery.people.data.CorrectionEntry
+import com.amresalehin.emre.people.data.CoAppearanceSummary
+import com.amresalehin.emre.people.data.CorrectionEntry
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.data.FaceStoreEvents
-import com.amresalehin.emregallery.people.data.MergeSuggestion
-import com.amresalehin.emregallery.people.data.PersonFact
-import com.amresalehin.emregallery.people.data.PersonRelation
-import com.amresalehin.emregallery.people.data.PersonRelationType
-import com.amresalehin.emregallery.people.data.PersonReviewSuggestion
-import com.amresalehin.emregallery.people.data.PersonSummary
-import com.amresalehin.emregallery.people.data.StoredFace
-import com.amresalehin.emregallery.backup.BackupRestoreEvents
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.FaceStoreEvents
+import com.amresalehin.emre.people.data.MergeSuggestion
+import com.amresalehin.emre.people.data.PersonFact
+import com.amresalehin.emre.people.data.PersonRelation
+import com.amresalehin.emre.people.data.PersonRelationType
+import com.amresalehin.emre.people.data.PersonReviewSuggestion
+import com.amresalehin.emre.people.data.PersonSummary
+import com.amresalehin.emre.people.data.StoredFace
+import com.amresalehin.emre.backup.BackupRestoreEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -175,9 +175,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.BoxWithConstraints
-import com.amresalehin.emregallery.gallery.home.JustifiedMosaicRow
-import com.amresalehin.emregallery.gallery.home.TrueMosaicRow
-import com.amresalehin.emregallery.gallery.home.packTrueMosaicRows
+import com.amresalehin.emre.gallery.home.JustifiedMosaicRow
+import com.amresalehin.emre.gallery.home.TrueMosaicRow
+import com.amresalehin.emre.gallery.home.packTrueMosaicRows
 
 private enum class PersonPhotoFilter(val label: String) {
     ALL("All"),
@@ -475,7 +475,7 @@ fun PeopleScreen(
     LaunchedEffect(visiblePeople, activeEngineId, isVisible) {
         if (!isVisible || visiblePeople.isEmpty()) return@LaunchedEffect
         delay(250L)
-        com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
+        com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
             context = context,
             people = visiblePeople,
             fallbackEngineId = activeEngineId
@@ -1582,7 +1582,7 @@ private fun PeopleGridView(
                         .collectLatest { lastVisible ->
                             val start = (lastVisible + 1).coerceAtLeast(0)
                             if (start < filtered.size) {
-                                com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
+                                com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
                                     context = appCtx,
                                     people = filtered.subList(start, filtered.size)
                                 )
@@ -2482,7 +2482,7 @@ private fun PersonDetailView(
                 LaunchedEffect(person.id, orderedFaces) {
                     if (orderedFaces.isNotEmpty()) {
                         delay(250L)
-                        com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmFaceThumbnailsAsync(
+                        com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmFaceThumbnailsAsync(
                             context = appCtx,
                             faces = orderedFaces
                         )

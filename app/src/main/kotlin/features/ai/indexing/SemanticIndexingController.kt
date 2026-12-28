@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -43,7 +43,7 @@ internal class SemanticIndexingController(
                 )
             )
         }
-        com.amresalehin.emregallery.notes.KnowledgeLinkEvents.notifyChanged()
+        com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged()
         onRefreshCounts()
     }
 
@@ -178,17 +178,17 @@ internal class SemanticIndexingController(
                 runtime.semanticStore.clearForModel(profile.visionModelId)
                 runtime.knowledgeStore.clearForModel(profile.knowledgeModelId)
                 runCatching {
-                    com.amresalehin.emregallery.ai.constellation.EmbeddingGraphCacheStore
+                    com.amresalehin.emre.ai.constellation.EmbeddingGraphCacheStore
                         .getInstance(context)
                         .clearAll()
                 }
-                com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.clearFastFingerprintCache()
-                com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.invalidateCountCache()
+                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.clearFastFingerprintCache()
+                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.invalidateCountCache()
                 IndexingStatusCountsCache.clear(context)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_KNOWLEDGE)
             }
-            com.amresalehin.emregallery.notes.KnowledgeLinkEvents.notifyChanged()
+            com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged()
             onRefreshCounts()
         }
     }
@@ -205,7 +205,7 @@ internal class SemanticIndexingController(
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC_MODEL)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_KNOWLEDGE)
             }
-            com.amresalehin.emregallery.notes.KnowledgeLinkEvents.notifyChanged()
+            com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged()
             onRefreshCounts()
         }
     }

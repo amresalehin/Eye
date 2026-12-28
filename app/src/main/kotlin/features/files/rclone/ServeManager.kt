@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import android.content.Context
 import android.net.Uri
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

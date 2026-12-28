@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.develop
+package com.amresalehin.emre.imagestudio.develop
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -46,10 +46,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.imagestudio.ToolboxAdaptivePillRow
-import com.amresalehin.emregallery.imagestudio.ToolboxPillChip
-import com.amresalehin.emregallery.imagestudio.ToolboxSliderRow
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.imagestudio.StudioAdaptivePillRow
+import com.amresalehin.emre.imagestudio.StudioPillChip
+import com.amresalehin.emre.imagestudio.StudioSliderRow
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -108,13 +108,13 @@ internal fun EmreDevelopControls(
             spacing = 8.dp,
             outlinedRow = true
         ) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Auto",
                 selected = false,
                 icon = Icons.Outlined.AutoAwesome,
                 onClick = onAutoDevelop
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "B&W",
                 selected = settings.treatment == DevelopTreatment.BLACK_AND_WHITE,
                 onClick = {
@@ -126,21 +126,21 @@ internal fun EmreDevelopControls(
                     onChange(settings.copy(treatment = next))
                 }
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Copy",
                 selected = false,
                 icon = Icons.Outlined.ContentCopy,
                 onClick = onCopyRecipe
             )
             if (hasCopiedRecipe) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Paste",
                     selected = false,
                     onClick = onPasteRecipe
                 )
             }
             if (!settings.isIdentity) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Reset",
                     selected = false,
                     icon = Icons.Outlined.Restore,
@@ -150,7 +150,7 @@ internal fun EmreDevelopControls(
         }
 
         // Develop Section Selector Pills
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = DevelopSection.entries,
             label = { it.label },
             selected = { activeSection == it },
@@ -361,7 +361,7 @@ private fun PresetsSection(
     }
 
     DevelopSectionCard {
-        ToolboxAdaptivePillRow(
+        StudioAdaptivePillRow(
             items = categories,
             label = { it },
             selected = { selectedCategory == it },
@@ -374,13 +374,13 @@ private fun PresetsSection(
             spacing = 8.dp,
             outlinedRow = true
         ) {
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Original",
                 selected = settings.activePresetId == null && settings.isIdentity,
                 onClick = { onChange(EmreDevelopSettings()) }
             )
             filtered.forEach { preset ->
-                ToolboxPillChip(
+                StudioPillChip(
                     label = preset.name,
                     selected = settings.activePresetId == preset.id,
                     onClick = {
@@ -391,7 +391,7 @@ private fun PresetsSection(
         }
 
         if (activePreset != null) {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Amount",
                 value = settings.presetAmount,
                 valueRange = 0f..200f,
@@ -412,14 +412,14 @@ private fun LightSection(
     val light = settings.light
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Exposure",
                 value = light.exposure,
                 valueRange = -3.0f..3.0f,
                 valueText = String.format(Locale.US, "%+.2f EV", light.exposure),
                 onValueChange = { onChange(settings.copy(light = light.copy(exposure = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Contrast",
                 value = light.contrast,
                 valueRange = -100f..100f,
@@ -428,28 +428,28 @@ private fun LightSection(
             )
         }
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Highlights",
                 value = light.highlights,
                 valueRange = -100f..100f,
                 valueText = "${light.highlights.roundToInt()}",
                 onValueChange = { onChange(settings.copy(light = light.copy(highlights = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Shadows",
                 value = light.shadows,
                 valueRange = -100f..100f,
                 valueText = "${light.shadows.roundToInt()}",
                 onValueChange = { onChange(settings.copy(light = light.copy(shadows = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Whites",
                 value = light.whites,
                 valueRange = -100f..100f,
                 valueText = "${light.whites.roundToInt()}",
                 onValueChange = { onChange(settings.copy(light = light.copy(whites = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Blacks",
                 value = light.blacks,
                 valueRange = -100f..100f,
@@ -481,7 +481,7 @@ private fun ColorSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DevelopSectionCard {
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = wbPresets,
                 label = { it.label },
                 selected = { wb.preset == it },
@@ -499,7 +499,7 @@ private fun ColorSection(
                     onChange(settings.copy(wb = nextWb))
                 }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Temp",
                 value = wb.tempK,
                 valueRange = 2000f..12000f,
@@ -508,7 +508,7 @@ private fun ColorSection(
                     onChange(settings.copy(wb = wb.copy(preset = WhiteBalancePreset.CUSTOM, tempK = it)))
                 }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Tint",
                 value = wb.tint,
                 valueRange = -100f..100f,
@@ -519,14 +519,14 @@ private fun ColorSection(
             )
         }
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Vibrance",
                 value = color.vibrance,
                 valueRange = -100f..100f,
                 valueText = "${color.vibrance.roundToInt()}",
                 onValueChange = { onChange(settings.copy(color = color.copy(vibrance = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Saturation",
                 value = color.saturation,
                 valueRange = -100f..100f,
@@ -554,7 +554,7 @@ private fun ToneCurveSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ToolboxAdaptivePillRow(
+                StudioAdaptivePillRow(
                     items = CurveChannel.entries,
                     label = { it.label },
                     selected = { activeChannel == it },
@@ -564,7 +564,7 @@ private fun ToneCurveSection(
                 )
                 if (!ToneCurveSettings.isIdentityPoints(points)) {
                     Spacer(Modifier.size(8.dp))
-                    ToolboxPillChip(
+                    StudioPillChip(
                         label = "Reset",
                         selected = false,
                         onClick = {
@@ -584,28 +584,28 @@ private fun ToneCurveSection(
         }
 
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Highlights",
                 value = curve.parametricHighlights,
                 valueRange = -100f..100f,
                 valueText = "${curve.parametricHighlights.roundToInt()}",
                 onValueChange = { onChange(settings.copy(curve = curve.copy(parametricHighlights = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Lights",
                 value = curve.parametricLights,
                 valueRange = -100f..100f,
                 valueText = "${curve.parametricLights.roundToInt()}",
                 onValueChange = { onChange(settings.copy(curve = curve.copy(parametricLights = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Darks",
                 value = curve.parametricDarks,
                 valueRange = -100f..100f,
                 valueText = "${curve.parametricDarks.roundToInt()}",
                 onValueChange = { onChange(settings.copy(curve = curve.copy(parametricDarks = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Shadows",
                 value = curve.parametricShadows,
                 valueRange = -100f..100f,
@@ -744,7 +744,7 @@ private fun ColorMixerSection(
         if (isBw) {
             ColorMixerBand.entries.forEach { band ->
                 val v = mixer.bwWeight(band)
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = band.label,
                     value = v,
                     valueRange = -100f..100f,
@@ -805,21 +805,21 @@ private fun ColorMixerSection(
             }
 
             val adj = mixer.band(activeBand)
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "${activeBand.label} Hue",
                 value = adj.hue,
                 valueRange = -100f..100f,
                 valueText = "${adj.hue.roundToInt()}",
                 onValueChange = { onChange(settings.copy(mixer = mixer.withBand(activeBand, adj.copy(hue = it)))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "${activeBand.label} Saturation",
                 value = adj.saturation,
                 valueRange = -100f..100f,
                 valueText = "${adj.saturation.roundToInt()}",
                 onValueChange = { onChange(settings.copy(mixer = mixer.withBand(activeBand, adj.copy(saturation = it)))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "${activeBand.label} Luminance",
                 value = adj.luminance,
                 valueRange = -100f..100f,
@@ -842,7 +842,7 @@ private fun ColorGradingSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DevelopSectionCard {
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = GradingWheelKind.entries,
                 label = { it.label },
                 selected = { activeWheel == it },
@@ -869,7 +869,7 @@ private fun ColorGradingSection(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Hue",
                         value = wheel.hue,
                         valueRange = 0f..360f,
@@ -878,7 +878,7 @@ private fun ColorGradingSection(
                             onChange(settings.copy(grading = grading.withWheel(activeWheel, wheel.copy(hue = it))))
                         }
                     )
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Saturation",
                         value = wheel.saturation,
                         valueRange = 0f..100f,
@@ -890,7 +890,7 @@ private fun ColorGradingSection(
                 }
             }
 
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Luminance",
                 value = wheel.luminance,
                 valueRange = -100f..100f,
@@ -902,14 +902,14 @@ private fun ColorGradingSection(
         }
 
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Blending",
                 value = grading.blending,
                 valueRange = 0f..100f,
                 valueText = "${grading.blending.roundToInt()}",
                 onValueChange = { onChange(settings.copy(grading = grading.copy(blending = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Balance",
                 value = grading.balance,
                 valueRange = -100f..100f,
@@ -1015,21 +1015,21 @@ private fun EffectsSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Texture",
                 value = effects.texture,
                 valueRange = -100f..100f,
                 valueText = "${effects.texture.roundToInt()}",
                 onValueChange = { onChange(settings.copy(effects = effects.copy(texture = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Clarity",
                 value = effects.clarity,
                 valueRange = -100f..100f,
                 valueText = "${effects.clarity.roundToInt()}",
                 onValueChange = { onChange(settings.copy(effects = effects.copy(clarity = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Dehaze",
                 value = effects.dehaze,
                 valueRange = -100f..100f,
@@ -1039,7 +1039,7 @@ private fun EffectsSection(
         }
 
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Vignette",
                 value = vignette.amount,
                 valueRange = -100f..100f,
@@ -1047,35 +1047,35 @@ private fun EffectsSection(
                 onValueChange = { onChange(settings.copy(vignette = vignette.copy(amount = it))) }
             )
             if (!vignette.isIdentity) {
-                ToolboxAdaptivePillRow(
+                StudioAdaptivePillRow(
                     items = VignetteStyle.entries,
                     label = { it.label },
                     selected = { vignette.style == it },
                     minItemWidth = 76.dp,
                     onClick = { onChange(settings.copy(vignette = vignette.copy(style = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Midpoint",
                     value = vignette.midpoint,
                     valueRange = 0f..100f,
                     valueText = "${vignette.midpoint.roundToInt()}",
                     onValueChange = { onChange(settings.copy(vignette = vignette.copy(midpoint = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Roundness",
                     value = vignette.roundness,
                     valueRange = -100f..100f,
                     valueText = "${vignette.roundness.roundToInt()}",
                     onValueChange = { onChange(settings.copy(vignette = vignette.copy(roundness = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Feather",
                     value = vignette.feather,
                     valueRange = 0f..100f,
                     valueText = "${vignette.feather.roundToInt()}",
                     onValueChange = { onChange(settings.copy(vignette = vignette.copy(feather = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Highlights",
                     value = vignette.highlights,
                     valueRange = 0f..100f,
@@ -1086,7 +1086,7 @@ private fun EffectsSection(
         }
 
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Grain",
                 value = grain.amount,
                 valueRange = 0f..100f,
@@ -1094,14 +1094,14 @@ private fun EffectsSection(
                 onValueChange = { onChange(settings.copy(grain = grain.copy(amount = it))) }
             )
             if (!grain.isIdentity) {
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Size",
                     value = grain.size,
                     valueRange = 0f..100f,
                     valueText = "${grain.size.roundToInt()}",
                     onValueChange = { onChange(settings.copy(grain = grain.copy(size = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Roughness",
                     value = grain.roughness,
                     valueRange = 0f..100f,
@@ -1121,7 +1121,7 @@ private fun DetailSection(
     val detail = settings.detail
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Sharpen",
                 value = detail.sharpenAmount,
                 valueRange = 0f..150f,
@@ -1129,21 +1129,21 @@ private fun DetailSection(
                 onValueChange = { onChange(settings.copy(detail = detail.copy(sharpenAmount = it))) }
             )
             if (detail.sharpenAmount >= 0.5f) {
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Radius",
                     value = detail.sharpenRadius,
                     valueRange = 0.5f..3.0f,
                     valueText = String.format(Locale.US, "%.1f", detail.sharpenRadius),
                     onValueChange = { onChange(settings.copy(detail = detail.copy(sharpenRadius = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Detail",
                     value = detail.sharpenDetail,
                     valueRange = 0f..100f,
                     valueText = "${detail.sharpenDetail.roundToInt()}",
                     onValueChange = { onChange(settings.copy(detail = detail.copy(sharpenDetail = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Masking",
                     value = detail.sharpenMasking,
                     valueRange = 0f..100f,
@@ -1153,14 +1153,14 @@ private fun DetailSection(
             }
         }
         DevelopSectionCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Luminance NR",
                 value = detail.luminanceNr,
                 valueRange = 0f..100f,
                 valueText = "${detail.luminanceNr.roundToInt()}",
                 onValueChange = { onChange(settings.copy(detail = detail.copy(luminanceNr = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Color NR",
                 value = detail.colorNr,
                 valueRange = 0f..100f,

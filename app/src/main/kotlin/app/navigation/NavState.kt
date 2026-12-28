@@ -1,23 +1,23 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
-import com.amresalehin.emregallery.browser.downloader.MediaInboxStack
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.SearchFilterState
-import com.amresalehin.emregallery.core.catalog.StoryGroup
-import com.amresalehin.emregallery.files.explorer.FileEntry
-import com.amresalehin.emregallery.video.VideoEditorRequest
-import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
-import com.amresalehin.emregallery.datefixer.DateFixerRequest
-import com.amresalehin.emregallery.imagestudio.ImageStudioRequest
-import com.amresalehin.emregallery.imagestudio.ImageStudioTool
+import com.amresalehin.emre.browser.downloader.MediaInboxStack
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.SearchFilterState
+import com.amresalehin.emre.core.catalog.StoryGroup
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.video.VideoEditorRequest
+import com.amresalehin.emre.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emre.datefixer.DateFixerRequest
+import com.amresalehin.emre.imagestudio.ImageStudioRequest
+import com.amresalehin.emre.imagestudio.ImageStudioTool
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
-import com.amresalehin.emregallery.files.explorer.FileViewerMode
-import com.amresalehin.emregallery.files.explorer.FileViewerRequest
-import com.amresalehin.emregallery.ai.settings.AiSettingsDestination
+import com.amresalehin.emre.browser.downloader.DownloaderViewMode
+import com.amresalehin.emre.files.explorer.FileViewerMode
+import com.amresalehin.emre.files.explorer.FileViewerRequest
+import com.amresalehin.emre.ai.settings.AiSettingsDestination
 
 /**
  * Pure Kotlin state machine managing app navigation, back stack, viewer context,
@@ -42,7 +42,7 @@ class EmreNavigationController {
         newInboxInitialViewMode: DownloaderViewMode = DownloaderViewMode.SEARCH_PAGE,
         newInboxInitialStack: MediaInboxStack? = null,
         newFileViewerRequest: FileViewerRequest? = if (dest == Destination.FILE_VIEWER) s.fileViewerRequest else null,
-        newImageStudioRequest: ImageStudioRequest? = if (dest == Destination.IMAGE_TOOLBOX) s.imageStudioRequest else null,
+        newImageStudioRequest: ImageStudioRequest? = if (dest == Destination.IMAGE_STUDIO) s.imageStudioRequest else null,
         newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null,
         newBatchOrganizerRequest: BatchOrganizerRequest? = if (dest == Destination.BATCH_ORGANIZER) s.batchOrganizerRequest else null,
         newDateFixerRequest: DateFixerRequest? = if (dest == Destination.DATE_FIXER) s.dateFixerRequest else null
@@ -188,7 +188,7 @@ class EmreNavigationController {
         _state.update { s ->
             applyNavigation(
                 s = s,
-                dest = Destination.IMAGE_TOOLBOX,
+                dest = Destination.IMAGE_STUDIO,
                 rememberPrevious = true,
                 newImageStudioRequest = ImageStudioRequest(
                     items = items,
@@ -426,7 +426,7 @@ class EmreNavigationController {
                 "Constellation" -> applyNavigation(s, Destination.CONSTELLATION)
                 "Visual" -> applyNavigation(s, Destination.VISUAL_GRAPH)
                 "Bookmarks" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BOOKMARKS)
-                "Image Toolbox" -> applyNavigation(s, Destination.IMAGE_TOOLBOX, newImageStudioRequest = ImageStudioRequest())
+                "Image Studio" -> applyNavigation(s, Destination.IMAGE_STUDIO, newImageStudioRequest = ImageStudioRequest())
                 "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
                 "Batch Organizer" -> applyNavigation(s, Destination.BATCH_ORGANIZER, newBatchOrganizerRequest = BatchOrganizerRequest())
                 "Date Fixer" -> applyNavigation(s, Destination.DATE_FIXER, newDateFixerRequest = DateFixerRequest())
@@ -683,7 +683,7 @@ class EmreNavigationController {
             Destination.MAP,
             Destination.CONSTELLATION,
             Destination.VISUAL_GRAPH,
-            Destination.IMAGE_TOOLBOX,
+            Destination.IMAGE_STUDIO,
             Destination.VIDEO_EDITOR,
             Destination.BATCH_ORGANIZER,
             Destination.DATE_FIXER

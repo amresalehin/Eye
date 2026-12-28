@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -9,7 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import com.amresalehin.emregallery.core.preferences.galleryDataStore
+import com.amresalehin.emre.core.preferences.galleryDataStore
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject

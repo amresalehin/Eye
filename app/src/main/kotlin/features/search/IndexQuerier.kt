@@ -1,23 +1,23 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.catalog.MediaNoteStore
-import com.amresalehin.emregallery.gallery.map.CustomPlaceStore
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.embeddings.ClipOnnxEngine
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.PersonSummary
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.catalog.MediaNoteStore
+import com.amresalehin.emre.gallery.map.CustomPlaceStore
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.embeddings.ClipOnnxEngine
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.PersonSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -231,7 +231,7 @@ internal class SearchIndexQuerier(
                                     val nameOrUri = item?.name?.takeIf { it.isNotBlank() } ?: hit.mediaUri
                                     val ext = nameOrUri.substringAfterLast('.', "").lowercase(Locale.ROOT)
                                     val isAudio = item?.mimeType?.startsWith("audio/", ignoreCase = true) == true ||
-                                        ext in com.amresalehin.emregallery.ai.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
+                                        ext in com.amresalehin.emre.ai.speech.SpeechToTextEngine.SUPPORTED_AUDIO_EXTENSIONS
                                     if (isAudio) searchSettings.includeAudioTranscripts else searchSettings.includeKnowledgeSemantic
                                 }.associate { it.mediaUri to it.similarity }
                             } else emptyMap()

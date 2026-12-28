@@ -1,23 +1,23 @@
-package com.amresalehin.emregallery.ai.indexing.runners
+package com.amresalehin.emre.ai.indexing.runners
 
 import android.net.Uri
 import android.os.Process
 import android.util.Log
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_OCR
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.ai.ocr.MlKitOcr
-import com.amresalehin.emregallery.ai.ocr.OcrIndexingSettings
-import com.amresalehin.emregallery.ai.ocr.OcrLanguageResult
-import com.amresalehin.emregallery.ai.ocr.OcrResultStatus
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine
-import com.amresalehin.emregallery.ai.ocr.TesseractModel
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.ocr.VideoOcrRecognizer
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
-import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.TASK_OCR
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.ocr.MlKitOcr
+import com.amresalehin.emre.ai.ocr.OcrIndexingSettings
+import com.amresalehin.emre.ai.ocr.OcrLanguageResult
+import com.amresalehin.emre.ai.ocr.OcrResultStatus
+import com.amresalehin.emre.ai.ocr.PpOcrV5Engine
+import com.amresalehin.emre.ai.ocr.TesseractModel
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.VideoOcrRecognizer
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
 /**
- * Executes batch OCR indexing across Tesseract, ML Kit, PP-OCRv5, and on-device Deep Read VLM
+ * Executes batch OCR indexing across Tesseract, ML Kit, PP-OCRv5, and on-device VLM OCR
  * for photos and optional video keyframes.
  */
 internal class OcrIndexingRunner(
@@ -57,7 +57,7 @@ internal class OcrIndexingRunner(
         val vlmOcrModel = VlmModelManager.getSelectedModel(appCtx)
         if (isVlmOcr) {
             if (vlmOcrModel.supportsGeneralVision) {
-                return "${vlmOcrModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for Deep Read."
+                return "${vlmOcrModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for VLM OCR."
             }
             if (!VlmModelManager.isModelInstalled(appCtx, vlmOcrModel)) {
                 return "${vlmOcrModel.title} is not downloaded. Install it in OCR Settings first."

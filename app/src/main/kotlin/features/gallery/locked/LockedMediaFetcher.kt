@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.locked
+package com.amresalehin.emre.gallery.locked
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -15,7 +15,7 @@ import coil.fetch.Fetcher
 import coil.fetch.SourceResult
 import coil.request.Options
 import coil.size.Dimension
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,8 +26,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.VideoThumbnailExtractor
-import com.amresalehin.emregallery.core.storage.*
+import com.amresalehin.emre.core.media.VideoThumbnailExtractor
+import com.amresalehin.emre.core.storage.*
 
 /**
  * Coil fetcher for encrypted Locked Vault media files.

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.datefixer
+package com.amresalehin.emre.datefixer
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -48,16 +48,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.metadata.RealExifToolBridge
+import com.amresalehin.emre.metadata.RealExifToolBridge
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.TimeZone
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.files.duplicates.FolderPickerDialog
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.batchorganizer.FileToolTextField
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.files.duplicates.FolderPickerDialog
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.batchorganizer.FileToolTextField
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

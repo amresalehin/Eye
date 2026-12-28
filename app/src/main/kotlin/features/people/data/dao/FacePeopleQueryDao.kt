@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 
 /**
  * Read-only queries for People lists, per-person/per-media face rows, portrait selection,

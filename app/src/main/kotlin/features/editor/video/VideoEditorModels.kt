@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.video
+package com.amresalehin.emre.video
 
 import android.net.Uri
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.video.cinema.EmreFilmEditSpec
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.video.cinema.EmreFilmEditSpec
 
 /** Launch payload for Emre's built-in Video Editor destination. */
 data class VideoEditorRequest(

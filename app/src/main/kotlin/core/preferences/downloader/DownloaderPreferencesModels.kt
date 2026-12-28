@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
-import com.amresalehin.emregallery.core.media.BrowserSearchEngine
+import com.amresalehin.emre.core.media.BrowserSearchEngine
 
 enum class DownloaderVideoQuality(val id: String, val label: String, val maxHeight: Int) {
     BEST("BEST", "Best Available (Up to 8K)", 0),

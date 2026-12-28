@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeDocumentBuilder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -11,8 +11,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -181,11 +181,11 @@ class ChunkIndexTest {
 
     @Test
     fun rerankerFallbackRanksExactAndProximalMatchesHighest() {
-        val high = com.amresalehin.emregallery.ai.embeddings.OnDeviceReranker.fallbackScore(
+        val high = com.amresalehin.emre.ai.embeddings.OnDeviceReranker.fallbackScore(
             query = "Frank-Starling mechanism",
             passage = "The Frank-Starling mechanism states that stroke volume increases with preload."
         )
-        val low = com.amresalehin.emregallery.ai.embeddings.OnDeviceReranker.fallbackScore(
+        val low = com.amresalehin.emre.ai.embeddings.OnDeviceReranker.fallbackScore(
             query = "Frank-Starling mechanism",
             passage = "Espresso extraction depends on grind size and brew temperature."
         )

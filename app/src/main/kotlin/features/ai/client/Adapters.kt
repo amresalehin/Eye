@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
-import com.amresalehin.emregallery.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -8,8 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.util.Locale
-import com.amresalehin.emregallery.ai.chat.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.chat.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Protocol adapter selection and non-streaming request execution across

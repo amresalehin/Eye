@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -8,13 +8,13 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URL
 import java.util.Locale
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
-import com.amresalehin.emregallery.core.media.ContentAwareMediaFilter
-import com.amresalehin.emregallery.core.media.ExtractionSource
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.core.media.ContentAwareMediaFilter
+import com.amresalehin.emre.core.media.ExtractionSource
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 /**
  * Unified Media Capture Engine.

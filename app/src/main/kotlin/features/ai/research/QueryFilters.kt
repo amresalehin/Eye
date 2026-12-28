@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.research
+package com.amresalehin.emre.ai.research
 
 import java.time.Instant
 import java.time.LocalDate

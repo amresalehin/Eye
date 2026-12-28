@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.core.network.ModelDownloadHttpClient
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.core.network.ModelDownloadHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -477,7 +477,7 @@ object PpOcrV5ModelManager {
     private fun downloadSingleUrlToFile(urlString: String, destination: File, minBytes: Long, expectOnnxBinary: Boolean) {
         val request = Request.Builder()
             .url(urlString)
-            .header("User-Agent", "EmreGallery-Android/1.0")
+            .header("User-Agent", "Emre-Android/1.0")
             .get()
             .build()
         httpClient.newCall(request).execute().use { response ->

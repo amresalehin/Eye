@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
+import com.amresalehin.emre.people.engine.FaceImageDecoder
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
@@ -119,7 +119,7 @@ object MlKitOcr {
     }
 
     /**
-     * Fast orientation probe used by Deep Read VLM to rotate sideways/upside-down documents
+     * Fast orientation probe used by VLM OCR to rotate sideways/upside-down documents
      * upright once before running expensive VLM inference. Returns 0, 90, 180, or 270.
      */
     internal fun detectBestRotationDegrees(bitmap: Bitmap): Int {

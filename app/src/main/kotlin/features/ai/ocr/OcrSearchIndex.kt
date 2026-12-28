@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.ContentValues
 import android.content.Context
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
+import com.amresalehin.emre.search.FuzzySearchMatcher
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.Locale

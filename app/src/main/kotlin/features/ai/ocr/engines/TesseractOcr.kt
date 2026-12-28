@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.io.File
 
 /**

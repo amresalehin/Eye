@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.video
+package com.amresalehin.emre.video
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -6,7 +6,7 @@ import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.FloatBuffer

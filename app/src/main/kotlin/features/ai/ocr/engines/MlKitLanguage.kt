@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 /**
  * Supported language scripts for Google ML Kit Text Recognition v2.

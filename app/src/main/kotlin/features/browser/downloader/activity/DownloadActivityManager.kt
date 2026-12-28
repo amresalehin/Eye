@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import kotlinx.coroutines.flow.StateFlow
 import java.util.UUID
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.storage.StorageCleanupResult
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.storage.StorageCleanupResult
 
 object DownloadActivityManager {
     val activities: StateFlow<List<DownloadActivityItem>> = DownloadActivityState.activities

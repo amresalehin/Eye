@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
@@ -6,7 +6,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import com.amresalehin.emregallery.core.ui.LocalEmreGalleryDarkTheme
+import com.amresalehin.emre.core.ui.LocalEmreDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -55,8 +55,8 @@ import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
 import java.io.File
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -65,10 +65,10 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.core.media.formatDuration
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.core.media.formatDuration
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 /**
  * Returns a display-friendly format badge text (e.g. JPG, PNG, MP4, WEBP).
@@ -163,7 +163,7 @@ fun ActivityPreviewCard(
         }
     }
 
-    val isDark = LocalEmreGalleryDarkTheme.current
+    val isDark = LocalEmreDarkTheme.current
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = if (isDark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surface,
@@ -722,14 +722,14 @@ private fun DownloadActivityPreview(
 ) {
     val context = LocalContext.current
     val youtubeId = remember(item.mediaUrl, item.sourceUrl) {
-        com.amresalehin.emregallery.core.media.MediaClassifier.extractYouTubeVideoId(item.mediaUrl)
-            ?: com.amresalehin.emregallery.core.media.MediaClassifier.extractYouTubeVideoId(item.sourceUrl)
+        com.amresalehin.emre.core.media.MediaClassifier.extractYouTubeVideoId(item.mediaUrl)
+            ?: com.amresalehin.emre.core.media.MediaClassifier.extractYouTubeVideoId(item.sourceUrl)
     }
     val previewCandidates = remember(item.thumbnailUrl, item.localUri, item.mediaUrl, item.sourceUrl, item.isVideo, item.isAudio, item.isStream, item.mediaKind, youtubeId) {
         buildList {
             item.thumbnailUrl?.trim()?.takeIf { poster ->
                 poster.isNotEmpty() &&
-                    !com.amresalehin.emregallery.core.media.MediaClassifier.isStreamManifestUrl(poster) &&
+                    !com.amresalehin.emre.core.media.MediaClassifier.isStreamManifestUrl(poster) &&
                     !(item.isVideo && (
                         poster == item.localUri ||
                             poster == item.mediaUrl ||
@@ -776,7 +776,7 @@ private fun DownloadActivityPreview(
                 }?.value?.takeIf { value -> value.isNotBlank() }
                 builder.setHeader(
                     "User-Agent",
-                    header("User-Agent") ?: com.amresalehin.emregallery.core.network.OkHttpDownloader.DEFAULT_USER_AGENT
+                    header("User-Agent") ?: com.amresalehin.emre.core.network.OkHttpDownloader.DEFAULT_USER_AGENT
                 )
                 builder.setHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
                 header("Referer")?.let { builder.setHeader("Referer", it) }

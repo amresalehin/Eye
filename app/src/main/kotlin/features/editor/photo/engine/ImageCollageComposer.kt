@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import com.amresalehin.emregallery.imagestudio.StitchCollageLayout
-import com.amresalehin.emregallery.imagestudio.StitchCollageOptions
+import com.amresalehin.emre.imagestudio.StitchCollageLayout
+import com.amresalehin.emre.imagestudio.StitchCollageOptions
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt

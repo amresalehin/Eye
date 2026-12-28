@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

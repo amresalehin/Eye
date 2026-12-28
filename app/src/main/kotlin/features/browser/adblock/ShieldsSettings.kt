@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -82,14 +82,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.media.BrowserSearchEngine
-import com.amresalehin.emregallery.core.preferences.ShieldsCookieBlockingMode
-import com.amresalehin.emregallery.core.preferences.ShieldsFingerprintingMode
-import com.amresalehin.emregallery.core.preferences.ShieldsHttpsUpgradeMode
-import com.amresalehin.emregallery.core.preferences.ShieldsBlockingMode
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
-import com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode
-import com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality
+import com.amresalehin.emre.core.media.BrowserSearchEngine
+import com.amresalehin.emre.core.preferences.ShieldsCookieBlockingMode
+import com.amresalehin.emre.core.preferences.ShieldsFingerprintingMode
+import com.amresalehin.emre.core.preferences.ShieldsHttpsUpgradeMode
+import com.amresalehin.emre.core.preferences.ShieldsBlockingMode
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.core.preferences.DownloaderSubfolderMode
+import com.amresalehin.emre.core.preferences.DownloaderVideoQuality
 
 enum class ShieldsSettingsRoute(val title: String) {
     MAIN("Browser settings"),

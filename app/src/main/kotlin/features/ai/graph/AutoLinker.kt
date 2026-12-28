@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -18,7 +18,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 import kotlin.math.ln
-import com.amresalehin.emregallery.notes.KnowledgeUri
+import com.amresalehin.emre.notes.KnowledgeUri
 
 data class SuggestedGraphLink(
     val sourceId: String,

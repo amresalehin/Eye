@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.RectF
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 
 /**
  * Handles "Me" identity, person relations, facts/aliases, co-appearances, solo/group
@@ -535,7 +535,7 @@ internal class FaceSocialGraphDao(
     fun compareEnginesOnMedia(
         mediaUri: String,
         @Suppress("UNUSED_PARAMETER") context: Context? = null,
-        engineA: String = com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine.ENGINE_ID,
+        engineA: String = com.amresalehin.emre.people.engine.BuffaloLFaceEngine.ENGINE_ID,
         engineB: String = YoloFaceConstants.ENGINE_ID
     ): EngineComparisonResult {
         val facesA = queryDao.facesForMedia(mediaUri, engineA).map {

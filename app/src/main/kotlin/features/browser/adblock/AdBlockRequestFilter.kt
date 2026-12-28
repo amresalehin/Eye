@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import com.amresalehin.emregallery.core.preferences.ShieldsBlockingMode
+import com.amresalehin.emre.core.preferences.ShieldsBlockingMode
 import java.io.ByteArrayInputStream
 import java.util.Locale
 

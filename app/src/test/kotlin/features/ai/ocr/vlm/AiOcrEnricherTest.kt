@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.ocr.OcrResultStatus
+import com.amresalehin.emre.ai.ocr.OcrResultStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

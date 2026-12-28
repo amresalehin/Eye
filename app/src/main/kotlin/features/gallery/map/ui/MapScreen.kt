@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
 import android.location.Geocoder
@@ -41,8 +41,8 @@ import androidx.compose.ui.unit.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import android.provider.OpenableColumns
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.metadata.MetadataWriteEngine
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.metadata.MetadataWriteEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,9 +57,9 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
-import com.amresalehin.emregallery.core.media.hasMediaLocationPermission
-import com.amresalehin.emregallery.navigation.GalleryFloatingSnackbarHost
-import com.amresalehin.emregallery.navigation.HomeSelectionToolbar
+import com.amresalehin.emre.core.media.hasMediaLocationPermission
+import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
+import com.amresalehin.emre.navigation.HomeSelectionToolbar
 
 const val WORLD_VIEW_LAT_NORTH = 85.0511
 const val WORLD_VIEW_LAT_SOUTH = -85.0511
@@ -1643,7 +1643,7 @@ fun PhotoMapScreen(
                         onApplyEstimates = {
                             if (timelineApplying || selectedTimelineEstimates.isEmpty()) return@PhotoMapTimelineTabContent
                             val writeMode = timelineApplyTarget.writeMode
-                            if (writeMode != null && writeMode != com.amresalehin.emregallery.metadata.MetadataWriteMode.SIDECAR_ONLY && embeddedBlockedReason != null) {
+                            if (writeMode != null && writeMode != com.amresalehin.emre.metadata.MetadataWriteMode.SIDECAR_ONLY && embeddedBlockedReason != null) {
                                 TimelineImportManager.setError(embeddedBlockedReason)
                                 return@PhotoMapTimelineTabContent
                             }

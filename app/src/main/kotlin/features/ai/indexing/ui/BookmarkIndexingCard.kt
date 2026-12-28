@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,17 +35,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiProviderProfile
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
-import com.amresalehin.emregallery.people.ui.IndexingCardAction
-import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
-import com.amresalehin.emregallery.bookmarks.WebClipperEngine
-import com.amresalehin.emregallery.backup.BackupRestoreEvents
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiProviderProfile
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.people.ui.IndexingCardAction
+import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emre.bookmarks.WebClipperEngine
+import com.amresalehin.emre.backup.BackupRestoreEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

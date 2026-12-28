@@ -1,15 +1,15 @@
-package com.amresalehin.emregallery.people.engine
+package com.amresalehin.emre.people.engine
 
 import android.content.Context
 import android.graphics.RectF
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.embeddings.ClipOnnxEngine
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.ai.embeddings.SemanticVectorMath
-import com.amresalehin.emregallery.people.data.FaceClusterStore
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.embeddings.ClipOnnxEngine
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.embeddings.SemanticVectorMath
+import com.amresalehin.emre.people.data.FaceClusterStore
 import java.util.Locale
 
 /**

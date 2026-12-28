@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream

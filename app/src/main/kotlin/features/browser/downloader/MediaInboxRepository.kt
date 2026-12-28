@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -8,11 +8,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.search.FuzzySearchMatcher
 
 data class MediaInboxItem(
     val id: String,

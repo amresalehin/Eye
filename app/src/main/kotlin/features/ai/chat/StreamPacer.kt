@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -7,7 +7,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.min
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.ai.client.*
 
 /**
  * Thread-safe per-turn token usage accumulator across multi-step ReAct rounds,

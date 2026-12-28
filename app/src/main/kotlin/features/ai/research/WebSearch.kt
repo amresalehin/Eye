@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.ai.research
+package com.amresalehin.emre.ai.research
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.agent.WebSearchHit
+import com.amresalehin.emre.ai.agent.WebSearchHit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType

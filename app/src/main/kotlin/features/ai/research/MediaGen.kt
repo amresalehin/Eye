@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.ai.research
+package com.amresalehin.emre.ai.research
 
 import android.content.Context
 import android.util.Base64
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.ai.agent.VaultToolRegistry
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.ai.agent.VaultToolRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType

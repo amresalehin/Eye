@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -9,11 +9,11 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.imagestudio.BatchEditProgress
-import com.amresalehin.emregallery.imagestudio.PdfExtractOptions
-import com.amresalehin.emregallery.imagestudio.PdfPageSizing
-import com.amresalehin.emregallery.imagestudio.ToolboxSaveResult
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.imagestudio.BatchEditProgress
+import com.amresalehin.emre.imagestudio.PdfExtractOptions
+import com.amresalehin.emre.imagestudio.PdfPageSizing
+import com.amresalehin.emre.imagestudio.ToolboxSaveResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -88,7 +88,7 @@ internal object StudioPdfProcessor {
             }
 
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-            val fileName = "ImageToolbox_$timestamp.pdf"
+            val fileName = "ImageStudio_$timestamp.pdf"
             val (savedUri, savedPath, byteCount) = StudioStorageExporter.writeDocumentToStorage(
                 context = context,
                 fileName = fileName,

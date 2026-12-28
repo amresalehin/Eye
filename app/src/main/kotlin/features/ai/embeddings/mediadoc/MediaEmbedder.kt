@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -8,7 +8,7 @@ import android.util.LruCache
 import java.nio.LongBuffer
 import java.util.Locale
 import java.util.concurrent.locks.ReentrantReadWriteLock
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 /**
  * On-device dense text embedding engine powered by ONNX Runtime.

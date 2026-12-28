@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -97,12 +97,12 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
-import com.amresalehin.emregallery.files.explorer.FileCategory
-import com.amresalehin.emregallery.files.explorer.FileEntry
-import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
-import com.amresalehin.emregallery.files.explorer.FileExplorerThumbnailFetcher
-import com.amresalehin.emregallery.files.explorer.FilePreviewRequest
-import com.amresalehin.emregallery.files.explorer.FileViewMode
+import com.amresalehin.emre.files.explorer.FileCategory
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.files.explorer.FileExplorerEngine
+import com.amresalehin.emre.files.explorer.FileExplorerThumbnailFetcher
+import com.amresalehin.emre.files.explorer.FilePreviewRequest
+import com.amresalehin.emre.files.explorer.FileViewMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,14 +111,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.zip.Deflater
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.core.ui.LocalScreenBackActive
-import com.amresalehin.emregallery.files.explorer.FileSortAndViewSheet
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.files.explorer.FilesPreferencesStore
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.core.ui.LocalScreenBackActive
+import com.amresalehin.emre.files.explorer.FileSortAndViewSheet
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.files.explorer.FilesPreferencesStore
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 private sealed interface ConverterSubScreen {
     data object Hub : ConverterSubScreen

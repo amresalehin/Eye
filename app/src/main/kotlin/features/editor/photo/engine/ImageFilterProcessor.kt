@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -9,8 +9,8 @@ import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.Shader
-import com.amresalehin.emregallery.imagestudio.ImageAdjustments
-import com.amresalehin.emregallery.imagestudio.ImageFilterPreset
+import com.amresalehin.emre.imagestudio.ImageAdjustments
+import com.amresalehin.emre.imagestudio.ImageFilterPreset
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max

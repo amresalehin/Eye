@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
-import com.amresalehin.emregallery.core.catalog.EmreMediaLoader
-import com.amresalehin.emregallery.core.catalog.MediaLibraryState
-import com.amresalehin.emregallery.core.preferences.EmrePreferencesStateHolder
-import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.EmreNavigationState
+import com.amresalehin.emre.core.catalog.EmreMediaLoader
+import com.amresalehin.emre.core.catalog.MediaLibraryState
+import com.amresalehin.emre.core.preferences.EmrePreferencesStateHolder
+import com.amresalehin.emre.navigation.Destination
+import com.amresalehin.emre.navigation.EmreNavigationState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -80,7 +80,7 @@ internal class EmreCatalogAutoLoadCoordinator(
             Destination.PEOPLE,
             Destination.CONSTELLATION,
             Destination.VISUAL_GRAPH,
-            Destination.IMAGE_TOOLBOX,
+            Destination.IMAGE_STUDIO,
             Destination.VIDEO_EDITOR,
             Destination.BATCH_ORGANIZER,
             Destination.DATE_FIXER,

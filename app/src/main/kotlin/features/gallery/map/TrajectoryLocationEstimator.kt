@@ -1,20 +1,20 @@
-package com.amresalehin.emregallery.gallery.map
-import com.amresalehin.emregallery.core.storage.PythonRuntimeBridge
+package com.amresalehin.emre.gallery.map
+import com.amresalehin.emre.core.storage.PythonRuntimeBridge
 
 import android.content.Context
-import com.amresalehin.emregallery.metadata.MetadataEditPatch
-import com.amresalehin.emregallery.metadata.MetadataUndoStore
-import com.amresalehin.emregallery.metadata.MetadataWriteEngine
-import com.amresalehin.emregallery.metadata.MetadataWriteMode
-import com.amresalehin.emregallery.metadata.MetadataWriteOutcome
-import com.amresalehin.emregallery.metadata.UnifiedMetadataExtractor
+import com.amresalehin.emre.metadata.MetadataEditPatch
+import com.amresalehin.emre.metadata.MetadataUndoStore
+import com.amresalehin.emre.metadata.MetadataWriteEngine
+import com.amresalehin.emre.metadata.MetadataWriteMode
+import com.amresalehin.emre.metadata.MetadataWriteOutcome
+import com.amresalehin.emre.metadata.UnifiedMetadataExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.osmdroid.util.GeoPoint
 import java.io.File
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 
 /**
  * Summary metadata returned when inspecting a Google Maps Timeline JSON or Takeout ZIP backup

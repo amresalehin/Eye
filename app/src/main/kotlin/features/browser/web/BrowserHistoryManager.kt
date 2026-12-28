@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.content.Context
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -12,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
 import java.util.Locale
-import com.amresalehin.emregallery.core.preferences.galleryDataStore
+import com.amresalehin.emre.core.preferences.galleryDataStore
 
 data class BrowserSite(
     val url: String,

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.storage
+package com.amresalehin.emre.core.storage
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,8 +22,8 @@ enum class ModelStorageGroup(
         displayName = "Semantic Search (CLIP & Knowledge)",
         subtitle = "On-device visual & text semantic search weights"
     ),
-    DEEP_READ_VLM(
-        displayName = "Deep Read Local VLM",
+    VLM_OCR(
+        displayName = "VLM OCR Local Model",
         subtitle = "Local vision-language OCR & scene analysis weights"
     ),
     PP_OCR_V5(

@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
-import com.amresalehin.emregallery.people.engine.FaceClustering
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.FaceClustering
+import com.amresalehin.emre.people.engine.RawFaceDetection
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 
 /** Media face ingestion, failure tracking, indexing snapshots, and grouping state contract. */
 interface FaceClusterIngestionContract {

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
 import android.content.Context
 import android.content.Intent
@@ -6,11 +6,11 @@ import android.net.Uri
 import android.os.Build
 
 object AskEmreIntent {
-    const val ACTION_OPEN_ASK_EMRE = "com.amresalehin.emregallery.action.OPEN_ASK_EMRE"
-    const val EXTRA_INITIAL_PROMPT = "com.amresalehin.emregallery.extra.ASK_EMRE_PROMPT"
-    const val EXTRA_ATTACHMENT_URIS = "com.amresalehin.emregallery.extra.ASK_EMRE_ATTACHMENTS"
-    const val EXTRA_THREAD_ID = "com.amresalehin.emregallery.extra.ASK_EMRE_THREAD_ID"
-    const val EXTRA_AUTO_SEND = "com.amresalehin.emregallery.extra.ASK_EMRE_AUTO_SEND"
+    const val ACTION_OPEN_ASK_EMRE = "com.amresalehin.emre.action.OPEN_ASK_EMRE"
+    const val EXTRA_INITIAL_PROMPT = "com.amresalehin.emre.extra.ASK_EMRE_PROMPT"
+    const val EXTRA_ATTACHMENT_URIS = "com.amresalehin.emre.extra.ASK_EMRE_ATTACHMENTS"
+    const val EXTRA_THREAD_ID = "com.amresalehin.emre.extra.ASK_EMRE_THREAD_ID"
+    const val EXTRA_AUTO_SEND = "com.amresalehin.emre.extra.ASK_EMRE_AUTO_SEND"
 
     fun create(
         context: Context,

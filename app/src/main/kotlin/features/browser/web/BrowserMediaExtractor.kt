@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -28,14 +28,14 @@ import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
-import com.amresalehin.emregallery.browser.downloader.DownloaderSession
-import com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine
-import com.amresalehin.emregallery.browser.downloader.PlayerMediaMetadata
-import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
-import com.amresalehin.emregallery.core.media.ExtractionSource
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.browser.downloader.DownloaderSession
+import com.amresalehin.emre.browser.downloader.MediaCaptureEngine
+import com.amresalehin.emre.browser.downloader.PlayerMediaMetadata
+import com.amresalehin.emre.browser.downloader.ScrapedMediaItem
+import com.amresalehin.emre.core.media.ExtractionSource
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 /**
  * Chromium WebView-assisted media extraction engine.

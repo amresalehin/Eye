@@ -2,7 +2,7 @@
 name = "emre_adblock"
 version = "0.1.0"
 edition = "2021"
-description = "JNI bridge for Brave's adblock-rust engine in Emre Gallery"
+description = "JNI bridge for adblock-rust engine in Emre"
 
 [lib]
 name = "emre_adblock"

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -32,12 +32,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 /**
  * Loads and remembers [UnifiedMediaMetadata] once for the active viewer item so the

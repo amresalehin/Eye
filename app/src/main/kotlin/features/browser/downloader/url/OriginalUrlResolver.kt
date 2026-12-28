@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.*
+import com.amresalehin.emre.core.media.*
 
 /**
  * Resolves CDN thumbnails and transcoded URLs to their full-resolution original master media URLs.

@@ -110,8 +110,8 @@ android {
     defaultConfig {
         vectorDrawables.useSupportLibrary = true
         consumerProguardFiles("proguard-rules.pro")
-        resValue("string", "app_launcher_name", "Image Toolbox")
-        resValue("string", "file_provider", "com.amresalehin.emregallery.imagetoolbox.fileprovider")
+        resValue("string", "app_launcher_name", "Image Studio")
+        resValue("string", "file_provider", "com.amresalehin.emre.imagetoolbox.fileprovider")
     }
 
     flavorDimensions += "app"
@@ -186,7 +186,7 @@ def patch_application_plugin(root: Path) -> None:
         'configureDetekt(extensions.getByType<DetektExtension>())',
         'defaultConfig.targetSdk = libs.versions.androidTargetSdk.get().toIntOrNull()',
     ]:
-        text = text.replace(drop_line, f"// [EmreGallery embedded] {drop_line}")
+        text = text.replace(drop_line, f"// [Emre embedded] {drop_line}")
     text = text.replace("extensions.configure<ApplicationExtension>", "extensions.configure<LibraryExtension>")
     text = text.replace("extensions.getByType<ApplicationExtension>()", "extensions.getByType<LibraryExtension>()")
     plugin_path.write_text(text, encoding="utf-8")
@@ -196,7 +196,7 @@ def patch_settings(root: Path) -> None:
     settings_path = root / "settings.gradle.kts"
     text = settings_path.read_text(encoding="utf-8")
     for mod in ['include(":benchmark")', 'include(":instrumentation-tests")']:
-        text = text.replace(mod, f"// [EmreGallery embedded] {mod}")
+        text = text.replace(mod, f"// [Emre embedded] {mod}")
     settings_path.write_text(text, encoding="utf-8")
 
 

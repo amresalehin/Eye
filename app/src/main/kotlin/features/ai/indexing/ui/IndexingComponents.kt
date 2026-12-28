@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.AlertDialog
@@ -40,11 +40,11 @@ fun FaceScanOptionsDialog(
 
 @Composable
 fun ModelDownloadRequiredDialog(
-    engineId: String = com.amresalehin.emregallery.people.engine.YoloFaceConstants.ENGINE_ID,
+    engineId: String = com.amresalehin.emre.people.engine.YoloFaceConstants.ENGINE_ID,
     onDismiss: () -> Unit,
     onDownloadModel: () -> Unit
 ) {
-    val isYolo = engineId == com.amresalehin.emregallery.people.engine.YoloFaceConstants.ENGINE_ID
+    val isYolo = engineId == com.amresalehin.emre.people.engine.YoloFaceConstants.ENGINE_ID
     val title = if (isYolo) "YOLO v5 Face Model Required" else "Buffalo_L Model Required"
     val body = if (isYolo) {
         "Face recognition uses the on-device YOLO v5 face model (YOLOv5n-Face + ArcFace embeddings). Please download the model pack to enable face detection and identity clustering."

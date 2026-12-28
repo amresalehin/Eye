@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions

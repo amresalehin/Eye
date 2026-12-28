@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -6,8 +6,8 @@ import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.content.Context
 import android.graphics.Bitmap
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.core.catalog.MetadataNameNormalizer
 import java.io.File
 import java.nio.FloatBuffer
 import java.nio.LongBuffer

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
 import android.content.Context
 import android.content.Intent
@@ -8,8 +8,8 @@ import android.content.Intent
  * Secondary activities must not own browser tabs that disappear when they finish.
  */
 object BrowserTabIntent {
-    const val ACTION_OPEN_TAB = "com.amresalehin.emregallery.action.OPEN_BROWSER_TAB"
-    const val EXTRA_URL = "com.amresalehin.emregallery.extra.BROWSER_TAB_URL"
+    const val ACTION_OPEN_TAB = "com.amresalehin.emre.action.OPEN_BROWSER_TAB"
+    const val EXTRA_URL = "com.amresalehin.emre.extra.BROWSER_TAB_URL"
 
     fun create(context: Context, url: String): Intent =
         Intent(context, MainActivity::class.java).apply {

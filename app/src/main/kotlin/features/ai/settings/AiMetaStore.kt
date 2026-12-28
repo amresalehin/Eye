@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.ai.settings
+package com.amresalehin.emre.ai.settings
 
 import android.content.ContentValues
 import android.content.Context
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
+import com.amresalehin.emre.search.FuzzySearchMatcher
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
+import com.amresalehin.emre.core.catalog.MetadataNameNormalizer
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.json.JSONArray
-import com.amresalehin.emregallery.ai.chat.*
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.ai.chat.*
+import com.amresalehin.emre.ai.client.*
 
 data class AiMediaAnalysis(
     val mediaUri: String,

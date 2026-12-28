@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject

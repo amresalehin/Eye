@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.speech
+package com.amresalehin.emre.ai.speech
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -205,7 +205,7 @@ object WhisperOnnxEngine {
                 connectTimeout = 20_000
                 readTimeout = 60_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "EmreGallery-Android")
+                setRequestProperty("User-Agent", "Emre-Android")
             }
             try {
                 val code = conn.responseCode

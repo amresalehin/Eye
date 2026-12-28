@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
-import com.amresalehin.emregallery.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -9,8 +9,8 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
-import com.amresalehin.emregallery.ai.chat.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.chat.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Live model-list discovery and text/vision endpoint capability probing.
@@ -151,13 +151,13 @@ internal class AiEndpointDiscovery(
     ): Result<EndpointCapabilityReport> =
         withContext(Dispatchers.IO) {
             suspendRunCatching {
-                if (com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                    val model = com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.resolveModel(
+                if (com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                    val model = com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.resolveModel(
                         config.baseUrl,
                         config.modelId
                     )
                     val runtimeReady = model.isOnnxFlorence2 ||
-                        com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge.isAvailable()
+                        com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge.isAvailable()
                     val visionSupported = model.supportsGeneralVision && runtimeReady
                     val visionDetail = when {
                         !model.supportsGeneralVision ->

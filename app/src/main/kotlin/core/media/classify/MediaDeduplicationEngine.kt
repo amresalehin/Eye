@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
-import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
+import com.amresalehin.emre.browser.downloader.ScrapedMediaItem
 import java.util.Locale
 import kotlin.math.abs
-import com.amresalehin.emregallery.browser.downloader.*
+import com.amresalehin.emre.browser.downloader.*
 
 /**
  * Generates canonical deduplication keys, compares media quality, and merges duplicate scraped items.

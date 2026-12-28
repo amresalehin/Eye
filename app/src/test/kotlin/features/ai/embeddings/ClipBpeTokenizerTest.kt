@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

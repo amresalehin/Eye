@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.imagestudio
+package com.amresalehin.emre.imagestudio
 
 import androidx.compose.runtime.Immutable
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopSettings
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopSettings
 
 enum class ImageStudioCategory(val label: String) {
     ALL("All"),

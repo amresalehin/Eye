@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document

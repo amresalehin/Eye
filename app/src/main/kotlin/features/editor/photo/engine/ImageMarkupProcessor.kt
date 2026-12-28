@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import com.amresalehin.emregallery.imagestudio.MarkupStroke
-import com.amresalehin.emregallery.imagestudio.MarkupToolType
-import com.amresalehin.emregallery.imagestudio.NormalizedPoint
+import com.amresalehin.emre.imagestudio.MarkupStroke
+import com.amresalehin.emre.imagestudio.MarkupToolType
+import com.amresalehin.emre.imagestudio.NormalizedPoint
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot

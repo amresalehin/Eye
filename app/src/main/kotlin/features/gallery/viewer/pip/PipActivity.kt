@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.viewer.pip
+package com.amresalehin.emre.gallery.viewer.pip
 
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -55,16 +55,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
-import com.amresalehin.emregallery.gallery.viewer.VideoPlayerControlsBar
-import com.amresalehin.emregallery.gallery.viewer.VideoPlayerSurface
-import com.amresalehin.emregallery.gallery.viewer.ViewerVideoState
-import com.amresalehin.emregallery.gallery.viewer.mediaPrefersPortraitOrientation
-import com.amresalehin.emregallery.core.ui.EmreTheme
-import com.amresalehin.emregallery.core.ui.applyEmreGalleryWindowTheme
+import com.amresalehin.emre.gallery.viewer.VideoPlayerControlsBar
+import com.amresalehin.emre.gallery.viewer.VideoPlayerSurface
+import com.amresalehin.emre.gallery.viewer.ViewerVideoState
+import com.amresalehin.emre.gallery.viewer.mediaPrefersPortraitOrientation
+import com.amresalehin.emre.core.ui.EmreTheme
+import com.amresalehin.emre.core.ui.applyEmreWindowTheme
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.*
-import com.amresalehin.emregallery.ai.indexing.service.*
-import com.amresalehin.emregallery.R
+import com.amresalehin.emre.*
+import com.amresalehin.emre.ai.indexing.service.*
+import com.amresalehin.emre.R
 
 /**
  * Dedicated Picture-in-Picture host Activity running in its own task affinity so
@@ -97,7 +97,7 @@ class PlayerPipActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        applyEmreGalleryWindowTheme(window = window, darkTheme = true)
+        applyEmreWindowTheme(window = window, darkTheme = true)
 
         if (!supportsPictureInPicture()) {
             finishAndRemoveTask()
@@ -294,7 +294,7 @@ class PlayerPipActivity : FragmentActivity() {
     private fun ensureMediaSession(state: ViewerVideoState) {
         if (mediaSession != null) return
         mediaSession = runCatching {
-            MediaSession(this, "EmreGalleryPiP").apply {
+            MediaSession(this, "EmrePiP").apply {
                 setCallback(object : MediaSession.Callback() {
                     override fun onPlay() {
                         val current = activePayload?.state ?: state
@@ -597,9 +597,9 @@ class PlayerPipActivity : FragmentActivity() {
 
     companion object {
         private const val TAG = "PlayerPipActivity"
-        private const val EXTRA_SESSION_ID = "com.amresalehin.emregallery.extra.PIP_SESSION_ID"
-        private const val ACTION_PIP_CONTROL = "com.amresalehin.emregallery.action.PIP_CONTROL"
-        private const val EXTRA_CONTROL_TYPE = "com.amresalehin.emregallery.extra.PIP_CONTROL_TYPE"
+        private const val EXTRA_SESSION_ID = "com.amresalehin.emre.extra.PIP_SESSION_ID"
+        private const val ACTION_PIP_CONTROL = "com.amresalehin.emre.action.PIP_CONTROL"
+        private const val EXTRA_CONTROL_TYPE = "com.amresalehin.emre.extra.PIP_CONTROL_TYPE"
         private const val CONTROL_PLAY_PAUSE = 1
         private const val CONTROL_REWIND_10 = 2
         private const val CONTROL_FORWARD_10 = 3

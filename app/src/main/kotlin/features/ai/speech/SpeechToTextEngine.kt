@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.speech
+package com.amresalehin.emre.ai.speech
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -6,10 +6,10 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Base64
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext

@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.settings
+package com.amresalehin.emre.settings
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -58,30 +58,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.amresalehin.emregallery.R
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.isOllamaEndpoint
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack
-import com.amresalehin.emregallery.ai.ocr.TesseractModel
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.R
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.isOllamaEndpoint
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.ocr.PpOcrV5Engine
+import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emre.ai.ocr.TesseractModel
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.core.media.areAppNotificationsEnabled
-import com.amresalehin.emregallery.core.media.hasAllFilesAccess
-import com.amresalehin.emregallery.core.media.hasMediaPermission
-import com.amresalehin.emregallery.core.media.hasNotificationPermission
-import com.amresalehin.emregallery.core.media.openAppDetailsSettings
-import com.amresalehin.emregallery.core.media.openNotificationSettings
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.core.media.areAppNotificationsEnabled
+import com.amresalehin.emre.core.media.hasAllFilesAccess
+import com.amresalehin.emre.core.media.hasMediaPermission
+import com.amresalehin.emre.core.media.hasNotificationPermission
+import com.amresalehin.emre.core.media.openAppDetailsSettings
+import com.amresalehin.emre.core.media.openNotificationSettings
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 
 @Composable
 fun WelcomeScreen(
@@ -824,7 +824,7 @@ private fun PersonalizeOcrCard(
                         rowModifier = Modifier.testTag("welcome_ocr_engine_row")
                     ) {
                         SegmentButton(
-                            text = "Deep Read",
+                            text = "VLM OCR",
                             isSelected = selectedEngine == VlmOcrEngine.ENGINE_ID,
                             onClick = { onSelectEngine(VlmOcrEngine.ENGINE_ID) },
                             modifier = Modifier.testTag("welcome_ocr_engine_deep_read")
@@ -1120,7 +1120,7 @@ private fun PersonalizeAiConfigCard(
     var endpointError by remember { mutableStateOf<String?>(null) }
     var endpointFeedback by remember { mutableStateOf<String?>(null) }
     var capabilityReport by remember {
-        mutableStateOf<com.amresalehin.emregallery.ai.client.EndpointCapabilityReport?>(null)
+        mutableStateOf<com.amresalehin.emre.ai.client.EndpointCapabilityReport?>(null)
     }
     var testedEndpointSignature by remember { mutableStateOf<String?>(null) }
     var savedProviderId by remember { mutableStateOf<String?>(null) }

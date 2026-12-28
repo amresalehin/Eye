@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
@@ -8,7 +8,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
-import com.amresalehin.emregallery.notes.SidecarTagCodec
+import com.amresalehin.emre.notes.SidecarTagCodec
 
 internal object WebClipperExternalEnricher : WebClipperExternalEnrichmentContract {
 
@@ -18,7 +18,7 @@ internal object WebClipperExternalEnricher : WebClipperExternalEnrichmentContrac
             val encoded = URLEncoder.encode(url, "UTF-8")
             val req = Request.Builder()
                 .url("https://archive.org/wayback/available?url=$encoded")
-                .header("User-Agent", "EmreGallery-WebClipper/1.0")
+                .header("User-Agent", "Emre-WebClipper/1.0")
                 .build()
             (WebClipperNetworkGuard.executeSafeRequest(req) ?: return@withContext WaybackLookupResult(false, null, null, saveUrl)).use { resp ->
                 if (!resp.isSuccessful) {
@@ -71,7 +71,7 @@ internal object WebClipperExternalEnricher : WebClipperExternalEnrichmentContrac
             val req = Request.Builder()
                 .url("https://api.github.com/repos/$owner/$repoName")
                 .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "EmreGallery-WebClipper/1.0")
+                .header("User-Agent", "Emre-WebClipper/1.0")
                 .build()
             (WebClipperNetworkGuard.executeSafeRequest(req) ?: return@withContext null).use { resp ->
                 if (!resp.isSuccessful) return@withContext null

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import org.junit.Assert.*
 import org.junit.Test

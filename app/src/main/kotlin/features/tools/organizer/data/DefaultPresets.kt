@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 /**
  * Built-in starter presets seeded when the Batch Organizer store is initialized for the first time.

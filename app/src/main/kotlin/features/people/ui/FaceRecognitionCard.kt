@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.people.ui
+package com.amresalehin.emre.people.ui
 
-import com.amresalehin.emregallery.ai.indexing.IndexingCardIssuesSection
+import com.amresalehin.emre.ai.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -33,10 +33,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.data.StageState
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.StageState
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
@@ -44,12 +44,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Tune
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.ai.indexing.EngineState
-import com.amresalehin.emregallery.ai.indexing.FaceClusteringState
-import com.amresalehin.emregallery.ai.indexing.FaceFindingState
-import com.amresalehin.emregallery.ai.indexing.FaceFolderInfo
-import com.amresalehin.emregallery.ai.indexing.ModelDownloadState
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.ai.indexing.EngineState
+import com.amresalehin.emre.ai.indexing.FaceClusteringState
+import com.amresalehin.emre.ai.indexing.FaceFindingState
+import com.amresalehin.emre.ai.indexing.FaceFolderInfo
+import com.amresalehin.emre.ai.indexing.ModelDownloadState
 
 @Composable
 fun FaceRecognitionCard(
@@ -170,9 +170,9 @@ fun FaceRecognitionCard(
                 if (FaceRecognitionSettings.setActiveEngine(context, YoloFaceConstants.ENGINE_ID)) {
                     FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
                     dismissedFaceError = null
-                    com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
+                    com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
                         context.applicationContext,
-                        com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.TASK_FACE
+                        com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.TASK_FACE
                     )
                 }
             }
@@ -184,9 +184,9 @@ fun FaceRecognitionCard(
                 if (FaceRecognitionSettings.setActiveEngine(context, BuffaloLFaceEngine.ENGINE_ID)) {
                     FaceRecognitionSettings.setFaceRecognitionEnabled(context, true)
                     dismissedFaceError = null
-                    com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
+                    com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
                         context.applicationContext,
-                        com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.TASK_FACE
+                        com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.TASK_FACE
                     )
                 }
             }
@@ -572,9 +572,9 @@ fun FaceRecognitionCard(
                     onDismiss = if (faceIssueError != null) {
                         {
                             dismissedFaceError = currentFindingState.error
-                            com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
+                            com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
                                 context.applicationContext,
-                                com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.TASK_FACE
+                                com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.TASK_FACE
                             )
                         }
                     } else null,

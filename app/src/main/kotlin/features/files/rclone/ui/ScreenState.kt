@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -19,11 +19,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.files.explorer.FileEntry
-import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
-import com.amresalehin.emregallery.files.explorer.FileExplorerHardening
-import com.amresalehin.emregallery.files.explorer.FileOpenStrategy
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.files.explorer.FileExplorerEngine
+import com.amresalehin.emre.files.explorer.FileExplorerHardening
+import com.amresalehin.emre.files.explorer.FileOpenStrategy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.FileViewerMode
+import com.amresalehin.emre.files.explorer.FileViewerMode
 
 internal enum class RcloneTab(val label: String, val icon: ImageVector) {
     REMOTES("Remotes", RcloneIcons.RcloneLogo),

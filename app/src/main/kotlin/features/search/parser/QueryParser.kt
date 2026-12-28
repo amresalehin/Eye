@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 
 /**
  * Canonical structured search operators supported by Emre's power search.

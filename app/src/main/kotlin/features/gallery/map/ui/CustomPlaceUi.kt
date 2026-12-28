@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

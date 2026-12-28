@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
-import com.amresalehin.emregallery.files.explorer.FileExplorerToolsEngine
+import com.amresalehin.emre.files.explorer.FileExplorerToolsEngine
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -14,8 +14,8 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 /**
  * Base64 encoding, GZIP compression, and ZIP/TAR/TAR.GZ/CBZ archive packing & repacking.

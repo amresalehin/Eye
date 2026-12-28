@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.settings
+package com.amresalehin.emre.ai.settings
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.core.ui.EmreTextField
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -71,41 +71,41 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiProviderProfile
-import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.graph.GraphPromptSettings
-import com.amresalehin.emregallery.ai.graph.GraphPromptSlot
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.research.EmreResearchPromptSettings
-import com.amresalehin.emregallery.ai.research.EmreResearchPromptSlot
-import com.amresalehin.emregallery.ai.rag.AskEmrePromptProfile
-import com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
-import com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
-import com.amresalehin.emregallery.ai.rag.VaultGroundedQaEngine
-import com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiProviderProfile
+import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emre.ai.graph.GraphPromptSettings
+import com.amresalehin.emre.ai.graph.GraphPromptSlot
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.research.EmreResearchPromptSettings
+import com.amresalehin.emre.ai.research.EmreResearchPromptSlot
+import com.amresalehin.emre.ai.rag.AskEmrePromptProfile
+import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.OnDeviceReranker
-import com.amresalehin.emregallery.notes.VaultWorkspaceStore
-import com.amresalehin.emregallery.notes.VaultWorkspace
-import com.amresalehin.emregallery.ai.embeddings.IndexedKnowledgeDoc
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.OnDeviceReranker
+import com.amresalehin.emre.notes.VaultWorkspaceStore
+import com.amresalehin.emre.notes.VaultWorkspace
+import com.amresalehin.emre.ai.embeddings.IndexedKnowledgeDoc
 import androidx.compose.material.icons.outlined.Delete
-import com.amresalehin.emregallery.bookmarks.WebClipperEngine
-import com.amresalehin.emregallery.ai.speech.SpeechEngineMode
-import com.amresalehin.emregallery.ai.speech.SpeechToTextSettings
+import com.amresalehin.emre.bookmarks.WebClipperEngine
+import com.amresalehin.emre.ai.speech.SpeechEngineMode
+import com.amresalehin.emre.ai.speech.SpeechToTextSettings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.bookmarks.BookmarkAiTuningControls
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.bookmarks.BookmarkAiTuningControls
+import com.amresalehin.emre.ai.client.*
 
 @Composable
 internal fun AiFeatureProviderSelector(
@@ -1544,7 +1544,7 @@ internal fun AiOcrScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val ocrModes = remember { listOf("Cloud OCR", "Deep Read") }
+    val ocrModes = remember { listOf("Cloud OCR", "VLM OCR") }
     var selectedMode by remember { mutableStateOf(ocrModes.first()) }
     var ocrPrompt by remember { mutableStateOf(AiOcrEnricher.resolveEnrichmentInstructions(context)) }
     var ocrSystemPrompt by remember { mutableStateOf(AiOcrEnricher.getCustomSystemPrompt(context)) }
@@ -1555,9 +1555,9 @@ internal fun AiOcrScreen(
     }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    AiScreenScaffold(title = "OCR & Deep Read", onBack = onBack, bottomBar = bottomBar) {
+    AiScreenScaffold(title = "OCR & VLM", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
-            slot = AiFeatureSlot.OCR_DEEP_READ,
+            slot = AiFeatureSlot.OCR_VLM,
             configuredProviders = configuredProviders,
             assignedProviderId = assignedProviderId,
             defaultProvider = defaultProvider,
@@ -1629,7 +1629,7 @@ internal fun AiOcrScreen(
                     EmreTextField(
                         value = localVlmOcrPrompt,
                         onValueChange = { localVlmOcrPrompt = it; feedback = null },
-                        label = { Text("Deep Read prompt") },
+                        label = { Text("VLM OCR prompt") },
                         minLines = 3,
                         maxLines = 8,
                         modifier = Modifier

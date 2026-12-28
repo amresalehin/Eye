@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable

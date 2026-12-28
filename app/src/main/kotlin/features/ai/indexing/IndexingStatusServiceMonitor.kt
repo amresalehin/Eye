@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.data.FaceStoreEvents
-import com.amresalehin.emregallery.people.data.StageProgress
-import com.amresalehin.emregallery.people.data.StageState
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.data.FaceStoreEvents
+import com.amresalehin.emre.people.data.StageProgress
+import com.amresalehin.emre.people.data.StageState
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,15 +48,15 @@ internal class IndexingStatusServiceMonitor(
             }
         }
         scope.launch {
-            com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
+            com.amresalehin.emre.backup.BackupRestoreEvents.restoreCompleted.collect {
                 onRefreshCounts()
             }
         }
         scope.launch {
             kotlinx.coroutines.flow.combine(
                 runtime.aiPrefs.configFor(AiFeatureSlot.MEDIA_ANALYSIS),
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryVersion,
-                com.amresalehin.emregallery.core.storage.StorageSyncEvents.modelInventoryVersion
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.modelInventoryVersion,
+                com.amresalehin.emre.core.storage.StorageSyncEvents.modelInventoryVersion
             ) { _, _, _ -> Unit }.collect {
                 val cfg = withContext(Dispatchers.IO) {
                     runtime.aiPrefs.currentConfigFor(AiFeatureSlot.MEDIA_ANALYSIS)
@@ -76,18 +76,18 @@ internal class IndexingStatusServiceMonitor(
         scope.launch {
             kotlinx.coroutines.flow.combine(
                 runtime.aiPrefs.providers,
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryVersion,
-                com.amresalehin.emregallery.core.storage.StorageSyncEvents.modelInventoryVersion
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.modelInventoryVersion,
+                com.amresalehin.emre.core.storage.StorageSyncEvents.modelInventoryVersion
             ) { providers, _, _ -> providers }.collect { providers ->
                 val (installedIds, localProfiles) = withContext(Dispatchers.IO) {
-                    val ids = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.GENERAL_VISION_PRIORITY
-                        .filter { com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.isModelInstalled(context, it) }
+                    val ids = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.GENERAL_VISION_PRIORITY
+                        .filter { com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.isModelInstalled(context, it) }
                         .mapTo(HashSet()) { it.id }
-                    val locals = com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+                    val locals = com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
                     ids to locals
                 }
                 val remoteConfigured = providers.filter {
-                    it.isConfigured && !com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+                    it.isConfigured && !com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
                 }
                 val configured = (localProfiles + remoteConfigured).distinctBy { it.id }
                 runtime.uiState.update { state ->
@@ -120,7 +120,7 @@ internal class IndexingStatusServiceMonitor(
         }
         scope.launch {
             var first = true
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.dataVersion.collect {
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.dataVersion.collect {
                 if (first) {
                     first = false
                     return@collect
@@ -132,7 +132,7 @@ internal class IndexingStatusServiceMonitor(
         }
         scope.launch {
             var first = true
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collect {
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collect {
                 if (first) {
                     first = false
                     return@collect
@@ -142,7 +142,7 @@ internal class IndexingStatusServiceMonitor(
         }
         scope.launch {
             var first = true
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.folderScopeVersion.collect {
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.folderScopeVersion.collect {
                 if (first) {
                     first = false
                     return@collect
@@ -152,7 +152,7 @@ internal class IndexingStatusServiceMonitor(
         }
         scope.launch {
             var first = true
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.modelInventoryVersion.collect {
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.modelInventoryVersion.collect {
                 if (first) {
                     first = false
                     return@collect
@@ -161,7 +161,7 @@ internal class IndexingStatusServiceMonitor(
             }
         }
         scope.launch {
-            com.amresalehin.emregallery.ai.settings.AiStoreEvents.updates.collect {
+            com.amresalehin.emre.ai.settings.AiStoreEvents.updates.collect {
                 if (!runtime.uiState.value.ai.isRunning) {
                     onRefreshCounts()
                 }
@@ -169,7 +169,7 @@ internal class IndexingStatusServiceMonitor(
         }
         scope.launch {
             var first = true
-            com.amresalehin.emregallery.core.storage.StorageSyncEvents.modelInventoryVersion.collect {
+            com.amresalehin.emre.core.storage.StorageSyncEvents.modelInventoryVersion.collect {
                 if (first) {
                     first = false
                     return@collect
@@ -185,14 +185,14 @@ internal class IndexingStatusServiceMonitor(
             val prevRunningByTask = mutableMapOf<String, Boolean>()
             IndexingForegroundService.taskStates.collect { snapshots ->
                 val now = System.currentTimeMillis()
-                fun parseStage(stateStr: String, proc: Int, tot: Int): com.amresalehin.emregallery.people.data.StageProgress {
-                    val s = runCatching { com.amresalehin.emregallery.people.data.StageState.valueOf(stateStr) }
-                        .getOrDefault(com.amresalehin.emregallery.people.data.StageState.PENDING)
-                    val pct = if (tot > 0) (proc * 100 / tot).coerceIn(0, 100) else if (s == com.amresalehin.emregallery.people.data.StageState.COMPLETED) 100 else 0
-                    return com.amresalehin.emregallery.people.data.StageProgress(s, proc, tot, pct)
+                fun parseStage(stateStr: String, proc: Int, tot: Int): com.amresalehin.emre.people.data.StageProgress {
+                    val s = runCatching { com.amresalehin.emre.people.data.StageState.valueOf(stateStr) }
+                        .getOrDefault(com.amresalehin.emre.people.data.StageState.PENDING)
+                    val pct = if (tot > 0) (proc * 100 / tot).coerceIn(0, 100) else if (s == com.amresalehin.emre.people.data.StageState.COMPLETED) 100 else 0
+                    return com.amresalehin.emre.people.data.StageProgress(s, proc, tot, pct)
                 }
 
-                fun shouldApplySnapshot(taskKey: String, snap: com.amresalehin.emregallery.ai.indexing.service.IndexingTaskSnapshot): Boolean {
+                fun shouldApplySnapshot(taskKey: String, snap: com.amresalehin.emre.ai.indexing.service.IndexingTaskSnapshot): Boolean {
                     val guarded = now < (runtime.optimisticGuardUntilByTask[taskKey] ?: 0L)
                     if (snap.running) return true
                     if (snap.error == "Cancelled") {

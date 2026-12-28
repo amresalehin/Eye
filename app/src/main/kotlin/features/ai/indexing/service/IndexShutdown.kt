@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.util.Log
-import com.amresalehin.emregallery.ai.indexing.service.IndexingStateStore
+import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
-import com.amresalehin.emregallery.*
+import com.amresalehin.emre.*
 
 /**
  * Handles foreground-service timeout, task removal, and service destruction teardown,

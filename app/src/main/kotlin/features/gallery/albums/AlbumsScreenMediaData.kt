@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import com.amresalehin.emregallery.core.catalog.isNormalizedGalleryFolderHidden
-import com.amresalehin.emregallery.core.catalog.normalizeHiddenFolderSet
+import com.amresalehin.emre.core.catalog.isNormalizedGalleryFolderHidden
+import com.amresalehin.emre.core.catalog.normalizeHiddenFolderSet
 
 internal data class DeviceFolderMediaProgress(
     val items: List<MediaItem>,

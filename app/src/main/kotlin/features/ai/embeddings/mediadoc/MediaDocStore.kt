@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 /**
  * Local WAL-mode SQLite Vector Knowledge Base over the full MediaStore.

@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
-import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
+import com.amresalehin.emre.core.catalog.MetadataNameNormalizer
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Resilient JSON and fallback text parser for vision analysis responses

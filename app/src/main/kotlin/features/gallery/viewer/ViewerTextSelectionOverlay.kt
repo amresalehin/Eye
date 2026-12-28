@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -48,8 +48,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.ai.ocr.OcrPoint
-import com.amresalehin.emregallery.ai.ocr.OcrTextBox
+import com.amresalehin.emre.ai.ocr.OcrPoint
+import com.amresalehin.emre.ai.ocr.OcrTextBox
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max

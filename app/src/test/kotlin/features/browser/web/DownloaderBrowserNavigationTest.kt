@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
-import com.amresalehin.emregallery.browser.downloader.normalizeAndDeduplicateMediaInboxSearches
-import com.amresalehin.emregallery.browser.downloader.normalizeMediaInboxSearchEntry
-import com.amresalehin.emregallery.browser.downloader.normalizeDownloaderTargetUrl
+import com.amresalehin.emre.browser.downloader.normalizeAndDeduplicateMediaInboxSearches
+import com.amresalehin.emre.browser.downloader.normalizeMediaInboxSearchEntry
+import com.amresalehin.emre.browser.downloader.normalizeDownloaderTargetUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -77,49 +77,49 @@ class DownloaderBrowserNavigationTest {
 
     @Test
     fun browserZoomStepsAndClampsCleanly() {
-        assertEquals(110, com.amresalehin.emregallery.browser.web.stepBrowserZoomPercent(100, 10))
-        assertEquals(90, com.amresalehin.emregallery.browser.web.stepBrowserZoomPercent(100, -10))
-        assertEquals(50, com.amresalehin.emregallery.browser.web.stepBrowserZoomPercent(50, -10))
-        assertEquals(300, com.amresalehin.emregallery.browser.web.stepBrowserZoomPercent(300, 10))
-        assertTrue(com.amresalehin.emregallery.browser.web.buildPageZoomScript(120).contains("120"))
-        assertTrue(com.amresalehin.emregallery.browser.web.buildPageZoomScript(100).contains("100"))
+        assertEquals(110, com.amresalehin.emre.browser.web.stepBrowserZoomPercent(100, 10))
+        assertEquals(90, com.amresalehin.emre.browser.web.stepBrowserZoomPercent(100, -10))
+        assertEquals(50, com.amresalehin.emre.browser.web.stepBrowserZoomPercent(50, -10))
+        assertEquals(300, com.amresalehin.emre.browser.web.stepBrowserZoomPercent(300, 10))
+        assertTrue(com.amresalehin.emre.browser.web.buildPageZoomScript(120).contains("120"))
+        assertTrue(com.amresalehin.emre.browser.web.buildPageZoomScript(100).contains("100"))
     }
 
     @Test
     fun desktopModeRewritesMobileUrlsAndBuildsDesktopViewportScript() {
         assertEquals(
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-            com.amresalehin.emregallery.browser.web.rewriteUrlForDesktopMode(
+            com.amresalehin.emre.browser.web.rewriteUrlForDesktopMode(
                 "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
                 desktopMode = true
             )
         )
         assertEquals(
             "https://en.wikipedia.org/wiki/Android",
-            com.amresalehin.emregallery.browser.web.rewriteUrlForDesktopMode(
+            com.amresalehin.emre.browser.web.rewriteUrlForDesktopMode(
                 "https://en.m.wikipedia.org/wiki/Android",
                 desktopMode = true
             )
         )
         assertEquals(
             "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
-            com.amresalehin.emregallery.browser.web.rewriteUrlForDesktopMode(
+            com.amresalehin.emre.browser.web.rewriteUrlForDesktopMode(
                 "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
                 desktopMode = false
             )
         )
-        assertTrue(com.amresalehin.emregallery.browser.web.buildDesktopViewportScript(true).contains("width=1280"))
-        assertEquals("", com.amresalehin.emregallery.browser.web.buildDesktopViewportScript(false))
+        assertTrue(com.amresalehin.emre.browser.web.buildDesktopViewportScript(true).contains("width=1280"))
+        assertEquals("", com.amresalehin.emre.browser.web.buildDesktopViewportScript(false))
     }
 
     @Test
     fun mobilePinchZoomViewportScriptUnlocksZoomWhilePreservingMobileLayout() {
-        val script = com.amresalehin.emregallery.browser.web.buildMobilePinchZoomViewportScript(true)
+        val script = com.amresalehin.emre.browser.web.buildMobilePinchZoomViewportScript(true)
         assertTrue(script.contains("width=device-width"))
         assertTrue(script.contains("user-scalable=yes"))
         assertTrue(script.contains("maximum-scale=5.0"))
         assertTrue(script.contains("touchAction"))
         assertTrue(script.contains("MutationObserver"))
-        assertEquals("", com.amresalehin.emregallery.browser.web.buildMobilePinchZoomViewportScript(false))
+        assertEquals("", com.amresalehin.emre.browser.web.buildMobilePinchZoomViewportScript(false))
     }
 }

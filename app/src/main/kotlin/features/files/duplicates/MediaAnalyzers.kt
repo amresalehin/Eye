@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.duplicates
+package com.amresalehin.emre.files.duplicates
 
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -7,10 +7,10 @@ import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipFile
-import com.amresalehin.emregallery.files.explorer.DuplicateGroup
-import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
-import com.amresalehin.emregallery.files.converter.*
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.explorer.DuplicateGroup
+import com.amresalehin.emre.files.explorer.FileExplorerEngine
+import com.amresalehin.emre.files.converter.*
+import com.amresalehin.emre.files.disktree.*
 
 /** Perceptual image/video similarity, audio tag matching, bad-extension detection, and corruption checks. */
 internal object DuplicateMediaAnalyzers {

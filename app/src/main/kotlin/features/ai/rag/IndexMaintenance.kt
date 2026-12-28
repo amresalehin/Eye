@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import java.io.File
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 /** Knowledge index clearing, stale-document pruning, and cached file counting for [UnifiedKnowledgeIndexer]. */
 internal object UnifiedKnowledgeMaintenance {
@@ -52,9 +52,9 @@ internal object UnifiedKnowledgeMaintenance {
         }
         UnifiedKnowledgePolicy.fastFingerprintCache.clear()
         invalidateCountCache()
-        com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
+        com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
             appCtx,
-            com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.TASK_KNOWLEDGE
+            com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.TASK_KNOWLEDGE
         )
         KnowledgeLinkEvents.notifyChanged()
         return knowledgeUris.size

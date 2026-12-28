@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.max
-import com.amresalehin.emregallery.notes.KnowledgeUri
+import com.amresalehin.emre.notes.KnowledgeUri
 
 internal object WebClipperSearchService : WebClipperSearchContract {
 

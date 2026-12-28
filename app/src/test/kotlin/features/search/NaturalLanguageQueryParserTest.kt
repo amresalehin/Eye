@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

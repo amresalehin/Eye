@@ -445,7 +445,7 @@ jobs:
               exit 1
             fi
             if [ "$HAS_DEEP_READ_SO" -ne 1 ]; then
-              echo "$APK_LABEL is missing lib/arm64-v8a/libemre_llama_ocr.so (Deep Read runtime)"
+              echo "$APK_LABEL is missing lib/arm64-v8a/libemre_llama_ocr.so (VLM OCR runtime)"
               exit 1
             fi
             if [ "$HAS_EXIFTOOL_SO" -ne 1 ]; then

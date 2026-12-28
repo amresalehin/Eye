@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.locked
+package com.amresalehin.emre.gallery.locked
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -67,11 +67,11 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
-import com.amresalehin.emregallery.core.media.MediaClassifier
+import com.amresalehin.emre.search.FuzzySearchMatcher
+import com.amresalehin.emre.core.media.MediaClassifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -82,33 +82,33 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import com.amresalehin.emregallery.core.media.ThumbnailBoundsTracker
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.destinationTopBarEntrance
-import com.amresalehin.emregallery.core.ui.shouldInterceptLockedFolderBack
-import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeFastStaggeredGridScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeSlideSelectionController
-import com.amresalehin.emregallery.gallery.home.ObserveScrollBusy
-import com.amresalehin.emregallery.gallery.home.SectionSelectAllHeader
-import com.amresalehin.emregallery.gallery.home.buildGroupedFastScrollSections
-import com.amresalehin.emregallery.gallery.home.buildGroupedGridSortPreviewSections
-import com.amresalehin.emregallery.gallery.home.normalizeHomeGridStyle
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureModifier
-import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
-import com.amresalehin.emregallery.gallery.home.trueMediaAspectRatio
-import com.amresalehin.emregallery.navigation.LocalViewerCoordinatedProgress
+import com.amresalehin.emre.core.media.ThumbnailBoundsTracker
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.destinationTopBarEntrance
+import com.amresalehin.emre.core.ui.shouldInterceptLockedFolderBack
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.HomeFastStaggeredGridScrollbar
+import com.amresalehin.emre.gallery.home.HomeSlideSelectionController
+import com.amresalehin.emre.gallery.home.ObserveScrollBusy
+import com.amresalehin.emre.gallery.home.SectionSelectAllHeader
+import com.amresalehin.emre.gallery.home.buildGroupedFastScrollSections
+import com.amresalehin.emre.gallery.home.buildGroupedGridSortPreviewSections
+import com.amresalehin.emre.gallery.home.normalizeHomeGridStyle
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.home.rememberSlideSelectionGestureModifier
+import com.amresalehin.emre.gallery.home.rememberSlideSelectionTargetModifier
+import com.amresalehin.emre.gallery.home.trueMediaAspectRatio
+import com.amresalehin.emre.navigation.LocalViewerCoordinatedProgress
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.JustifiedMosaicRow
-import com.amresalehin.emregallery.gallery.home.TrueMosaicRow
-import com.amresalehin.emregallery.gallery.home.packTrueMosaicRows
-import com.amresalehin.emregallery.gallery.collections.*
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.JustifiedMosaicRow
+import com.amresalehin.emre.gallery.home.TrueMosaicRow
+import com.amresalehin.emre.gallery.home.packTrueMosaicRows
+import com.amresalehin.emre.gallery.collections.*
 
 /**
  * Filters private Locked Folder media by filename, path, URI, MIME type, and media kind.
@@ -143,7 +143,7 @@ fun sortLockedFolderItems(items: List<MediaItem>, sortOrder: String): List<Media
     "name_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
     "size_asc" -> items.sortedWith(compareBy<MediaItem> { it.sizeBytes }.thenBy { it.id })
     "size_desc" -> items.sortedWith(compareByDescending<MediaItem> { it.sizeBytes }.thenBy { it.id })
-    "random" -> com.amresalehin.emregallery.core.catalog.RandomSortOrder.sortMedia(items)
+    "random" -> com.amresalehin.emre.core.catalog.RandomSortOrder.sortMedia(items)
     else -> items.sortedWith(compareByDescending<MediaItem> { lockedFolderItemTimestamp(it) }.thenBy { it.id })
 }
 

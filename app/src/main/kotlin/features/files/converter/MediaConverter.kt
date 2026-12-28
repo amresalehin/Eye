@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import android.graphics.Bitmap
 import android.media.MediaCodec
@@ -16,7 +16,7 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.min
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.disktree.*
 
 /**
  * Hardware-accelerated audio & video pipeline: zero-reencode MP4/AAC remuxing,

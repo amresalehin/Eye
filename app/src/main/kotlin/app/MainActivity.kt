@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
 import android.content.Intent
 import android.content.res.Configuration
@@ -14,14 +14,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.navigation.EmreApp
-import com.amresalehin.emregallery.core.ui.EmreTheme
-import com.amresalehin.emregallery.core.ui.applyEmreGalleryWindowTheme
-import com.amresalehin.emregallery.core.ui.resolveEmreGalleryDarkTheme
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.navigation.EmreApp
+import com.amresalehin.emre.core.ui.EmreTheme
+import com.amresalehin.emre.core.ui.applyEmreWindowTheme
+import com.amresalehin.emre.core.ui.resolveEmreDarkTheme
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.ai.indexing.service.*
+import com.amresalehin.emre.ai.indexing.service.*
 
 class MainActivity : FragmentActivity() {
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
@@ -48,9 +48,9 @@ class MainActivity : FragmentActivity() {
             Configuration.UI_MODE_NIGHT_YES
         // Paint the saved theme before the first Compose frame. DataStore is still
         // collected below and will correct the bars if the snapshot is stale.
-        applyEmreGalleryWindowTheme(
+        applyEmreWindowTheme(
             window = window,
-            darkTheme = resolveEmreGalleryDarkTheme(LaunchState.theme, systemDark)
+            darkTheme = resolveEmreDarkTheme(LaunchState.theme, systemDark)
         )
 
         setContent {
@@ -101,13 +101,13 @@ class MainActivity : FragmentActivity() {
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
             ).launch {
                 runCatching {
-                    com.amresalehin.emregallery.browser.web.BrowserBlobCaptureStore.pruneUnusedCaptures(
+                    com.amresalehin.emre.browser.web.BrowserBlobCaptureStore.pruneUnusedCaptures(
                         context = appCtx,
                         minAgeMillis = 60_000L
                     )
                 }
                 runCatching {
-                    com.amresalehin.emregallery.gallery.locked.VaultCrypto.pruneTempFiles(
+                    com.amresalehin.emre.gallery.locked.VaultCrypto.pruneTempFiles(
                         context = appCtx,
                         minAgeMillis = 60_000L
                     )

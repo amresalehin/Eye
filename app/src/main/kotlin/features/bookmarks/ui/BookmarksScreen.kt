@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -130,10 +130,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -143,13 +143,13 @@ import java.util.Locale
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.ai.settings.AiExactPromptPreviewCard
-import com.amresalehin.emregallery.ai.settings.AiFeatureProviderSelector
-import com.amresalehin.emregallery.navigation.GalleryFloatingSnackbarHost
-import com.amresalehin.emregallery.notes.TagSourceFilter
+import com.amresalehin.emre.core.ui.EmreMicIcon
+import com.amresalehin.emre.core.ui.rememberVoiceInputController
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.ai.settings.AiExactPromptPreviewCard
+import com.amresalehin.emre.ai.settings.AiFeatureProviderSelector
+import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
+import com.amresalehin.emre.notes.TagSourceFilter
 
 /**
  * Minimal, strictly monochrome Bookmarks & Read-It-Later hub matching Emre's design language:
@@ -2509,12 +2509,12 @@ fun WebClipBookmarksScreen(
                                 keyboardController?.hide()
                                 WebClipperEngine.updateSettings(context) {
                                     it.copy(
-                                        aiEnrichmentSystemPrompt = com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
-                                        aiEnrichmentPrompt = com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                        aiEnrichmentSystemPrompt = com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                                        aiEnrichmentPrompt = com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
                                     )
                                 }
-                                bookmarkSystemPromptInput = com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
-                                bookmarkPromptInput = com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                bookmarkSystemPromptInput = com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+                                bookmarkPromptInput = com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
                                 bookmarkPromptSaveMessage = "Default restored"
                             },
                             modifier = Modifier
@@ -2525,10 +2525,10 @@ fun WebClipBookmarksScreen(
                             onClick = {
                                 keyboardController?.hide()
                                 val savedSystem = bookmarkSystemPromptInput.trim().ifBlank {
-                                    com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+                                    com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
                                 }
                                 val saved = bookmarkPromptInput.trim().ifBlank {
-                                    com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
+                                    com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
                                 }
                                 WebClipperEngine.updateSettings(context) {
                                     it.copy(
@@ -2583,7 +2583,7 @@ fun WebClipBookmarksScreen(
                         isCustomOverride = settings.aiEnrichmentFinalPromptOverride.isNotBlank(),
                         onSave = { sys, finalPrompt ->
                             val savedSystem = sys?.trim().orEmpty().ifBlank {
-                                com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+                                com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
                             }
                             val trimmedFinal = finalPrompt.trim()
                             val overrideToSave = if (trimmedFinal == defaultSheetPreviewUser.trim()) "" else trimmedFinal
@@ -2598,11 +2598,11 @@ fun WebClipBookmarksScreen(
                         onReset = {
                             WebClipperEngine.updateSettings(context) {
                                 it.copy(
-                                    aiEnrichmentSystemPrompt = com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
+                                    aiEnrichmentSystemPrompt = com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
                                     aiEnrichmentFinalPromptOverride = ""
                                 )
                             }
-                            bookmarkSystemPromptInput = com.amresalehin.emregallery.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
+                            bookmarkSystemPromptInput = com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
                         },
                         testTag = "bookmark_sheet_exact_prompt_preview"
                     )

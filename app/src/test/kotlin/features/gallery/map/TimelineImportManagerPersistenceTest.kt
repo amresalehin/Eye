@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider

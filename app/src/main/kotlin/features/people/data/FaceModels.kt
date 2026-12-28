@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.graphics.RectF
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow

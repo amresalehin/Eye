@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.content.ContentResolver
 import android.content.Context
@@ -7,12 +7,12 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiProviderProfile
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.core.catalog.MetadataNameNormalizer
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiProviderProfile
+import com.amresalehin.emre.people.engine.FaceImageDecoder
 import java.io.File
 import kotlin.math.roundToInt
 

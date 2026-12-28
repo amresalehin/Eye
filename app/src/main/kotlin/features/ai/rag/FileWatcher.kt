@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
 import android.os.Build
 import android.os.FileObserver
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,8 +16,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 /**
  * Lightweight foreground filesystem watcher for the Vault and user-indexed local folders.

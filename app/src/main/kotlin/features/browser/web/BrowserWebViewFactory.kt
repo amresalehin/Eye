@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
@@ -29,13 +29,13 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
-import com.amresalehin.emregallery.browser.downloader.DownloadQueueManager
-import com.amresalehin.emregallery.core.media.ExtractionSource
-import com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
-import com.amresalehin.emregallery.core.preferences.ShieldsHttpsUpgradeMode
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.browser.downloader.DownloadQueueManager
+import com.amresalehin.emre.core.media.ExtractionSource
+import com.amresalehin.emre.browser.downloader.MediaCaptureEngine
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.browser.downloader.ScrapedMediaItem
+import com.amresalehin.emre.core.preferences.ShieldsHttpsUpgradeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch

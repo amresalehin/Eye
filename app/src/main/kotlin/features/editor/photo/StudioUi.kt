@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio
+package com.amresalehin.emre.imagestudio
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
@@ -91,7 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -99,13 +99,13 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 @Composable
-internal fun ToolboxPillChip(
+internal fun StudioPillChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -155,7 +155,7 @@ internal fun ToolboxPillChip(
  * horizontally scrollable LazyRow when there are more options than fit comfortably.
  */
 @Composable
-internal fun <T> ToolboxAdaptivePillRow(
+internal fun <T> StudioAdaptivePillRow(
     items: List<T>,
     label: (T) -> String,
     selected: (T) -> Boolean,
@@ -174,7 +174,7 @@ internal fun <T> ToolboxAdaptivePillRow(
         outlinedRow = true
     ) {
         items.forEach { item ->
-            ToolboxPillChip(
+            StudioPillChip(
                 label = label(item),
                 selected = selected(item),
                 icon = icon?.invoke(item),
@@ -185,7 +185,7 @@ internal fun <T> ToolboxAdaptivePillRow(
 }
 
 @Composable
-internal fun ToolboxToolCard(
+internal fun StudioToolCard(
     title: String,
     badge: String?,
     icon: ImageVector,
@@ -250,7 +250,7 @@ internal fun ToolboxToolCard(
 }
 
 @Composable
-internal fun ToolboxSliderRow(
+internal fun StudioSliderRow(
     label: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
@@ -1183,7 +1183,7 @@ internal fun PaletteSwatchRow(
 
 /**
  * In-app monochrome gallery image picker modal sheet so users can select 1 or multiple images
- * directly from Emre without leaving Image Toolbox.
+ * directly from Emre without leaving Image Studio.
  */
 /**
  * App-style floating capsule search top bar (matching FloatingSearchPill & SearchBarCapsule)
@@ -1329,7 +1329,7 @@ internal fun PickerBarActionPill(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ToolboxMediaPickerSheet(
+internal fun StudioMediaPickerSheet(
     allImages: List<MediaItem>,
     initialSelectedUris: Set<String>,
     allowMultiple: Boolean,

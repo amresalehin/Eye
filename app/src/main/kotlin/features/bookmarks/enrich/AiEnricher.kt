@@ -1,21 +1,21 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import android.util.Log
-import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
-import com.amresalehin.emregallery.ai.rag.AskLlmEngineMode
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
-import com.amresalehin.emregallery.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.rag.AskLlmEngineMode
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
 
 internal object WebClipperAiEnricher : WebClipperAiEnrichmentContract {
 

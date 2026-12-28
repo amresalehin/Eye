@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
-import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.NavBackStackEntry
+import com.amresalehin.emre.navigation.Destination
+import com.amresalehin.emre.navigation.NavBackStackEntry
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -80,8 +80,8 @@ class MemoriesStoryTest {
         val item2 = MediaItem(2L, "uri2", "2.jpg", "image/jpeg", 200L, 2000L, 200L, 100, 100, "Camera", false)
         val item3 = MediaItem(3L, "uri3", "3.jpg", "image/jpeg", 300L, 3000L, 300L, 100, 100, "Camera", false)
 
-        val memory1 = com.amresalehin.emregallery.core.catalog.StoryGroup("Memory 1", listOf(item1, item2))
-        val memory2 = com.amresalehin.emregallery.core.catalog.StoryGroup("Memory 2", listOf(item3))
+        val memory1 = com.amresalehin.emre.core.catalog.StoryGroup("Memory 1", listOf(item1, item2))
+        val memory2 = com.amresalehin.emre.core.catalog.StoryGroup("Memory 2", listOf(item3))
         val stories = listOf(memory1, memory2)
 
         var activeStoryIndex = 0

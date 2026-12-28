@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import android.content.ContentUris
 import android.content.Context
@@ -6,18 +6,18 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.chat.EmreChatArtifact
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.imagestudio.develop.ColorSettings
-import com.amresalehin.emregallery.imagestudio.develop.DevelopTreatment
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopEngine
-import com.amresalehin.emregallery.imagestudio.develop.EmreDevelopSettings
-import com.amresalehin.emregallery.imagestudio.develop.LightSettings
-import com.amresalehin.emregallery.imagestudio.develop.WhiteBalancePreset
-import com.amresalehin.emregallery.imagestudio.develop.WhiteBalanceSettings
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.chat.EmreChatArtifact
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.imagestudio.develop.ColorSettings
+import com.amresalehin.emre.imagestudio.develop.DevelopTreatment
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopEngine
+import com.amresalehin.emre.imagestudio.develop.EmreDevelopSettings
+import com.amresalehin.emre.imagestudio.develop.LightSettings
+import com.amresalehin.emre.imagestudio.develop.WhiteBalancePreset
+import com.amresalehin.emre.imagestudio.develop.WhiteBalanceSettings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -25,15 +25,15 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.amresalehin.emregallery.ai.rag.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.notes.*
 
 /**
  * Session-scoped handle storing the most recent gallery search results so follow-up
  * `gallery_refine_search` calls preserve prior person/topic constraints (matching PoLang's
  * multi-turn narrowing semantics).
  */
-data class EmreGallerySearchHandle(
+data class EmreSearchHandle(
     val mediaUris: List<String>,
     val query: String = "",
     val personName: String = "",
@@ -42,15 +42,15 @@ data class EmreGallerySearchHandle(
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
-object EmreGallerySearchHandleStore {
+object EmreSearchHandleStore {
     @Volatile
-    var latest: EmreGallerySearchHandle? = null
+    var latest: EmreSearchHandle? = null
 
-    fun save(handle: EmreGallerySearchHandle) {
+    fun save(handle: EmreSearchHandle) {
         latest = handle
     }
 
-    fun get(): EmreGallerySearchHandle? = latest
+    fun get(): EmreSearchHandle? = latest
 
     fun clear() {
         latest = null
@@ -113,7 +113,7 @@ internal object EmreMediaIndexCache {
  * Conversational Gallery, Analytics, Chart, Cleanup, and Emre Develop tools registered into
  * [VaultToolRegistry] to close all remaining capability gaps vs. PoLang's AI Chat.
  */
-object EmreGalleryAgentTools {
+object EmreAgentTools {
 
     fun allTools(): List<VaultAgentTool> = listOf(
         GallerySearchTool,
@@ -265,7 +265,7 @@ object EmreGalleryAgentTools {
                 uris
             }
 
-            EmreGallerySearchHandleStore.latest = EmreGallerySearchHandle(
+            EmreSearchHandleStore.latest = EmreSearchHandle(
                 mediaUris = candidateUris,
                 query = query,
                 personName = resolvedPersonName,
@@ -313,7 +313,7 @@ object EmreGalleryAgentTools {
         override val statusLabel = "Refining photo results…"
 
         override suspend fun execute(context: Context, args: JSONObject, scope: ToolExecutionScope): ToolExecutionResult {
-            val prev = EmreGallerySearchHandleStore.latest
+            val prev = EmreSearchHandleStore.latest
                 ?: return ToolExecutionResult(
                     success = false,
                     content = "No active gallery search to refine. Call gallery_search first."
@@ -352,7 +352,7 @@ object EmreGalleryAgentTools {
                 refined = refined.filterNot { it in excludedUris }
             }
 
-            EmreGallerySearchHandleStore.latest = prev.copy(
+            EmreSearchHandleStore.latest = prev.copy(
                 mediaUris = refined,
                 fromMs = fromMs,
                 toMs = toMs,
@@ -573,7 +573,7 @@ object EmreGalleryAgentTools {
 
         override suspend fun execute(context: Context, args: JSONObject, scope: ToolExecutionScope): ToolExecutionResult {
             val rawUri = args.optString("media_uri", "").trim()
-                .ifBlank { EmreGallerySearchHandleStore.latest?.mediaUris?.firstOrNull().orEmpty() }
+                .ifBlank { EmreSearchHandleStore.latest?.mediaUris?.firstOrNull().orEmpty() }
             if (rawUri.isEmpty()) {
                 return ToolExecutionResult(false, "No photo URI provided and no recent gallery search photo is available.")
             }

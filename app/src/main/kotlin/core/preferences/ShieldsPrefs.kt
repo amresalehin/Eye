@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.datastore.preferences.core.edit
-import com.amresalehin.emregallery.core.media.BrowserSearchEngine
+import com.amresalehin.emre.core.media.BrowserSearchEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map

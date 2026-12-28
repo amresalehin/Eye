@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
-import com.amresalehin.emregallery.people.engine.PetDetection
-import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.PetDetection
+import com.amresalehin.emre.people.engine.PetRecognitionEngine
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 import java.util.UUID
 
 /**

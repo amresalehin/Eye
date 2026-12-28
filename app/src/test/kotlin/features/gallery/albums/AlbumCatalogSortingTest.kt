@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.CustomAlbum
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

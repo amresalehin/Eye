@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.disktree
+package com.amresalehin.emre.files.disktree
 
 import android.content.Context
 import android.system.ErrnoException
@@ -26,10 +26,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emregallery.files.explorer.FileExplorerDatabase
-import com.amresalehin.emregallery.files.explorer.FileOperationResult
-import com.amresalehin.emregallery.files.converter.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.explorer.FileExplorerDatabase
+import com.amresalehin.emre.files.explorer.FileOperationResult
+import com.amresalehin.emre.files.converter.*
+import com.amresalehin.emre.files.duplicates.*
 
 enum class DiskTreeViewMode(val label: String) {
     TREE("Tree"),

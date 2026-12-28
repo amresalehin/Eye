@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -6,11 +6,11 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.net.URL
 import java.util.UUID
-import com.amresalehin.emregallery.core.media.ContentAwareMediaFilter
-import com.amresalehin.emregallery.core.media.ExtractionSource
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.media.ContentAwareMediaFilter
+import com.amresalehin.emre.core.media.ExtractionSource
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 /**
  * High-speed static HTML / DOM extractor powered by the Python engines (yt-dlp / gallery-dl) and Jsoup.

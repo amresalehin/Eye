@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.navigation.Destination
 
 class EmreMediaFilterTagTest {
     private fun item(id: Long, path: String = "DCIM/Camera") = MediaItem(

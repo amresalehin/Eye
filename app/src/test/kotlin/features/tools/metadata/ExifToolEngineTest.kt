@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test

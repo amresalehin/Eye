@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.datefixer
+package com.amresalehin.emre.datefixer
 
 import android.content.ContentProviderOperation
 import android.content.ContentValues
@@ -8,7 +8,7 @@ import android.media.MediaScannerConnection
 import android.os.Build
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.metadata.RealExifToolBridge
+import com.amresalehin.emre.metadata.RealExifToolBridge
 import com.drew.imaging.ImageMetadataReader
 import com.drew.metadata.exif.ExifIFD0Directory
 import com.drew.metadata.exif.ExifSubIFDDirectory

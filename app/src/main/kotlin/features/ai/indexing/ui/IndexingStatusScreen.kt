@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -32,15 +32,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.AppNotifications
+import com.amresalehin.emre.AppNotifications
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material3.*
 import androidx.compose.ui.text.font.FontWeight
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.data.EngineComparisonResult
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.data.EngineComparisonResult
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.ai.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,13 +53,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import com.amresalehin.emregallery.core.media.hasNotificationPermission
-import com.amresalehin.emregallery.core.media.isNotificationChannelEnabled
-import com.amresalehin.emregallery.core.media.openNotificationSettings
-import com.amresalehin.emregallery.ai.graph.KnowledgeGraphIndexingCard
-import com.amresalehin.emregallery.ai.ocr.OcrIndexingCard
-import com.amresalehin.emregallery.ai.speech.SpeechIndexingCard
-import com.amresalehin.emregallery.people.ui.FaceRecognitionCard
+import com.amresalehin.emre.core.media.hasNotificationPermission
+import com.amresalehin.emre.core.media.isNotificationChannelEnabled
+import com.amresalehin.emre.core.media.openNotificationSettings
+import com.amresalehin.emre.ai.graph.KnowledgeGraphIndexingCard
+import com.amresalehin.emre.ai.ocr.OcrIndexingCard
+import com.amresalehin.emre.ai.speech.SpeechIndexingCard
+import com.amresalehin.emre.people.ui.FaceRecognitionCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,7 +89,7 @@ fun IndexingStatusScreen(
         true
     }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val restoreVersion by com.amresalehin.emre.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
 
     var activeTargetEngineId by remember { mutableStateOf(BuffaloLFaceEngine.ENGINE_ID) }
@@ -116,7 +116,7 @@ fun IndexingStatusScreen(
     val ocrAvailableFolders = remember(media, uiState.ocr.includeVideos) {
         val candidates = if (uiState.ocr.includeVideos) media else media.filterNot { it.isVideo }
         candidates
-            .groupBy { com.amresalehin.emregallery.ai.ocr.OcrIndexingSettings.normalizeFolderPath(it.relativePath) }
+            .groupBy { com.amresalehin.emre.ai.ocr.OcrIndexingSettings.normalizeFolderPath(it.relativePath) }
             .map { (path, items) ->
                 FaceFolderInfo(
                     path = path,
@@ -345,11 +345,11 @@ fun IndexingStatusScreen(
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
                     val availablePaths = availableFolders
-                        .mapTo(HashSet()) { com.amresalehin.emregallery.ai.settings.AiIndexingSettings.normalizeFolderPath(it.path) }
-                    val normalizedTarget = com.amresalehin.emregallery.ai.settings.AiIndexingSettings.normalizeFolderPath(folderPath)
+                        .mapTo(HashSet()) { com.amresalehin.emre.ai.settings.AiIndexingSettings.normalizeFolderPath(it.path) }
+                    val normalizedTarget = com.amresalehin.emre.ai.settings.AiIndexingSettings.normalizeFolderPath(folderPath)
                     val isAll = uiState.ai.isAllFolders
                     val currentSelected = uiState.ai.selectedFolders
-                        .map { com.amresalehin.emregallery.ai.settings.AiIndexingSettings.normalizeFolderPath(it) }
+                        .map { com.amresalehin.emre.ai.settings.AiIndexingSettings.normalizeFolderPath(it) }
                         .filterTo(HashSet()) { it in availablePaths }
                     if (isAll) {
                         if (availablePaths.size <= 1) {
@@ -393,12 +393,12 @@ fun IndexingStatusScreen(
                 availableFolders = availableFolders,
                 onToggleFolder = { folderPath ->
                     val isAll = uiState.semantic.isAllFolders
-                    val normalizedTarget = com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(folderPath)
+                    val normalizedTarget = com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(folderPath)
                     val availablePaths = availableFolders.mapTo(HashSet()) {
-                        com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(it.path)
+                        com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(it.path)
                     }
                     val currentSelected = uiState.semantic.selectedFolders
-                        .map { com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(it) }
+                        .map { com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(it) }
                         .filterTo(HashSet()) { it in availablePaths }
                     if (isAll) {
                         if (availablePaths.size <= 1) {
@@ -483,7 +483,7 @@ fun IndexingStatusScreen(
                 },
                 onComparePipelines = {
                     scope.launch(Dispatchers.IO) {
-                        val commonUri = faceStore.findCommonIndexedMediaUri(BuffaloLFaceEngine.ENGINE_ID, com.amresalehin.emregallery.people.engine.YoloFaceConstants.ENGINE_ID)
+                        val commonUri = faceStore.findCommonIndexedMediaUri(BuffaloLFaceEngine.ENGINE_ID, com.amresalehin.emre.people.engine.YoloFaceConstants.ENGINE_ID)
                             ?: media.firstOrNull { !it.isVideo }?.uri
                         if (commonUri != null) {
                             val result = faceStore.compareEnginesOnMedia(mediaUri = commonUri, context = context)

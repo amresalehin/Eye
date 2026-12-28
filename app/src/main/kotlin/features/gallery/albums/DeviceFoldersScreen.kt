@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -60,11 +60,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.PreferencesRepository
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
-import com.amresalehin.emregallery.core.catalog.HiddenMediaScanner
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.search.FuzzySearchMatcher
+import com.amresalehin.emre.core.catalog.HiddenMediaScanner
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -77,16 +77,16 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.amresalehin.emregallery.core.catalog.isGalleryFolderHidden
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.hasAllFilesAccess
-import com.amresalehin.emregallery.core.media.requestAllFilesAccess
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.buildGroupedFastScrollSections
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.core.catalog.isGalleryFolderHidden
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.hasAllFilesAccess
+import com.amresalehin.emre.core.media.requestAllFilesAccess
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.buildGroupedFastScrollSections
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.navigation.Destination
 
 private object DeviceHiddenFolderCache {
     private const val PREFS_NAME = "device_folders_hidden_folder_cache"
@@ -437,7 +437,7 @@ fun DeviceFoldersScreen(
             "oldest" -> folders.sortedBy { it.latestTimestampMillis }
             "most_items" -> folders.sortedByDescending { it.items.size }
             "fewest_items" -> folders.sortedBy { it.items.size }
-            "random" -> com.amresalehin.emregallery.core.catalog.RandomSortOrder.sortByKey(folders) { it.path }
+            "random" -> com.amresalehin.emre.core.catalog.RandomSortOrder.sortByKey(folders) { it.path }
             else -> folders.sortedBy { it.name.lowercase(Locale.getDefault()) }
         }
     }

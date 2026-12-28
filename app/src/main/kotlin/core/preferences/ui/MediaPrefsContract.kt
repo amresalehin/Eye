@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import kotlinx.coroutines.flow.Flow
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.CustomAlbum
 
 /** Albums, tags, people, favorites, trash bin, archive, and search history preferences contract. */
 interface MediaCollectionsPreferencesContract {

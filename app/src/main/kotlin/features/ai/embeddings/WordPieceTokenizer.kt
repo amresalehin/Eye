@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import java.util.Locale
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 data class WordPieceInput(
     val inputIds: LongArray,

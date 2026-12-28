@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
@@ -35,14 +35,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.core.media.formatDuration
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.core.media.formatDuration
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 /**
  * Real Scraped Media Card displayed in the 3-column grid

@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.content.Intent
 import android.net.Uri
 import android.speech.tts.TextToSpeech
@@ -104,8 +104,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.AskEmreIntent
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.AskEmreIntent
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch

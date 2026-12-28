@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import android.os.Process
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +34,7 @@ object UiResponsivenessCoordinator {
     val backgroundIndexingDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     /**
-     * Serializes access to the native llama.cpp VLM bridge across Deep Read OCR,
+     * Serializes access to the native llama.cpp VLM bridge across VLM OCR,
      * Local VLM AI Vision, and Knowledge Graph extraction so concurrent pipelines
      * never corrupt or prematurely release shared native state.
      */

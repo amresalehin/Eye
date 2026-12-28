@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import android.app.Activity
 import android.content.ContentValues
@@ -20,22 +20,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.amresalehin.emregallery.gallery.locked.LockedVaultManager
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.ai.ocr.OcrResultStore
-import com.amresalehin.emregallery.ai.ocr.OcrSearchIndex
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.gallery.locked.LockedVaultManager
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.ai.ocr.OcrResultStore
+import com.amresalehin.emre.ai.ocr.OcrSearchIndex
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.hasAllFilesAccess
-import com.amresalehin.emregallery.core.preferences.shareMultipleMediaItems
+import com.amresalehin.emre.core.media.hasAllFilesAccess
+import com.amresalehin.emre.core.preferences.shareMultipleMediaItems
 
 /**
  * Encapsulates device-level media mutations (MediaStore trash/restore/delete,
@@ -480,7 +480,7 @@ class MediaActionsController(
         }
     }
 
-    fun shareItems(items: List<MediaItem>, stripSensitiveMetadata: Boolean = com.amresalehin.emregallery.metadata.SidecarSyncManager.isScrubOnShareDefault(context)) {
+    fun shareItems(items: List<MediaItem>, stripSensitiveMetadata: Boolean = com.amresalehin.emre.metadata.SidecarSyncManager.isScrubOnShareDefault(context)) {
         if (!stripSensitiveMetadata) {
             shareMultipleMediaItems(context, items)
             return
@@ -488,7 +488,7 @@ class MediaActionsController(
         scope.launch {
             val scrubbed = withContext(Dispatchers.IO) {
                 items.map { item ->
-                    val scrubbedUri = com.amresalehin.emregallery.metadata.MetadataPrivacyScrubber
+                    val scrubbedUri = com.amresalehin.emre.metadata.MetadataPrivacyScrubber
                         .createScrubbedShareUri(context, item)
                     if (scrubbedUri != null) item.copy(uri = scrubbedUri.toString()) else item
                 }
@@ -508,7 +508,7 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
     if (uris.isEmpty()) return
     runCatching { FaceClusterStore.getInstance(context).deleteMediaCompletely(uris) }
     runCatching { AiMetadataStore.getInstance(context).deleteBatch(uris) }
-    runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.getInstance(context).deleteBatch(uris) }
+    runCatching { com.amresalehin.emre.metadata.UnifiedMetadataStore.getInstance(context).deleteBatch(uris) }
     runCatching { OcrResultStore.get(context).deleteBatch(uris) }
     runCatching {
         OcrSearchIndex.get(context).deleteBatch(uris)
@@ -516,7 +516,7 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
     runCatching { SemanticEmbeddingStore.getInstance(context).deleteBatch(uris) }
     runCatching { MediaKnowledgeStore.getInstance(context).deleteBatch(uris) }
     runCatching {
-        val exifCache = com.amresalehin.emregallery.core.media.ExifMetadataCache(context)
+        val exifCache = com.amresalehin.emre.core.media.ExifMetadataCache(context)
         try {
             exifCache.deleteBatch(uris)
         } finally {
@@ -524,7 +524,7 @@ internal fun cleanupDeletedMediaIndexes(context: Context, uris: Collection<Strin
         }
     }
     runCatching {
-        val locationCache = com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache(context)
+        val locationCache = com.amresalehin.emre.gallery.map.PhotoMapLocationCache(context)
         try {
             locationCache.deleteBatch(uris)
         } finally {

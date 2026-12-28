@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
-import com.amresalehin.emregallery.ai.indexing.IndexingCardIssuesSection
+import com.amresalehin.emre.ai.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -31,9 +31,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,11 +42,11 @@ import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.outlined.DeleteOutline
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.ai.indexing.FaceFolderInfo
-import com.amresalehin.emregallery.ai.indexing.OcrState
-import com.amresalehin.emregallery.people.ui.IndexingCardAction
-import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.ai.indexing.FaceFolderInfo
+import com.amresalehin.emre.ai.indexing.OcrState
+import com.amresalehin.emre.people.ui.IndexingCardAction
+import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 
 @Composable
 fun OcrIndexingCard(
@@ -515,9 +515,9 @@ fun OcrIndexingCard(
                         {
                             downloadError = null
                             dismissedOcrError = ocrState.error
-                            com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
+                            com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.clearIdleTaskSnapshot(
                                 context.applicationContext,
-                                com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.TASK_OCR
+                                com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.TASK_OCR
                             )
                         }
                     } else null,
@@ -618,7 +618,7 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Engine Segmented Buttons: Deep Read | PP-OCRv5 | ML Kit | Tess-Best | Tess-Fast
+                // Engine Segmented Buttons: VLM OCR | PP-OCRv5 | ML Kit | Tess-Best | Tess-Fast
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -637,7 +637,7 @@ fun OcrIndexingCard(
                     ) {
                         val engineSwitchEnabled = !ocrState.isRunning && downloadingLanguageCode == null
                         SegmentOption(
-                            text = "Deep Read",
+                            text = "VLM OCR",
                             isSelected = selectedEngineOption == VlmOcrEngine.ENGINE_ID,
                             enabled = engineSwitchEnabled,
                             onClick = {

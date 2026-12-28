@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.ai.indexing.service.IndexingTaskSnapshot
-import com.amresalehin.emregallery.ai.indexing.service.IndexingNotificationController
-import com.amresalehin.emregallery.ai.indexing.service.IndexingStateStore
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.ai.indexing.service.IndexingTaskSnapshot
+import com.amresalehin.emre.ai.indexing.service.IndexingNotificationController
+import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -159,7 +159,7 @@ class IndexingServiceRefactorTest {
 
     @Test
     fun applyAiMetadataBatch_commitsTagsAndAlbumsTogether() = kotlinx.coroutines.runBlocking {
-        val repo = com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context)
+        val repo = com.amresalehin.emre.core.preferences.PreferencesRepository.getInstance(context)
         repo.applyAiMetadataBatch(
             tagsByUri = mapOf(
                 "content://batch/1" to listOf("Sunset", "Beach"),
@@ -180,7 +180,7 @@ class IndexingServiceRefactorTest {
 
     @Test
     fun withBackgroundPriority_executesAndRestoresThreadPriority() {
-        val result = com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.withBackgroundPriority {
+        val result = com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.withBackgroundPriority {
             "ok"
         }
         assertEquals("ok", result)

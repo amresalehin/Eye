@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.develop
+package com.amresalehin.emre.imagestudio.develop
 
 import kotlin.math.abs
 import kotlin.math.ceil

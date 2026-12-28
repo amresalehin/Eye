@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.app.Notification
 import android.content.Context
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.ai.indexing.service.IndexingNotificationController
-import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
-import com.amresalehin.emregallery.ai.indexing.service.IndexingStateStore
-import com.amresalehin.emregallery.ai.indexing.service.IndexingWakeLockManager
-import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.ai.indexing.service.IndexingNotificationController
+import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
+import com.amresalehin.emre.ai.indexing.service.IndexingWakeLockManager
+import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.*
+import com.amresalehin.emre.*
 
 /**
  * [IndexingRunnerContext] bridge exposing safe non-shadowing `appContext`, pause signals,

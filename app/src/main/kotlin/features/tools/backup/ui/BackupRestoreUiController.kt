@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.text.format.Formatter
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +55,7 @@ data class BackupRestoreUiState(
 }
 
 /**
- * Application-scoped state holder and coroutine host for [com.amresalehin.emregallery.ui.BackupRestoreScreen].
+ * Application-scoped state holder and coroutine host for [com.amresalehin.emre.ui.BackupRestoreScreen].
  *
  * Keeping active export/inspect/restore coroutines and UI state out of the Composable's
  * `rememberCoroutineScope()` prevents configuration changes, SAF picker Activity recreations,

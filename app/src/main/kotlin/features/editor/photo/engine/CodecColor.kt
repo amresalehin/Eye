@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.os.Build
 import android.util.Base64
-import com.amresalehin.emregallery.imagestudio.ImageStudioEngine.EncodedImageBytes
-import com.amresalehin.emregallery.imagestudio.OutputImageFormat
-import com.amresalehin.emregallery.imagestudio.PaletteColorSwatch
+import com.amresalehin.emre.imagestudio.ImageStudioEngine.EncodedImageBytes
+import com.amresalehin.emre.imagestudio.OutputImageFormat
+import com.amresalehin.emre.imagestudio.PaletteColorSwatch
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.math.abs

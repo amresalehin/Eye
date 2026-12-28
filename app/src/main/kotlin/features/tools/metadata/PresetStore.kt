@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import android.content.Context
 import org.json.JSONArray

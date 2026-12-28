@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.gallery.viewer.pip
+package com.amresalehin.emre.gallery.viewer.pip
 
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.ai.indexing.service.*
+import com.amresalehin.emre.ai.indexing.service.*
 
 internal fun Context.supportsPictureInPicture(): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&

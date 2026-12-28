@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

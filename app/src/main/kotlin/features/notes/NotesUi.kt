@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -61,22 +61,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.IndexedKnowledgeDoc
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.IndexedKnowledgeDoc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.files.explorer.FileViewerMode
-import com.amresalehin.emregallery.files.explorer.FileViewerRequest
-import com.amresalehin.emregallery.files.explorer.FileViewerScreen
-import com.amresalehin.emregallery.files.duplicates.FolderPickerDialog
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.files.explorer.FileViewerMode
+import com.amresalehin.emre.files.explorer.FileViewerRequest
+import com.amresalehin.emre.files.explorer.FileViewerScreen
+import com.amresalehin.emre.files.duplicates.FolderPickerDialog
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 internal fun isInAppEditableTextFile(file: File): Boolean {
     val ext = SidecarTagCodec.extractFileExtension(file.name)
@@ -92,7 +92,7 @@ fun VaultFolderPickerDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val storageRoot = remember {
-        com.amresalehin.emregallery.files.explorer.FileExplorerEngine.primaryStorageRootPath()
+        com.amresalehin.emre.files.explorer.FileExplorerEngine.primaryStorageRootPath()
     }
     val initialPath = remember(currentPath, storageRoot) {
         val currentDir = File(currentPath)
@@ -145,7 +145,7 @@ fun AddIndexedFolderDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val storageRoot = remember {
-        com.amresalehin.emregallery.files.explorer.FileExplorerEngine.primaryStorageRootPath()
+        com.amresalehin.emre.files.explorer.FileExplorerEngine.primaryStorageRootPath()
     }
 
     FolderPickerDialog(
@@ -486,7 +486,7 @@ fun InAppMarkdownNoteDialog(
 ) {
     val context = LocalContext.current
     val entry = remember(file.absolutePath) {
-        com.amresalehin.emregallery.files.explorer.FileExplorerEngine.toFileEntry(file)
+        com.amresalehin.emre.files.explorer.FileExplorerEngine.toFileEntry(file)
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -682,7 +682,7 @@ internal fun VaultWorkspaceEditorDialog(
                         )
                     }
                     val globalQaTemp = remember(context) {
-                        com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings.load(context).qaTemperature
+                        com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.load(context).qaTemperature
                     }
                     Text(
                         text = "Overrides global Ask Emre temperature (${String.format(Locale.US, "%.2f", globalQaTemp)}) for this workspace.",

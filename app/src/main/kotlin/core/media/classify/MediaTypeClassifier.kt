@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.net.URL
 import java.util.Locale
-import com.amresalehin.emregallery.browser.downloader.*
+import com.amresalehin.emre.browser.downloader.*
 
 /**
  * Classifies media URLs and local items into MIME types, formats, and safe filenames.

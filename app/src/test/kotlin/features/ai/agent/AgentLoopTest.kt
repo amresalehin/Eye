@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiChatMessage
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -17,8 +17,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.net.InetAddress
-import com.amresalehin.emregallery.ai.rag.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.notes.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

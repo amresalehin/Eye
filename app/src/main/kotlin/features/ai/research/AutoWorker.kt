@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.research
+package com.amresalehin.emre.ai.research
 
 import android.content.Context
 import androidx.work.Constraints
@@ -8,7 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
 import java.util.concurrent.TimeUnit
 
 /**

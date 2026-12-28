@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.KnowledgeVaultManager
 
 internal object WebClipperSettingsStore : WebClipperSettingsContract {
 

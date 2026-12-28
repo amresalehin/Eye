@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.files.duplicates
+package com.amresalehin.emre.files.duplicates
 
 import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
-import com.amresalehin.emregallery.files.explorer.DuplicateGroup
-import com.amresalehin.emregallery.files.explorer.FileCategory
-import com.amresalehin.emregallery.files.explorer.FileEntry
-import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
-import com.amresalehin.emregallery.files.explorer.FileExplorerHardening
-import com.amresalehin.emregallery.files.converter.*
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.explorer.DuplicateGroup
+import com.amresalehin.emre.files.explorer.FileCategory
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.files.explorer.FileExplorerEngine
+import com.amresalehin.emre.files.explorer.FileExplorerHardening
+import com.amresalehin.emre.files.converter.*
+import com.amresalehin.emre.files.disktree.*
 
 /** Directory traversal, inode deduplication, parallel prehash/full-hash grouping, and key clustering. */
 internal object DuplicateCandidateScanner {

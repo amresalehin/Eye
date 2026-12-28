@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.constellation
+package com.amresalehin.emre.ai.constellation
 
 import android.content.Context
 import android.hardware.Sensor
@@ -137,7 +137,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -153,20 +153,20 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import com.amresalehin.emregallery.core.media.ClusterColorExtractor
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.buildGroupedFastScrollSections
-import com.amresalehin.emregallery.gallery.home.buildGroupedGridSortPreviewSections
-import com.amresalehin.emregallery.gallery.home.groupMediaBy
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.notes.InAppMarkdownNoteDialog
-import com.amresalehin.emregallery.notes.isInAppEditableTextFile
-import com.amresalehin.emregallery.ai.embeddings.*
+import com.amresalehin.emre.core.media.ClusterColorExtractor
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.ui.EmreMicIcon
+import com.amresalehin.emre.core.ui.rememberVoiceInputController
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.buildGroupedFastScrollSections
+import com.amresalehin.emre.gallery.home.buildGroupedGridSortPreviewSections
+import com.amresalehin.emre.gallery.home.groupMediaBy
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.notes.InAppMarkdownNoteDialog
+import com.amresalehin.emre.notes.isInAppEditableTextFile
+import com.amresalehin.emre.ai.embeddings.*
 
 private const val MIN_SAFE_SCALE = 1e-3f
 private const val MAX_PITCH_RAD = 1.48f
@@ -457,10 +457,10 @@ fun ConstellationScreen(
 
     LaunchedEffect(Unit) {
         viewModel.refreshTimeDepthGraph()
-        com.amresalehin.emregallery.ai.agent.ConstellationNavigationEvents.requests.collect { req ->
+        com.amresalehin.emre.ai.agent.ConstellationNavigationEvents.requests.collect { req ->
             if (req != null) {
                 viewModel.navigateToTarget(req.targetExpression)
-                com.amresalehin.emregallery.ai.agent.ConstellationNavigationEvents.consume()
+                com.amresalehin.emre.ai.agent.ConstellationNavigationEvents.consume()
             }
         }
     }
@@ -1017,14 +1017,14 @@ fun ConstellationScreen(
                     onSelectSpatialNode = { spatialNode ->
                         val alreadyFocused = focusedSpatialNodeId == spatialNode.id
                         focusedSpatialNodeId = spatialNode.id
-                        if (spatialNode.kind == com.amresalehin.emregallery.ai.graph.GraphNodeKind.PHOTO) {
+                        if (spatialNode.kind == com.amresalehin.emre.ai.graph.GraphNodeKind.PHOTO) {
                             focusedUri = spatialNode.id
                             viewModel.loadSimilarNeighbors(spatialNode.id)
                         } else {
                             focusedUri = null
                             if (alreadyFocused) {
-                                val localPath = com.amresalehin.emregallery.notes.KnowledgeUri.extractLocalPath(spatialNode.id)
-                                val webUrl = com.amresalehin.emregallery.notes.KnowledgeUri.extractWebUrl(spatialNode.id)
+                                val localPath = com.amresalehin.emre.notes.KnowledgeUri.extractLocalPath(spatialNode.id)
+                                val webUrl = com.amresalehin.emre.notes.KnowledgeUri.extractWebUrl(spatialNode.id)
                                 when {
                                     !localPath.isNullOrBlank() -> {
                                         val file = java.io.File(localPath)
@@ -1593,10 +1593,10 @@ private fun EmbeddingGraphCanvasCard(
     edges: List<EmbeddingGraphEdge>,
     clusters: List<EmbeddingCluster>,
     layoutMode: ConstellationLayoutMode = ConstellationLayoutMode.VISUAL_SIMILARITY,
-    spatialNodes: List<com.amresalehin.emregallery.ai.graph.SpatialGraphNode> = emptyList(),
-    spatialEdges: List<com.amresalehin.emregallery.ai.graph.GraphRelation> = emptyList(),
+    spatialNodes: List<com.amresalehin.emre.ai.graph.SpatialGraphNode> = emptyList(),
+    spatialEdges: List<com.amresalehin.emre.ai.graph.GraphRelation> = emptyList(),
     focusedSpatialNodeId: String? = null,
-    onSelectSpatialNode: (com.amresalehin.emregallery.ai.graph.SpatialGraphNode) -> Unit = {},
+    onSelectSpatialNode: (com.amresalehin.emre.ai.graph.SpatialGraphNode) -> Unit = {},
     dynamicClusterColors: Map<Int, Color>,
     isLoading: Boolean,
     focusedUri: String?,
@@ -2216,21 +2216,21 @@ private fun EmbeddingGraphCanvasCard(
                     val entityPills = remember(spatialNodes, spatialProjectedById, focusedSpatialNodeId, canvasSize) {
                         val w = canvasSize.width.toFloat()
                         val h = canvasSize.height.toFloat()
-                        val candidates = ArrayList<Pair<com.amresalehin.emregallery.ai.graph.SpatialGraphNode, ProjectedPoint3D>>()
+                        val candidates = ArrayList<Pair<com.amresalehin.emre.ai.graph.SpatialGraphNode, ProjectedPoint3D>>()
                         for (sNode in spatialNodes) {
-                            if (sNode.kind == com.amresalehin.emregallery.ai.graph.GraphNodeKind.PHOTO) continue
+                            if (sNode.kind == com.amresalehin.emre.ai.graph.GraphNodeKind.PHOTO) continue
                             val proj = spatialProjectedById[sNode.id] ?: continue
                             if (proj.screenX in 24f..(w - 24f) && proj.screenY in 24f..(h - 24f)) {
                                 candidates.add(sNode to proj)
                             }
                         }
                         candidates.sortWith(
-                            compareByDescending<Pair<com.amresalehin.emregallery.ai.graph.SpatialGraphNode, ProjectedPoint3D>> {
+                            compareByDescending<Pair<com.amresalehin.emre.ai.graph.SpatialGraphNode, ProjectedPoint3D>> {
                                 it.first.id == focusedSpatialNodeId
                             }.thenBy { it.second.depth }
                         )
                         // Screen-space declutter so non-photo pills never stack on top of each other
-                        val kept = ArrayList<Pair<com.amresalehin.emregallery.ai.graph.SpatialGraphNode, ProjectedPoint3D>>(28)
+                        val kept = ArrayList<Pair<com.amresalehin.emre.ai.graph.SpatialGraphNode, ProjectedPoint3D>>(28)
                         val minDx = 84f * densityPxPerDp
                         val minDy = 30f * densityPxPerDp
                         for (cand in candidates) {
@@ -2248,9 +2248,9 @@ private fun EmbeddingGraphCanvasCard(
                     for ((sNode, proj) in entityPills) {
                         if (!proj.screenX.isFinite() || !proj.screenY.isFinite()) continue
                         val accent = when (sNode.kind) {
-                            com.amresalehin.emregallery.ai.graph.GraphNodeKind.PERSON -> MaterialTheme.colorScheme.primary
-                            com.amresalehin.emregallery.ai.graph.GraphNodeKind.LOCATION -> MaterialTheme.colorScheme.tertiary
-                            com.amresalehin.emregallery.ai.graph.GraphNodeKind.DATE -> MaterialTheme.colorScheme.secondary
+                            com.amresalehin.emre.ai.graph.GraphNodeKind.PERSON -> MaterialTheme.colorScheme.primary
+                            com.amresalehin.emre.ai.graph.GraphNodeKind.LOCATION -> MaterialTheme.colorScheme.tertiary
+                            com.amresalehin.emre.ai.graph.GraphNodeKind.DATE -> MaterialTheme.colorScheme.secondary
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                         Surface(

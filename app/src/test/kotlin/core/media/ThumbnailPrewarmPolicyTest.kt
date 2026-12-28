@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 
 class ThumbnailPrewarmPolicyTest {
 

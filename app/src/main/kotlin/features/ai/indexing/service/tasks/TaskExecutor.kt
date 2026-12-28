@@ -1,18 +1,18 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Intent
-import com.amresalehin.emregallery.ai.indexing.runners.AiVisionIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.BookmarkIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.FaceIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.KnowledgeIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.LocationIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.OcrIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.SemanticIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.SpeechIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.runners.VisualGraphIndexingRunner
-import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.ai.indexing.runners.AiVisionIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.BookmarkIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.FaceIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.KnowledgeIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.LocationIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.OcrIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.SemanticIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.SpeechIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.VisualGraphIndexingRunner
+import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 
 /**
  * Owns the lazy indexing pipeline runners and maps service Intent actions to task keys and execution.

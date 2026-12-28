@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import android.content.Context
 import android.os.StatFs
-import com.amresalehin.emregallery.people.engine.DetailedDownloadProgress
+import com.amresalehin.emre.people.engine.DetailedDownloadProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -285,7 +285,7 @@ object SemanticModelManager {
                     connectTimeout = 20_000
                     readTimeout = 30_000
                     requestMethod = "GET"
-                    setRequestProperty("User-Agent", "EmreGallery-Android/1.0")
+                    setRequestProperty("User-Agent", "Emre-Android/1.0")
                 }
                 val code = c.responseCode
                 if (code in listOf(301, 302, 303, 307, 308)) {

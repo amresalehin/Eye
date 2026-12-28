@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.content.Intent
 import android.net.Uri
@@ -78,10 +78,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.browser.adblock.ShieldsSettingsRoute
+import com.amresalehin.emre.browser.adblock.ShieldsSettingsRoute
 
 @Composable
 internal fun BrowserLoadingProgressBar(

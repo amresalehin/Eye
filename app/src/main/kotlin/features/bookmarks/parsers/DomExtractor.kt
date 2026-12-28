@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.browser.downloader.GalleryDlEngine
-import com.amresalehin.emregallery.browser.downloader.GalleryDlOptions
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.browser.downloader.GalleryDlEngine
+import com.amresalehin.emre.browser.downloader.GalleryDlOptions
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import org.json.JSONObject
 import java.util.Locale
 

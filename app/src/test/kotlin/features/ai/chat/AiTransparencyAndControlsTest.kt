@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.core.preferences.galleryDataStore
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.rag.AskEmrePromptProfile
-import com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings
-import com.amresalehin.emregallery.ai.rag.VaultGroundedQaEngine
-import com.amresalehin.emregallery.bookmarks.WebClipperEngine
-import com.amresalehin.emregallery.bookmarks.WebClipperSettings
+import com.amresalehin.emre.core.preferences.galleryDataStore
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emre.ai.rag.AskEmrePromptProfile
+import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.bookmarks.WebClipperEngine
+import com.amresalehin.emre.bookmarks.WebClipperSettings
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -21,8 +21,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.amresalehin.emregallery.ai.client.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.client.*
+import com.amresalehin.emre.ai.settings.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

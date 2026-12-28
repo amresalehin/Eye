@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.io.File
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 /**
  * Local-first Markdown Vault manager inspired by TagSpaces Web Clipper and Logseq daily notes.

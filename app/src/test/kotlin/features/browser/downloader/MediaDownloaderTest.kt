@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.core.media.ContentAwareMediaFilter
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.NavBackStackEntry
+import com.amresalehin.emre.core.media.ContentAwareMediaFilter
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.navigation.Destination
+import com.amresalehin.emre.navigation.NavBackStackEntry
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
@@ -25,8 +25,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
-import com.amresalehin.emregallery.BrowserTabIntent
-import com.amresalehin.emregallery.MainActivity
+import com.amresalehin.emre.BrowserTabIntent
+import com.amresalehin.emre.MainActivity
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -34,7 +34,7 @@ class MediaDownloaderTest {
 
     @Test
     fun downloaderSessionAppliesPosterRemovalAndVideoUpsertAsOneOrderedDelta() = runBlocking {
-        val session = com.amresalehin.emregallery.browser.downloader.DownloaderSession
+        val session = com.amresalehin.emre.browser.downloader.DownloaderSession
         session.startSession("https://example.com/poster-delta")
 
         val poster = ScrapedMediaItem(
@@ -81,7 +81,7 @@ class MediaDownloaderTest {
 
     @Test
     fun downloaderSessionDropsQueuedItemsFromPreviousPageAfterNavigation() = runBlocking {
-        val session = com.amresalehin.emregallery.browser.downloader.DownloaderSession
+        val session = com.amresalehin.emre.browser.downloader.DownloaderSession
         session.startSession("https://old.example.com/gallery")
         val previousPageItems = (1..120).map { index ->
             ScrapedMediaItem(
@@ -218,21 +218,21 @@ class MediaDownloaderTest {
     @Test
     fun browserJavaScriptDefaultMigrationRestoresScriptsAndPreservesLaterOptOut() {
         assertTrue(
-            com.amresalehin.emregallery.core.preferences.resolveBrowserJavaScriptEnabled(
+            com.amresalehin.emre.core.preferences.resolveBrowserJavaScriptEnabled(
                 migrationComplete = false,
                 dataStoreValue = false,
                 legacyPreferenceValue = false
             )
         )
         assertFalse(
-            com.amresalehin.emregallery.core.preferences.resolveBrowserJavaScriptEnabled(
+            com.amresalehin.emre.core.preferences.resolveBrowserJavaScriptEnabled(
                 migrationComplete = true,
                 dataStoreValue = false,
                 legacyPreferenceValue = true
             )
         )
         assertTrue(
-            com.amresalehin.emregallery.core.preferences.resolveBrowserJavaScriptEnabled(
+            com.amresalehin.emre.core.preferences.resolveBrowserJavaScriptEnabled(
                 migrationComplete = true,
                 dataStoreValue = null,
                 legacyPreferenceValue = null
@@ -243,7 +243,7 @@ class MediaDownloaderTest {
     @Test
     fun browserPreferencesPersistAndClampTextZoom() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val prefs = com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager(context)
+        val prefs = com.amresalehin.emre.core.preferences.DownloaderPreferencesManager(context)
         prefs.migrateBrowserJavaScriptDefaultOnce()
 
         prefs.setBrowserJavaScriptEnabled(false)
@@ -377,32 +377,32 @@ class MediaDownloaderTest {
 
     @Test
     fun mediaClassifierDetectsStreamsAndFormats() {
-        val hls = com.amresalehin.emregallery.core.media.MediaClassifier.classify("https://example.com/live/playlist.m3u8")
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.VIDEOS, hls.category)
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, hls.mediaKind)
-        assertEquals(com.amresalehin.emregallery.core.media.DeliveryProtocol.HLS, hls.deliveryProtocol)
-        assertEquals(com.amresalehin.emregallery.core.media.LiveStatus.UNKNOWN, hls.liveStatus)
+        val hls = com.amresalehin.emre.core.media.MediaClassifier.classify("https://example.com/live/playlist.m3u8")
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.VIDEOS, hls.category)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, hls.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.DeliveryProtocol.HLS, hls.deliveryProtocol)
+        assertEquals(com.amresalehin.emre.core.media.LiveStatus.UNKNOWN, hls.liveStatus)
         assertTrue(hls.isStream)
         assertTrue(hls.isVideo)
         assertEquals("HLS (m3u8)", hls.format)
 
-        val dash = com.amresalehin.emregallery.core.media.MediaClassifier.classify("https://example.com/video/manifest.mpd")
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.VIDEOS, dash.category)
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, dash.mediaKind)
-        assertEquals(com.amresalehin.emregallery.core.media.DeliveryProtocol.DASH, dash.deliveryProtocol)
+        val dash = com.amresalehin.emre.core.media.MediaClassifier.classify("https://example.com/video/manifest.mpd")
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.VIDEOS, dash.category)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, dash.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.DeliveryProtocol.DASH, dash.deliveryProtocol)
         assertTrue(dash.isStream)
         assertEquals("DASH (mpd)", dash.format)
 
-        val mp4 = com.amresalehin.emregallery.core.media.MediaClassifier.classify("https://example.com/clip.mp4")
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.VIDEOS, mp4.category)
+        val mp4 = com.amresalehin.emre.core.media.MediaClassifier.classify("https://example.com/clip.mp4")
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.VIDEOS, mp4.category)
         assertEquals("MP4", mp4.format)
 
-        val mp3 = com.amresalehin.emregallery.core.media.MediaClassifier.classify("https://example.com/audio.mp3")
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.AUDIO, mp3.category)
+        val mp3 = com.amresalehin.emre.core.media.MediaClassifier.classify("https://example.com/audio.mp3")
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.AUDIO, mp3.category)
         assertTrue(mp3.isAudio)
 
-        val webp = com.amresalehin.emregallery.core.media.MediaClassifier.classify("https://example.com/photo.webp")
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.IMAGES, webp.category)
+        val webp = com.amresalehin.emre.core.media.MediaClassifier.classify("https://example.com/photo.webp")
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.IMAGES, webp.category)
         assertEquals("WEBP", webp.format)
     }
 
@@ -430,14 +430,14 @@ class MediaDownloaderTest {
             """.trimIndent()
         )
 
-        val (_, items) = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.parseExtractedItems(
+        val (_, items) = com.amresalehin.emre.browser.downloader.GalleryDlEngine.parseExtractedItems(
             root,
             "https://www.reddit.com/r/videos/comments/abc123/clip/"
         )
         val video = items.single()
 
         assertTrue(video.isVideo)
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.VIDEOS, video.category)
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.VIDEOS, video.category)
         assertEquals("MP4", video.format)
         assertEquals("video/mp4", video.mimeType)
         assertEquals("reddit_clip.mp4", video.title)
@@ -468,7 +468,7 @@ class MediaDownloaderTest {
             """.trimIndent()
         )
 
-        val (_, items) = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.parseExtractedItems(
+        val (_, items) = com.amresalehin.emre.browser.downloader.GalleryDlEngine.parseExtractedItems(
             root = root,
             pageUrl = pageUrl,
             cookieHeader = cookie
@@ -487,17 +487,17 @@ class MediaDownloaderTest {
     @Test
     fun repeatedVideoDiscoveryKeepsPosterCookiesAndDescriptiveTitle() {
         val url = "https://cdn.example.com/video/clip.mp4"
-        val existing = com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem(
+        val existing = com.amresalehin.emre.browser.downloader.ScrapedMediaItem(
             id = "first-video",
             url = url,
             title = "media_1.mp4",
             isVideo = true,
-            category = com.amresalehin.emregallery.core.media.MediaCategory.VIDEOS,
+            category = com.amresalehin.emre.core.media.MediaCategory.VIDEOS,
             format = "MP4",
             mimeType = "video/mp4",
             sizeBytes = 10_000L,
             source = "Network",
-            provenance = com.amresalehin.emregallery.browser.downloader.MediaProvenance(
+            provenance = com.amresalehin.emre.browser.downloader.MediaProvenance(
                 extractorEngine = "Browser network capture",
                 pageUrl = "https://example.com/watch/clip"
             ),
@@ -511,14 +511,14 @@ class MediaDownloaderTest {
             title = "Summer road trip.mp4",
             sizeBytes = 1_000L,
             thumbnailUrl = "https://cdn.example.com/posters/clip.jpg",
-            provenance = com.amresalehin.emregallery.browser.downloader.MediaProvenance(
+            provenance = com.amresalehin.emre.browser.downloader.MediaProvenance(
                 extractorEngine = "Static HTML",
                 pageUrl = "https://example.com/watch/clip"
             ),
             downloadHeaders = mapOf("Cookie" to "session=test")
         )
 
-        val merged = com.amresalehin.emregallery.core.media.MediaClassifier
+        val merged = com.amresalehin.emre.core.media.MediaClassifier
             .mergeScrapedMediaItems(existing, laterDiscovery)
 
         assertEquals("first-video", merged.id)
@@ -537,7 +537,7 @@ class MediaDownloaderTest {
     fun deriveFileNameUsesExtensionlessMediaUrlMetadata() {
         assertEquals(
             "clip_42.mp4",
-            com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName(
+            com.amresalehin.emre.core.media.MediaClassifier.deriveFileName(
                 "https://cdn.example.com/stream/playback?id=clip_42&token=private",
                 "MP4",
                 0
@@ -545,7 +545,7 @@ class MediaDownloaderTest {
         )
         assertEquals(
             "summer-road-trip.mp4",
-            com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName(
+            com.amresalehin.emre.core.media.MediaClassifier.deriveFileName(
                 "https://cdn.example.com/watch/summer-road-trip?token=private",
                 "MP4",
                 0
@@ -556,31 +556,31 @@ class MediaDownloaderTest {
     @Test
     fun mediaClassifierCanonicalDeduplicationStripsTrackingParams() {
         val urlWithTracking = "https://example.com/image.jpg?utm_source=twitter&utm_medium=social&id=42&fbclid=xyz"
-        val canonical = com.amresalehin.emregallery.core.media.MediaClassifier.canonicalKey(urlWithTracking)
+        val canonical = com.amresalehin.emre.core.media.MediaClassifier.canonicalKey(urlWithTracking)
         assertTrue(canonical.contains("id=42"))
         assertEquals(false, canonical.contains("utm_source"))
         assertEquals(false, canonical.contains("fbclid"))
 
         // Duplicate URL with different tracking params resolves to same canonical key
         val urlDifferentTracking = "https://example.com/image.jpg?fbclid=different&id=42&utm_campaign=winter"
-        val canonical2 = com.amresalehin.emregallery.core.media.MediaClassifier.canonicalKey(urlDifferentTracking)
+        val canonical2 = com.amresalehin.emre.core.media.MediaClassifier.canonicalKey(urlDifferentTracking)
         assertEquals(canonical, canonical2)
     }
 
     @Test
     fun mediaClassifierUrlResolution() {
         val base = "https://example.com/articles/index.html"
-        val relative = com.amresalehin.emregallery.core.media.MediaClassifier.resolveUrl("/images/hero.png", base)
+        val relative = com.amresalehin.emre.core.media.MediaClassifier.resolveUrl("/images/hero.png", base)
         assertEquals("https://example.com/images/hero.png", relative)
 
-        val protocolRelative = com.amresalehin.emregallery.core.media.MediaClassifier.resolveUrl("//cdn.example.com/video.mp4", base)
+        val protocolRelative = com.amresalehin.emre.core.media.MediaClassifier.resolveUrl("//cdn.example.com/video.mp4", base)
         assertEquals("https://cdn.example.com/video.mp4", protocolRelative)
     }
 
     @Test
     fun mediaClassifierSrcsetParsing() {
         val srcset = "thumb.jpg 320w, medium.jpg 640w, large.jpg 1280w"
-        val parsed = com.amresalehin.emregallery.core.media.MediaClassifier.parseSrcset(srcset, "https://example.com/")
+        val parsed = com.amresalehin.emre.core.media.MediaClassifier.parseSrcset(srcset, "https://example.com/")
         assertEquals(3, parsed.size)
         assertEquals("https://example.com/thumb.jpg", parsed[0].first)
         assertEquals("320w", parsed[0].second)
@@ -591,22 +591,22 @@ class MediaDownloaderTest {
     @Test
     fun isValidMediaRejectsWikiArticlesAndNonMediaPages() {
         // Wiki File and article pages should be rejected (they are HTML pages, not raw media files)
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://en.wikipedia.org/wiki/File:Taj_Mahal.jpg"))
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://en.wikipedia.org/wiki/Taj_Mahal"))
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://commons.wikimedia.org/wiki/File:Mumtaz_Mahal.jpg"))
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://example.com/w/index.php?title=File:Photo.png"))
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://reddit.com/r/pics/comments/abc/pic.jpg"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://en.wikipedia.org/wiki/File:Taj_Mahal.jpg"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://en.wikipedia.org/wiki/Taj_Mahal"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://commons.wikimedia.org/wiki/File:Mumtaz_Mahal.jpg"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://example.com/w/index.php?title=File:Photo.png"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://reddit.com/r/pics/comments/abc/pic.jpg"))
 
         // Genuine media endpoints on CDN/upload hosts should be accepted
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://upload.wikimedia.org/wikipedia/commons/1/1d/Taj_Mahal_%28Edited%29.jpeg"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1d/Taj_Mahal.jpeg/500px-Taj_Mahal.jpeg"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://example.com/images/hero.jpg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://upload.wikimedia.org/wikipedia/commons/1/1d/Taj_Mahal_%28Edited%29.jpeg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1d/Taj_Mahal.jpeg/500px-Taj_Mahal.jpeg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://example.com/images/hero.jpg"))
     }
 
     @Test
     fun testWikimediaThumbnailResolvesToFullResolutionOriginal() {
         val thumbUrl = "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1d/Taj_Mahal_%28Edited%29.jpeg/500px-Taj_Mahal_%28Edited%29.jpeg"
-        val resolved = com.amresalehin.emregallery.core.media.MediaClassifier.resolveOriginalMedia(thumbUrl)
+        val resolved = com.amresalehin.emre.core.media.MediaClassifier.resolveOriginalMedia(thumbUrl)
 
         assertEquals("https://upload.wikimedia.org/wikipedia/commons/1/1d/Taj_Mahal_%28Edited%29.jpeg", resolved.mediaUrl)
         assertEquals(thumbUrl, resolved.thumbnailUrl)
@@ -614,7 +614,7 @@ class MediaDownloaderTest {
 
         // Protocol-relative test
         val protoRelative = "//thumb.wikimedia.org/wikipedia/commons/thumb/b/ba/Taj_Mahal-10_%28cropped%29.jpg/330px-Taj_Mahal-10_%28cropped%29.jpg"
-        val resolvedProto = com.amresalehin.emregallery.core.media.MediaClassifier.resolveOriginalMedia(protoRelative)
+        val resolvedProto = com.amresalehin.emre.core.media.MediaClassifier.resolveOriginalMedia(protoRelative)
         assertEquals("https://upload.wikimedia.org/wikipedia/commons/b/ba/Taj_Mahal-10_%28cropped%29.jpg", resolvedProto.mediaUrl)
         assertEquals("Taj_Mahal-10_(cropped).jpg", resolvedProto.cleanTitle)
     }
@@ -625,39 +625,39 @@ class MediaDownloaderTest {
         val transcode480p = "https://upload.wikimedia.org/wikipedia/commons/transcoded/1/1a/Taj_Mahal_-_Mausoleum_der_Liebe_und_Weltwunder_aus_Marmor.webm/Taj_Mahal_-_Mausoleum_der_Liebe_und_Weltwunder_aus_Marmor.webm.480p.vp9.webm"
         val transcode240p = "https://upload.wikimedia.org/wikipedia/commons/transcoded/1/1a/Taj_Mahal_-_Mausoleum_der_Liebe_und_Weltwunder_aus_Marmor.webm/Taj_Mahal_-_Mausoleum_der_Liebe_und_Weltwunder_aus_Marmor.webm.240p.vp9.webm"
 
-        val resolved480 = com.amresalehin.emregallery.core.media.MediaClassifier.resolveOriginalMedia(transcode480p)
+        val resolved480 = com.amresalehin.emre.core.media.MediaClassifier.resolveOriginalMedia(transcode480p)
         assertEquals(masterUrl, resolved480.mediaUrl)
         assertEquals(transcode480p, resolved480.thumbnailUrl)
         assertEquals("Taj_Mahal_-_Mausoleum_der_Liebe_und_Weltwunder_aus_Marmor.webm", resolved480.cleanTitle)
 
         // Deduplication keys for transcode variants and master file MUST be identical
-        val keyMaster = com.amresalehin.emregallery.core.media.MediaClassifier.deduplicationKey(masterUrl)
-        val key480 = com.amresalehin.emregallery.core.media.MediaClassifier.deduplicationKey(transcode480p)
-        val key240 = com.amresalehin.emregallery.core.media.MediaClassifier.deduplicationKey(transcode240p)
+        val keyMaster = com.amresalehin.emre.core.media.MediaClassifier.deduplicationKey(masterUrl)
+        val key480 = com.amresalehin.emre.core.media.MediaClassifier.deduplicationKey(transcode480p)
+        val key240 = com.amresalehin.emre.core.media.MediaClassifier.deduplicationKey(transcode240p)
         assertEquals(keyMaster, key480)
         assertEquals(keyMaster, key240)
 
         // Deduplicate scraped items list merging DOM item with resolution hint and Network intercepted item
-        val domItem = com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem(
+        val domItem = com.amresalehin.emre.browser.downloader.ScrapedMediaItem(
             id = "dom_1",
             url = transcode240p,
             title = "Taj_Mahal_-_Mausoleum_der_Liebe",
             isVideo = true,
             resolutionHint = "250x141",
             thumbnailUrl = transcode240p,
-            provenance = com.amresalehin.emregallery.browser.downloader.MediaProvenance(extractorEngine = "Static HTML (DOM Scrape)")
+            provenance = com.amresalehin.emre.browser.downloader.MediaProvenance(extractorEngine = "Static HTML (DOM Scrape)")
         )
-        val netItem = com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem(
+        val netItem = com.amresalehin.emre.browser.downloader.ScrapedMediaItem(
             id = "net_1",
             url = transcode480p,
             title = "Taj_Mahal_-_Mausoleum_der_Liebe",
             isVideo = true,
             resolutionHint = "Network",
             thumbnailUrl = transcode480p,
-            provenance = com.amresalehin.emregallery.browser.downloader.MediaProvenance(extractorEngine = "Browser Chromium (Network Intercept)")
+            provenance = com.amresalehin.emre.browser.downloader.MediaProvenance(extractorEngine = "Browser Chromium (Network Intercept)")
         )
 
-        val deduplicated = com.amresalehin.emregallery.core.media.MediaClassifier.deduplicateScrapedItems(listOf(domItem, netItem))
+        val deduplicated = com.amresalehin.emre.core.media.MediaClassifier.deduplicateScrapedItems(listOf(domItem, netItem))
         assertEquals(1, deduplicated.size)
         val singleItem = deduplicated[0]
         assertEquals(masterUrl, singleItem.url)
@@ -669,21 +669,21 @@ class MediaDownloaderTest {
     @Test
     fun testWebsiteAndRouteAwareMediaExclusions() {
         // Generic CDN URLs containing gallery, pin, comments, or wiki substrings MUST be accepted
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/gallery/photo.jpg"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/pin/12345.png"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/comments/image.jpg"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/wiki/hero.png"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/gallery/photo.jpg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/pin/12345.png"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/comments/image.jpg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://mycdn.example.com/wiki/hero.png"))
 
         // Direct platform CDNs MUST be accepted
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://i.redd.it/comments/abc.jpg"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://i.pinimg.com/736x/ab/cd/ef.jpg"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://i.imgur.com/gallery/abcde.jpg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://i.redd.it/comments/abc.jpg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://i.pinimg.com/736x/ab/cd/ef.jpg"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://i.imgur.com/gallery/abcde.jpg"))
 
         // Platform discussion and album pages MUST be rejected
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://reddit.com/r/pics/comments/abc/pic.jpg"))
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://pinterest.com/pin/12345/"))
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://imgur.com/gallery/abcde"))
-        assertEquals(false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidMedia("https://twitter.com/user/status/12345"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://reddit.com/r/pics/comments/abc/pic.jpg"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://pinterest.com/pin/12345/"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://imgur.com/gallery/abcde"))
+        assertEquals(false, com.amresalehin.emre.core.media.MediaClassifier.isValidMedia("https://twitter.com/user/status/12345"))
     }
 
     @Test
@@ -710,36 +710,36 @@ class MediaDownloaderTest {
     @Test
     fun testBrowserSearchEnginesAndFormatQueryOrUrl() {
         val query = "vintage photography"
-        val ddgUrl = com.amresalehin.emregallery.core.media.MediaClassifier.formatQueryOrUrl(
+        val ddgUrl = com.amresalehin.emre.core.media.MediaClassifier.formatQueryOrUrl(
             query,
-            com.amresalehin.emregallery.core.media.BrowserSearchEngine.DUCKDUCKGO
+            com.amresalehin.emre.core.media.BrowserSearchEngine.DUCKDUCKGO
         )
         assertTrue(ddgUrl.contains("duckduckgo.com/?q=vintage+photography"))
 
-        val googleUrl = com.amresalehin.emregallery.core.media.MediaClassifier.formatQueryOrUrl(
+        val googleUrl = com.amresalehin.emre.core.media.MediaClassifier.formatQueryOrUrl(
             query,
-            com.amresalehin.emregallery.core.media.BrowserSearchEngine.GOOGLE
+            com.amresalehin.emre.core.media.BrowserSearchEngine.GOOGLE
         )
         assertTrue(googleUrl.contains("google.com/search?q=vintage+photography"))
 
-        val bingUrl = com.amresalehin.emregallery.core.media.MediaClassifier.formatQueryOrUrl(
+        val bingUrl = com.amresalehin.emre.core.media.MediaClassifier.formatQueryOrUrl(
             query,
-            com.amresalehin.emregallery.core.media.BrowserSearchEngine.BING
+            com.amresalehin.emre.core.media.BrowserSearchEngine.BING
         )
         assertTrue(bingUrl.contains("bing.com/search?q=vintage+photography"))
 
-        val wikiUrl = com.amresalehin.emregallery.core.media.MediaClassifier.formatQueryOrUrl(
+        val wikiUrl = com.amresalehin.emre.core.media.MediaClassifier.formatQueryOrUrl(
             query,
-            com.amresalehin.emregallery.core.media.BrowserSearchEngine.WIKIPEDIA
+            com.amresalehin.emre.core.media.BrowserSearchEngine.WIKIPEDIA
         )
         assertTrue(wikiUrl.contains("wikipedia.org/wiki/Special:Search?search=vintage+photography"))
 
         // Standard URLs without http/https should add https://
-        val siteUrl = com.amresalehin.emregallery.core.media.MediaClassifier.formatQueryOrUrl("commons.wikimedia.org")
+        val siteUrl = com.amresalehin.emre.core.media.MediaClassifier.formatQueryOrUrl("commons.wikimedia.org")
         assertEquals("https://commons.wikimedia.org", siteUrl)
 
         // Empty string remains empty
-        val emptyUrl = com.amresalehin.emregallery.core.media.MediaClassifier.formatQueryOrUrl("   ")
+        val emptyUrl = com.amresalehin.emre.core.media.MediaClassifier.formatQueryOrUrl("   ")
         assertEquals("", emptyUrl)
     }
 
@@ -753,7 +753,7 @@ class MediaDownloaderTest {
             "https://site.co.uk/media.mp4?id=50"
         )
         for (url in validCases) {
-            assertTrue("Expected valid: $url", com.amresalehin.emregallery.core.media.MediaClassifier.isValidWebUrl(url))
+            assertTrue("Expected valid: $url", com.amresalehin.emre.core.media.MediaClassifier.isValidWebUrl(url))
         }
 
         val invalidCases = listOf(
@@ -766,13 +766,13 @@ class MediaDownloaderTest {
             "invalid.123"
         )
         for (invalid in invalidCases) {
-            assertEquals("Expected invalid: $invalid", false, com.amresalehin.emregallery.core.media.MediaClassifier.isValidWebUrl(invalid))
+            assertEquals("Expected invalid: $invalid", false, com.amresalehin.emre.core.media.MediaClassifier.isValidWebUrl(invalid))
         }
     }
 
     @Test
     fun testGalleryDlEngineStatusAndSupportedSites() {
-        val status = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.getStatus()
+        val status = com.amresalehin.emre.browser.downloader.GalleryDlEngine.getStatus()
         assertTrue(status.popularSites.isNotEmpty())
         assertTrue(status.popularSites.any { it.name == "Reddit" })
         assertTrue(status.popularSites.any { it.name == "Imgur" })
@@ -783,12 +783,12 @@ class MediaDownloaderTest {
 
     @Test
     fun testGalleryDlSupportInfoDetectionUsesLiveEngineAvailability() {
-        val runtimeAvailable = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.isAvailable()
+        val runtimeAvailable = com.amresalehin.emre.browser.downloader.GalleryDlEngine.isAvailable()
 
-        val redditCheck = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.checkSupport("https://www.reddit.com/r/earthporn/comments/123/mountains")
-        val imgurCheck = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.checkSupport("https://imgur.com/a/abcde")
-        val artstationCheck = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.checkSupport("https://artstation.com/artwork/xyz123")
-        val genericCheck = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.checkSupport("https://nonexistent-random-domain-12345.com")
+        val redditCheck = com.amresalehin.emre.browser.downloader.GalleryDlEngine.checkSupport("https://www.reddit.com/r/earthporn/comments/123/mountains")
+        val imgurCheck = com.amresalehin.emre.browser.downloader.GalleryDlEngine.checkSupport("https://imgur.com/a/abcde")
+        val artstationCheck = com.amresalehin.emre.browser.downloader.GalleryDlEngine.checkSupport("https://artstation.com/artwork/xyz123")
+        val genericCheck = com.amresalehin.emre.browser.downloader.GalleryDlEngine.checkSupport("https://nonexistent-random-domain-12345.com")
 
         // Support must come from initialized native extractor registries, never
         // from an offline hardcoded popular-site list. yt-dlp's generic extractor
@@ -808,9 +808,9 @@ class MediaDownloaderTest {
 
     @Test
     fun testExtractionSourceGalleryDlEnum() {
-        assertEquals("gallery-dl", com.amresalehin.emregallery.core.media.ExtractionSource.GALLERY_DL.label)
+        assertEquals("gallery-dl", com.amresalehin.emre.core.media.ExtractionSource.GALLERY_DL.label)
         assertEquals(
-            com.amresalehin.emregallery.browser.downloader.DualMediaExtractor.ExtractionPhase.GALLERY_DL.name,
+            com.amresalehin.emre.browser.downloader.DualMediaExtractor.ExtractionPhase.GALLERY_DL.name,
             "GALLERY_DL"
         )
     }
@@ -857,7 +857,7 @@ class MediaDownloaderTest {
 
     @Test
     fun testOkHttpSharedSessionCookieJar() {
-        val cookieJar = com.amresalehin.emregallery.core.network.OkHttpDownloader.SharedSessionCookieJar()
+        val cookieJar = com.amresalehin.emre.core.network.OkHttpDownloader.SharedSessionCookieJar()
         val testUrl = "https://example.com/gallery"
         
         cookieJar.setManualCookie(testUrl, "session_token", "abc123xyz")
@@ -885,38 +885,38 @@ class MediaDownloaderTest {
 
     @Test
     fun testOkHttpClientConfiguration() {
-        val client = com.amresalehin.emregallery.core.network.OkHttpDownloader.client
+        val client = com.amresalehin.emre.core.network.OkHttpDownloader.client
         assertTrue(client.followRedirects)
         assertTrue(client.followSslRedirects)
         assertEquals(15000, client.connectTimeoutMillis)
         assertEquals(30000, client.readTimeoutMillis)
         assertEquals(30000, client.writeTimeoutMillis)
-        assertEquals(com.amresalehin.emregallery.core.network.OkHttpDownloader.sharedCookieJar, client.cookieJar)
+        assertEquals(com.amresalehin.emre.core.network.OkHttpDownloader.sharedCookieJar, client.cookieJar)
         assertTrue(client.interceptors.isNotEmpty())
     }
 
     @Test
     fun testWorkManagerDownloadWorkerConstants() {
-        assertEquals("media_download", com.amresalehin.emregallery.browser.downloader.MediaDownloadWorker.WORK_TAG_DOWNLOAD)
-        assertEquals("media_url", com.amresalehin.emregallery.browser.downloader.MediaDownloadWorker.KEY_MEDIA_URL)
-        assertEquals("file_name", com.amresalehin.emregallery.browser.downloader.MediaDownloadWorker.KEY_FILE_NAME)
-        assertEquals("stack_id", com.amresalehin.emregallery.browser.downloader.MediaDownloadWorker.KEY_STACK_ID)
-        assertEquals("progress", com.amresalehin.emregallery.browser.downloader.MediaDownloadWorker.KEY_PROGRESS)
+        assertEquals("media_download", com.amresalehin.emre.browser.downloader.MediaDownloadWorker.WORK_TAG_DOWNLOAD)
+        assertEquals("media_url", com.amresalehin.emre.browser.downloader.MediaDownloadWorker.KEY_MEDIA_URL)
+        assertEquals("file_name", com.amresalehin.emre.browser.downloader.MediaDownloadWorker.KEY_FILE_NAME)
+        assertEquals("stack_id", com.amresalehin.emre.browser.downloader.MediaDownloadWorker.KEY_STACK_ID)
+        assertEquals("progress", com.amresalehin.emre.browser.downloader.MediaDownloadWorker.KEY_PROGRESS)
     }
 
     @Test
     fun testStreamingManifestExtensionsRemainClassifiedSeparately() {
-        val hls = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val hls = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://example.com/live/stream.m3u8"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.DeliveryProtocol.HLS, hls.deliveryProtocol)
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, hls.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.DeliveryProtocol.HLS, hls.deliveryProtocol)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, hls.mediaKind)
 
-        val dash = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val dash = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://example.com/vod/manifest.mpd"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.DeliveryProtocol.DASH, dash.deliveryProtocol)
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, dash.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.DeliveryProtocol.DASH, dash.deliveryProtocol)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, dash.mediaKind)
     }
 
     @Test
@@ -934,7 +934,7 @@ class MediaDownloaderTest {
         val context: Context = ApplicationProvider.getApplicationContext()
         // Outside Android Chaquopy runtime, both downloadMediaDetailed and fetchPageHtml/StaticMediaScraper
         // must fail clearly with Python engine notice instead of falling back to OkHttp.
-        val result = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.downloadMediaDetailed(
+        val result = com.amresalehin.emre.browser.downloader.GalleryDlEngine.downloadMediaDetailed(
             context = context,
             mediaUrl = "https://example.com/media/photo.jpg",
             fileName = "photo.jpg"
@@ -943,12 +943,12 @@ class MediaDownloaderTest {
         assertNull(result.file)
         assertTrue(result.errorMessage?.contains("yt-dlp") == true || result.errorMessage?.contains("gallery-dl") == true)
 
-        val pageRes = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.fetchPageHtml("https://example.com/gallery")
+        val pageRes = com.amresalehin.emre.browser.downloader.GalleryDlEngine.fetchPageHtml("https://example.com/gallery")
         assertFalse(pageRes.isSuccessful)
         assertNull(pageRes.bodyString)
         assertTrue(pageRes.errorMessage?.contains("yt-dlp") == true || pageRes.errorMessage?.contains("gallery-dl") == true)
 
-        val scrapeRes = com.amresalehin.emregallery.browser.downloader.StaticMediaScraper().scrape("https://example.com/gallery")
+        val scrapeRes = com.amresalehin.emre.browser.downloader.StaticMediaScraper().scrape("https://example.com/gallery")
         assertTrue(scrapeRes.items.isEmpty())
         assertTrue(scrapeRes.errorMessage?.contains("yt-dlp") == true || scrapeRes.errorMessage?.contains("gallery-dl") == true)
 
@@ -1135,8 +1135,8 @@ class MediaDownloaderTest {
 
     @Test
     fun testGalleryDlSupportInfoAndDeterministicStorageHelpers() {
-        val redditSupport = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.checkSupport("https://www.reddit.com/r/pics/comments/abc/test/")
-        assertEquals(com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.isAvailable(), redditSupport.isSupported)
+        val redditSupport = com.amresalehin.emre.browser.downloader.GalleryDlEngine.checkSupport("https://www.reddit.com/r/pics/comments/abc/test/")
+        assertEquals(com.amresalehin.emre.browser.downloader.GalleryDlEngine.isAvailable(), redditSupport.isSupported)
         if (redditSupport.isSupported) {
             assertTrue(redditSupport.supportedEngines.isNotEmpty())
         }
@@ -1474,7 +1474,7 @@ class MediaDownloaderTest {
         // Valid 1x1 PNG bytes:
         val validPngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         val validDataUri = "data:image/png;base64,$validPngBase64"
-        val res = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.downloadMediaDetailed(context, validDataUri, "embedded_canvas.png")
+        val res = com.amresalehin.emre.browser.downloader.GalleryDlEngine.downloadMediaDetailed(context, validDataUri, "embedded_canvas.png")
         assertTrue(res.isSuccessful)
         assertNotNull(res.file)
         assertTrue(res.file?.exists() == true)
@@ -1499,18 +1499,18 @@ class MediaDownloaderTest {
         )
 
         for (ad in adUrls) {
-            assertTrue("Expected AdBlock detection for $ad", com.amresalehin.emregallery.browser.adblock.AdBlockEngine.isAdOrTracker(ad))
+            assertTrue("Expected AdBlock detection for $ad", com.amresalehin.emre.browser.adblock.AdBlockEngine.isAdOrTracker(ad))
             assertFalse("Expected isValidMedia to reject ad URL $ad", MediaClassifier.isValidMedia(ad))
         }
 
-        val emptyResp = com.amresalehin.emregallery.browser.adblock.AdBlockEngine.createEmptyResponse()
+        val emptyResp = com.amresalehin.emre.browser.adblock.AdBlockEngine.createEmptyResponse()
         assertEquals("text/plain", emptyResp.mimeType)
         assertEquals("UTF-8", emptyResp.encoding)
         assertNotNull(emptyResp.data)
         assertEquals(0, emptyResp.data.available())
 
         val regularMedia = "https://images.unsplash.com/photo-123.jpg"
-        assertFalse(com.amresalehin.emregallery.browser.adblock.AdBlockEngine.isAdOrTracker(regularMedia))
+        assertFalse(com.amresalehin.emre.browser.adblock.AdBlockEngine.isAdOrTracker(regularMedia))
         assertTrue(MediaClassifier.isValidMedia(regularMedia))
     }
 
@@ -1518,7 +1518,7 @@ class MediaDownloaderTest {
     fun testInvalidDataUriRejectedByGalleryDlEngine() = runBlocking {
         val context: Context = ApplicationProvider.getApplicationContext()
         val brokenDataUri = "data:image/png;base64,"
-        val result = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.downloadMediaDetailed(
+        val result = com.amresalehin.emre.browser.downloader.GalleryDlEngine.downloadMediaDetailed(
             context = context,
             mediaUrl = brokenDataUri,
             fileName = "broken.png"
@@ -1631,7 +1631,7 @@ class MediaDownloaderTest {
 
     @Test
     fun downloadQueueManagerActiveDownloadState() {
-        val manager = com.amresalehin.emregallery.browser.downloader.DownloadQueueManager
+        val manager = com.amresalehin.emre.browser.downloader.DownloadQueueManager
         // Ensure starting state
         manager.cancelAll(ApplicationProvider.getApplicationContext())
         assertFalse(manager.inMemoryDownloading.value)
@@ -1651,7 +1651,7 @@ class MediaDownloaderTest {
 
     @Test
     fun downloadQueueManagerCancelAllResetsState() {
-        val manager = com.amresalehin.emregallery.browser.downloader.DownloadQueueManager
+        val manager = com.amresalehin.emre.browser.downloader.DownloadQueueManager
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         manager.markDownloadStarted(5)
         assertTrue(manager.inMemoryDownloading.value)
@@ -1687,7 +1687,7 @@ class MediaDownloaderTest {
     @Test
     fun testBrowserHistoryManagerRecordAndClear() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val historyManager = com.amresalehin.emregallery.browser.web.BrowserHistoryManager(ctx)
+        val historyManager = com.amresalehin.emre.browser.web.BrowserHistoryManager(ctx)
         val historyUrl = "https://history-${System.currentTimeMillis()}.example.com/test"
         historyManager.recordVisit(historyUrl, "Test Site")
         assertTrue(historyManager.allSites.first().any { it.url == historyUrl })
@@ -1698,7 +1698,7 @@ class MediaDownloaderTest {
     @Test
     fun testBrowserSavedShortcutsPersistAndCanBeRemovedIndependently() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val historyManager = com.amresalehin.emregallery.browser.web.BrowserHistoryManager(ctx)
+        val historyManager = com.amresalehin.emre.browser.web.BrowserHistoryManager(ctx)
         val savedUrl = "https://saved-${System.currentTimeMillis()}.example.com/home"
         historyManager.saveSite(savedUrl, "Saved Site")
 
@@ -1716,7 +1716,7 @@ class MediaDownloaderTest {
     @Test
     fun testBrowserDoesNotSaveNonWebOrBlankUrls() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val historyManager = com.amresalehin.emregallery.browser.web.BrowserHistoryManager(ctx)
+        val historyManager = com.amresalehin.emre.browser.web.BrowserHistoryManager(ctx)
         historyManager.saveSite("about:blank", "Blank")
         historyManager.saveSite("javascript:alert(1)", "Script")
         assertFalse(historyManager.savedSites.first().any { it.url == "about:blank" || it.url.startsWith("javascript:") })
@@ -1725,7 +1725,7 @@ class MediaDownloaderTest {
     @Test
     fun handleDownloadFailureDoesNotOverwritePausedStatus() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val manager = com.amresalehin.emregallery.browser.downloader.DownloadActivityManager
+        val manager = com.amresalehin.emre.browser.downloader.DownloadActivityManager
         manager.initialize(ctx)
 
         val itemId = "test_pause_item_${System.currentTimeMillis()}"
@@ -1738,7 +1738,7 @@ class MediaDownloaderTest {
         // Pause the item
         manager.pauseDownload(ctx, itemId)
         val paused = manager.activities.value.first { it.id == itemId }
-        assertEquals(com.amresalehin.emregallery.browser.downloader.DownloadActivityStatus.PAUSED, paused.status)
+        assertEquals(com.amresalehin.emre.browser.downloader.DownloadActivityStatus.PAUSED, paused.status)
 
         // Simulating worker cancellation/failure callback
         val handled = manager.handleDownloadFailure(
@@ -1751,13 +1751,13 @@ class MediaDownloaderTest {
 
         assertFalse("handleDownloadFailure should ignore failure callbacks for paused item", handled)
         val afterCallback = manager.activities.value.first { it.id == itemId }
-        assertEquals(com.amresalehin.emregallery.browser.downloader.DownloadActivityStatus.PAUSED, afterCallback.status)
+        assertEquals(com.amresalehin.emre.browser.downloader.DownloadActivityStatus.PAUSED, afterCallback.status)
     }
 
     @Test
     fun handleDownloadFailureDoesNotOverwriteCancelledStatus() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val manager = com.amresalehin.emregallery.browser.downloader.DownloadActivityManager
+        val manager = com.amresalehin.emre.browser.downloader.DownloadActivityManager
         manager.initialize(ctx)
 
         val itemId = "test_cancel_item_${System.currentTimeMillis()}"
@@ -1769,7 +1769,7 @@ class MediaDownloaderTest {
 
         manager.cancelAllActive(ctx)
         val cancelled = manager.activities.value.first { it.id == itemId }
-        assertEquals(com.amresalehin.emregallery.browser.downloader.DownloadActivityStatus.FAILED, cancelled.status)
+        assertEquals(com.amresalehin.emre.browser.downloader.DownloadActivityStatus.FAILED, cancelled.status)
         assertEquals("Cancelled by user", cancelled.errorMessage)
 
         // Worker error arrives after cancellation
@@ -1783,14 +1783,14 @@ class MediaDownloaderTest {
 
         assertFalse("handleDownloadFailure should not restart retry for user-cancelled item", handled)
         val afterCallback = manager.activities.value.first { it.id == itemId }
-        assertEquals(com.amresalehin.emregallery.browser.downloader.DownloadActivityStatus.FAILED, afterCallback.status)
+        assertEquals(com.amresalehin.emre.browser.downloader.DownloadActivityStatus.FAILED, afterCallback.status)
         assertEquals("Cancelled by user", afterCallback.errorMessage)
     }
 
     @Test
     fun stackConsolidationDoesNotMergeOnTitleAlone() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val repo = com.amresalehin.emregallery.browser.downloader.MediaInboxRepository.getInstance(ctx)
+        val repo = com.amresalehin.emre.browser.downloader.MediaInboxRepository.getInstance(ctx)
         repo.clearAll()
 
         val stack1 = MediaInboxStack(
@@ -1835,7 +1835,7 @@ class MediaDownloaderTest {
     @Test
     fun addItemToStackDeletesReplacedFileOnDisk() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val repo = com.amresalehin.emregallery.browser.downloader.MediaInboxRepository.getInstance(ctx)
+        val repo = com.amresalehin.emre.browser.downloader.MediaInboxRepository.getInstance(ctx)
         repo.clearAll()
 
         // Create temporary old file
@@ -1920,7 +1920,7 @@ class MediaDownloaderTest {
             }
             """.trimIndent()
         )
-        val (_, parsedItems) = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.parseExtractedItems(
+        val (_, parsedItems) = com.amresalehin.emre.browser.downloader.GalleryDlEngine.parseExtractedItems(
             sampleJson,
             "https://www.reddit.com/r/videos/comments/123/clip/"
         )
@@ -1950,7 +1950,7 @@ class MediaDownloaderTest {
         assertFalse(MediaClassifier.isValidWebUrl("javascript:alert(1)"))
 
         // 3. AndroidMediaMuxer resolves Reddit companion DASH audio URLs
-        val redditAudioCandidates = com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer.tryResolveRedditAudioUrls(
+        val redditAudioCandidates = com.amresalehin.emre.browser.downloader.AndroidMediaMuxer.tryResolveRedditAudioUrls(
             "https://v.redd.it/k8m9n0p/DASH_1080.mp4?source=fallback"
         )
         assertTrue(redditAudioCandidates.contains("https://v.redd.it/k8m9n0p/DASH_AUDIO_128.mp4"))
@@ -1965,7 +1965,7 @@ class MediaDownloaderTest {
         org.junit.Assert.assertNotEquals("Video-only and audio-only streams must not share a deduplication key", videoKey, audioKey)
 
         // 6. MediaCaptureEngine adaptive scroll uses instant behavior
-        val scrollScript = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.getAdaptiveScrollScript()
+        val scrollScript = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.getAdaptiveScrollScript()
         assertTrue(scrollScript.contains("behavior: 'instant'"))
         assertFalse(scrollScript.contains("behavior: 'smooth'"))
     }
@@ -1984,7 +1984,7 @@ class MediaDownloaderTest {
             sizeBytes = null,
             source = "DOM"
         )
-        val labelUnknown = com.amresalehin.emregallery.browser.downloader.formatScrapedMediaDimensionOrSize(unknownImage)
+        val labelUnknown = com.amresalehin.emre.browser.downloader.formatScrapedMediaDimensionOrSize(unknownImage)
         org.junit.Assert.assertNotEquals("40 × 40", labelUnknown)
         assertEquals("JPG", labelUnknown)
 
@@ -2001,14 +2001,14 @@ class MediaDownloaderTest {
             sizeBytes = 2L * 1024L * 1024L,
             source = "yt-dlp"
         )
-        val labelSized = com.amresalehin.emregallery.browser.downloader.formatScrapedMediaDimensionOrSize(sizedVideo)
+        val labelSized = com.amresalehin.emre.browser.downloader.formatScrapedMediaDimensionOrSize(sizedVideo)
         assertEquals("2.0 MB", labelSized)
 
         // Probed dynamic dimensions take priority
         val dynamicMap = mapOf("img_unknown" to (1920 to 1080))
         assertEquals(
             "1920 × 1080",
-            com.amresalehin.emregallery.browser.downloader.formatScrapedMediaDimensionOrSize(unknownImage, dynamicMap)
+            com.amresalehin.emre.browser.downloader.formatScrapedMediaDimensionOrSize(unknownImage, dynamicMap)
         )
 
         // 2. MediaClassifier.resolveLocalMediaMimeType maps audio, video, and image files accurately
@@ -2050,7 +2050,7 @@ class MediaDownloaderTest {
         // AndroidX @Keep has CLASS retention, so Java reflection cannot see it.
         // Verify the JNI bridge methods remain present and the WebView callback retains
         // its runtime-visible @JavascriptInterface annotation instead.
-        val progressCallback = com.amresalehin.emregallery.browser.downloader.PythonProgressBridge::class.java
+        val progressCallback = com.amresalehin.emre.browser.downloader.PythonProgressBridge::class.java
             .getDeclaredMethod(
                 "onProgress",
                 java.lang.Long.TYPE,
@@ -2059,11 +2059,11 @@ class MediaDownloaderTest {
             )
         assertNotNull(progressCallback)
 
-        val muxerBridge = com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer::class.java
+        val muxerBridge = com.amresalehin.emre.browser.downloader.AndroidMediaMuxer::class.java
             .getDeclaredMethod("resolveMuxerOutputFormat", String::class.java, String::class.java)
         assertNotNull(muxerBridge)
 
-        val webViewCallback = com.amresalehin.emregallery.browser.web.BrowserMediaExtractor.EmreMediaBridge::class.java
+        val webViewCallback = com.amresalehin.emre.browser.web.BrowserMediaExtractor.EmreMediaBridge::class.java
             .getDeclaredMethod("reportMedia", String::class.java)
         assertTrue(
             webViewCallback.isAnnotationPresent(android.webkit.JavascriptInterface::class.java)
@@ -2076,38 +2076,38 @@ class MediaDownloaderTest {
         val prefs = PreferencesRepository(context)
 
         // 1. Video Quality Cap & Audio-Only persistence
-        prefs.setVideoQualityCap(com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality.Q720P)
+        prefs.setVideoQualityCap(com.amresalehin.emre.core.preferences.DownloaderVideoQuality.Q720P)
         prefs.setAudioOnlyMode(true)
         assertEquals(
-            com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality.Q720P,
-            com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context)
+            com.amresalehin.emre.core.preferences.DownloaderVideoQuality.Q720P,
+            com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context)
         )
-        assertTrue(com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.isAudioOnlySync(context))
+        assertTrue(com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.isAudioOnlySync(context))
 
         // 2. Subfolder organization modes (FLAT, BY_DOMAIN, BY_STACK)
-        prefs.setSubfolderMode(com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode.FLAT)
+        prefs.setSubfolderMode(com.amresalehin.emre.core.preferences.DownloaderSubfolderMode.FLAT)
         assertNull(
-            com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
+            com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
                 context,
                 sourceDomain = "www.reddit.com",
                 stackTitle = "Funny Clips"
             )
         )
 
-        prefs.setSubfolderMode(com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode.BY_DOMAIN)
+        prefs.setSubfolderMode(com.amresalehin.emre.core.preferences.DownloaderSubfolderMode.BY_DOMAIN)
         assertEquals(
             "reddit.com",
-            com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
+            com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
                 context,
                 sourceDomain = "www.reddit.com",
                 stackTitle = "Funny Clips"
             )
         )
 
-        prefs.setSubfolderMode(com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode.BY_STACK)
+        prefs.setSubfolderMode(com.amresalehin.emre.core.preferences.DownloaderSubfolderMode.BY_STACK)
         assertEquals(
             "Funny Clips",
-            com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
+            com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
                 context,
                 sourceDomain = "www.reddit.com",
                 stackTitle = "Funny Clips!"
@@ -2118,43 +2118,43 @@ class MediaDownloaderTest {
         prefs.setWifiOnlyDownloads(false)
         assertEquals(
             androidx.work.NetworkType.CONNECTED,
-            com.amresalehin.emregallery.browser.downloader.DownloadQueueManager.buildNetworkConstraints(context).requiredNetworkType
+            com.amresalehin.emre.browser.downloader.DownloadQueueManager.buildNetworkConstraints(context).requiredNetworkType
         )
         prefs.setWifiOnlyDownloads(true)
         assertEquals(
             androidx.work.NetworkType.UNMETERED,
-            com.amresalehin.emregallery.browser.downloader.DownloadQueueManager.buildNetworkConstraints(context).requiredNetworkType
+            com.amresalehin.emre.browser.downloader.DownloadQueueManager.buildNetworkConstraints(context).requiredNetworkType
         )
 
         // 4. 8K (4320p), 4K (2160p), and 2K (1440p) quality caps and AndroidMediaMuxer container selection
-        prefs.setVideoQualityCap(com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality.Q8K)
-        assertEquals(4320, com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context).maxHeight)
+        prefs.setVideoQualityCap(com.amresalehin.emre.core.preferences.DownloaderVideoQuality.Q8K)
+        assertEquals(4320, com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context).maxHeight)
 
-        prefs.setVideoQualityCap(com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality.Q4K)
-        assertEquals(2160, com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context).maxHeight)
+        prefs.setVideoQualityCap(com.amresalehin.emre.core.preferences.DownloaderVideoQuality.Q4K)
+        assertEquals(2160, com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context).maxHeight)
 
-        prefs.setVideoQualityCap(com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality.Q2K)
-        assertEquals(1440, com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context).maxHeight)
+        prefs.setVideoQualityCap(com.amresalehin.emre.core.preferences.DownloaderVideoQuality.Q2K)
+        assertEquals(1440, com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context).maxHeight)
 
         assertEquals(
             android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM,
-            com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer.resolveMuxerOutputFormat("video/x-vnd.on2.vp9", "audio/opus")
+            com.amresalehin.emre.browser.downloader.AndroidMediaMuxer.resolveMuxerOutputFormat("video/x-vnd.on2.vp9", "audio/opus")
         )
         assertEquals(
             android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
-            com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer.resolveMuxerOutputFormat("video/hevc", "audio/mp4a-latm")
+            com.amresalehin.emre.browser.downloader.AndroidMediaMuxer.resolveMuxerOutputFormat("video/hevc", "audio/mp4a-latm")
         )
         assertEquals(
             android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
-            com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer.resolveMuxerOutputFormat("video/av01", "audio/mp4a-latm")
+            com.amresalehin.emre.browser.downloader.AndroidMediaMuxer.resolveMuxerOutputFormat("video/av01", "audio/mp4a-latm")
         )
-        assertTrue(com.amresalehin.emregallery.browser.downloader.AndroidMediaMuxer.DEFAULT_BUFFER_SIZE >= 8 * 1024 * 1024)
+        assertTrue(com.amresalehin.emre.browser.downloader.AndroidMediaMuxer.DEFAULT_BUFFER_SIZE >= 8 * 1024 * 1024)
 
         // Reset defaults
         prefs.setWifiOnlyDownloads(false)
         prefs.setAudioOnlyMode(false)
-        prefs.setSubfolderMode(com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode.FLAT)
-        prefs.setVideoQualityCap(com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality.BEST)
+        prefs.setSubfolderMode(com.amresalehin.emre.core.preferences.DownloaderSubfolderMode.FLAT)
+        prefs.setVideoQualityCap(com.amresalehin.emre.core.preferences.DownloaderVideoQuality.BEST)
     }
 
     @Test
@@ -2192,7 +2192,7 @@ class MediaDownloaderTest {
             }
             """.trimIndent()
         )
-        val (_, parsed) = com.amresalehin.emregallery.browser.downloader.GalleryDlEngine.parseExtractedItems(
+        val (_, parsed) = com.amresalehin.emre.browser.downloader.GalleryDlEngine.parseExtractedItems(
             rootJson,
             "https://example.com/watch"
         )
@@ -2201,15 +2201,15 @@ class MediaDownloaderTest {
         assertNull(parsed[1].durationMillis)
 
         // 2. MediaCaptureEngine.parseDurationToMillis supports numbers, MM:SS, HH:MM:SS, ISO-8601
-        assertEquals(84_000L, com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis(84))
-        assertEquals(12_500L, com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis("12.5"))
-        assertEquals(205_000L, com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis("3:25"))
-        assertEquals(3_723_000L, com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis("1:02:03"))
-        assertEquals(84_000L, com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis("PT1M24S"))
-        assertEquals(3_665_500L, com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis("PT1H1M5.5S"))
-        assertNull(com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis("NaN"))
-        assertNull(com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis(0))
-        assertNull(com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseDurationToMillis(-5))
+        assertEquals(84_000L, com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis(84))
+        assertEquals(12_500L, com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis("12.5"))
+        assertEquals(205_000L, com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis("3:25"))
+        assertEquals(3_723_000L, com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis("1:02:03"))
+        assertEquals(84_000L, com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis("PT1M24S"))
+        assertEquals(3_665_500L, com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis("PT1H1M5.5S"))
+        assertNull(com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis("NaN"))
+        assertNull(com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis(0))
+        assertNull(com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseDurationToMillis(-5))
 
         // 3. MediaCaptureEngine.parseJsDomScanResult propagates duration into ScrapedMediaItem
         val domJson = """
@@ -2218,7 +2218,7 @@ class MediaDownloaderTest {
               {"u": "https://cdn.example.com/media/podcast.mp3", "s": "DOM", "r": "audio", "d": "PT4M10S"}
             ]
         """.trimIndent()
-        val domItems = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseJsDomScanResult(
+        val domItems = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseJsDomScanResult(
             domJson,
             "https://example.com/"
         )
@@ -2240,7 +2240,7 @@ class MediaDownloaderTest {
             </html>
         """.trimIndent()
         val doc = org.jsoup.Jsoup.parse(html, "https://example.com/")
-        val staticItems = com.amresalehin.emregallery.browser.downloader.StaticMediaScraper().parseDocumentMedia(doc, "https://example.com/")
+        val staticItems = com.amresalehin.emre.browser.downloader.StaticMediaScraper().parseDocumentMedia(doc, "https://example.com/")
         val ogVideo = staticItems.firstOrNull { it.url.contains("og_clip.mp4") }
         val inlineVideo = staticItems.firstOrNull { it.url.contains("inline_clip.mp4") }
         assertNotNull(ogVideo)
@@ -2271,7 +2271,7 @@ class MediaDownloaderTest {
         assertEquals(67_000L, merged[0].durationMillis)
 
         // 6. VideoDurationProber eligibility, resolveScrapedDurationMillis, and formatting
-        assertTrue(com.amresalehin.emregallery.browser.downloader.VideoDurationProber.isDirectlyProbable(noDur))
+        assertTrue(com.amresalehin.emre.browser.downloader.VideoDurationProber.isDirectlyProbable(noDur))
         val hlsStream = ScrapedMediaItem(
             id = "hls_1",
             url = "https://cdn.example.com/live/master.m3u8",
@@ -2282,21 +2282,21 @@ class MediaDownloaderTest {
             isStream = true,
             source = "Network"
         )
-        assertTrue(com.amresalehin.emregallery.browser.downloader.VideoDurationProber.isDirectlyProbable(hlsStream))
+        assertTrue(com.amresalehin.emre.browser.downloader.VideoDurationProber.isDirectlyProbable(hlsStream))
 
         assertEquals(
             67_000L,
-            com.amresalehin.emregallery.browser.downloader.resolveScrapedDurationMillis(withDur)
+            com.amresalehin.emre.browser.downloader.resolveScrapedDurationMillis(withDur)
         )
         assertEquals(
             185_000L,
-            com.amresalehin.emregallery.browser.downloader.resolveScrapedDurationMillis(
+            com.amresalehin.emre.browser.downloader.resolveScrapedDurationMillis(
                 noDur,
                 dynamicDurations = mapOf("dup_1" to 185_000L)
             )
         )
-        assertEquals("3:05", com.amresalehin.emregallery.core.media.formatDuration(185_000L))
-        assertEquals("1:02:03", com.amresalehin.emregallery.core.media.formatDuration(3_723_000L))
+        assertEquals("3:05", com.amresalehin.emre.core.media.formatDuration(185_000L))
+        assertEquals("1:02:03", com.amresalehin.emre.core.media.formatDuration(3_723_000L))
     }
 
     @Test
@@ -2309,7 +2309,7 @@ class MediaDownloaderTest {
             .put("https://lplaygo.com/6s7g5qzp7ssw#self")
             .put("https://cdn.example.net/player/runtime.js")
 
-        val parsed = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parseEmbeddedFrameUrls(
+        val parsed = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parseEmbeddedFrameUrls(
             frames.toString(),
             "https://lplaygo.com/6s7g5qzp7ssw"
         )
@@ -2337,7 +2337,7 @@ class MediaDownloaderTest {
             "Authorization" to "Bearer player-token",
             "Range" to "bytes=0-1023"
         )
-        val safeHeaders = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine
+        val safeHeaders = com.amresalehin.emre.browser.downloader.MediaCaptureEngine
             .filterDownloadHeaders(requestHeaders)
 
         assertEquals("https://player.example.net/embed/clip-7", safeHeaders["Referer"])
@@ -2355,9 +2355,9 @@ class MediaDownloaderTest {
         assertFalse(safeHeaders.containsKey("Range"))
         assertFalse(safeHeaders.containsKey("Sec-Fetch-User"))
 
-        val item = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.buildMediaItem(
+        val item = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.buildMediaItem(
             rawUrl = "https://cdn.example.net/delivery/manifest?token=stream-token",
-            source = com.amresalehin.emregallery.core.media.ExtractionSource.NETWORK_INTERCEPT,
+            source = com.amresalehin.emre.core.media.ExtractionSource.NETWORK_INTERCEPT,
             baseUrl = "https://lplaygo.com/6s7g5qzp7ssw",
             mimeHint = "application/vnd.apple.mpegurl",
             precomputedCookieHeader = safeHeaders["Cookie"],
@@ -2393,9 +2393,9 @@ class MediaDownloaderTest {
             MediaClassifier.cleanMediaUrl(signedMasterUrl)
         )
 
-        val item = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.buildMediaItem(
+        val item = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.buildMediaItem(
             rawUrl = signedMasterUrl,
-            source = com.amresalehin.emregallery.core.media.ExtractionSource.NETWORK_INTERCEPT,
+            source = com.amresalehin.emre.core.media.ExtractionSource.NETWORK_INTERCEPT,
             baseUrl = "https://player.example.net/embed/clip-7",
             mimeHint = "application/vnd.apple.mpegurl"
         )
@@ -2410,9 +2410,9 @@ class MediaDownloaderTest {
 
     @Test
     fun blankCookieLookupDoesNotEraseCapturedPlayerCookie() {
-        val item = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.buildMediaItem(
+        val item = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.buildMediaItem(
             rawUrl = "https://cdn.example.net/live/master.m3u8?token=signed",
-            source = com.amresalehin.emregallery.core.media.ExtractionSource.NETWORK_INTERCEPT,
+            source = com.amresalehin.emre.core.media.ExtractionSource.NETWORK_INTERCEPT,
             baseUrl = "https://player.example.net/embed/clip-7",
             mimeHint = "application/vnd.apple.mpegurl",
             precomputedCookieHeader = "",
@@ -2434,8 +2434,8 @@ class MediaDownloaderTest {
         )
         val itemId = "retry-header-retention-test"
 
-        com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.initialize(context)
-        com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.recordQueued(
+        com.amresalehin.emre.browser.downloader.DownloadActivityManager.initialize(context)
+        com.amresalehin.emre.browser.downloader.DownloadActivityManager.recordQueued(
             id = itemId,
             title = "master.m3u8",
             mediaUrl = "https://cdn.example.net/live/master.m3u8?token=signed",
@@ -2445,10 +2445,10 @@ class MediaDownloaderTest {
             downloadHeaders = headers
         )
 
-        val stored = com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.activities.value
+        val stored = com.amresalehin.emre.browser.downloader.DownloadActivityManager.activities.value
             .first { it.id == itemId }
         assertEquals(headers, stored.downloadHeaders)
-        com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.deleteActivity(itemId)
+        com.amresalehin.emre.browser.downloader.DownloadActivityManager.deleteActivity(itemId)
     }
 
 
@@ -2464,7 +2464,7 @@ class MediaDownloaderTest {
                 .put("visible", true)
         )
 
-        val metadata = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.parsePlayerMetadataScanResult(
+        val metadata = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.parsePlayerMetadataScanResult(
             json.toString(),
             "https://player.example.net/embed/clip-7"
         )
@@ -2472,7 +2472,7 @@ class MediaDownloaderTest {
         assertEquals(1, metadata.size)
         assertEquals("https://player.example.net/images/poster.jpg", metadata.single().posterUrl)
         assertEquals(185_000L, metadata.single().durationMillis)
-        val matched = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.matchPlayerMetadata(
+        val matched = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.matchPlayerMetadata(
             "https://cdn.example.net/live/master.m3u8?token=abc",
             metadata
         )
@@ -2501,17 +2501,17 @@ class MediaDownloaderTest {
 
         assertEquals(
             185_000L,
-            com.amresalehin.emregallery.browser.downloader.VideoDurationProber.parseHlsVodDuration(vodPlaylist)
+            com.amresalehin.emre.browser.downloader.VideoDurationProber.parseHlsVodDuration(vodPlaylist)
         )
-        assertNull(com.amresalehin.emregallery.browser.downloader.VideoDurationProber.parseHlsVodDuration(livePlaylist))
+        assertNull(com.amresalehin.emre.browser.downloader.VideoDurationProber.parseHlsVodDuration(livePlaylist))
     }
 
     @Test
     fun downloadQueueActivityKeepsPlayerDurationWithoutUsingManifestAsThumbnail() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val itemId = "video-preview-metadata-test"
-        com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.initialize(context)
-        com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.recordQueued(
+        com.amresalehin.emre.browser.downloader.DownloadActivityManager.initialize(context)
+        com.amresalehin.emre.browser.downloader.DownloadActivityManager.recordQueued(
             id = itemId,
             title = "master.m3u8",
             mediaUrl = "https://cdn.example.net/live/master.m3u8?token=abc",
@@ -2521,17 +2521,17 @@ class MediaDownloaderTest {
             format = "HLS",
             durationMillis = 185_000L
         )
-        val item = com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.activities.value
+        val item = com.amresalehin.emre.browser.downloader.DownloadActivityManager.activities.value
             .first { it.id == itemId }
         assertEquals(185_000L, item.durationMillis)
         assertNull(item.thumbnailUrl)
-        com.amresalehin.emregallery.browser.downloader.DownloadActivityManager.deleteActivity(itemId)
+        com.amresalehin.emre.browser.downloader.DownloadActivityManager.deleteActivity(itemId)
     }
 
     @Test
     fun inboxPersistsVideoThumbnailAndDurationMetadata() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val repository = com.amresalehin.emregallery.browser.downloader.MediaInboxRepository(context)
+        val repository = com.amresalehin.emre.browser.downloader.MediaInboxRepository(context)
         repository.clearAll()
         val mediaFile = File(context.cacheDir, "inbox-video-metadata-test.mp4").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val thumbnailFile = File(context.cacheDir, "inbox-video-metadata-test.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
@@ -2553,7 +2553,7 @@ class MediaDownloaderTest {
             sourceUrl = "https://player.example.net/watch/1"
         )
 
-        val reloaded = com.amresalehin.emregallery.browser.downloader.MediaInboxRepository(context)
+        val reloaded = com.amresalehin.emre.browser.downloader.MediaInboxRepository(context)
             .stacks.value.single().items.single()
         assertEquals(thumbnailFile.absolutePath, reloaded.thumbnailUri)
         assertEquals(185_000L, reloaded.durationMillis)
@@ -2562,9 +2562,9 @@ class MediaDownloaderTest {
 
     @Test
     fun embeddedPlayerScriptsContainSafePlaybackAndFrameDiscoveryHooks() {
-        val playerScript = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.getPlayerActivationScript()
-        val frameScript = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.getEmbeddedFrameScanScript()
-        val dynamicScript = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.getDynamicMediaCaptureScript()
+        val playerScript = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.getPlayerActivationScript()
+        val frameScript = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.getEmbeddedFrameScanScript()
+        val dynamicScript = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.getDynamicMediaCaptureScript()
 
         assertTrue(playerScript.contains("video.play()"))
         assertTrue(playerScript.contains("video.muted = true"))
@@ -2578,31 +2578,31 @@ class MediaDownloaderTest {
 
     @Test
     fun mediaTaxonomySeparatesContentKindFromDeliveryProtocol() {
-        val hls = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val hls = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://cdn.example.test/master.m3u8"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, hls.mediaKind)
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.VIDEOS, hls.category)
-        assertEquals(com.amresalehin.emregallery.core.media.DeliveryProtocol.HLS, hls.deliveryProtocol)
-        assertEquals(com.amresalehin.emregallery.core.media.LiveStatus.UNKNOWN, hls.liveStatus)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, hls.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.VIDEOS, hls.category)
+        assertEquals(com.amresalehin.emre.core.media.DeliveryProtocol.HLS, hls.deliveryProtocol)
+        assertEquals(com.amresalehin.emre.core.media.LiveStatus.UNKNOWN, hls.liveStatus)
 
-        val dash = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val dash = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://cdn.example.test/manifest.mpd"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, dash.mediaKind)
-        assertEquals(com.amresalehin.emregallery.core.media.DeliveryProtocol.DASH, dash.deliveryProtocol)
-        assertEquals(com.amresalehin.emregallery.core.media.LiveStatus.UNKNOWN, dash.liveStatus)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, dash.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.DeliveryProtocol.DASH, dash.deliveryProtocol)
+        assertEquals(com.amresalehin.emre.core.media.LiveStatus.UNKNOWN, dash.liveStatus)
     }
 
     @Test
     fun audioOnlyHlsManifestMimeIsClassifiedAsAudio() {
-        val audio = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val audio = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://cdn.example.test/audio/index.m3u8",
             "audio/mpegurl"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.AUDIO, audio.mediaKind)
-        assertEquals(com.amresalehin.emregallery.core.media.MediaCategory.AUDIO, audio.category)
-        assertEquals(com.amresalehin.emregallery.core.media.DeliveryProtocol.HLS, audio.deliveryProtocol)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.AUDIO, audio.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaCategory.AUDIO, audio.category)
+        assertEquals(com.amresalehin.emre.core.media.DeliveryProtocol.HLS, audio.deliveryProtocol)
         assertTrue(audio.isAudio)
         assertFalse(audio.isVideo)
     }
@@ -2610,20 +2610,20 @@ class MediaDownloaderTest {
     @Test
     fun supportedDownloadableExtensionsMapToDistinctMediaKinds() {
         val cases = listOf(
-            "guide.pdf" to com.amresalehin.emregallery.core.media.MediaKind.DOCUMENT,
-            "table.xlsx" to com.amresalehin.emregallery.core.media.MediaKind.DOCUMENT,
-            "backup.7z" to com.amresalehin.emregallery.core.media.MediaKind.ARCHIVE,
-            "captions.vtt" to com.amresalehin.emregallery.core.media.MediaKind.SUBTITLE,
-            "playlist.m3u" to com.amresalehin.emregallery.core.media.MediaKind.PLAYLIST,
-            "typeface.woff2" to com.amresalehin.emregallery.core.media.MediaKind.FONT,
-            "model.glb" to com.amresalehin.emregallery.core.media.MediaKind.MODEL_3D,
-            "unknown.payload" to com.amresalehin.emregallery.core.media.MediaKind.OTHER
+            "guide.pdf" to com.amresalehin.emre.core.media.MediaKind.DOCUMENT,
+            "table.xlsx" to com.amresalehin.emre.core.media.MediaKind.DOCUMENT,
+            "backup.7z" to com.amresalehin.emre.core.media.MediaKind.ARCHIVE,
+            "captions.vtt" to com.amresalehin.emre.core.media.MediaKind.SUBTITLE,
+            "playlist.m3u" to com.amresalehin.emre.core.media.MediaKind.PLAYLIST,
+            "typeface.woff2" to com.amresalehin.emre.core.media.MediaKind.FONT,
+            "model.glb" to com.amresalehin.emre.core.media.MediaKind.MODEL_3D,
+            "unknown.payload" to com.amresalehin.emre.core.media.MediaKind.OTHER
         )
         cases.forEach { (name, expected) ->
             assertEquals(
                 name,
                 expected,
-                com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+                com.amresalehin.emre.core.media.MediaClassifier.classify(
                     "https://cdn.example.test/$name"
                 ).mediaKind
             )
@@ -2632,70 +2632,70 @@ class MediaDownloaderTest {
 
     @Test
     fun mimeTypeOverridesAnUnknownFileExtension() {
-        val result = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val result = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://cdn.example.test/download.bin",
             "application/pdf"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.DOCUMENT, result.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.DOCUMENT, result.mediaKind)
         assertEquals("PDF", result.format)
     }
 
     @Test
     fun oldStreamRecordsMigrateToVideoWithSeparateHlsProtocol() {
         assertEquals(
-            com.amresalehin.emregallery.core.media.MediaKind.VIDEO,
-            com.amresalehin.emregallery.core.media.MediaKind.fromStorage("STREAMS")
+            com.amresalehin.emre.core.media.MediaKind.VIDEO,
+            com.amresalehin.emre.core.media.MediaKind.fromStorage("STREAMS")
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.DeliveryProtocol.HLS,
-            com.amresalehin.emregallery.core.media.DeliveryProtocol.fromStorage("HLS (m3u8)")
+            com.amresalehin.emre.core.media.DeliveryProtocol.HLS,
+            com.amresalehin.emre.core.media.DeliveryProtocol.fromStorage("HLS (m3u8)")
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.DeliveryProtocol.DASH,
-            com.amresalehin.emregallery.core.media.DeliveryProtocol.fromStorage("DASH (mpd)")
+            com.amresalehin.emre.core.media.DeliveryProtocol.DASH,
+            com.amresalehin.emre.core.media.DeliveryProtocol.fromStorage("DASH (mpd)")
         )
     }
 
     @Test
     fun hlsAndDashManifestMetadataDistinguishesLiveFromVod() {
-        val prober = com.amresalehin.emregallery.browser.downloader.VideoDurationProber
+        val prober = com.amresalehin.emre.browser.downloader.VideoDurationProber
         assertEquals(
-            com.amresalehin.emregallery.core.media.LiveStatus.VOD,
+            com.amresalehin.emre.core.media.LiveStatus.VOD,
             prober.parseHlsLiveStatus(
                 "#EXTM3U\\n#EXT-X-PLAYLIST-TYPE:VOD\\n#EXTINF:4.0,\\nsegment.ts\\n#EXT-X-ENDLIST"
             )
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.LiveStatus.EVENT,
+            com.amresalehin.emre.core.media.LiveStatus.EVENT,
             prober.parseHlsLiveStatus(
                 "#EXTM3U\\n#EXT-X-PLAYLIST-TYPE:EVENT\\n#EXTINF:4.0,\\nsegment.ts"
             )
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.LiveStatus.LIVE,
+            com.amresalehin.emre.core.media.LiveStatus.LIVE,
             prober.parseHlsLiveStatus("#EXTM3U\\n#EXTINF:4.0,\\nsegment.ts")
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.LiveStatus.UNKNOWN,
+            com.amresalehin.emre.core.media.LiveStatus.UNKNOWN,
             prober.parseHlsLiveStatus("#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=1200000")
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.LiveStatus.VOD,
+            com.amresalehin.emre.core.media.LiveStatus.VOD,
             prober.parseDashLiveStatus("<MPD type=\"static\">")
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.LiveStatus.LIVE,
+            com.amresalehin.emre.core.media.LiveStatus.LIVE,
             prober.parseDashLiveStatus("<MPD type=\"dynamic\">")
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.LiveStatus.UNKNOWN,
+            com.amresalehin.emre.core.media.LiveStatus.UNKNOWN,
             prober.parseDashLiveStatus("<MPD>")
         )
     }
 
     @Test
     fun hlsAndDashManifestMetadataCanIdentifyAudioOnlyRenditions() {
-        val prober = com.amresalehin.emregallery.browser.downloader.VideoDurationProber
+        val prober = com.amresalehin.emre.browser.downloader.VideoDurationProber
         val audioMaster = """
             #EXTM3U
             #EXT-X-STREAM-INF:BANDWIDTH=96000,CODECS="mp4a.40.2"
@@ -2706,14 +2706,14 @@ class MediaDownloaderTest {
             #EXT-X-STREAM-INF:BANDWIDTH=1600000,CODECS="avc1.64001f,mp4a.40.2"
             video/index.m3u8
         """.trimIndent()
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.AUDIO, prober.parseHlsMediaKind(audioMaster))
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, prober.parseHlsMediaKind(videoMaster))
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.AUDIO, prober.parseHlsMediaKind(audioMaster))
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, prober.parseHlsMediaKind(videoMaster))
         assertEquals(
-            com.amresalehin.emregallery.core.media.MediaKind.AUDIO,
+            com.amresalehin.emre.core.media.MediaKind.AUDIO,
             prober.parseDashMediaKind("<AdaptationSet contentType=\"audio\" mimeType=\"audio/mp4\"/>")
         )
         assertEquals(
-            com.amresalehin.emregallery.core.media.MediaKind.VIDEO,
+            com.amresalehin.emre.core.media.MediaKind.VIDEO,
             prober.parseDashMediaKind("<AdaptationSet contentType=\"video\" mimeType=\"video/mp4\"/>")
         )
     }
@@ -2721,63 +2721,63 @@ class MediaDownloaderTest {
 
     @Test
     fun heuristicAudioMimeHintDoesNotOverrideKnownNonAudioExtensions() {
-        val jpg = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val jpg = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://cdn.example.test/photo.jpg",
             "audio/mpeg"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.IMAGE, jpg.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.IMAGE, jpg.mediaKind)
         assertFalse(jpg.isAudio)
 
-        val mp4 = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val mp4 = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://cdn.example.test/video.mp4",
             "audio/mpeg"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.VIDEO, mp4.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.VIDEO, mp4.mediaKind)
         assertFalse(mp4.isAudio)
 
-        val vtt = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val vtt = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://cdn.example.test/captions.vtt",
             "audio/mpeg"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.SUBTITLE, vtt.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.SUBTITLE, vtt.mediaKind)
         assertFalse(vtt.isAudio)
 
-        val html = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val html = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://example.test/page.html",
             "audio/mpeg"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.OTHER, html.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.OTHER, html.mediaKind)
         assertFalse(html.isAudio)
 
-        val wildcardAudio = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val wildcardAudio = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://example.test/endpoint",
             "audio/*"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.OTHER, wildcardAudio.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.OTHER, wildcardAudio.mediaKind)
         assertFalse(wildcardAudio.isAudio)
 
-        val audioMp4 = com.amresalehin.emregallery.core.media.MediaClassifier.classify(
+        val audioMp4 = com.amresalehin.emre.core.media.MediaClassifier.classify(
             "https://v.redd.it/k8m9n0p/DASH_AUDIO_128.mp4",
             "audio/mp4"
         )
-        assertEquals(com.amresalehin.emregallery.core.media.MediaKind.AUDIO, audioMp4.mediaKind)
+        assertEquals(com.amresalehin.emre.core.media.MediaKind.AUDIO, audioMp4.mediaKind)
         assertTrue(audioMp4.isAudio)
     }
 
     @Test
     fun dynamicMediaCaptureScriptDoesNotClassifyTrackingKeysAsAudio() {
-        val dynamicScript = com.amresalehin.emregallery.browser.downloader.MediaCaptureEngine.getDynamicMediaCaptureScript()
+        val dynamicScript = com.amresalehin.emre.browser.downloader.MediaCaptureEngine.getDynamicMediaCaptureScript()
         assertFalse(dynamicScript.contains("(audio|music|sound|track)"))
         assertTrue(dynamicScript.contains("isNonMediaUrl"))
     }
 
     @Test
     fun deriveFileNamePreservesNonAvExtensionsInsteadOfFallingBackToJpg() {
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/report", "PDF", 0).endsWith(".pdf"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/bundle", "ZIP", 1).endsWith(".zip"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/captions", "VTT", 2).endsWith(".vtt"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/mesh", "GLB", 3).endsWith(".glb"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/typeface", "WOFF2", 4).endsWith(".woff2"))
-        assertTrue(com.amresalehin.emregallery.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/raw", "FILE", 5).endsWith(".bin"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/report", "PDF", 0).endsWith(".pdf"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/bundle", "ZIP", 1).endsWith(".zip"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/captions", "VTT", 2).endsWith(".vtt"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/mesh", "GLB", 3).endsWith(".glb"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/typeface", "WOFF2", 4).endsWith(".woff2"))
+        assertTrue(com.amresalehin.emre.core.media.MediaClassifier.deriveFileName("https://cdn.example.test/download/raw", "FILE", 5).endsWith(".bin"))
     }
 }

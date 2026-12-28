@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.constellation
+package com.amresalehin.emre.ai.constellation
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -9,7 +9,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
-import com.amresalehin.emregallery.ai.embeddings.*
+import com.amresalehin.emre.ai.embeddings.*
 
 /**
  * Zero-allocation procedural spatial underlay renderer for the 3D 360° Constellation screen

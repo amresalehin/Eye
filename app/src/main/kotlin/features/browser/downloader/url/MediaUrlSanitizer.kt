@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.abs
-import com.amresalehin.emregallery.core.media.*
+import com.amresalehin.emre.core.media.*
 
 /**
  * Sanitizes, resolves, and validates web URLs, inline data URIs, srcset descriptors, and search queries.

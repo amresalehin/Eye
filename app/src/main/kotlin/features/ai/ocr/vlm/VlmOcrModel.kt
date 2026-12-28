@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 /**
  * Execution runtime used by an on-device Vision-Language Model.

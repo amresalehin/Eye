@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import android.app.Notification
 import android.app.NotificationManager
@@ -9,8 +9,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.MainActivity
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -135,6 +135,6 @@ class RcloneTransferService : Service() {
 
     companion object {
         const val NOTIFICATION_ID = 4204
-        const val ACTION_CANCEL_RCLONE_TRANSFER = "com.amresalehin.emregallery.action.CANCEL_RCLONE_TRANSFER"
+        const val ACTION_CANCEL_RCLONE_TRANSFER = "com.amresalehin.emre.action.CANCEL_RCLONE_TRANSFER"
     }
 }

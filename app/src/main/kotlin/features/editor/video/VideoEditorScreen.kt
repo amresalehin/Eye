@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.video
+package com.amresalehin.emre.video
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -117,33 +117,33 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Job
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.core.media.formatDuration
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.gallery.viewer.ShadowedViewerIcon
-import com.amresalehin.emregallery.gallery.viewer.viewerTextShadow
-import com.amresalehin.emregallery.imagestudio.PickerBarActionPill
-import com.amresalehin.emregallery.imagestudio.PickerFloatingSearchBar
-import com.amresalehin.emregallery.imagestudio.ToolboxAdaptivePillRow
-import com.amresalehin.emregallery.imagestudio.ToolboxPillChip
-import com.amresalehin.emregallery.imagestudio.ToolboxSliderRow
-import com.amresalehin.emregallery.video.cinema.EmreFilmAudioDspControls
-import com.amresalehin.emregallery.video.cinema.EmreFilmCaptionsAndTime
-import com.amresalehin.emregallery.video.cinema.EmreFilmCaptionsControls
-import com.amresalehin.emregallery.video.cinema.EmreFilmColorPipeline
-import com.amresalehin.emregallery.video.cinema.EmreFilmEditSpec
-import com.amresalehin.emregallery.video.cinema.EmreFilmGradeControls
-import com.amresalehin.emregallery.video.cinema.EmreFilmScopes
-import com.amresalehin.emregallery.video.cinema.EmreFilmTimecodeAndMarkersCard
+import com.amresalehin.emre.core.media.formatDuration
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.viewer.ShadowedViewerIcon
+import com.amresalehin.emre.gallery.viewer.viewerTextShadow
+import com.amresalehin.emre.imagestudio.PickerBarActionPill
+import com.amresalehin.emre.imagestudio.PickerFloatingSearchBar
+import com.amresalehin.emre.imagestudio.StudioAdaptivePillRow
+import com.amresalehin.emre.imagestudio.StudioPillChip
+import com.amresalehin.emre.imagestudio.StudioSliderRow
+import com.amresalehin.emre.video.cinema.EmreFilmAudioDspControls
+import com.amresalehin.emre.video.cinema.EmreFilmCaptionsAndTime
+import com.amresalehin.emre.video.cinema.EmreFilmCaptionsControls
+import com.amresalehin.emre.video.cinema.EmreFilmColorPipeline
+import com.amresalehin.emre.video.cinema.EmreFilmEditSpec
+import com.amresalehin.emre.video.cinema.EmreFilmGradeControls
+import com.amresalehin.emre.video.cinema.EmreFilmScopes
+import com.amresalehin.emre.video.cinema.EmreFilmTimecodeAndMarkersCard
 
 private enum class VideoStudioTab(val label: String, val icon: ImageVector) {
     TRIM("Trim", Icons.Outlined.Tune),
@@ -157,7 +157,7 @@ private enum class VideoStudioTab(val label: String, val icon: ImageVector) {
 private val SPEED_OPTIONS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 4f)
 
 /**
- * 100% native pure-Kotlin monochrome Video Editor Studio matching Emre's Image Toolbox:
+ * 100% native pure-Kotlin monochrome Video Editor Studio matching Emre's Image Studio:
  * floating pill top bar, fixed outlined resizable canvas with full real-time live previews
  * (color/filters, trim/cut scrubbing, crop, rotate/flip, text pill, synced BGM, and ONNX cutout),
  * choice pill rows, monochrome sliders, and floating bottom navigation dock.
@@ -275,7 +275,7 @@ private fun VideoPickerHub(
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.onSurface,
                         )
-                        ToolboxPillChip(
+                        StudioPillChip(
                             label = "Choose Video",
                             selected = true,
                             icon = Icons.Outlined.Add,
@@ -1025,7 +1025,7 @@ private fun VideoEditorStudio(
 
                     // Floating Compare Original pill (exact ImageStudioScreen style)
                     if (hasEdits && !isProcessing && cutoutPreviewBitmap == null) {
-                        ToolboxPillChip(
+                        StudioPillChip(
                             label = if (showOriginalCompare) "Original" else "Compare",
                             selected = showOriginalCompare,
                             icon = Icons.Outlined.Visibility,
@@ -1158,7 +1158,7 @@ private fun VideoEditorStudio(
                                     .padding(10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "Save PNG",
                                     selected = true,
                                     icon = Icons.Outlined.Check,
@@ -1176,7 +1176,7 @@ private fun VideoEditorStudio(
                                         }
                                     },
                                 )
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "Close",
                                     selected = false,
                                     icon = Icons.Outlined.Close,
@@ -1223,7 +1223,7 @@ private fun VideoEditorStudio(
                                         trackColor = colors.surfaceContainerHighest,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
-                                    ToolboxPillChip(
+                                    StudioPillChip(
                                         label = "Cancel",
                                         selected = false,
                                         icon = Icons.Outlined.Close,
@@ -1388,7 +1388,7 @@ private fun VideoEditorStudio(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        ToolboxPillChip(
+                                        StudioPillChip(
                                             label = "Set Start Here",
                                             selected = false,
                                             onClick = {
@@ -1401,7 +1401,7 @@ private fun VideoEditorStudio(
                                             },
                                             modifier = Modifier.weight(1f),
                                         )
-                                        ToolboxPillChip(
+                                        StudioPillChip(
                                             label = "Set End Here",
                                             selected = false,
                                             onClick = {
@@ -1441,7 +1441,7 @@ private fun VideoEditorStudio(
                                             fontWeight = FontWeight.SemiBold,
                                             color = colors.onSurface,
                                         )
-                                        ToolboxPillChip(
+                                        StudioPillChip(
                                             label = if (hasCut) "Clear Cut" else "Add Cut",
                                             selected = hasCut,
                                             onClick = {
@@ -1497,21 +1497,21 @@ private fun VideoEditorStudio(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "${spec.rotationDegrees}°",
                                     selected = spec.rotationDegrees % 360 != 0,
                                     icon = Icons.Outlined.ScreenRotation,
                                     onClick = { spec = spec.copy(rotationDegrees = (spec.rotationDegrees + 90) % 360) },
                                     modifier = Modifier.weight(1f),
                                 )
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "Flip H",
                                     selected = spec.flipHorizontal,
                                     icon = Icons.Filled.CompareArrows,
                                     onClick = { spec = spec.copy(flipHorizontal = !spec.flipHorizontal) },
                                     modifier = Modifier.weight(1f),
                                 )
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "Flip V",
                                     selected = spec.flipVertical,
                                     icon = Icons.Filled.SwapVert,
@@ -1528,7 +1528,7 @@ private fun VideoEditorStudio(
                                 color = colors.onSurface,
                             )
                             Spacer(Modifier.height(8.dp))
-                            ToolboxAdaptivePillRow(
+                            StudioAdaptivePillRow(
                                 items = VideoCropPreset.entries,
                                 label = { it.label },
                                 selected = { spec.cropPreset == it },
@@ -1562,7 +1562,7 @@ private fun VideoEditorStudio(
                                 color = colors.onSurface,
                             )
                             Spacer(Modifier.height(8.dp))
-                            ToolboxAdaptivePillRow(
+                            StudioAdaptivePillRow(
                                 items = VideoOverlayPosition.entries,
                                 label = { it.label },
                                 selected = { spec.overlayPosition == it },
@@ -1581,13 +1581,13 @@ private fun VideoEditorStudio(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "Dark Pill",
                                     selected = spec.overlayDarkPill,
                                     onClick = { spec = spec.copy(overlayDarkPill = true) },
                                     modifier = Modifier.weight(1f),
                                 )
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "Light Pill",
                                     selected = !spec.overlayDarkPill,
                                     onClick = { spec = spec.copy(overlayDarkPill = false) },
@@ -1618,7 +1618,7 @@ private fun VideoEditorStudio(
                                 color = colors.onSurface,
                             )
                             Spacer(Modifier.height(8.dp))
-                            ToolboxAdaptivePillRow(
+                            StudioAdaptivePillRow(
                                 items = SPEED_OPTIONS,
                                 label = { "${it}x" },
                                 selected = { kotlin.math.abs(spec.speed - it) < 0.01f },
@@ -1657,7 +1657,7 @@ private fun VideoEditorStudio(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = spec.backgroundAudioName ?: "Add Background Music",
                                     selected = spec.backgroundAudioUri != null,
                                     icon = Icons.Filled.Audiotrack,
@@ -1665,7 +1665,7 @@ private fun VideoEditorStudio(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (spec.backgroundAudioUri != null) {
-                                    ToolboxPillChip(
+                                    StudioPillChip(
                                         label = "Remove",
                                         selected = false,
                                         icon = Icons.Outlined.Close,
@@ -1678,7 +1678,7 @@ private fun VideoEditorStudio(
                             }
                         }
                         item {
-                            ToolboxPillChip(
+                            StudioPillChip(
                                 label = "Extract Audio Track (.m4a)",
                                 selected = false,
                                 icon = Icons.Filled.Audiotrack,
@@ -1701,7 +1701,7 @@ private fun VideoEditorStudio(
                                                 )
                                             }.onSuccess { saved ->
                                                 isProcessing = false
-                                                statusMessage = "Extracted ${saved.displayName} (${VideoEditorEngine.formatSize(saved.sizeBytes)}) to Music/EmreGallery"
+                                                statusMessage = "Extracted ${saved.displayName} (${VideoEditorEngine.formatSize(saved.sizeBytes)}) to Music/Emre"
                                             }.onFailure { err ->
                                                 isProcessing = false
                                                 statusMessage = err.message ?: "Audio extraction failed"
@@ -1773,7 +1773,7 @@ private fun VideoEditorStudio(
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.onSurface,
                                     )
-                                    ToolboxAdaptivePillRow(
+                                    StudioAdaptivePillRow(
                                         items = VideoFilterPreset.entries,
                                         label = { it.label },
                                         selected = { spec.filterPreset == it },
@@ -1801,28 +1801,28 @@ private fun VideoEditorStudio(
                                         fontWeight = FontWeight.SemiBold,
                                         color = colors.onSurface,
                                     )
-                                    ToolboxSliderRow(
+                                    StudioSliderRow(
                                         label = "Brightness",
                                         value = spec.brightness,
                                         valueRange = -0.6f..0.6f,
                                         valueText = "%+.0f%%".format(spec.brightness * 100f),
                                         onValueChange = { spec = spec.copy(brightness = it) },
                                     )
-                                    ToolboxSliderRow(
+                                    StudioSliderRow(
                                         label = "Contrast",
                                         value = spec.contrast,
                                         valueRange = -0.6f..0.6f,
                                         valueText = "%+.0f%%".format(spec.contrast * 100f),
                                         onValueChange = { spec = spec.copy(contrast = it) },
                                     )
-                                    ToolboxSliderRow(
+                                    StudioSliderRow(
                                         label = "Saturation",
                                         value = spec.saturation,
                                         valueRange = -1f..1f,
                                         valueText = "%+.0f%%".format(spec.saturation * 100f),
                                         onValueChange = { spec = spec.copy(saturation = it) },
                                     )
-                                    ToolboxSliderRow(
+                                    StudioSliderRow(
                                         label = "Hue",
                                         value = spec.hue,
                                         valueRange = -180f..180f,
@@ -1847,7 +1847,7 @@ private fun VideoEditorStudio(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = "Save Frame",
                                     selected = false,
                                     icon = Icons.Filled.CameraAlt,
@@ -1870,7 +1870,7 @@ private fun VideoEditorStudio(
                                     },
                                     modifier = Modifier.weight(1f),
                                 )
-                                ToolboxPillChip(
+                                StudioPillChip(
                                     label = if (isRunningAiCutout) "Cutting…" else "AI Cutout",
                                     selected = isRunningAiCutout || cutoutPreviewBitmap != null,
                                     icon = Icons.Outlined.AutoAwesome,
@@ -1913,7 +1913,7 @@ private fun VideoEditorStudio(
                                 color = colors.onSurface,
                             )
                             Spacer(Modifier.height(8.dp))
-                            ToolboxAdaptivePillRow(
+                            StudioAdaptivePillRow(
                                 items = VideoExportResolution.entries,
                                 label = { it.label },
                                 selected = { spec.resolution == it },
@@ -1928,7 +1928,7 @@ private fun VideoEditorStudio(
                                 color = colors.onSurface,
                             )
                             Spacer(Modifier.height(8.dp))
-                            ToolboxAdaptivePillRow(
+                            StudioAdaptivePillRow(
                                 items = VideoExportCodec.entries,
                                 label = { it.label },
                                 selected = { spec.codec == it },
@@ -2070,7 +2070,7 @@ private fun VideoEditorStudio(
                                 }
                             }
                         } else {
-                            ToolboxPillChip(
+                            StudioPillChip(
                                 label = "Export",
                                 selected = true,
                                 icon = Icons.Outlined.Check,

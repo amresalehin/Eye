@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -7,8 +7,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.VaultNoteMetadata
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.VaultNoteMetadata
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

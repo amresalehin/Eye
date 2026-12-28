@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.MediaRepository
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaRepository
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 
 /**
- * Execution contract passed from [com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService]
+ * Execution contract passed from [com.amresalehin.emre.ai.indexing.service.IndexingForegroundService]
  * to each domain indexing runner. Decouples pipeline logic from Android [android.app.Service]
  * lifecycle, WakeLock, and notification internals.
  */

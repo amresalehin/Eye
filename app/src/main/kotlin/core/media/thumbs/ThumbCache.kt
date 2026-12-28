@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -13,9 +13,9 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
-import com.amresalehin.emregallery.people.data.FaceThumbnailFetcher
-import com.amresalehin.emregallery.people.data.FaceThumbnailRequest
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.data.FaceThumbnailFetcher
+import com.amresalehin.emre.people.data.FaceThumbnailRequest
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 import kotlin.math.max
 
 /**
@@ -30,7 +30,7 @@ object ThumbnailUtils {
     const val PARAM_IS_PREFETCH = "emre_is_prefetch"
     const val PARAM_CACHE_VERSION = "emre_cache_version"
 
-    fun thumbnailVersionToken(item: com.amresalehin.emregallery.core.catalog.MediaItem): String =
+    fun thumbnailVersionToken(item: com.amresalehin.emre.core.catalog.MediaItem): String =
         if (item.isVideo) {
             "${item.dateModifiedSeconds}_${item.sizeBytes}_${item.durationMillis}"
         } else {
@@ -161,7 +161,7 @@ object ThumbnailUtils {
      */
     fun prefetchStartupMediaThumbnails(
         context: Context,
-        items: List<com.amresalehin.emregallery.core.catalog.MediaItem>,
+        items: List<com.amresalehin.emre.core.catalog.MediaItem>,
         maxItems: Int = 18
     ) {
         if (maxItems <= 0 || items.isEmpty()) return
@@ -289,7 +289,7 @@ object ThumbnailUtils {
 
     /**
      * Dedicated Coil request for decoding animated GIFs in [ViewerGifPlayer].
-     * Uses [Size.ORIGINAL] so [com.amresalehin.emregallery.data.MediaStoreThumbnailFetcher]
+     * Uses [Size.ORIGINAL] so [com.amresalehin.emre.data.MediaStoreThumbnailFetcher]
      * is always bypassed and partial-frame scaling artifacts are avoided.
      */
     fun buildAnimatedDecodeRequest(
@@ -326,7 +326,7 @@ object ThumbnailUtils {
      */
     fun prefetchViewerItems(
         context: Context,
-        items: List<com.amresalehin.emregallery.core.catalog.MediaItem>,
+        items: List<com.amresalehin.emre.core.catalog.MediaItem>,
         centerIndex: Int,
         radius: Int = 2
     ) {
@@ -346,7 +346,7 @@ object ThumbnailUtils {
             if (idx !in items.indices) continue
             val candidate = items[idx]
             if (candidate.isVideo || candidate.uri.isBlank()) continue
-            if (com.amresalehin.emregallery.core.media.MediaClassifier.isGif(candidate)) continue
+            if (com.amresalehin.emre.core.media.MediaClassifier.isGif(candidate)) continue
             if (memoryCache?.get(MemoryCache.Key(viewerScaledKey(candidate.uri))) != null) continue
             loader.enqueue(
                 buildViewerRequest(

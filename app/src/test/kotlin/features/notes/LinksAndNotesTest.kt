@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 class KnowledgeLinkAndVaultTest {
 

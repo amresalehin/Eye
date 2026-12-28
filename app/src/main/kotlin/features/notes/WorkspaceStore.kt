@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import android.content.ContentValues
 import android.content.Context
@@ -8,8 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 data class VaultWorkspace(
     val id: String,
@@ -47,7 +47,7 @@ data class VaultWorkspace(
 
 /**
  * AnythingLLM-style workspace document attachment (`workspace_documents`).
- * Documents live in the shared SQLite vector cache ([com.amresalehin.emregallery.semantic.MediaKnowledgeStore])
+ * Documents live in the shared SQLite vector cache ([com.amresalehin.emre.semantic.MediaKnowledgeStore])
  * and are attached to isolated workspaces without re-embedding.
  */
 data class WorkspaceDocument(

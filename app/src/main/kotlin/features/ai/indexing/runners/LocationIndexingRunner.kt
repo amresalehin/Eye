@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.indexing.runners
+package com.amresalehin.emre.ai.indexing.runners
 
 import android.os.Process
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_LOCATION
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.TASK_LOCATION
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

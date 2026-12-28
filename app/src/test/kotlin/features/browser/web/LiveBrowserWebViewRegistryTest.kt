@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

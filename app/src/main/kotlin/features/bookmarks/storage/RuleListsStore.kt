@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import java.util.Locale
-import com.amresalehin.emregallery.notes.SidecarTagCodec
-import com.amresalehin.emregallery.notes.VaultNoteMetadata
+import com.amresalehin.emre.notes.SidecarTagCodec
+import com.amresalehin.emre.notes.VaultNoteMetadata
 
 internal object WebClipperRulesAndListsStore : WebClipperRulesAndListsContract {
 

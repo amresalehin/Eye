@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -25,14 +25,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.settings.AiStoreEvents
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.settings.AiStoreEvents
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +51,7 @@ fun AiViewerInsightsCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
-    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val restoreVersion by com.amresalehin.emre.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val aiStore = remember(context, restoreVersion) { AiMetadataStore.getInstance(context.applicationContext) }
     val aiClient = AiClient.shared
     val aiConfig by prefs.aiConfigFor(AiFeatureSlot.MEDIA_ANALYSIS).collectAsStateWithLifecycle(initialValue = AiConfig())

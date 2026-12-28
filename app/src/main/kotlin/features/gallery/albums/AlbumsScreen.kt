@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -61,13 +61,13 @@ import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.data.FaceStoreEvents
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.FaceStoreEvents
 import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
-import com.amresalehin.emregallery.people.data.PersonSummary
+import com.amresalehin.emre.people.engine.FaceProcessingCoordinator
+import com.amresalehin.emre.people.data.PersonSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -76,13 +76,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.preferences.hasDuplicateCustomAlbumPath
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.gallery.viewer.FaceCropThumbnail
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.preferences.hasDuplicateCustomAlbumPath
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.viewer.FaceCropThumbnail
 
 @OptIn(ExperimentalMaterial3Api::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
@@ -116,8 +116,8 @@ fun AlbumsScreen(
     val rawActiveEngineId by remember(context) {
         FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val selectedEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawActiveEngineId)
-    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val selectedEngineId = com.amresalehin.emre.people.data.FaceRecognitionSettings.normalizeEngineId(rawActiveEngineId)
+    val restoreVersion by com.amresalehin.emre.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var detectedPeople by remember(selectedEngineId, restoreVersion) {
         mutableStateOf(faceStore.getCachedVisiblePeople(selectedEngineId).orEmpty())
@@ -128,7 +128,7 @@ fun AlbumsScreen(
     var renameText by remember { mutableStateOf("") }
     var albumToDelete by remember { mutableStateOf<CustomAlbum?>(null) }
     val pullRefreshState = rememberPullToRefreshState()
-    val prefsRepo = remember(context) { com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context.applicationContext) }
+    val prefsRepo = remember(context) { com.amresalehin.emre.core.preferences.PreferencesRepository.getInstance(context.applicationContext) }
     val pinnedFolders by prefsRepo.pinnedFolders.collectAsStateWithLifecycle(initialValue = emptySet())
     val pinnedAlbums by prefsRepo.pinnedAlbums.collectAsStateWithLifecycle(initialValue = emptySet())
     val pinScope = rememberCoroutineScope()
@@ -144,7 +144,7 @@ fun AlbumsScreen(
     LaunchedEffect(isVisible, selectedEngineId, restoreVersion) {
         if (!isVisible) return@LaunchedEffect
         suspend fun prewarmPeopleAvatarsAsync(people: List<PersonSummary>) {
-            com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
+            com.amresalehin.emre.people.data.FaceThumbnailFetcher.prewarmPeopleAvatarsAsync(
                 context = context,
                 people = people,
                 fallbackEngineId = selectedEngineId
@@ -193,19 +193,19 @@ fun AlbumsScreen(
     LaunchedEffect(isVisible, context) {
         if (!isVisible) return@LaunchedEffect
         val repository = withContext(Dispatchers.IO) {
-            com.amresalehin.emregallery.browser.downloader.MediaInboxRepository.getInstance(context.applicationContext)
+            com.amresalehin.emre.browser.downloader.MediaInboxRepository.getInstance(context.applicationContext)
         }
         savedStackCount = repository.stacks.value.size
         repository.stacks.collect { stacks -> savedStackCount = stacks.size }
     }
 
     var bookmarksCount by remember { mutableStateOf(0) }
-    val clipsVersion by com.amresalehin.emregallery.bookmarks.WebClipperEngine.clipsVersion.collectAsStateWithLifecycle()
+    val clipsVersion by com.amresalehin.emre.bookmarks.WebClipperEngine.clipsVersion.collectAsStateWithLifecycle()
     LaunchedEffect(isVisible, context, clipsVersion) {
         if (!isVisible) return@LaunchedEffect
         bookmarksCount = withContext(Dispatchers.IO) {
             runCatching {
-                com.amresalehin.emregallery.bookmarks.WebClipperEngine.listClips(context.applicationContext).size
+                com.amresalehin.emre.bookmarks.WebClipperEngine.listClips(context.applicationContext).size
             }.getOrDefault(0)
         }
     }
@@ -501,12 +501,12 @@ fun AlbumsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 CollectionTile(
-                    title = "Image Toolbox",
+                    title = "Image Studio",
                     count = "12 image tools",
                     icon = Icons.Outlined.Tune,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    onClick = { onFilter("Image Toolbox") },
+                    onClick = { onFilter("Image Studio") },
                     modifier = Modifier.weight(1f).testTag("albums_image_toolbox_tile")
                 )
                 CollectionTile(
@@ -988,7 +988,7 @@ fun AlbumsScreen(
                     // Packaged vector artwork: detailed street/park/river illustration with no
                     // MapView, network tile requests, or runtime map rendering.
                     ComposeImage(
-                        painter = painterResource(id = com.amresalehin.emregallery.R.drawable.map_preview),
+                        painter = painterResource(id = com.amresalehin.emre.R.drawable.map_preview),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

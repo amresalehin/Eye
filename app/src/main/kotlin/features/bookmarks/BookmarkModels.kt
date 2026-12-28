@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emregallery.notes.SidecarTagCodec
+import com.amresalehin.emre.notes.SidecarTagCodec
 
 enum class DuplicateClipPolicy(val key: String, val label: String, val description: String) {
     OVERWRITE(

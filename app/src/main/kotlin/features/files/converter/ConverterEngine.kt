@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import android.content.Context
 import android.graphics.Bitmap
-import com.amresalehin.emregallery.files.explorer.FileExplorerToolsEngine
+import com.amresalehin.emre.files.explorer.FileExplorerToolsEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -13,8 +13,8 @@ import java.io.File
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.coroutineContext
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 /**
  * Filee-inspired high-speed offline multi-format file converter.

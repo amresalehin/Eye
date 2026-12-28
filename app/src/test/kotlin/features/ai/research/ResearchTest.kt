@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.research
+package com.amresalehin.emre.ai.research
 
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.agent.ToolExecutionScope
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeDocumentBuilder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.agent.VaultToolRegistry
+import com.amresalehin.emre.ai.agent.ToolExecutionScope
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.agent.VaultToolRegistry
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals

@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -85,7 +85,7 @@ class VideoOcrRecognizerTest {
     @Test
     fun mergeLanguageResults_returnsFailedWhenAllFramesFail() {
         val slots = VideoOcrRecognizer.resolveExpectedSlots(
-            engine = OcrEngine.DEEP_READ_VLM,
+            engine = OcrEngine.VLM_OCR,
             languageCodes = listOf(VlmOcrEngine.LANGUAGE_CODE),
             vlmOcrModel = VlmOcrModel.DEFAULT
         )
@@ -95,7 +95,7 @@ class VideoOcrRecognizerTest {
                 listOf(
                     OcrLanguageResult(
                         languageCode = VlmOcrEngine.LANGUAGE_CODE,
-                        languageName = "Deep Read (${VlmOcrModel.DEFAULT.shortName})",
+                        languageName = "VLM OCR (${VlmOcrModel.DEFAULT.shortName})",
                         engine = VlmOcrEngine.ENGINE_ID,
                         status = OcrResultStatus.FAILED,
                         errorMessage = "Model not installed",

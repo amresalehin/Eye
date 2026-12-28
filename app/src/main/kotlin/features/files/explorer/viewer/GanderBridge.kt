@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import android.app.Activity
 import android.content.Context
@@ -6,7 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.appcompat.app.AppCompatDelegate
-import com.amresalehin.emregallery.LaunchState
+import com.amresalehin.emre.LaunchState
 import com.arjun.gander.FileKind
 import com.arjun.gander.InternalViewer
 import com.arjun.gander.MainActivity as GanderMainActivity

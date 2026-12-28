@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.ui
+package com.amresalehin.emre.people.ui
 
 import android.graphics.Bitmap
 import android.graphics.RectF
@@ -76,11 +76,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.people.data.PersonSummary
-import com.amresalehin.emregallery.people.data.StoredFace
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.people.data.PersonSummary
+import com.amresalehin.emre.people.data.StoredFace
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.FaceImageDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt

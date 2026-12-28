@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.duplicates
+package com.amresalehin.emre.files.duplicates
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -10,8 +10,8 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import com.amresalehin.emregallery.files.converter.*
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.converter.*
+import com.amresalehin.emre.files.disktree.*
 
 class DuplicateFinderEngineTest {
 

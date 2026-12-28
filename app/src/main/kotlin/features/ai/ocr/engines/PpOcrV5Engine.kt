@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -10,7 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
+import com.amresalehin.emre.people.engine.FaceImageDecoder
 import java.io.File
 import java.nio.FloatBuffer
 import java.util.Collections

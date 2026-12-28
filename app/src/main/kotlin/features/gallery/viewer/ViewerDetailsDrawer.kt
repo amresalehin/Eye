@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -29,13 +29,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack
-import com.amresalehin.emregallery.ai.ocr.OcrLanguageResult
-import com.amresalehin.emregallery.ai.ocr.OcrResultStatus
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
+import com.amresalehin.emre.ai.ocr.OcrLanguageResult
+import com.amresalehin.emre.ai.ocr.OcrResultStatus
+import com.amresalehin.emre.ai.ocr.TesseractOcr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,28 +48,28 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 import org.osmdroid.util.GeoPoint
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.readMediaMetadata
-import com.amresalehin.emregallery.core.preferences.shareMultipleMediaItems
-import com.amresalehin.emregallery.people.data.DetectedMediaFace
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceIndexingRepository
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.data.FaceStoreEvents
-import com.amresalehin.emregallery.people.data.PersonSummary
-import com.amresalehin.emregallery.people.data.StageState
-import com.amresalehin.emregallery.people.data.StoredFace
-import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
-import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
-import com.amresalehin.emregallery.people.engine.FaceProcessingOperation
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
-import com.amresalehin.emregallery.people.ui.AssignFacesSheet
-import com.amresalehin.emregallery.people.ui.FaceBoundingBoxEditorDialog
-import com.amresalehin.emregallery.metadata.MetadataEditorBottomSheet
-import com.amresalehin.emregallery.metadata.MetadataExplorerBottomSheet
-import com.amresalehin.emregallery.metadata.MetadataUndoHistoryDialog
+import com.amresalehin.emre.core.media.readMediaMetadata
+import com.amresalehin.emre.core.preferences.shareMultipleMediaItems
+import com.amresalehin.emre.people.data.DetectedMediaFace
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceIndexingRepository
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.FaceStoreEvents
+import com.amresalehin.emre.people.data.PersonSummary
+import com.amresalehin.emre.people.data.StageState
+import com.amresalehin.emre.people.data.StoredFace
+import com.amresalehin.emre.people.engine.YoloFaceEngineFactory
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.FaceEngineRegistry
+import com.amresalehin.emre.people.engine.FaceProcessingCoordinator
+import com.amresalehin.emre.people.engine.FaceProcessingOperation
+import com.amresalehin.emre.people.engine.RawFaceDetection
+import com.amresalehin.emre.people.ui.AssignFacesSheet
+import com.amresalehin.emre.people.ui.FaceBoundingBoxEditorDialog
+import com.amresalehin.emre.metadata.MetadataEditorBottomSheet
+import com.amresalehin.emre.metadata.MetadataExplorerBottomSheet
+import com.amresalehin.emre.metadata.MetadataUndoHistoryDialog
 
 /**
  * State holder for the media details drawer (metadata and OCR).
@@ -89,33 +89,33 @@ class ViewerDetailsState(
     var ocrEngine by mutableStateOf(defaultOcrEngine)
     var vlmOcrModelId by mutableStateOf(
         runCatching {
-            com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(
+            com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(
                 context.applicationContext ?: context
             ).id
-        }.getOrDefault(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.DEFAULT.id)
+        }.getOrDefault(com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.DEFAULT.id)
     )
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
-            val isVlmOcr = ocrEngine.equals(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
+            val isVlmOcr = ocrEngine.equals(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
                 ocrEngine.equals("deep_read", ignoreCase = true) ||
                 ocrEngine.equals("deepread", ignoreCase = true)
             if (isVlmOcr) {
-                return com.amresalehin.emregallery.ai.ocr.filterOcrLanguageResults(
+                return com.amresalehin.emre.ai.ocr.filterOcrLanguageResults(
                     results = ocrResults,
-                    engineId = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
+                    engineId = com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
                     modelId = vlmOcrModelId,
-                    languageCodes = setOf(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE)
+                    languageCodes = setOf(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE)
                 )
             }
             val isPpOcr = ocrEngine.equals("pp_ocrv5", ignoreCase = true) || ocrEngine.equals("ppocrv5", ignoreCase = true)
             val isMlKit = !isPpOcr && (ocrEngine.equals("google_mlkit", ignoreCase = true) || ocrEngine.equals("mlkit", ignoreCase = true))
             val engine = when {
-                isPpOcr -> com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine.ENGINE_ID
+                isPpOcr -> com.amresalehin.emre.ai.ocr.PpOcrV5Engine.ENGINE_ID
                 isMlKit -> "google_mlkit"
                 else -> "tesseract"
             }
             val model = when {
-                isPpOcr -> com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine.MODEL_ID
+                isPpOcr -> com.amresalehin.emre.ai.ocr.PpOcrV5Engine.MODEL_ID
                 isMlKit -> ""
                 else -> ocrModel
             }
@@ -124,7 +124,7 @@ class ViewerDetailsState(
                 isMlKit -> mlKitLanguages.toSet()
                 else -> ocrLanguages.toSet()
             }
-            return com.amresalehin.emregallery.ai.ocr.filterOcrLanguageResults(
+            return com.amresalehin.emre.ai.ocr.filterOcrLanguageResults(
                 results = ocrResults,
                 engineId = engine,
                 modelId = model,
@@ -132,7 +132,7 @@ class ViewerDetailsState(
             )
         }
     val selectedOcrResult: OcrLanguageResult?
-        get() = com.amresalehin.emregallery.ai.ocr.OcrMultilingualMerger.mergeMultilingualResults(selectedOcrResults)
+        get() = com.amresalehin.emre.ai.ocr.OcrMultilingualMerger.mergeMultilingualResults(selectedOcrResults)
     val ocrText: String
         get() = selectedOcrResult?.text.orEmpty()
     var ocrError by mutableStateOf<String?>(null)
@@ -143,7 +143,7 @@ class ViewerDetailsState(
     var aiOcrError by mutableStateOf<String?>(null)
     val aiOcrResult: OcrLanguageResult?
         get() = ocrResults.lastOrNull {
-            it.engine.equals(com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher.ENGINE_ID, ignoreCase = true)
+            it.engine.equals(com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher.ENGINE_ID, ignoreCase = true)
         }
     var ocrModel by mutableStateOf(initialOcrModel)
     val ocrLanguages = mutableStateListOf<String>().apply {
@@ -164,7 +164,7 @@ class ViewerDetailsState(
             TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
         vlmOcrModelId = withContext(Dispatchers.IO) {
-            com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
+            com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
         }
         ocrError = null
         vlmOcrError = null
@@ -172,18 +172,18 @@ class ViewerDetailsState(
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
-        val isVlmOcr = engine.equals(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
+        val isVlmOcr = engine.equals(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
             engine.equals("deep_read", ignoreCase = true) ||
             engine.equals("deepread", ignoreCase = true)
         if (isVlmOcr) {
-            ocrEngine = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID
+            ocrEngine = com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID
             runVlmOcr()
             return
         }
         val isPpOcr = engine.equals("pp_ocrv5", ignoreCase = true) || engine.equals("ppocrv5", ignoreCase = true)
         val isMlKit = !isPpOcr && (engine.equals("google_mlkit", ignoreCase = true) || engine.equals("mlkit", ignoreCase = true))
         ocrEngine = when {
-            isPpOcr -> com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine.ENGINE_ID
+            isPpOcr -> com.amresalehin.emre.ai.ocr.PpOcrV5Engine.ENGINE_ID
             isMlKit -> "google_mlkit"
             else -> "tesseract"
         }
@@ -199,13 +199,13 @@ class ViewerDetailsState(
             val (recognized, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
                 val recognized = if (item.isVideo) {
-                    val model = com.amresalehin.emregallery.ai.ocr.TesseractModel.fromId(ocrModel)
+                    val model = com.amresalehin.emre.ai.ocr.TesseractModel.fromId(ocrModel)
                     val selectedCodes = when {
                         isPpOcr -> ppOcrScriptPacks.toList()
                         isMlKit -> mlKitLanguages.toList()
                         else -> ocrLanguages.toList()
                     }
-                    com.amresalehin.emregallery.ai.ocr.VideoOcrRecognizer.recognizeVideo(
+                    com.amresalehin.emre.ai.ocr.VideoOcrRecognizer.recognizeVideo(
                         context = context,
                         uri = mediaUri,
                         durationMillis = item.durationMillis,
@@ -215,10 +215,10 @@ class ViewerDetailsState(
                     )
                 } else {
                     when {
-                        isPpOcr -> com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine.recognizeResults(context, mediaUri, ppOcrScriptPacks)
-                        isMlKit -> com.amresalehin.emregallery.ai.ocr.MlKitOcr.recognizeResults(context, mediaUri, mlKitLanguages)
+                        isPpOcr -> com.amresalehin.emre.ai.ocr.PpOcrV5Engine.recognizeResults(context, mediaUri, ppOcrScriptPacks)
+                        isMlKit -> com.amresalehin.emre.ai.ocr.MlKitOcr.recognizeResults(context, mediaUri, mlKitLanguages)
                         else -> {
-                            val model = com.amresalehin.emregallery.ai.ocr.TesseractModel.fromId(ocrModel)
+                            val model = com.amresalehin.emre.ai.ocr.TesseractModel.fromId(ocrModel)
                             TesseractOcr.recognizeResults(context, mediaUri, ocrLanguages.toList(), model)
                         }
                     }
@@ -243,20 +243,20 @@ class ViewerDetailsState(
         vlmOcrBusy = true
         vlmOcrError = null
         try {
-            val selectedModel = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.fromId(vlmOcrModelId)
+            val selectedModel = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.fromId(vlmOcrModelId)
             val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
                 val result = if (item.isVideo) {
-                    com.amresalehin.emregallery.ai.ocr.VideoOcrRecognizer.recognizeVideo(
+                    com.amresalehin.emre.ai.ocr.VideoOcrRecognizer.recognizeVideo(
                         context = context,
                         uri = mediaUri,
                         durationMillis = item.durationMillis,
-                        engineId = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
-                        languageCodes = listOf(com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE),
+                        engineId = com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
+                        languageCodes = listOf(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE),
                         vlmOcrModel = selectedModel
                     ).first()
                 } else {
-                    com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine.recognizeDocument(
+                    com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.recognizeDocument(
                         context = context,
                         uri = mediaUri,
                         model = selectedModel
@@ -269,11 +269,11 @@ class ViewerDetailsState(
             }
             ocrResults = cached
             if (result.status == OcrResultStatus.FAILED) {
-                vlmOcrError = result.errorMessage ?: "Deep Read failed."
+                vlmOcrError = result.errorMessage ?: "VLM OCR failed."
             }
         } catch (err: Exception) {
             if (err is kotlinx.coroutines.CancellationException) throw err
-            vlmOcrError = err.message ?: "Deep Read failed."
+            vlmOcrError = err.message ?: "VLM OCR failed."
         } finally {
             vlmOcrBusy = false
         }
@@ -286,11 +286,11 @@ class ViewerDetailsState(
         try {
             val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
-                val enrichment = com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher.enrichTextWithConfiguredProvider(
+                val enrichment = com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher.enrichTextWithConfiguredProvider(
                     context = context,
                     rawOcrText = sourceText
                 )
-                val result = com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher.toOcrLanguageResult(enrichment)
+                val result = com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher.toOcrLanguageResult(enrichment)
                 if (result.status != OcrResultStatus.FAILED) {
                     TesseractOcr.saveCachedResults(context, mediaUri, listOf(result))
                 }
@@ -349,7 +349,7 @@ fun rememberViewerDetailsState(
     }
 
     LaunchedEffect(item.uri) {
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
             if (mutatedUri == null || mutatedUri == item.uri) {
                 state.ocrResults = withContext(Dispatchers.IO) {
                     TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
@@ -359,10 +359,10 @@ fun rememberViewerDetailsState(
     }
 
     LaunchedEffect(state) {
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collect { modelId ->
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collect { modelId ->
             if (modelId != null) {
                 state.vlmOcrModelId = withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
+                    com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
                 }
             }
         }
@@ -416,7 +416,7 @@ fun ViewerDetailsDrawer(
     val coroutineScope = rememberCoroutineScope()
     val detailsState = rememberViewerDetailsState(item, defaultOcrLanguages, defaultOcrModel, defaultMlKitLanguages, defaultPpOcrScriptPacks, defaultOcrEngine)
     val ocrPreferences = remember(context) {
-        com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context.applicationContext)
+        com.amresalehin.emre.core.preferences.PreferencesRepository.getInstance(context.applicationContext)
     }
     fun persistOcrSettings() {
         val engine = detailsState.ocrEngine
@@ -434,11 +434,11 @@ fun ViewerDetailsDrawer(
     }
 
     var selectedTab by rememberSaveable(item.uri) { mutableStateOf(DetailDrawerTab.OVERVIEW) }
-    var explorerMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.metadata.UnifiedMediaMetadata?>(null) }
-    var editorMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emregallery.metadata.UnifiedMediaMetadata?>(null) }
+    var explorerMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emre.metadata.UnifiedMediaMetadata?>(null) }
+    var editorMetadata by remember(item.uri) { mutableStateOf<com.amresalehin.emre.metadata.UnifiedMediaMetadata?>(null) }
     var showMetadataUndoHistory by remember { mutableStateOf(false) }
     val mediaByUri = remember(items) { items.associateBy { it.uri } }
-    val restoreVersion by com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
+    val restoreVersion by com.amresalehin.emre.backup.BackupRestoreEvents.restoreVersion.collectAsStateWithLifecycle()
     val faceStore = remember(context, restoreVersion) { FaceClusterStore.getInstance(context.applicationContext) }
     var faceReloadKey by remember { mutableIntStateOf(0) }
     val appContext = remember(context) { context.applicationContext ?: context }
@@ -916,7 +916,7 @@ fun ViewerDetailsDrawer(
                             onPrivacyShare = {
                                 coroutineScope.launch {
                                     val scrubbedUri = withContext(Dispatchers.IO) {
-                                        com.amresalehin.emregallery.metadata.MetadataPrivacyScrubber
+                                        com.amresalehin.emre.metadata.MetadataPrivacyScrubber
                                             .createScrubbedShareUri(context, item)
                                     }
                                     if (scrubbedUri != null) {

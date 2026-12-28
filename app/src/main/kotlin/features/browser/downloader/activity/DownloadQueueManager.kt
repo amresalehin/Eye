@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import androidx.work.Constraints
@@ -14,7 +14,7 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
-import com.amresalehin.emregallery.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaClassifier
 
 /**
  * Manages persistent media downloads through Android Jetpack WorkManager.
@@ -24,7 +24,7 @@ import com.amresalehin.emregallery.core.media.MediaClassifier
 object DownloadQueueManager {
 
     fun buildNetworkConstraints(context: Context, requiresNetwork: Boolean = true): Constraints {
-        val wifiOnly = com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.isWifiOnlySync(context)
+        val wifiOnly = com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.isWifiOnlySync(context)
         val requiredNetwork = when {
             !requiresNetwork -> NetworkType.NOT_REQUIRED
             wifiOnly -> NetworkType.UNMETERED

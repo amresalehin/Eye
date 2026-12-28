@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.settings
+package com.amresalehin.emre.settings
 
 import android.text.format.Formatter
 import androidx.compose.animation.AnimatedVisibility
@@ -36,13 +36,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.amresalehin.emregallery.core.storage.AppStorageBreakdown
-import com.amresalehin.emregallery.core.storage.AppStorageCleanupManager
-import com.amresalehin.emregallery.core.storage.ModelGroupSummary
-import com.amresalehin.emregallery.core.storage.ModelStorageGroup
-import com.amresalehin.emregallery.core.storage.StorageCleanupCategory
-import com.amresalehin.emregallery.core.storage.StorageSyncEvents
-import com.amresalehin.emregallery.ai.ocr.OcrSyncEvents
+import com.amresalehin.emre.core.storage.AppStorageBreakdown
+import com.amresalehin.emre.core.storage.AppStorageCleanupManager
+import com.amresalehin.emre.core.storage.ModelGroupSummary
+import com.amresalehin.emre.core.storage.ModelStorageGroup
+import com.amresalehin.emre.core.storage.StorageCleanupCategory
+import com.amresalehin.emre.core.storage.StorageSyncEvents
+import com.amresalehin.emre.ai.ocr.OcrSyncEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -52,7 +52,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -716,7 +716,7 @@ fun StorageAndDataScreen(
             )
             StorageCleanupCategory.DOWNLOADED_MODELS -> Triple(
                 "Delete all downloaded models?",
-                "This removes downloaded Semantic, Deep Read VLM, PP-OCRv5, Tesseract, and Face recognition model files to free storage. Active indexing tasks are protected. You can re-download models anytime from Indexing Status or OCR Settings.",
+                "This removes downloaded Semantic, VLM OCR, PP-OCRv5, Tesseract, and Face recognition model files to free storage. Active indexing tasks are protected. You can re-download models anytime from Indexing Status or OCR Settings.",
                 "Delete Models"
             )
             else -> Triple("Clear data?", "Clear selected cached data?", "Clear")

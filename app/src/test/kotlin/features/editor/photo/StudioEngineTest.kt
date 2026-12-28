@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio
+package com.amresalehin.emre.imagestudio
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory

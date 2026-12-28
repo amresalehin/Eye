@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
 import android.util.Log
 

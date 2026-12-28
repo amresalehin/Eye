@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 /**
  * TagSpaces-interoperable `.ts/` sidecar metadata & filename-bracket tag codec.

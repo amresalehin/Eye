@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.ai.settings.AiIndexingSettings
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.ai.settings.AiIndexingSettings
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
@@ -68,7 +68,7 @@ internal class AiVisionIndexingController(
 
     // Download a general-vision GGUF model directly from the Vision Card Model Pill and route MEDIA_ANALYSIS to it.
     fun downloadLocalVlmForVision(
-        model: com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.LFM2_5_VL_450M
+        model: com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.LFM2_5_VL_450M
     ) {
         val ai = runtime.uiState.value.ai
         if (ai.isRunning || ai.downloadingLocalVlmId != null || model.id in ai.installedLocalVlmIds) return
@@ -86,7 +86,7 @@ internal class AiVisionIndexingController(
         runtime.localVlmDownloadJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager.downloadModel(
+                    com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.downloadModel(
                         context = context,
                         model = model
                     ) { downloaded, total, _ ->
@@ -96,15 +96,15 @@ internal class AiVisionIndexingController(
                         }
                     }
                 }
-                val providerId = com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(model)
+                val providerId = com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.providerIdForModel(model)
                 runtime.aiPrefs.setFeatureProvider(AiFeatureSlot.MEDIA_ANALYSIS, providerId)
                 val localProfiles = withContext(Dispatchers.IO) {
-                    com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+                    com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
                 }
                 runtime.uiState.update { state ->
                     val mergedProviders = (
                         localProfiles + state.ai.configuredProviders.filterNot {
-                            com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+                            com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
                         }
                     ).distinctBy { it.id }
                     state.copy(
@@ -119,8 +119,8 @@ internal class AiVisionIndexingController(
                         )
                     )
                 }
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.refreshModelInventory(context)
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.refreshModelInventory(context)
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
                 onRefreshCounts()
             } catch (_: CancellationException) {
                 runtime.uiState.update { state ->

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.speech
+package com.amresalehin.emre.ai.speech
 
 import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.engine
+package com.amresalehin.emre.people.engine
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals

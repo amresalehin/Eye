@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.content.Context
 import android.os.SystemClock
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.core.network.ModelDownloadHttpClient
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.core.network.ModelDownloadHttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,7 +17,7 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 
 /**
- * Manages optional on-demand GGUF + multimodal projector downloads for Tier-2 "Deep Read" OCR.
+ * Manages optional on-demand GGUF + multimodal projector downloads for Tier-2 "VLM OCR" OCR.
  *
  * Weights live under `filesDir/models/ocr_vlm/<model_id>/`, separate from the retired
  * `models/local_vlm` path cleaned at startup in `EmreApplication`.
@@ -57,7 +57,7 @@ object VlmModelManager {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val safeModel = if (model.supportsGeneralVision) VlmOcrModel.DEFAULT else model
         prefs.edit().putString(KEY_SELECTED_MODEL, safeModel.id).apply()
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.notifySelectedVlmOcrModelChanged(safeModel.id)
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.notifySelectedVlmOcrModelChanged(safeModel.id)
     }
 
     fun getCustomOcrPrompt(context: Context): String {
@@ -154,7 +154,7 @@ object VlmModelManager {
         val appCtx = context.applicationContext
         val dir = getModelDir(appCtx, model)
         if (!dir.exists() && !dir.mkdirs()) {
-            error("Could not create Deep Read model directory.")
+            error("Could not create VLM OCR model directory.")
         }
         val notifId = AppNotifications.modelDownloadNotificationId("deep_read_${model.id}")
         val openIntent = AppNotifications.createOpenOcrSettingsPendingIntent(appCtx)
@@ -243,7 +243,7 @@ object VlmModelManager {
                     onProgress = combinedProgress
                 )
             }
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
             if (needsDownload) {
                 AppNotifications.showTaskResultNotification(
                     context = appCtx,
@@ -279,7 +279,7 @@ object VlmModelManager {
             LlamaCppBridge.release()
         }
         return getModelDir(context, model).deleteRecursively().also {
-            com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
+            com.amresalehin.emre.ai.ocr.OcrSyncEvents.notifyModelInventoryChanged()
         }
     }
 
@@ -311,7 +311,7 @@ object VlmModelManager {
                 if (err is CancellationException) throw err
                 lastError = err
             }
-            throw (lastError ?: IllegalStateException("Deep Read download failed for $urlString"))
+            throw (lastError ?: IllegalStateException("VLM OCR download failed for $urlString"))
         }
     }
 
@@ -331,7 +331,7 @@ object VlmModelManager {
                 val existingBytes = if (partFile.isFile) partFile.length() else 0L
                 val requestBuilder = Request.Builder()
                     .url(urlString)
-                    .header("User-Agent", "EmreGallery/1.0 (Android)")
+                    .header("User-Agent", "Emre/1.0 (Android)")
                 if (existingBytes > 0L) {
                     requestBuilder.header("Range", "bytes=$existingBytes-")
                 }
@@ -387,7 +387,7 @@ object VlmModelManager {
                                     currentCoroutineContext().ensureActive()
                                     if (Thread.currentThread().isInterrupted) {
                                         call.cancel()
-                                        throw CancellationException("Deep Read download cancelled")
+                                        throw CancellationException("VLM OCR download cancelled")
                                     }
                                     val read = input.read(buffer)
                                     if (read <= 0) break
@@ -410,7 +410,7 @@ object VlmModelManager {
                     if (e is CancellationException) throw e
                     currentCoroutineContext().ensureActive()
                     if (call.isCanceled() || Thread.currentThread().isInterrupted) {
-                        throw CancellationException("Deep Read download cancelled")
+                        throw CancellationException("VLM OCR download cancelled")
                     }
                     throw e
                 } finally {
@@ -430,7 +430,7 @@ object VlmModelManager {
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            throw IllegalStateException("Deep Read download failed: ${e.message}", e)
+            throw IllegalStateException("VLM OCR download failed: ${e.message}", e)
         }
     }
 }

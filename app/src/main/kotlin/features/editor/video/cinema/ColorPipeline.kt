@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.video.cinema
+package com.amresalehin.emre.video.cinema
 
 import android.content.Context
 import android.graphics.Color

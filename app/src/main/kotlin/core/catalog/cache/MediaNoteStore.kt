@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 import android.content.ContentValues
 import android.content.Context
@@ -92,7 +92,7 @@ class MediaNoteStore private constructor(context: Context) :
         }.getOrDefault(false)
         if (!saved) return false
         runCatching {
-            com.amresalehin.emregallery.notes.KnowledgeLinkStore
+            com.amresalehin.emre.notes.KnowledgeLinkStore
                 .getInstance(appContext)
                 .syncLinksFromText(mediaUri, trimmed)
         }

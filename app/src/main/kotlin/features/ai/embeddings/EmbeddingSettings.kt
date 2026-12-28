@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 /**
  * Persists folder scope and active model profile for on-device Semantic Search indexing

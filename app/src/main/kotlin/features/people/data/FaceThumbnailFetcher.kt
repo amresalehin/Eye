@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -13,8 +13,8 @@ import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.key.Keyer
 import coil.request.Options
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.FaceImageDecoder
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -271,12 +271,12 @@ class FaceThumbnailFetcher(
             val imageLoader = coil.Coil.imageLoader(appCtx)
             for (person in people) {
                 currentCoroutineContext().ensureActive()
-                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 val uri = (person.portraitUri ?: person.sampleUri)?.takeIf { it.isNotBlank() } ?: continue
                 val faceIndex = person.portraitFaceIndex ?: continue
                 val engine = person.engineId.ifBlank { fallbackEngineId }
                 val bounds = person.portraitBounds
-                if (com.amresalehin.emregallery.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                if (com.amresalehin.emre.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
                         context = appCtx,
                         mediaUri = uri,
                         faceIndex = faceIndex,
@@ -288,7 +288,7 @@ class FaceThumbnailFetcher(
                     currentCoroutineContext().ensureActive()
                     runCatching {
                         imageLoader.execute(
-                            com.amresalehin.emregallery.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
+                            com.amresalehin.emre.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
                                 context = appCtx,
                                 mediaUri = uri,
                                 faceIndex = faceIndex,
@@ -314,9 +314,9 @@ class FaceThumbnailFetcher(
             val imageLoader = coil.Coil.imageLoader(appCtx)
             for (f in faces) {
                 currentCoroutineContext().ensureActive()
-                com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
+                com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 val bounds = RectF(f.boxLeft, f.boxTop, f.boxRight, f.boxBottom)
-                if (com.amresalehin.emregallery.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
+                if (com.amresalehin.emre.core.media.ThumbnailUtils.isFaceThumbnailInMemoryCache(
                         context = appCtx,
                         mediaUri = f.mediaUri,
                         faceIndex = f.faceIndex,
@@ -328,7 +328,7 @@ class FaceThumbnailFetcher(
                     currentCoroutineContext().ensureActive()
                     runCatching {
                         imageLoader.execute(
-                            com.amresalehin.emregallery.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
+                            com.amresalehin.emre.core.media.ThumbnailUtils.buildFaceThumbnailRequest(
                                 context = appCtx,
                                 mediaUri = f.mediaUri,
                                 faceIndex = f.faceIndex,
@@ -387,14 +387,14 @@ class FaceThumbnailFetcher(
             return RectF(left, top, right, bottom)
         }
 
-        private fun decodeVideoFrame(context: Context, uri: Uri): com.amresalehin.emregallery.people.engine.DecodedOrientedImage? {
+        private fun decodeVideoFrame(context: Context, uri: Uri): com.amresalehin.emre.people.engine.DecodedOrientedImage? {
             val retriever = android.media.MediaMetadataRetriever()
             return try {
                 retriever.setDataSource(context, uri)
                 val frame = retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.frameAtTime
                     ?: return null
-                com.amresalehin.emregallery.people.engine.DecodedOrientedImage(
+                com.amresalehin.emre.people.engine.DecodedOrientedImage(
                     bitmap = frame,
                     originalWidth = frame.width,
                     originalHeight = frame.height

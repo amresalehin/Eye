@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray

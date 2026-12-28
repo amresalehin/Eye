@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.storage
+package com.amresalehin.emre.core.storage
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
@@ -7,13 +7,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
-import com.amresalehin.emregallery.browser.downloader.DownloadActivityManager
-import com.amresalehin.emregallery.browser.downloader.MediaInboxSearchHistory
-import com.amresalehin.emregallery.browser.web.BrowserHistoryManager
-import com.amresalehin.emregallery.core.catalog.MediaCatalogCache
-import com.amresalehin.emregallery.core.catalog.MediaSnapshotCache
-import com.amresalehin.emregallery.core.media.PreparedThumbnailCache
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emre.browser.downloader.DownloadActivityManager
+import com.amresalehin.emre.browser.downloader.MediaInboxSearchHistory
+import com.amresalehin.emre.browser.web.BrowserHistoryManager
+import com.amresalehin.emre.core.catalog.MediaCatalogCache
+import com.amresalehin.emre.core.catalog.MediaSnapshotCache
+import com.amresalehin.emre.core.media.PreparedThumbnailCache
+import com.amresalehin.emre.core.preferences.PreferencesRepository
 
 /**
  * Inspects and caches the breakdown of managed caches, history counts, models, and device storage.
@@ -135,7 +135,7 @@ internal object AppStorageInspector {
             MediaCatalogCache.catalogFile(context),
             MediaSnapshotCache.snapshotFile(context)
         )
-        listOf(StoragePathMetrics.MEDIA_CATALOG_DB, StoragePathMetrics.EXIF_CACHE_DB, StoragePathMetrics.PHOTO_MAP_LOCATION_DB, com.amresalehin.emregallery.metadata.UnifiedMetadataStore.DB_NAME).forEach { dbName ->
+        listOf(StoragePathMetrics.MEDIA_CATALOG_DB, StoragePathMetrics.EXIF_CACHE_DB, StoragePathMetrics.PHOTO_MAP_LOCATION_DB, com.amresalehin.emre.metadata.UnifiedMetadataStore.DB_NAME).forEach { dbName ->
             val dbFile = context.getDatabasePath(dbName)
             targets += dbFile
             targets += File("${dbFile.path}-wal")

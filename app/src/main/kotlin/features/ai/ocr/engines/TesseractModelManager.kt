@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
-import com.amresalehin.emregallery.core.network.ModelDownloadHttpClient
+import com.amresalehin.emre.core.network.ModelDownloadHttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -177,7 +177,7 @@ internal object TesseractModelManager {
                     val result = runCatching {
                         val req = Request.Builder()
                             .url(candidateUrl)
-                            .header("User-Agent", "EmreGallery-Android/1.0")
+                            .header("User-Agent", "Emre-Android/1.0")
                             .get()
                             .build()
                         httpClient.newCall(req).execute().use { resp ->

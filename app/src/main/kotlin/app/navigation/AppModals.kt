@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
@@ -19,16 +19,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.preferences.PreferencesRepository
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.core.preferences.EmrePreferencesStateHolder
-import com.amresalehin.emregallery.gallery.albums.AddPhotosToAlbumDialog
-import com.amresalehin.emregallery.gallery.albums.AddToAlbumBottomSheet
-import com.amresalehin.emregallery.gallery.albums.CreateAlbumDialog
-import com.amresalehin.emregallery.gallery.albums.formatItemCount
-import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
+import com.amresalehin.emre.core.preferences.EmrePreferencesStateHolder
+import com.amresalehin.emre.gallery.albums.AddPhotosToAlbumDialog
+import com.amresalehin.emre.gallery.albums.AddToAlbumBottomSheet
+import com.amresalehin.emre.gallery.albums.CreateAlbumDialog
+import com.amresalehin.emre.gallery.albums.formatItemCount
+import com.amresalehin.emre.gallery.home.HomeViewOptionsBottomSheet
 
 @Stable
 class EmreModalState {

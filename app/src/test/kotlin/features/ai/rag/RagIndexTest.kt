@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocumentBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -9,8 +9,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 class UnifiedKnowledgeAndCompactorTest {
 

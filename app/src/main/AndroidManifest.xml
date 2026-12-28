@@ -98,8 +98,8 @@
             android:name=".batchorganizer.BatchOrganizerTaskerReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.amresalehin.emregallery.batch.ACTION_RUN_PRESET" />
-                <action android:name="com.amresalehin.emregallery.batch.ACTION_RUN_WORKFLOW" />
+                <action android:name="com.amresalehin.emre.batch.ACTION_RUN_PRESET" />
+                <action android:name="com.amresalehin.emre.batch.ACTION_RUN_WORKFLOW" />
             </intent-filter>
         </receiver>
         <receiver

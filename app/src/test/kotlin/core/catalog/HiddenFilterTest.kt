@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.navigation.Destination
 
 class EmreMediaFilterHiddenFolderTest {
     private fun item(id: Long, path: String) = MediaItem(

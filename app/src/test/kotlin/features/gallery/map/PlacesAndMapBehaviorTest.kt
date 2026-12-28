@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -11,12 +11,12 @@ import org.junit.runner.RunWith
 import org.osmdroid.util.GeoPoint
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.ChipKind
-import com.amresalehin.emregallery.search.PlaceLocationResolver
-import com.amresalehin.emregallery.search.SearchEngine
-import com.amresalehin.emregallery.search.SearchFilterState
-import com.amresalehin.emregallery.search.SuggestionType
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.ChipKind
+import com.amresalehin.emre.search.PlaceLocationResolver
+import com.amresalehin.emre.search.SearchEngine
+import com.amresalehin.emre.search.SearchFilterState
+import com.amresalehin.emre.search.SuggestionType
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

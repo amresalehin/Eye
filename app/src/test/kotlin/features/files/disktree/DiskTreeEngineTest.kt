@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.disktree
+package com.amresalehin.emre.files.disktree
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -8,8 +8,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import com.amresalehin.emregallery.files.converter.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.converter.*
+import com.amresalehin.emre.files.duplicates.*
 
 class DiskTreeEngineTest {
 

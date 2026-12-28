@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
 import android.net.Uri
@@ -6,7 +6,7 @@ import android.provider.OpenableColumns
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
-import com.amresalehin.emregallery.metadata.MetadataWriteMode
+import com.amresalehin.emre.metadata.MetadataWriteMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +23,7 @@ import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.util.concurrent.atomic.AtomicBoolean
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 
 data class TimelineApplyCompletedEvent(
     val summary: TrajectoryBatchApplySummary,
@@ -61,8 +61,8 @@ data class TimelineImportSessionState(
  * Process-scoped background manager for Google Maps Timeline JSON/ZIP imports, estimation,
  * and batch GPS metadata writes.
  *
- * Survives dismissing [com.amresalehin.emregallery.ui.TimelineImportDialog] and navigating away
- * from [com.amresalehin.emregallery.ui.PhotoMapScreen] so large backups never block app usage.
+ * Survives dismissing [com.amresalehin.emre.ui.TimelineImportDialog] and navigating away
+ * from [com.amresalehin.emre.ui.PhotoMapScreen] so large backups never block app usage.
  */
 object TimelineImportManager {
 

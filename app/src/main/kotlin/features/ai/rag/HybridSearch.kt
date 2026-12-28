@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.ai.research.ResearchQueryFilters
-import com.amresalehin.emregallery.ai.research.ResearchReranker
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.research.ResearchQueryFilters
+import com.amresalehin.emre.ai.research.ResearchReranker
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 /** Hybrid RRF fusion and multi-root lexical + semantic vault search for [UnifiedKnowledgeIndexer]. */
 internal object UnifiedKnowledgeSearchEngine {

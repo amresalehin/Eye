@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Like [runCatching] but never swallows coroutine cancellation. A plain runCatching around a

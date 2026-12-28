@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 import android.app.Notification
 import android.app.Service
@@ -20,8 +20,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.R
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -368,8 +368,8 @@ class BatchFolderWatcherService : Service() {
     }
 
     companion object {
-        const val ACTION_RELOAD = "com.amresalehin.emregallery.batch.WATCHER_RELOAD"
-        const val ACTION_STOP = "com.amresalehin.emregallery.batch.WATCHER_STOP"
+        const val ACTION_RELOAD = "com.amresalehin.emre.batch.WATCHER_RELOAD"
+        const val ACTION_STOP = "com.amresalehin.emre.batch.WATCHER_STOP"
         private const val NOTIFICATION_ID = 4291
 
         private val _isRunning = MutableStateFlow(false)
@@ -394,9 +394,9 @@ class BatchOrganizerBootReceiver : BroadcastReceiver() {
  * Exported BroadcastReceiver enabling Tasker, MacroDroid, and Automate integration.
  *
  * Supported Intent Actions:
- * - `com.amresalehin.emregallery.batch.ACTION_RUN_PRESET`
+ * - `com.amresalehin.emre.batch.ACTION_RUN_PRESET`
  *   Extras: `preset_id` or `preset_name` (or `ACTION_PRESET`), optional `folder_path`
- * - `com.amresalehin.emregallery.batch.ACTION_RUN_WORKFLOW`
+ * - `com.amresalehin.emre.batch.ACTION_RUN_WORKFLOW`
  *   Extras: `workflow_id` or `workflow_name` (or `ACTION_PRESET`)
  */
 class BatchOrganizerTaskerReceiver : BroadcastReceiver() {
@@ -435,8 +435,8 @@ class BatchOrganizerTaskerReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        const val ACTION_RUN_PRESET = "com.amresalehin.emregallery.batch.ACTION_RUN_PRESET"
-        const val ACTION_RUN_WORKFLOW = "com.amresalehin.emregallery.batch.ACTION_RUN_WORKFLOW"
+        const val ACTION_RUN_PRESET = "com.amresalehin.emre.batch.ACTION_RUN_PRESET"
+        const val ACTION_RUN_WORKFLOW = "com.amresalehin.emre.batch.ACTION_RUN_WORKFLOW"
         const val EXTRA_PRESET_ID = "preset_id"
         const val EXTRA_PRESET_NAME = "preset_name"
         const val EXTRA_WORKFLOW_ID = "workflow_id"

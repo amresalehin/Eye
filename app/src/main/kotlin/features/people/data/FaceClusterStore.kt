@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
+import com.amresalehin.emre.people.engine.RawFaceDetection
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

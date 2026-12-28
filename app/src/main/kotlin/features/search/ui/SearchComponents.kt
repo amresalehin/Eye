@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
@@ -40,7 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import java.text.SimpleDateFormat
 import java.util.*
 import androidx.compose.material.icons.outlined.ArrowBack
@@ -57,13 +57,13 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.home.GroupSelectAllCheckbox
-import com.amresalehin.emregallery.gallery.viewer.FaceCropThumbnail
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.ui.EmreMicIcon
+import com.amresalehin.emre.core.ui.rememberVoiceInputController
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.home.GroupSelectAllCheckbox
+import com.amresalehin.emre.gallery.viewer.FaceCropThumbnail
 
 /**
  * Search components use the same Material 3 semantic color roles as every other

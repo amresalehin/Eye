@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
-import com.amresalehin.emregallery.ai.ocr.OcrPoint
-import com.amresalehin.emregallery.ai.ocr.OcrTextBox
+import com.amresalehin.emre.ai.ocr.OcrPoint
+import com.amresalehin.emre.ai.ocr.OcrTextBox
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

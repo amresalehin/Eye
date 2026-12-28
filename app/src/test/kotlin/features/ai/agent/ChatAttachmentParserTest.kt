@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

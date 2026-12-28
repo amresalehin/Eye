@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import android.location.Geocoder
 import android.widget.Toast
@@ -24,7 +24,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,7 +37,7 @@ import org.osmdroid.views.overlay.Marker
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 
 /**
  * Unified single-item and bulk metadata editor dialog supporting:
@@ -485,7 +485,7 @@ fun MetadataEditorBottomSheet(
                             ) {
                                 AndroidView(
                                     factory = { ctx ->
-                                        com.amresalehin.emregallery.core.storage.AppStorageCleanupManager.configureBoundedMapTileCache(ctx)
+                                        com.amresalehin.emre.core.storage.AppStorageCleanupManager.configureBoundedMapTileCache(ctx)
                                         MapView(ctx).apply {
                                             setTileSource(TileSourceFactory.MAPNIK)
                                             setMultiTouchControls(true)

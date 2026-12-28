@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -40,10 +40,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.ai.settings.AiIndexingSettings
-import com.amresalehin.emregallery.people.ui.IndexingCardAction
-import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.ai.settings.AiIndexingSettings
+import com.amresalehin.emre.people.ui.IndexingCardAction
+import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 
@@ -98,7 +98,7 @@ fun AiIndexingCard(
     onRetryFailedAi: () -> Unit,
     onClearCache: () -> Unit,
     onSelectProvider: (String) -> Unit = {},
-    onDownloadLocalVlm: (com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel) -> Unit = {},
+    onDownloadLocalVlm: (com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel) -> Unit = {},
     onCancelLocalVlmDownload: () -> Unit = {},
     onDismissError: () -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
@@ -543,7 +543,7 @@ fun AiIndexingCard(
                         }
                     }
 
-                    val unconfiguredLocalVlms = com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel.GENERAL_VISION_PRIORITY
+                    val unconfiguredLocalVlms = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.GENERAL_VISION_PRIORITY
                         .filter { it.id !in aiState.installedLocalVlmIds }
                     if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty() || unconfiguredLocalVlms.isNotEmpty()) {
                         val providerSelectionEnabled = !aiState.isRunning && !isDownloadingVlm

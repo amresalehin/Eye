@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
 import android.content.Intent
 import android.os.Bundle

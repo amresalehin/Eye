@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

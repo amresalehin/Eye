@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import android.content.Context
 import android.net.Uri
 import android.webkit.MimeTypeMap
-import com.amresalehin.emregallery.files.explorer.FileContentSearchEngine
-import com.amresalehin.emregallery.files.explorer.FileEntry
+import com.amresalehin.emre.files.explorer.FileContentSearchEngine
+import com.amresalehin.emre.files.explorer.FileEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -12,8 +12,8 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emregallery.ai.rag.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.notes.*
 
 /**
  * Ad-hoc chat attachment parser that copies a picked [Uri] into `context.cacheDir`,

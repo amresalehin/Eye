@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,18 +7,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
-import com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager
-import com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode
-import com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.core.preferences.DownloaderPreferencesManager
+import com.amresalehin.emre.core.preferences.DownloaderSubfolderMode
+import com.amresalehin.emre.core.preferences.DownloaderVideoQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.browser.adblock.ShieldsSettingsScreen
-import com.amresalehin.emregallery.browser.adblock.ShieldsDownloadsSettingsSnapshot
-import com.amresalehin.emregallery.browser.adblock.ShieldsSettingsRoute
-import com.amresalehin.emregallery.browser.adblock.ShieldsPanelDialog
+import com.amresalehin.emre.browser.adblock.ShieldsSettingsScreen
+import com.amresalehin.emre.browser.adblock.ShieldsDownloadsSettingsSnapshot
+import com.amresalehin.emre.browser.adblock.ShieldsSettingsRoute
+import com.amresalehin.emre.browser.adblock.ShieldsPanelDialog
 
 @Composable
 internal fun BrowserSettingsAndShieldsHost(

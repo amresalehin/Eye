@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,8 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.files.explorer.FileEntry
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.files.explorer.FileEntry
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -33,7 +33,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.Alignment
-import com.amresalehin.emregallery.files.explorer.FileViewerMode
+import com.amresalehin.emre.files.explorer.FileViewerMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

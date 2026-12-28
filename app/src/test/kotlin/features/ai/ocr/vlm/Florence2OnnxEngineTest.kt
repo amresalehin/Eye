@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider

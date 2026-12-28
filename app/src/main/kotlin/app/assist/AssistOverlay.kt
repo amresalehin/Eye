@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.assist
+package com.amresalehin.emre.assist
 
 import android.os.Bundle
 import android.widget.Toast
@@ -53,16 +53,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.AskEmreIntent
-import com.amresalehin.emregallery.LaunchState
-import com.amresalehin.emregallery.ai.rag.VaultGroundedQaEngine
-import com.amresalehin.emregallery.ai.rag.VaultQaAnswer
-import com.amresalehin.emregallery.ai.rag.VaultQaTurn
-import com.amresalehin.emregallery.notes.VaultWorkspace
-import com.amresalehin.emregallery.notes.VaultWorkspaceStore
-import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.core.ui.EmreTheme
+import com.amresalehin.emre.AskEmreIntent
+import com.amresalehin.emre.LaunchState
+import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.rag.VaultQaAnswer
+import com.amresalehin.emre.ai.rag.VaultQaTurn
+import com.amresalehin.emre.notes.VaultWorkspace
+import com.amresalehin.emre.notes.VaultWorkspaceStore
+import com.amresalehin.emre.core.ui.EmreMicIcon
+import com.amresalehin.emre.core.ui.rememberVoiceInputController
+import com.amresalehin.emre.core.ui.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

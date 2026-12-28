@@ -1,20 +1,20 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
-import com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings
-import com.amresalehin.emregallery.ai.agent.ToolExecutionResult
-import com.amresalehin.emregallery.ai.agent.ToolExecutionScope
-import com.amresalehin.emregallery.ai.agent.EmreGalleryAgentTools
-import com.amresalehin.emregallery.ai.agent.EmreGallerySearchHandle
-import com.amresalehin.emregallery.ai.agent.EmreGallerySearchHandleStore
-import com.amresalehin.emregallery.ai.agent.EmreMediaIndexCache
-import com.amresalehin.emregallery.ai.agent.MediaRow
-import com.amresalehin.emregallery.ai.agent.EmreWebViewBrowserTool
-import com.amresalehin.emregallery.ai.agent.VaultAgentLoop
-import com.amresalehin.emregallery.ai.agent.VaultAgentTool
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.agent.ToolExecutionResult
+import com.amresalehin.emre.ai.agent.ToolExecutionScope
+import com.amresalehin.emre.ai.agent.EmreAgentTools
+import com.amresalehin.emre.ai.agent.EmreSearchHandle
+import com.amresalehin.emre.ai.agent.EmreSearchHandleStore
+import com.amresalehin.emre.ai.agent.EmreMediaIndexCache
+import com.amresalehin.emre.ai.agent.MediaRow
+import com.amresalehin.emre.ai.agent.EmreWebViewBrowserTool
+import com.amresalehin.emre.ai.agent.VaultAgentLoop
+import com.amresalehin.emre.ai.agent.VaultAgentTool
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -28,8 +28,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.atomic.AtomicInteger
-import com.amresalehin.emregallery.ai.client.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.client.*
+import com.amresalehin.emre.ai.settings.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -256,7 +256,7 @@ class AgentSafetyTest {
 
     @Test
     fun `DrawChartTool emits ChartCard artifact with labels and values`() = runBlocking {
-        val tool = EmreGalleryAgentTools.DrawChartTool
+        val tool = EmreAgentTools.DrawChartTool
         val args = JSONObject().apply {
             put("chart_type", "bar")
             put("title", "Photos by Year")
@@ -280,22 +280,22 @@ class AgentSafetyTest {
     }
 
     @Test
-    fun `EmreGallerySearchHandleStore persists and clears session handle`() {
-        EmreGallerySearchHandleStore.clear()
-        assertNull(EmreGallerySearchHandleStore.get())
-        EmreGallerySearchHandleStore.save(
-            EmreGallerySearchHandle(
+    fun `EmreSearchHandleStore persists and clears session handle`() {
+        EmreSearchHandleStore.clear()
+        assertNull(EmreSearchHandleStore.get())
+        EmreSearchHandleStore.save(
+            EmreSearchHandle(
                 mediaUris = listOf("content://media/external/images/media/10"),
                 query = "beach",
                 personName = "Jui"
             )
         )
-        val saved = EmreGallerySearchHandleStore.get()
+        val saved = EmreSearchHandleStore.get()
         assertNotNull(saved)
         assertEquals("beach", saved?.query)
         assertEquals("Jui", saved?.personName)
-        EmreGallerySearchHandleStore.clear()
-        assertNull(EmreGallerySearchHandleStore.get())
+        EmreSearchHandleStore.clear()
+        assertNull(EmreSearchHandleStore.get())
     }
 
     @Test

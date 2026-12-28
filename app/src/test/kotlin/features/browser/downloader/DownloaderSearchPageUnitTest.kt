@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.navigation.Destination
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -84,9 +84,9 @@ class DownloaderSearchPageUnitTest {
 
     @Test
     fun testDownloaderPillModel() {
-        val googlePill = com.amresalehin.emregallery.browser.downloader.DownloaderPill(domain = "google.com", name = "Google", url = "https://www.google.com")
-        val wikiPill = com.amresalehin.emregallery.browser.downloader.DownloaderPill(domain = "en.wikipedia.org", name = "Wikipedia", url = "https://en.wikipedia.org")
-        val customFaviconPill = com.amresalehin.emregallery.browser.downloader.DownloaderPill(
+        val googlePill = com.amresalehin.emre.browser.downloader.DownloaderPill(domain = "google.com", name = "Google", url = "https://www.google.com")
+        val wikiPill = com.amresalehin.emre.browser.downloader.DownloaderPill(domain = "en.wikipedia.org", name = "Wikipedia", url = "https://en.wikipedia.org")
+        val customFaviconPill = com.amresalehin.emre.browser.downloader.DownloaderPill(
             domain = "mycustomsite.com",
             name = "Custom",
             url = "https://mycustomsite.com",
@@ -278,14 +278,14 @@ class DownloaderSearchPageUnitTest {
 
     @Test
     fun testSavedPreviewSectionLogic() {
-        val stack1 = com.amresalehin.emregallery.browser.downloader.MediaInboxStack(
+        val stack1 = com.amresalehin.emre.browser.downloader.MediaInboxStack(
             id = "stack_taj",
             title = "Taj Mahal",
             sourceDomain = "wikipedia.org",
             sourceUrl = "https://en.wikipedia.org/wiki/Taj_Mahal",
             timestampMillis = 1793782920000L,
             items = List(16) { i ->
-                com.amresalehin.emregallery.browser.downloader.MediaInboxItem(
+                com.amresalehin.emre.browser.downloader.MediaInboxItem(
                     id = "item_$i",
                     title = "Photo $i",
                     localUri = "content://media/$i",
@@ -540,7 +540,7 @@ class DownloaderSearchPageUnitTest {
             format = "4K", // Previous bug had false 4K
             status = DownloadActivityStatus.FAILED
         )
-        val badge = com.amresalehin.emregallery.browser.downloader.getDisplayFormatBadge(tajMahalImage)
+        val badge = com.amresalehin.emre.browser.downloader.getDisplayFormatBadge(tajMahalImage)
         // Must NEVER be 4K
         assertFalse("Thumbnail format badge must not be 4K for images", badge.equals("4K", ignoreCase = true))
         assertEquals("JPG", badge)
@@ -553,7 +553,7 @@ class DownloaderSearchPageUnitTest {
             format = "4K",
             status = DownloadActivityStatus.FAILED
         )
-        assertEquals("JPG", com.amresalehin.emregallery.browser.downloader.getDisplayFormatBadge(sambourneImage))
+        assertEquals("JPG", com.amresalehin.emre.browser.downloader.getDisplayFormatBadge(sambourneImage))
 
         val pngImage = DownloadActivityItem(
             id = "img_png",
@@ -563,7 +563,7 @@ class DownloaderSearchPageUnitTest {
             format = "PNG",
             status = DownloadActivityStatus.FAILED
         )
-        assertEquals("PNG", com.amresalehin.emregallery.browser.downloader.getDisplayFormatBadge(pngImage))
+        assertEquals("PNG", com.amresalehin.emre.browser.downloader.getDisplayFormatBadge(pngImage))
 
         // Legitimate 4K video SHOULD keep 4K
         val real4kVideo = DownloadActivityItem(
@@ -574,7 +574,7 @@ class DownloaderSearchPageUnitTest {
             format = "4K",
             status = DownloadActivityStatus.DOWNLOADING
         )
-        assertEquals("4K", com.amresalehin.emregallery.browser.downloader.getDisplayFormatBadge(real4kVideo))
+        assertEquals("4K", com.amresalehin.emre.browser.downloader.getDisplayFormatBadge(real4kVideo))
     }
 
     @Test

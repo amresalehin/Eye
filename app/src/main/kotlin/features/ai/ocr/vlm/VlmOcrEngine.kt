@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.content.ContentResolver
 import android.content.Context
@@ -7,15 +7,15 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
-import com.amresalehin.emregallery.ai.ocr.OcrLanguageResult
-import com.amresalehin.emregallery.ai.ocr.OcrOrientationHelper
-import com.amresalehin.emregallery.ai.ocr.OcrResultStatus
+import com.amresalehin.emre.people.engine.FaceImageDecoder
+import com.amresalehin.emre.ai.ocr.OcrLanguageResult
+import com.amresalehin.emre.ai.ocr.OcrOrientationHelper
+import com.amresalehin.emre.ai.ocr.OcrResultStatus
 import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Tier-2 on-demand "Deep Read / Copy All" OCR engine.
+ * Tier-2 on-demand "VLM OCR / Copy All" OCR engine.
  *
  * Reconstructs complex multi-column documents, tables, formulas, and messy handwriting
  * into clean Markdown using an optional downloaded GGUF VLM (GLM-OCR 0.9B, PaddleOCR-VL 1.6,
@@ -42,27 +42,27 @@ object VlmOcrEngine {
         if (model.supportsGeneralVision) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
-                errorMessage = "${model.shortName} is a general LLM. Use GLM-OCR or PaddleOCR-VL for Deep Read, or AI OCR to enrich existing text.",
+                errorMessage = "${model.shortName} is a general LLM. Use GLM-OCR or PaddleOCR-VL for VLM OCR, or AI OCR to enrich existing text.",
                 modelId = model.id
             )
         }
         if (!VlmModelManager.isModelInstalled(context, model)) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
-                errorMessage = "${model.title} is not downloaded. Install it in OCR Settings → Tier 2 Deep Read.",
+                errorMessage = "${model.title} is not downloaded. Install it in OCR Settings → Tier 2 VLM OCR.",
                 modelId = model.id
             )
         }
         if (!backend.isAvailable()) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
                 errorMessage = "On-device llama.cpp runtime is not bundled in this APK yet.",
@@ -72,15 +72,15 @@ object VlmOcrEngine {
 
         val bitmap = try {
             decodeSharpDocumentBitmap(context, uri, maxDimension = MAX_VLM_IMAGE_DIMENSION)
-                ?: error("Could not decode image for Deep Read.")
+                ?: error("Could not decode image for VLM OCR.")
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
-                errorMessage = error.localizedMessage ?: error.message ?: "Could not decode image for Deep Read.",
+                errorMessage = error.localizedMessage ?: error.message ?: "Could not decode image for VLM OCR.",
                 modelId = model.id
             )
         }
@@ -92,7 +92,7 @@ object VlmOcrEngine {
     }
 
     /**
-     * Runs Deep Read VLM OCR directly on a caller-owned [bitmap] (used by video OCR).
+     * Runs VLM OCR OCR directly on a caller-owned [bitmap] (used by video OCR).
      * Never recycles [bitmap].
      */
     fun recognizeDocument(
@@ -104,27 +104,27 @@ object VlmOcrEngine {
         if (model.supportsGeneralVision) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
-                errorMessage = "${model.shortName} is a general LLM. Use GLM-OCR or PaddleOCR-VL for Deep Read, or AI OCR to enrich existing text.",
+                errorMessage = "${model.shortName} is a general LLM. Use GLM-OCR or PaddleOCR-VL for VLM OCR, or AI OCR to enrich existing text.",
                 modelId = model.id
             )
         }
         if (!VlmModelManager.isModelInstalled(context, model)) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
-                errorMessage = "${model.title} is not downloaded. Install it in OCR Settings → Tier 2 Deep Read.",
+                errorMessage = "${model.title} is not downloaded. Install it in OCR Settings → Tier 2 VLM OCR.",
                 modelId = model.id
             )
         }
         if (!backend.isAvailable()) {
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
                 errorMessage = "On-device llama.cpp runtime is not bundled in this APK yet.",
@@ -196,7 +196,7 @@ object VlmOcrEngine {
 
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = if (markdown.isBlank()) OcrResultStatus.EMPTY else OcrResultStatus.SUCCESS,
                 text = markdown,
@@ -206,10 +206,10 @@ object VlmOcrEngine {
             if (error is kotlinx.coroutines.CancellationException) throw error
             return OcrLanguageResult(
                 languageCode = LANGUAGE_CODE,
-                languageName = "Deep Read (${model.shortName})",
+                languageName = "VLM OCR (${model.shortName})",
                 engine = ENGINE_ID,
                 status = OcrResultStatus.FAILED,
-                errorMessage = error.localizedMessage ?: error.message ?: "Deep Read extraction failed.",
+                errorMessage = error.localizedMessage ?: error.message ?: "VLM OCR extraction failed.",
                 modelId = model.id
             )
         } finally {

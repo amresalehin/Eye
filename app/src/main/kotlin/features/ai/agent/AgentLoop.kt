@@ -1,23 +1,23 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import android.content.Context
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
-import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.AiStreamTurnResult
-import com.amresalehin.emregallery.ai.client.AiTokenUsage
-import com.amresalehin.emregallery.ai.client.AiToolCall
-import com.amresalehin.emregallery.ai.chat.EmreChatArtifact
-import com.amresalehin.emregallery.ai.chat.EmreParallelToolPolicy
-import com.amresalehin.emregallery.ai.chat.EmreToolLoopGuard
-import com.amresalehin.emregallery.ai.chat.EmreTurnUsageAccumulator
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiStreamTurnResult
+import com.amresalehin.emre.ai.client.AiTokenUsage
+import com.amresalehin.emre.ai.client.AiToolCall
+import com.amresalehin.emre.ai.chat.EmreChatArtifact
+import com.amresalehin.emre.ai.chat.EmreParallelToolPolicy
+import com.amresalehin.emre.ai.chat.EmreToolLoopGuard
+import com.amresalehin.emre.ai.chat.EmreTurnUsageAccumulator
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import com.amresalehin.emregallery.ai.rag.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.notes.*
 
 data class VaultToolTrace(
     val toolName: String,

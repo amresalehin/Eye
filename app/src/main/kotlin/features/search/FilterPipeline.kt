@@ -1,16 +1,16 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
-import com.amresalehin.emregallery.gallery.map.CustomPlaceStore
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MetadataNameNormalizer
+import com.amresalehin.emre.gallery.map.CustomPlaceStore
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -285,7 +285,7 @@ internal class SearchFilterPipeline(
             locationCache.scanMediaBatch(context, candidates)
             val locs = locationCache.loadAll()
             val unified = runCatchingNonCancellation {
-                com.amresalehin.emregallery.metadata.UnifiedMetadataStore.getInstance(context).mediaUrisWithGps()
+                com.amresalehin.emre.metadata.UnifiedMetadataStore.getInstance(context).mediaUrisWithGps()
             }.getOrDefault(emptySet())
             locs to unified
         }
@@ -306,7 +306,7 @@ internal class SearchFilterPipeline(
         if (ocrFilter == OcrTextFilter.ALL) return candidates
         val urisWithText = withContext(Dispatchers.IO) {
             runCatchingNonCancellation {
-                com.amresalehin.emregallery.ai.ocr.OcrResultStore.get(context).mediaUrisWithText()
+                com.amresalehin.emre.ai.ocr.OcrResultStore.get(context).mediaUrisWithText()
             }.getOrDefault(emptySet())
         }
         return when (ocrFilter) {

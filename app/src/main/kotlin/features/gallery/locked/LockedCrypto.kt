@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.locked
+package com.amresalehin.emre.gallery.locked
 
 import android.content.Context
 import android.net.Uri

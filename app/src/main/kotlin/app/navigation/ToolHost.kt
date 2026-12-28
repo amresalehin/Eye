@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -7,36 +7,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
-import com.amresalehin.emregallery.AskEmreOpenRequest
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.SuggestionType
-import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
-import com.amresalehin.emregallery.files.explorer.FileExplorerHardening
-import com.amresalehin.emregallery.files.explorer.FileOpenStrategy
+import com.amresalehin.emre.AskEmreOpenRequest
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.SuggestionType
+import com.amresalehin.emre.files.explorer.FileExplorerEngine
+import com.amresalehin.emre.files.explorer.FileExplorerHardening
+import com.amresalehin.emre.files.explorer.FileOpenStrategy
 import java.io.File
-import com.amresalehin.emregallery.browser.downloader.MediaInboxScreen
-import com.amresalehin.emregallery.core.catalog.MediaLibraryState
-import com.amresalehin.emregallery.core.preferences.resolveInboxMediaItem
-import com.amresalehin.emregallery.core.ui.MediaActionsController
-import com.amresalehin.emregallery.files.explorer.FileViewerMode
-import com.amresalehin.emregallery.gallery.albums.LibraryOverviewScreen
-import com.amresalehin.emregallery.gallery.home.EmreViewModel
-import com.amresalehin.emregallery.gallery.home.VisibleMediaUiState
-import com.amresalehin.emregallery.ai.settings.AiSettingsDestination
-import com.amresalehin.emregallery.ai.settings.AiSettingsScreen
-import com.amresalehin.emregallery.ai.chat.AskEmreScreen
-import com.amresalehin.emregallery.ai.research.EmreResearchHubScreen
-import com.amresalehin.emregallery.ai.indexing.IndexingStatusScreen
-import com.amresalehin.emregallery.ai.ocr.OcrSettingsScreen
-import com.amresalehin.emregallery.ai.speech.SpeechToTextScreen
-import com.amresalehin.emregallery.bookmarks.WebClipBookmarksScreen
-import com.amresalehin.emregallery.search.SearchScreen
-import com.amresalehin.emregallery.search.SearchSettingsScreen
-import com.amresalehin.emregallery.settings.AboutScreen
-import com.amresalehin.emregallery.settings.SettingsScreen
-import com.amresalehin.emregallery.settings.StorageAndDataScreen
-import com.amresalehin.emregallery.backup.BackupRestoreScreen
-import com.amresalehin.emregallery.metadata.MetadataSettingsScreen
+import com.amresalehin.emre.browser.downloader.MediaInboxScreen
+import com.amresalehin.emre.core.catalog.MediaLibraryState
+import com.amresalehin.emre.core.preferences.resolveInboxMediaItem
+import com.amresalehin.emre.core.ui.MediaActionsController
+import com.amresalehin.emre.files.explorer.FileViewerMode
+import com.amresalehin.emre.gallery.albums.LibraryOverviewScreen
+import com.amresalehin.emre.gallery.home.EmreViewModel
+import com.amresalehin.emre.gallery.home.VisibleMediaUiState
+import com.amresalehin.emre.ai.settings.AiSettingsDestination
+import com.amresalehin.emre.ai.settings.AiSettingsScreen
+import com.amresalehin.emre.ai.chat.AskEmreScreen
+import com.amresalehin.emre.ai.research.EmreResearchHubScreen
+import com.amresalehin.emre.ai.indexing.IndexingStatusScreen
+import com.amresalehin.emre.ai.ocr.OcrSettingsScreen
+import com.amresalehin.emre.ai.speech.SpeechToTextScreen
+import com.amresalehin.emre.bookmarks.WebClipBookmarksScreen
+import com.amresalehin.emre.search.SearchScreen
+import com.amresalehin.emre.search.SearchSettingsScreen
+import com.amresalehin.emre.settings.AboutScreen
+import com.amresalehin.emre.settings.SettingsScreen
+import com.amresalehin.emre.settings.StorageAndDataScreen
+import com.amresalehin.emre.backup.BackupRestoreScreen
+import com.amresalehin.emre.metadata.MetadataSettingsScreen
 
 /**
  * Renders utility, settings, indexing, inbox, and search destinations.
@@ -268,7 +268,7 @@ fun EmreUtilityDestinationHost(
             val generalPrefs by viewModel.prefsSlices.general.collectAsStateWithLifecycle()
             val searchSettingsContext = androidx.compose.ui.platform.LocalContext.current
             val searchSettings by androidx.compose.runtime.remember(searchSettingsContext) {
-                com.amresalehin.emregallery.search.SearchSettingsStore.settingsFlow(searchSettingsContext)
+                com.amresalehin.emre.search.SearchSettingsStore.settingsFlow(searchSettingsContext)
             }.collectAsStateWithLifecycle()
             val searchScopeMedia = androidx.compose.runtime.remember(
                 visibleMediaState.homeVisibleMedia,

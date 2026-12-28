@@ -1,34 +1,34 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
-import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.AiTokenUsage
-import com.amresalehin.emregallery.ai.client.AiToolDefinition
-import com.amresalehin.emregallery.ai.chat.EmreChatArtifact
-import com.amresalehin.emregallery.ai.chat.EmreChatPromptRules
-import com.amresalehin.emregallery.ai.chat.EmrePrivacyGuard
-import com.amresalehin.emregallery.ai.chat.EmrePrivacyPolicyMode
-import com.amresalehin.emregallery.ai.chat.EmreSessionCompaction
-import com.amresalehin.emregallery.ai.chat.EmreToolLoopGuard
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
-import com.amresalehin.emregallery.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
-import com.amresalehin.emregallery.ai.ocr.vlm.LlamaTokenCallback
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.OnDeviceReranker
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiTokenUsage
+import com.amresalehin.emre.ai.client.AiToolDefinition
+import com.amresalehin.emre.ai.chat.EmreChatArtifact
+import com.amresalehin.emre.ai.chat.EmreChatPromptRules
+import com.amresalehin.emre.ai.chat.EmrePrivacyGuard
+import com.amresalehin.emre.ai.chat.EmrePrivacyPolicyMode
+import com.amresalehin.emre.ai.chat.EmreSessionCompaction
+import com.amresalehin.emre.ai.chat.EmreToolLoopGuard
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.ocr.vlm.LlamaTokenCallback
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.OnDeviceReranker
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,11 +41,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore
-import com.amresalehin.emregallery.ai.graph.TemporalQueryParser
-import com.amresalehin.emregallery.ai.research.ResearchStore
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.graph.KnowledgeGraphStore
+import com.amresalehin.emre.ai.graph.TemporalQueryParser
+import com.amresalehin.emre.ai.research.ResearchStore
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 enum class AskLlmEngineMode(val label: String) {
     AUTO("Auto"),
@@ -1223,7 +1223,7 @@ object VaultGroundedQaEngine {
                 }.getOrNull()?.takeIf { it.isNotBlank() }
                     ?: readExcerptForQa(file.absolutePath, fallback = "").takeIf { it.isNotBlank() }
                     ?: runCatching {
-                        val entry = com.amresalehin.emregallery.files.explorer.FileEntry(
+                        val entry = com.amresalehin.emre.files.explorer.FileEntry(
                             path = file.absolutePath,
                             name = file.name,
                             isDirectory = false,
@@ -1232,7 +1232,7 @@ object VaultGroundedQaEngine {
                             extension = ext,
                             mimeType = ""
                         )
-                        com.amresalehin.emregallery.files.explorer.FileContentSearchEngine.extractSearchableText(entry)
+                        com.amresalehin.emre.files.explorer.FileContentSearchEngine.extractSearchableText(entry)
                     }.getOrNull().orEmpty()
                 if (fullText.isBlank()) continue
                 directlyPinnedUris.add(uri)

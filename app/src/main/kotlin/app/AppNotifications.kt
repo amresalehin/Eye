@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
 import android.Manifest
 import android.app.Notification
@@ -13,9 +13,9 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.amresalehin.emregallery.browser.downloader.DownloadNotificationActionReceiver
+import com.amresalehin.emre.browser.downloader.DownloadNotificationActionReceiver
 import java.util.Locale
-import com.amresalehin.emregallery.ai.indexing.service.*
+import com.amresalehin.emre.ai.indexing.service.*
 
 /**
  * Centralized notification channels, disjoint notification IDs, monochrome brand styling,
@@ -42,8 +42,8 @@ object AppNotifications {
     const val MODEL_DOWNLOAD_NOTIFICATION_ID_RANGE = 10_000
 
     // Notification tap deep-link contract
-    const val ACTION_OPEN_NOTIFICATION_TARGET = "com.amresalehin.emregallery.action.OPEN_NOTIFICATION_TARGET"
-    const val EXTRA_NOTIFICATION_TARGET = "com.amresalehin.emregallery.extra.NOTIFICATION_TARGET"
+    const val ACTION_OPEN_NOTIFICATION_TARGET = "com.amresalehin.emre.action.OPEN_NOTIFICATION_TARGET"
+    const val EXTRA_NOTIFICATION_TARGET = "com.amresalehin.emre.extra.NOTIFICATION_TARGET"
     const val TARGET_INDEXING_STATUS = "indexing_status"
     const val TARGET_DOWNLOAD_ACTIVITY = "download_activity"
     const val TARGET_BACKUP_RESTORE = "backup_restore"
@@ -51,11 +51,11 @@ object AppNotifications {
     const val TARGET_LOCKED_FOLDER = "locked_folder"
 
     // Notification action controls
-    const val ACTION_DOWNLOAD_PAUSE = "com.amresalehin.emregallery.action.DOWNLOAD_PAUSE"
-    const val ACTION_DOWNLOAD_RESUME = "com.amresalehin.emregallery.action.DOWNLOAD_RESUME"
-    const val ACTION_DOWNLOAD_CANCEL = "com.amresalehin.emregallery.action.DOWNLOAD_CANCEL"
-    const val ACTION_BACKUP_CANCEL = "com.amresalehin.emregallery.action.BACKUP_CANCEL"
-    const val EXTRA_DOWNLOAD_ITEM_ID = "com.amresalehin.emregallery.extra.DOWNLOAD_ITEM_ID"
+    const val ACTION_DOWNLOAD_PAUSE = "com.amresalehin.emre.action.DOWNLOAD_PAUSE"
+    const val ACTION_DOWNLOAD_RESUME = "com.amresalehin.emre.action.DOWNLOAD_RESUME"
+    const val ACTION_DOWNLOAD_CANCEL = "com.amresalehin.emre.action.DOWNLOAD_CANCEL"
+    const val ACTION_BACKUP_CANCEL = "com.amresalehin.emre.action.BACKUP_CANCEL"
+    const val EXTRA_DOWNLOAD_ITEM_ID = "com.amresalehin.emre.extra.DOWNLOAD_ITEM_ID"
 
     private const val REQ_CODE_OPEN_INDEXING = 7101
     private const val REQ_CODE_OPEN_DOWNLOADS = 7102

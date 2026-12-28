@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import android.content.Context
 import android.os.Environment
 import androidx.core.content.FileProvider
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -188,7 +188,7 @@ internal object ExifToolMetadataExporter {
 
             val dir = runCatching {
                 val docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-                val target = File(docs, "EmreGallery/metadata_exports")
+                val target = File(docs, "Emre/metadata_exports")
                 if (target.exists() || target.mkdirs()) target else null
             }.getOrNull() ?: File(context.cacheDir, "metadata_exports").apply { mkdirs() }
 

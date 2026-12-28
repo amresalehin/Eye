@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.network
+package com.amresalehin.emre.core.network
 
 import android.content.Context
 import android.os.Environment
@@ -11,7 +11,7 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import com.amresalehin.emregallery.core.storage.*
+import com.amresalehin.emre.core.storage.*
 
 /**
  * Shared session HTTP client, cookie synchronization bridge,
@@ -213,12 +213,12 @@ object OkHttpDownloader {
      */
     fun getTargetStorageDir(context: Context, subfolder: String? = null): File {
         val publicDownloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val emreGalleryDir = File(publicDownloads, "Emre")
-        if (!emreGalleryDir.exists()) {
-            emreGalleryDir.mkdirs()
+        val emreDir = File(publicDownloads, "Emre")
+        if (!emreDir.exists()) {
+            emreDir.mkdirs()
         }
-        val baseDir = if (emreGalleryDir.exists() && emreGalleryDir.canWrite()) {
-            emreGalleryDir
+        val baseDir = if (emreDir.exists() && emreDir.canWrite()) {
+            emreDir
         } else {
             val appExternal = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             val fallbackFolder = File(appExternal ?: context.filesDir, "Emre")

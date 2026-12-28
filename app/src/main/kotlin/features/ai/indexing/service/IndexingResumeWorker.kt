@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Context
 import android.util.Log
@@ -8,15 +8,15 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import android.app.ForegroundServiceStartNotAllowedException
 import android.os.Build
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
-import com.amresalehin.emregallery.*
+import com.amresalehin.emre.*
 
 /**
  * Resumes interrupted background indexing tasks after Android 15+ enforces the

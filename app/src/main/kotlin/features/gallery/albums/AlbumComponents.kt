@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
@@ -32,16 +32,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.hasDuplicateCustomAlbumPath
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.preferences.hasDuplicateCustomAlbumPath
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.gallery.home.HomeSlideSelectionController
-import com.amresalehin.emregallery.gallery.home.SectionSelectAllHeader
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureModifier
-import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.gallery.home.HomeSlideSelectionController
+import com.amresalehin.emre.gallery.home.SectionSelectAllHeader
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.home.rememberSlideSelectionGestureModifier
+import com.amresalehin.emre.gallery.home.rememberSlideSelectionTargetModifier
 
 internal fun formatItemCount(count: Int): String =
     if (count == 1) "1 item" else "$count items"

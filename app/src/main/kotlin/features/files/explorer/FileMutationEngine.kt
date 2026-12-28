@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
@@ -86,7 +86,7 @@ object FileMutationEngine {
             source.renameTo(target)
         }
         return if (renamed) {
-            com.amresalehin.emregallery.notes.SidecarTagCodec.syncSidecarOnRename(source, target)
+            com.amresalehin.emre.notes.SidecarTagCodec.syncSidecarOnRename(source, target)
             FileSearchCoordinator.invalidateSearchIndex(parent.absolutePath)
             FileOperationResult(1, 0, "Renamed to \"$cleanName\"", listOf(source.absolutePath, target.absolutePath))
         } else {
@@ -119,7 +119,7 @@ object FileMutationEngine {
                 if (file.isDirectory) file.deleteRecursively() else file.delete()
             }.getOrDefault(false)
             if (deleted) {
-                com.amresalehin.emregallery.notes.SidecarTagCodec.deleteSidecarForFile(file)
+                com.amresalehin.emre.notes.SidecarTagCodec.deleteSidecarForFile(file)
                 success++
                 affected.addAll(childPaths)
                 FileSearchCoordinator.invalidateSearchIndex(file.parent)
@@ -464,12 +464,12 @@ object FileMutationEngine {
     ): Boolean {
         coroutineContext.ensureActive()
         if (!mergeExistingDir && source.renameTo(target)) {
-            com.amresalehin.emregallery.notes.SidecarTagCodec.syncSidecarOnMove(source, target)
+            com.amresalehin.emre.notes.SidecarTagCodec.syncSidecarOnMove(source, target)
             onBytesCopied?.invoke(computeTotalSizeBytes(target))
             return true
         }
         return if (copyRecursivelySafeSuspend(source, target, mergeExistingDir = mergeExistingDir, onBytesCopied = onBytesCopied)) {
-            com.amresalehin.emregallery.notes.SidecarTagCodec.syncSidecarOnMove(source, target)
+            com.amresalehin.emre.notes.SidecarTagCodec.syncSidecarOnMove(source, target)
             if (source.isDirectory) source.deleteRecursively() else source.delete()
         } else {
             false

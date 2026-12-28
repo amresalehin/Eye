@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import android.Manifest
 import android.os.Build
@@ -66,27 +66,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.Coil
-import com.amresalehin.emregallery.core.media.DEFAULT_DISK_LOOK_AHEAD_ROWS
-import com.amresalehin.emregallery.core.media.DEFAULT_DISK_MAX_ITEMS
-import com.amresalehin.emregallery.core.media.DEFAULT_RAM_LOOK_AHEAD_ROWS
-import com.amresalehin.emregallery.core.media.DEFAULT_RAM_LOOK_BEHIND_ROWS
-import com.amresalehin.emregallery.core.media.DEFAULT_RAM_MAX_ITEMS
-import com.amresalehin.emregallery.core.media.DEFAULT_RAM_PREFETCH_ITEMS
-import com.amresalehin.emregallery.core.media.DEFAULT_RAM_MICRO_BATCH_SIZE
-import com.amresalehin.emregallery.core.media.FAST_FLING_RAM_PREFETCH_ITEMS
-import com.amresalehin.emregallery.core.media.FAST_FLING_MICRO_BATCH_SIZE
-import com.amresalehin.emregallery.search.AiFilter
-import com.amresalehin.emregallery.search.FaceFilter
-import com.amresalehin.emregallery.search.GpsFilter
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.MediaTypeFilter
-import com.amresalehin.emregallery.search.OcrTextFilter
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.search.SearchEngine
-import com.amresalehin.emregallery.search.SearchFilterState
-import com.amresalehin.emregallery.search.TimeRangeFilter
-import com.amresalehin.emregallery.core.media.buildGranularLookAheadPlan
-import com.amresalehin.emregallery.core.media.isFastScrollJump
+import com.amresalehin.emre.core.media.DEFAULT_DISK_LOOK_AHEAD_ROWS
+import com.amresalehin.emre.core.media.DEFAULT_DISK_MAX_ITEMS
+import com.amresalehin.emre.core.media.DEFAULT_RAM_LOOK_AHEAD_ROWS
+import com.amresalehin.emre.core.media.DEFAULT_RAM_LOOK_BEHIND_ROWS
+import com.amresalehin.emre.core.media.DEFAULT_RAM_MAX_ITEMS
+import com.amresalehin.emre.core.media.DEFAULT_RAM_PREFETCH_ITEMS
+import com.amresalehin.emre.core.media.DEFAULT_RAM_MICRO_BATCH_SIZE
+import com.amresalehin.emre.core.media.FAST_FLING_RAM_PREFETCH_ITEMS
+import com.amresalehin.emre.core.media.FAST_FLING_MICRO_BATCH_SIZE
+import com.amresalehin.emre.search.AiFilter
+import com.amresalehin.emre.search.FaceFilter
+import com.amresalehin.emre.search.GpsFilter
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.MediaTypeFilter
+import com.amresalehin.emre.search.OcrTextFilter
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.search.SearchEngine
+import com.amresalehin.emre.search.SearchFilterState
+import com.amresalehin.emre.search.TimeRangeFilter
+import com.amresalehin.emre.core.media.buildGranularLookAheadPlan
+import com.amresalehin.emre.core.media.isFastScrollJump
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -106,21 +106,21 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.yield
 import androidx.compose.runtime.withFrameNanos
-import com.amresalehin.emregallery.core.media.ThumbnailPrewarmManager
+import com.amresalehin.emre.core.media.ThumbnailPrewarmManager
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.destinationTopBarEntrance
-import com.amresalehin.emregallery.core.media.hasMediaLocationPermission
-import com.amresalehin.emregallery.core.media.hasMediaPermission
-import com.amresalehin.emregallery.core.media.shouldLoadCompleteMediaForHome
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.core.ui.rememberAutoHideFilterRow
-import com.amresalehin.emregallery.gallery.albums.CollectionBrowserSearchBar
-import com.amresalehin.emregallery.gallery.albums.CollectionMediaListRow
-import com.amresalehin.emregallery.navigation.LocalViewerCoordinatedProgress
-import com.amresalehin.emregallery.search.CustomDateRangeDialog
-import com.amresalehin.emregallery.search.SearchFilterChipsRow
-import com.amresalehin.emregallery.settings.PermissionState
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.destinationTopBarEntrance
+import com.amresalehin.emre.core.media.hasMediaLocationPermission
+import com.amresalehin.emre.core.media.hasMediaPermission
+import com.amresalehin.emre.core.media.shouldLoadCompleteMediaForHome
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.ui.rememberAutoHideFilterRow
+import com.amresalehin.emre.gallery.albums.CollectionBrowserSearchBar
+import com.amresalehin.emre.gallery.albums.CollectionMediaListRow
+import com.amresalehin.emre.navigation.LocalViewerCoordinatedProgress
+import com.amresalehin.emre.search.CustomDateRangeDialog
+import com.amresalehin.emre.search.SearchFilterChipsRow
+import com.amresalehin.emre.settings.PermissionState
 
 // Granular grid publication: get the first screen of outlines painted immediately,
 // then stream remaining rows in small batches without hitching the UI thread.
@@ -271,11 +271,11 @@ private fun buildHomeGroupedData(
     sortOrder: String,
     groupBy: String,
     folderSortOrder: String,
-    randomSeed: Long = com.amresalehin.emregallery.core.catalog.RandomSortOrder.currentSeed()
+    randomSeed: Long = com.amresalehin.emre.core.catalog.RandomSortOrder.currentSeed()
 ): HomeGroupedData {
-    val isRandom = com.amresalehin.emregallery.core.catalog.RandomSortOrder.isRandom(sortOrder)
+    val isRandom = com.amresalehin.emre.core.catalog.RandomSortOrder.isRandom(sortOrder)
     val sortedMedia = when {
-        isRandom -> com.amresalehin.emregallery.core.catalog.RandomSortOrder.sortMedia(media, randomSeed)
+        isRandom -> com.amresalehin.emre.core.catalog.RandomSortOrder.sortMedia(media, randomSeed)
         sortOrder == "date_asc" || sortOrder == "date_taken_asc" -> media.sortedWith(compareBy({ if (it.dateTakenMillis > 0) it.dateTakenMillis else it.dateAddedSeconds * 1000L }, { it.id }))
         sortOrder == "date_added_asc" -> media.sortedWith(compareBy({ it.dateAddedSeconds * 1000L }, { it.id }))
         sortOrder == "date_added_desc" -> media.sortedWith(compareByDescending<MediaItem> { it.dateAddedSeconds * 1000L }.thenBy { it.id })
@@ -362,8 +362,8 @@ fun HomeScreen(
     val context = LocalContext.current
     val homeScope = rememberCoroutineScope()
     val hapticFeedback = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val homePrefsRepo = remember(context) { com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context.applicationContext) }
-    val randomSeed by com.amresalehin.emregallery.core.catalog.RandomSortOrder.seed.collectAsStateWithLifecycle()
+    val homePrefsRepo = remember(context) { com.amresalehin.emre.core.preferences.PreferencesRepository.getInstance(context.applicationContext) }
+    val randomSeed by com.amresalehin.emre.core.catalog.RandomSortOrder.seed.collectAsStateWithLifecycle()
     val photoStacksEnabled by homePrefsRepo.photoStacksEnabled.collectAsStateWithLifecycle(initialValue = false)
     val unstackedStackIds by homePrefsRepo.unstackedStackIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val stackTopPicks by homePrefsRepo.stackTopPicks.collectAsStateWithLifecycle(initialValue = emptyMap())
@@ -456,34 +456,34 @@ fun HomeScreen(
 
     val customPeopleMap by homePrefsRepo.customPeopleMap.collectAsStateWithLifecycle(initialValue = emptyMap())
     val rawFaceEngineId by remember(context) {
-        com.amresalehin.emregallery.people.data.FaceRecognitionSettings.activeEngineFlow(context)
+        com.amresalehin.emre.people.data.FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val collectionFaceEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawFaceEngineId)
+    val collectionFaceEngineId = com.amresalehin.emre.people.data.FaceRecognitionSettings.normalizeEngineId(rawFaceEngineId)
     var collectionIndexTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(isCollectionMediaView) {
         if (!isCollectionMediaView) return@LaunchedEffect
         coroutineScope {
             launch {
-                com.amresalehin.emregallery.ai.settings.AiStoreEvents.updates.conflate().collect {
+                com.amresalehin.emre.ai.settings.AiStoreEvents.updates.conflate().collect {
                     collectionIndexTick++
                     kotlinx.coroutines.delay(600L)
                 }
             }
             launch {
-                com.amresalehin.emregallery.people.data.FaceStoreEvents.peopleUpdates.conflate().collect {
+                com.amresalehin.emre.people.data.FaceStoreEvents.peopleUpdates.conflate().collect {
                     collectionIndexTick++
                     kotlinx.coroutines.delay(600L)
                 }
             }
             launch {
-                com.amresalehin.emregallery.people.data.FaceStoreEvents.mediaUpdates.conflate().collect {
+                com.amresalehin.emre.people.data.FaceStoreEvents.mediaUpdates.conflate().collect {
                     collectionIndexTick++
                     kotlinx.coroutines.delay(600L)
                 }
             }
             launch {
                 var first = true
-                com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.dataVersion.collect {
+                com.amresalehin.emre.ai.ocr.OcrSyncEvents.dataVersion.collect {
                     if (first) {
                         first = false
                     } else {
@@ -512,9 +512,9 @@ fun HomeScreen(
                     item.relativePath.contains(query, ignoreCase = true)
                 val matchesType = when (collectionFilterState.mediaType) {
                     MediaTypeFilter.ALL -> true
-                    MediaTypeFilter.PHOTOS -> !item.isVideo && !com.amresalehin.emregallery.core.media.MediaClassifier.isGif(item)
+                    MediaTypeFilter.PHOTOS -> !item.isVideo && !com.amresalehin.emre.core.media.MediaClassifier.isGif(item)
                     MediaTypeFilter.VIDEOS -> item.isVideo
-                    MediaTypeFilter.GIFS -> com.amresalehin.emregallery.core.media.MediaClassifier.isGif(item)
+                    MediaTypeFilter.GIFS -> com.amresalehin.emre.core.media.MediaClassifier.isGif(item)
                 }
                 val matchesFav = !collectionFilterState.favoritesOnly || item.uri in favouritesSet
                 val itemTimestamp = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
@@ -618,16 +618,16 @@ fun HomeScreen(
     // as an empty LazyColumn (which would clamp its retained scroll index to zero).
     val persistentGridState = gridState ?: remember(listState) { HomeScreenGridState() }
     var stackVisualSignals by remember {
-        mutableStateOf(com.amresalehin.emregallery.gallery.collections.PhotoStackSignalStore.peekCachedSignals())
+        mutableStateOf(com.amresalehin.emre.gallery.collections.PhotoStackSignalStore.peekCachedSignals())
     }
     LaunchedEffect(photoStacksEnabled, collectionDisplayMedia, sortOrder) {
         if (!photoStacksEnabled ||
             collectionDisplayMedia.size < 2 ||
-            com.amresalehin.emregallery.core.catalog.RandomSortOrder.isRandom(sortOrder)
+            com.amresalehin.emre.core.catalog.RandomSortOrder.isRandom(sortOrder)
         ) {
             return@LaunchedEffect
         }
-        val loaded = com.amresalehin.emregallery.gallery.collections.PhotoStackSignalStore.loadSignalsForMedia(
+        val loaded = com.amresalehin.emre.gallery.collections.PhotoStackSignalStore.loadSignalsForMedia(
             context = context,
             media = collectionDisplayMedia,
             onProgressiveUpdate = { partial -> stackVisualSignals = partial }
@@ -643,10 +643,10 @@ fun HomeScreen(
         sortOrder,
         stackVisualSignals
     ) {
-        if (!photoStacksEnabled || com.amresalehin.emregallery.core.catalog.RandomSortOrder.isRandom(sortOrder)) {
-            com.amresalehin.emregallery.gallery.collections.StackedMediaProjection(collectionDisplayMedia, emptyMap(), emptyMap())
+        if (!photoStacksEnabled || com.amresalehin.emre.core.catalog.RandomSortOrder.isRandom(sortOrder)) {
+            com.amresalehin.emre.gallery.collections.StackedMediaProjection(collectionDisplayMedia, emptyMap(), emptyMap())
         } else {
-            com.amresalehin.emregallery.gallery.collections.PhotoStackEngine.project(
+            com.amresalehin.emre.gallery.collections.PhotoStackEngine.project(
                 sortedMedia = collectionDisplayMedia,
                 unstackedIds = unstackedStackIds,
                 customTopPicks = stackTopPicks,
@@ -1183,7 +1183,7 @@ fun HomeScreen(
                 val uncached = microBatch.filter { item ->
                     val version = ThumbnailUtils.thumbnailVersionToken(item)
                     !ThumbnailUtils.isThumbnailInMemoryCache(appContext, item.uri, version) &&
-                        (!hasVisible || com.amresalehin.emregallery.core.media.PreparedThumbnailCache.hasPreparedFileFast(
+                        (!hasVisible || com.amresalehin.emre.core.media.PreparedThumbnailCache.hasPreparedFileFast(
                             context = appContext,
                             uri = item.uri,
                             cacheVersion = version

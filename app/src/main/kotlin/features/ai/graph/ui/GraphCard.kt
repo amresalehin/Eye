@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
-import com.amresalehin.emregallery.ai.indexing.IndexingCardIssuesSection
+import com.amresalehin.emre.ai.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -64,16 +64,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.backup.BackupRestoreEvents
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.backup.BackupRestoreEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.people.ui.IndexingCardAction
-import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.people.ui.IndexingCardAction
+import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 
 @Composable
 private fun KnowledgeGraphIcon(

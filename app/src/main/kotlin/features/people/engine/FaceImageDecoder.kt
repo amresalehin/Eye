@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.engine
+package com.amresalehin.emre.people.engine
 
 import android.content.ContentResolver
 import android.content.Context

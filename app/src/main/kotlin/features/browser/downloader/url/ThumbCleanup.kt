@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import kotlinx.coroutines.launch
 import java.io.File
-import com.amresalehin.emregallery.core.storage.StorageCleanupResult
+import com.amresalehin.emre.core.storage.StorageCleanupResult
 
 /** Managed download-thumbnail orphan measurement and cleanup for [DownloadActivityManager]. */
 internal object DownloadThumbnailCleanupManager {

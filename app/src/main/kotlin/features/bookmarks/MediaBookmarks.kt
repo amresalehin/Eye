@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.amresalehin.emregallery.ai.ocr.MlKitOcr
+import com.amresalehin.emre.ai.ocr.MlKitOcr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.SidecarTagCodec
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.SidecarTagCodec
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
 
 internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract {
 

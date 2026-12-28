@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -162,19 +162,19 @@ class SearchQueryParserTest {
     @Test
     fun normalizeSemanticSimilarityScalesAcrossProfiles() {
         val clipMin = SearchEngine.normalizeSemanticSimilarity(
-            sim = com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile.FAST.visionMinSimilarity,
-            minSim = com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile.FAST.visionMinSimilarity,
-            maxExpectedSim = com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile.FAST.visionMaxExpectedSimilarity
+            sim = com.amresalehin.emre.ai.embeddings.SemanticModelProfile.FAST.visionMinSimilarity,
+            minSim = com.amresalehin.emre.ai.embeddings.SemanticModelProfile.FAST.visionMinSimilarity,
+            maxExpectedSim = com.amresalehin.emre.ai.embeddings.SemanticModelProfile.FAST.visionMaxExpectedSimilarity
         )
         val siglipHigh = SearchEngine.normalizeSemanticSimilarity(
             sim = 0.22f,
-            minSim = com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.visionMinSimilarity,
-            maxExpectedSim = com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.visionMaxExpectedSimilarity
+            minSim = com.amresalehin.emre.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.visionMinSimilarity,
+            maxExpectedSim = com.amresalehin.emre.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.visionMaxExpectedSimilarity
         )
         val e5Mid = SearchEngine.normalizeSemanticSimilarity(
             sim = 0.87f,
-            minSim = com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.knowledgeMinSimilarity,
-            maxExpectedSim = com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.knowledgeMaxExpectedSimilarity
+            minSim = com.amresalehin.emre.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.knowledgeMinSimilarity,
+            maxExpectedSim = com.amresalehin.emre.ai.embeddings.SemanticModelProfile.ACCURATE_MULTILINGUAL.knowledgeMaxExpectedSimilarity
         )
         assertEquals(0f, clipMin, 1e-5f)
         assertTrue(siglipHigh in 0.8f..1.0f)

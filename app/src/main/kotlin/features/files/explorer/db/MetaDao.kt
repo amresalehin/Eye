@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase

@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaClassifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -178,7 +178,7 @@ class MediaDeduplicationPureUnitTest {
 
     @Test
     fun testDuplicateDownloadItemsAreFilteredOut() {
-        val item1 = com.amresalehin.emregallery.browser.downloader.MediaInboxItem(
+        val item1 = com.amresalehin.emre.browser.downloader.MediaInboxItem(
             id = "item_1",
             title = "sample.jpg",
             localUri = "/data/downloads/sample.jpg",
@@ -186,7 +186,7 @@ class MediaDeduplicationPureUnitTest {
             isVideo = false,
             sizeBytes = 1000L
         )
-        val duplicateItem = com.amresalehin.emregallery.browser.downloader.MediaInboxItem(
+        val duplicateItem = com.amresalehin.emre.browser.downloader.MediaInboxItem(
             id = "item_1_alt",
             title = "sample.jpg",
             localUri = "/data/downloads/sample.jpg",
@@ -222,11 +222,11 @@ class MediaDeduplicationPureUnitTest {
         for ((name, mime) in nonMediaSamples) {
             org.junit.Assert.assertFalse(
                 "Expected $name ($mime) to be rejected by isSupportedMedia",
-                com.amresalehin.emregallery.core.catalog.MediaRepository.isSupportedMedia(name, mime, isVideo = false)
+                com.amresalehin.emre.core.catalog.MediaRepository.isSupportedMedia(name, mime, isVideo = false)
             )
             org.junit.Assert.assertFalse(
                 "Expected $name ($mime) to be rejected as video by isSupportedMedia",
-                com.amresalehin.emregallery.core.catalog.MediaRepository.isSupportedMedia(name, mime, isVideo = true)
+                com.amresalehin.emre.core.catalog.MediaRepository.isSupportedMedia(name, mime, isVideo = true)
             )
         }
 
@@ -243,7 +243,7 @@ class MediaDeduplicationPureUnitTest {
             val isVid = name.endsWith(".mp4") || name.endsWith(".webm")
             org.junit.Assert.assertTrue(
                 "Expected $name ($mime) to be accepted by isSupportedMedia",
-                com.amresalehin.emregallery.core.catalog.MediaRepository.isSupportedMedia(name, mime, isVideo = isVid)
+                com.amresalehin.emre.core.catalog.MediaRepository.isSupportedMedia(name, mime, isVideo = isVid)
             )
         }
     }

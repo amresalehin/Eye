@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import android.app.Application
 import android.content.Context
-import com.amresalehin.emregallery.core.preferences.EmrePreferencesCoordinator
-import com.amresalehin.emregallery.core.preferences.EmrePreferencesStateHolder
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.EmrePreferencesCoordinator
+import com.amresalehin.emre.core.preferences.EmrePreferencesStateHolder
+import com.amresalehin.emre.core.preferences.PreferencesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -33,7 +33,7 @@ internal class EmreMetadataActionCoordinator(
 
     // --- Preference & Metadata Mutations ---
     fun completeWelcome() {
-        com.amresalehin.emregallery.LaunchState.persistWelcome(appContext, true)
+        com.amresalehin.emre.LaunchState.persistWelcome(appContext, true)
         scope.launch {
             prefs.setCompletedWelcome(true)
             onRefreshMedia()
@@ -82,7 +82,7 @@ internal class EmreMetadataActionCoordinator(
             if (includeAiTags) {
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        com.amresalehin.emregallery.ai.settings.AiMetadataStore
+                        com.amresalehin.emre.ai.settings.AiMetadataStore
                             .getInstance(appContext)
                             .renameTagPath(oldPath, newPath)
                     }
@@ -97,7 +97,7 @@ internal class EmreMetadataActionCoordinator(
             if (includeAiTags) {
                 withContext(Dispatchers.IO) {
                     runCatching {
-                        com.amresalehin.emregallery.ai.settings.AiMetadataStore
+                        com.amresalehin.emre.ai.settings.AiMetadataStore
                             .getInstance(appContext)
                             .deleteTagPath(path, includeDescendants)
                     }
@@ -150,7 +150,7 @@ internal class EmreMetadataActionCoordinator(
     fun setOcrAutoIndexEnabled(enabled: Boolean) {
         scope.launch {
             prefs.setOcrAutoIndexEnabled(enabled)
-            com.amresalehin.emregallery.ai.ocr.OcrBackgroundScheduler.syncSchedule(
+            com.amresalehin.emre.ai.ocr.OcrBackgroundScheduler.syncSchedule(
                 context = application,
                 enabled = enabled,
                 enqueueCatchUp = enabled

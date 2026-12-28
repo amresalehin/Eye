@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.MediaCollectionsPreferencesManager
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.preferences.MediaCollectionsPreferencesManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -83,7 +83,7 @@ internal object BackupExportOrchestrator {
 
                 val includeCustomPlaces = BackupCategory.EXIF_AND_MAP in categories || BackupCategory.COLLECTIONS in categories
                 val customPlacesStore = if (includeCustomPlaces) {
-                    com.amresalehin.emregallery.gallery.map.CustomPlaceStore.getInstance(appCtx)
+                    com.amresalehin.emre.gallery.map.CustomPlaceStore.getInstance(appCtx)
                 } else null
                 val customPlacesCount = customPlacesStore?.getPlaces()?.size ?: 0
                 val customPlacesJson = if (customPlacesStore != null && customPlacesCount > 0) {

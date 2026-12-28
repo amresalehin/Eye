@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
 import java.io.File
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 /**
  * Incremental filesystem crawler & hybrid search fusion engine,

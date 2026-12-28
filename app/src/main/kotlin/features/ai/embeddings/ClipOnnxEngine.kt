@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -7,12 +7,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.LruCache
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
+import com.amresalehin.emre.people.engine.FaceImageDecoder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.math.min
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 /**
  * On-device visual-semantic inference engine powered by ONNX Runtime.

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import android.content.Intent
 import android.widget.Toast
@@ -44,23 +44,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.notes.KnowledgeKind
-import com.amresalehin.emregallery.notes.KnowledgeLinkEdge
-import com.amresalehin.emregallery.notes.KnowledgeLinkEvents
-import com.amresalehin.emregallery.notes.KnowledgeLinkStore
-import com.amresalehin.emregallery.notes.KnowledgeLinkType
-import com.amresalehin.emregallery.notes.KnowledgeUri
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticSearchHit
-import com.amresalehin.emregallery.ai.embeddings.SemanticStoreEvents
+import com.amresalehin.emre.notes.KnowledgeKind
+import com.amresalehin.emre.notes.KnowledgeLinkEdge
+import com.amresalehin.emre.notes.KnowledgeLinkEvents
+import com.amresalehin.emre.notes.KnowledgeLinkStore
+import com.amresalehin.emre.notes.KnowledgeLinkType
+import com.amresalehin.emre.notes.KnowledgeUri
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticSearchHit
+import com.amresalehin.emre.ai.embeddings.SemanticStoreEvents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.notes.InAppMarkdownNoteDialog
-import com.amresalehin.emregallery.notes.isInAppEditableTextFile
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.notes.InAppMarkdownNoteDialog
+import com.amresalehin.emre.notes.isInAppEditableTextFile
 
 /**
  * Unified "Connected Knowledge" section for ViewerDetailsDrawer:

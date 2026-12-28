@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -65,14 +65,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.amresalehin.emregallery.core.ui.LocalEmreGalleryDarkTheme
+import com.amresalehin.emre.core.ui.LocalEmreDarkTheme
 import com.arjun.gander.FileKind
 import com.arjun.gander.GanderDocumentCallbacks
 import com.arjun.gander.GanderDocumentController
 import com.arjun.gander.GanderOutlineItem
 import java.util.Locale
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 /**
  * Native Compose document viewer backed by the bundled Gander offline rendering engine
@@ -92,7 +92,7 @@ internal fun DocumentViewerContent(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val appDarkTheme = LocalEmreGalleryDarkTheme.current
+    val appDarkTheme = LocalEmreDarkTheme.current
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value.toInt() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value.toInt() }

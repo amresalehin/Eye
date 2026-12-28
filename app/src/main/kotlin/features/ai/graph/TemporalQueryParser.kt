@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import java.time.DayOfWeek
 import java.time.Instant

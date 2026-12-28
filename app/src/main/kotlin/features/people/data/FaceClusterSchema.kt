@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 
 internal const val FACE_KEY_GROUPING_DIRTY = "grouping_dirty"
 internal const val FACE_KEY_GROUPING_ERROR = "grouping_error"

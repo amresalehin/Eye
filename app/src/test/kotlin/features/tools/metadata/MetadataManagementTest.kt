@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
-import com.amresalehin.emregallery.search.SearchOperatorKey
-import com.amresalehin.emregallery.search.SearchQueryParser
+import com.amresalehin.emre.search.SearchOperatorKey
+import com.amresalehin.emre.search.SearchQueryParser
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith

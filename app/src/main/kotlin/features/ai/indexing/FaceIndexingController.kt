@@ -1,17 +1,17 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.FaceClustering
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.data.FaceStoreEvents
-import com.amresalehin.emregallery.people.data.StageProgress
-import com.amresalehin.emregallery.people.data.StageState
-import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
-import com.amresalehin.emregallery.people.engine.FaceProcessingOperation
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.engine.FaceClustering
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.data.FaceStoreEvents
+import com.amresalehin.emre.people.data.StageProgress
+import com.amresalehin.emre.people.data.StageState
+import com.amresalehin.emre.people.engine.FaceProcessingCoordinator
+import com.amresalehin.emre.people.engine.FaceProcessingOperation
 import kotlinx.coroutines.CancellationException
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -322,7 +322,7 @@ internal class FaceIndexingController(
                     val peopleCount: Int,
                     val faceCount: Int,
                     val unassignedCount: Int,
-                    val summaries: List<com.amresalehin.emregallery.people.data.FaceClusterSummary>
+                    val summaries: List<com.amresalehin.emre.people.data.FaceClusterSummary>
                 )
 
                 val result = withContext(Dispatchers.IO) {

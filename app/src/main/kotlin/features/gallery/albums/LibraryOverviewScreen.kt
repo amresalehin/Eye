@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,9 +25,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

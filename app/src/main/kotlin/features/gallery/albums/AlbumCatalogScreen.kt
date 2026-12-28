@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -49,22 +49,22 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.preferences.hasDuplicateCustomAlbumPath
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.preferences.hasDuplicateCustomAlbumPath
+import com.amresalehin.emre.search.FuzzySearchMatcher
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.preferences.PreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.text.SimpleDateFormat
 import java.util.Date
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.buildGroupedFastScrollSections
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.buildGroupedFastScrollSections
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -647,7 +647,7 @@ internal fun sortAlbumCatalogItems(
             compareBy<CustomAlbum> { albumCounts[it.id] ?: 0 }
                 .then(byNameAscending)
         )
-        "random" -> com.amresalehin.emregallery.core.catalog.RandomSortOrder.sortByKey(albums) { it.id }
+        "random" -> com.amresalehin.emre.core.catalog.RandomSortOrder.sortByKey(albums) { it.id }
         else -> albums.sortedWith(byNameAscending)
     }
 }

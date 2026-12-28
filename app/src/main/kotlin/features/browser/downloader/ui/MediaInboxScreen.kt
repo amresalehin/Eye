@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -9,7 +9,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import com.amresalehin.emregallery.core.ui.LocalEmreGalleryDarkTheme
+import com.amresalehin.emre.core.ui.LocalEmreDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -78,11 +78,11 @@ import androidx.work.WorkInfo
 import coil.size.Precision
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -99,13 +99,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import com.amresalehin.emregallery.browser.web.DirectBrowserView
-import com.amresalehin.emregallery.core.media.formatDuration
-import com.amresalehin.emregallery.core.ui.shouldInterceptMediaInboxBack
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.home.ObserveScrollBusy
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.navigation.GalleryFloatingSnackbarHost
+import com.amresalehin.emre.browser.web.DirectBrowserView
+import com.amresalehin.emre.core.media.formatDuration
+import com.amresalehin.emre.core.ui.shouldInterceptMediaInboxBack
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.home.ObserveScrollBusy
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
 
 enum class DownloaderViewMode {
     SEARCH_PAGE,
@@ -506,7 +506,7 @@ fun MediaInboxScreen(
                                 onOpenSearch = { query ->
                                     scope.launch {
                                         runCatching {
-                                            com.amresalehin.emregallery.browser.downloader.MediaInboxSearchHistory(context)
+                                            com.amresalehin.emre.browser.downloader.MediaInboxSearchHistory(context)
                                                 .recordSearch(query)
                                         }
                                         activeFetchUrl = query
@@ -966,7 +966,7 @@ fun ImageStackCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val isDark = LocalEmreGalleryDarkTheme.current
+    val isDark = LocalEmreDarkTheme.current
     val layer1Color = MaterialTheme.colorScheme.surfaceContainerHigh
     val layer2Color = MaterialTheme.colorScheme.surfaceContainerHighest
     val layer1Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.65f)

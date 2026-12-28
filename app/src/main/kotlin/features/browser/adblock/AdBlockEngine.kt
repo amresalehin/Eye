@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
 import android.content.Context
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import com.amresalehin.emregallery.core.preferences.ShieldsFingerprintingMode
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.core.preferences.ShieldsFingerprintingMode
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
 import kotlinx.coroutines.flow.StateFlow
 
 /**

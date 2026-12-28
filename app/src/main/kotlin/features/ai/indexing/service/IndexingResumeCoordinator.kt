@@ -1,20 +1,20 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Context
 import android.util.Log
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.ai.speech.AndroidLiveSpeechEngine
-import com.amresalehin.emregallery.ai.speech.SpeechEngineMode
-import com.amresalehin.emregallery.ai.speech.SpeechToTextEngine
-import com.amresalehin.emregallery.ai.speech.SpeechToTextSettings
-import com.amresalehin.emregallery.ai.speech.WhisperOnnxEngine
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
-import com.amresalehin.emregallery.bookmarks.WebClipperEngine
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.speech.AndroidLiveSpeechEngine
+import com.amresalehin.emre.ai.speech.SpeechEngineMode
+import com.amresalehin.emre.ai.speech.SpeechToTextEngine
+import com.amresalehin.emre.ai.speech.SpeechToTextSettings
+import com.amresalehin.emre.ai.speech.WhisperOnnxEngine
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.engine.FaceEngineRegistry
+import com.amresalehin.emre.bookmarks.WebClipperEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 

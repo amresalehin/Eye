@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.rclone
+package com.amresalehin.emre.files.rclone
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -70,12 +70,12 @@ import coil.size.Precision
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.files.explorer.FileTypeIconBadge
-import com.amresalehin.emregallery.files.explorer.resolveFileExtensionBadge
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.files.explorer.FileTypeIconBadge
+import com.amresalehin.emre.files.explorer.resolveFileExtensionBadge
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 @Composable
 internal fun RcloneBrowserContent(

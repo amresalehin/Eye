@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.Context
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 
 /** Clustering, person rename/hide/pin/cover, merge/split, and manual face tagging contract. */
 interface FaceClusterMutationContract : FaceClusterStoreContext {

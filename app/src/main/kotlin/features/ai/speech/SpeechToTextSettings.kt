@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.speech
+package com.amresalehin.emre.ai.speech
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow

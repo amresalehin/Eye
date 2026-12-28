@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.network
+package com.amresalehin.emre.core.network
 
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
- * Shared OkHttp client factory for on-device model downloads (PP-OCRv5, Tesseract, Deep Read VLMs).
+ * Shared OkHttp client factory for on-device model downloads (PP-OCRv5, Tesseract, VLM OCRs).
  *
  * When the device's system DNS fails to resolve a host (e.g. `UnknownHostException` /
  * "No address associated with hostname" on `huggingface.co` or `raw.githubusercontent.com` due

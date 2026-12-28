@@ -1,6 +1,6 @@
 @file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import android.app.Activity
 import android.content.BroadcastReceiver
@@ -81,9 +81,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.amresalehin.emregallery.R
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
-import com.amresalehin.emregallery.gallery.viewer.pip.shouldPausePlaybackForLifecycle
+import com.amresalehin.emre.R
+import com.amresalehin.emre.core.network.OkHttpDownloader
+import com.amresalehin.emre.gallery.viewer.pip.shouldPausePlaybackForLifecycle
 import org.videolan.libvlc.Media as VlcMedia
 import org.videolan.libvlc.interfaces.IMedia as VlcIMedia
 import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
@@ -93,10 +93,10 @@ import kotlinx.coroutines.isActive
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import com.amresalehin.emregallery.core.media.LocalVideoCompatibilityProbe
-import com.amresalehin.emregallery.core.media.PlaybackSourceResolver
-import com.amresalehin.emregallery.core.media.PlaybackSourceType
-import com.amresalehin.emregallery.core.media.shouldUseAudioOnlyFallbackForHighResolutionVideo
+import com.amresalehin.emre.core.media.LocalVideoCompatibilityProbe
+import com.amresalehin.emre.core.media.PlaybackSourceResolver
+import com.amresalehin.emre.core.media.PlaybackSourceType
+import com.amresalehin.emre.core.media.shouldUseAudioOnlyFallbackForHighResolutionVideo
 
 /**
  * State holder for video playback in the media viewer.
@@ -921,8 +921,8 @@ class ViewerVideoState(
             else -> null
         }
         val isEncryptedVaultMedia = probeLocalFile != null &&
-            com.amresalehin.emregallery.gallery.locked.VaultCrypto.isVaultFile(context, probeLocalFile) &&
-            com.amresalehin.emregallery.gallery.locked.VaultCrypto.isEncrypted(probeLocalFile)
+            com.amresalehin.emre.gallery.locked.VaultCrypto.isVaultFile(context, probeLocalFile) &&
+            com.amresalehin.emre.gallery.locked.VaultCrypto.isEncrypted(probeLocalFile)
         var reusableVaultTempFile: File? = synchronized(playbackHandlerLock) {
             if (isEncryptedVaultMedia && decryptedVaultSourcePath == probeLocalFile?.absolutePath) {
                 decryptedVaultTempFile?.takeIf { it.exists() }
@@ -931,7 +931,7 @@ class ViewerVideoState(
         if (isEncryptedVaultMedia && reusableVaultTempFile == null && probeLocalFile != null) {
             val ext = probeLocalFile.extension.ifBlank { "mp4" }
             val newlyDecryptedTempFile = runCatching {
-                com.amresalehin.emregallery.gallery.locked.VaultCrypto.decryptToTempFile(context, probeLocalFile, ".$ext")
+                com.amresalehin.emre.gallery.locked.VaultCrypto.decryptToTempFile(context, probeLocalFile, ".$ext")
             }.getOrNull()
             reusableVaultTempFile = newlyDecryptedTempFile
             if (newlyDecryptedTempFile != null) {
@@ -1160,7 +1160,7 @@ class ViewerVideoState(
                 val sourceUri = if (isEncryptedVaultMedia && localFile != null) {
                     val decrypted = reusableVaultTempFile ?: run {
                         val ext = localFile.extension.ifBlank { "mp4" }
-                        com.amresalehin.emregallery.gallery.locked.VaultCrypto.decryptToTempFile(context, localFile, ".$ext")
+                        com.amresalehin.emre.gallery.locked.VaultCrypto.decryptToTempFile(context, localFile, ".$ext")
                     }
                     vaultTempFile = decrypted
                     Uri.fromFile(decrypted)
@@ -1758,7 +1758,7 @@ fun rememberViewerVideoState(
     val lifecycleOwner = LocalLifecycleOwner.current
     val prefersLibVlc = remember(uri) {
         PlaybackSourceResolver.prefersLibVlc(uri) ||
-            com.amresalehin.emregallery.gallery.locked.VaultCrypto.isVaultUri(context, Uri.parse(uri))
+            com.amresalehin.emre.gallery.locked.VaultCrypto.isVaultUri(context, Uri.parse(uri))
     }
 
     val appContext = remember(context) { context.applicationContext }

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 /**
  * Composed public entry point for Emre's Web Clipper & Read-It-Later engine.

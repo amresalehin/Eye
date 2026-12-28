@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
 import java.net.URI
 import java.util.Locale
 

@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Some vision-language models are capped at a few hundred tokens, so a long description can be cut

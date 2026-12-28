@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.ui
+package com.amresalehin.emre.core.ui
 
 import android.graphics.drawable.ColorDrawable
 import android.view.Window
@@ -92,7 +92,7 @@ private val Dark = darkColorScheme(
 )
 
 /** Resolved dark-theme state for the active Emre palette (respects light/dark/system setting). */
-val LocalEmreGalleryDarkTheme = staticCompositionLocalOf { false }
+val LocalEmreDarkTheme = staticCompositionLocalOf { false }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,13 +102,13 @@ fun EmreTheme(
     window: Window? = null,
     content: @Composable () -> Unit
 ) {
-    val darkTheme = resolveEmreGalleryDarkTheme(theme, isSystemInDarkTheme())
+    val darkTheme = resolveEmreDarkTheme(theme, isSystemInDarkTheme())
     val colors = if (darkTheme) Dark else Light
 
     // Compose and Activity startup share this exact window-theme implementation.
     // There is only one palette resolver and one set of system-bar rules.
     DisposableEffect(window, darkTheme) {
-        window?.let { applyEmreGalleryWindowTheme(it, darkTheme) }
+        window?.let { applyEmreWindowTheme(it, darkTheme) }
         onDispose { }
     }
 
@@ -117,7 +117,7 @@ fun EmreTheme(
         // throughout the app while preserving click, long-press, and gesture behavior.
         CompositionLocalProvider(
             LocalRippleConfiguration provides null,
-            LocalEmreGalleryDarkTheme provides darkTheme
+            LocalEmreDarkTheme provides darkTheme
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -130,14 +130,14 @@ fun EmreTheme(
 }
 
 /** Resolves the selected app theme using the device theme only for the System option. */
-fun resolveEmreGalleryDarkTheme(theme: String, systemDark: Boolean): Boolean = when (theme) {
+fun resolveEmreDarkTheme(theme: String, systemDark: Boolean): Boolean = when (theme) {
     "dark" -> true
     "light" -> false
     else -> systemDark
 }
 
 /** Applies the selected palette to the Activity window before content is drawn. */
-fun applyEmreGalleryWindowTheme(window: Window, darkTheme: Boolean) {
+fun applyEmreWindowTheme(window: Window, darkTheme: Boolean) {
     val colors = if (darkTheme) Dark else Light
     window.setBackgroundDrawable(ColorDrawable(colors.background.toArgb()))
     window.statusBarColor = android.graphics.Color.TRANSPARENT

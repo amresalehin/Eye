@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.develop
+package com.amresalehin.emre.imagestudio.develop
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,10 +31,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.imagestudio.ToolboxAdaptivePillRow
-import com.amresalehin.emregallery.imagestudio.ToolboxPillChip
-import com.amresalehin.emregallery.imagestudio.ToolboxSliderRow
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.imagestudio.StudioAdaptivePillRow
+import com.amresalehin.emre.imagestudio.StudioPillChip
+import com.amresalehin.emre.imagestudio.StudioSliderRow
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -60,14 +60,14 @@ internal fun SectionToggleHeader(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onReset != null) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Reset",
                     selected = false,
                     icon = Icons.Outlined.Restore,
                     onClick = onReset
                 )
             }
-            ToolboxPillChip(
+            StudioPillChip(
                 label = if (enabled) "On" else "Off",
                 selected = enabled,
                 icon = if (enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
@@ -126,7 +126,7 @@ internal fun PointColorSection(
             outlinedRow = true
         ) {
             if (settings.pointColors.size < 8) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "+ Swatch",
                     selected = false,
                     onClick = {
@@ -139,7 +139,7 @@ internal fun PointColorSection(
                 )
             }
             settings.pointColors.forEach { entry ->
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "${entry.targetHueDeg.roundToInt()}°",
                     selected = selected?.id == entry.id,
                     onClick = { selectedId = entry.id }
@@ -151,42 +151,42 @@ internal fun PointColorSection(
             fun update(next: PointColorEntry) {
                 onChange(settings.copy(pointColors = settings.pointColors.map { if (it.id == next.id) next else it }))
             }
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Target Hue",
                 value = selected.targetHueDeg,
                 valueRange = 0f..360f,
                 valueText = "${selected.targetHueDeg.roundToInt()}°",
                 onValueChange = { update(selected.copy(targetHueDeg = it)) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Hue Shift",
                 value = selected.hueShift,
                 valueRange = -100f..100f,
                 valueText = "${selected.hueShift.roundToInt()}",
                 onValueChange = { update(selected.copy(hueShift = it)) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Saturation Shift",
                 value = selected.satShift,
                 valueRange = -100f..100f,
                 valueText = "${selected.satShift.roundToInt()}",
                 onValueChange = { update(selected.copy(satShift = it)) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Luminance Shift",
                 value = selected.lumShift,
                 valueRange = -100f..100f,
                 valueText = "${selected.lumShift.roundToInt()}",
                 onValueChange = { update(selected.copy(lumShift = it)) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Range",
                 value = selected.range,
                 valueRange = 10f..100f,
                 valueText = "${selected.range.roundToInt()}",
                 onValueChange = { update(selected.copy(range = it)) }
             )
-            ToolboxPillChip(
+            StudioPillChip(
                 label = "Remove Swatch",
                 selected = false,
                 onClick = {
@@ -227,7 +227,7 @@ internal fun MasksSection(
                 outlinedRow = true
             ) {
                 MaskShapeKind.entries.forEach { kind ->
-                    ToolboxPillChip(
+                    StudioPillChip(
                         label = "+ ${kind.label}",
                         selected = false,
                         onClick = {
@@ -252,7 +252,7 @@ internal fun MasksSection(
                     outlinedRow = true
                 ) {
                     settings.masks.forEach { m ->
-                        ToolboxPillChip(
+                        StudioPillChip(
                             label = m.name,
                             selected = activeMask?.id == m.id,
                             onClick = { selectedMaskId = m.id }
@@ -272,17 +272,17 @@ internal fun MasksSection(
                     spacing = 8.dp,
                     outlinedRow = true
                 ) {
-                    ToolboxPillChip(
+                    StudioPillChip(
                         label = if (activeMask.enabled) "Active" else "Hidden",
                         selected = activeMask.enabled,
                         onClick = { updateMask(activeMask.copy(enabled = !activeMask.enabled)) }
                     )
-                    ToolboxPillChip(
+                    StudioPillChip(
                         label = "Invert",
                         selected = activeMask.inverted,
                         onClick = { updateMask(activeMask.copy(inverted = !activeMask.inverted)) }
                     )
-                    ToolboxPillChip(
+                    StudioPillChip(
                         label = "Delete",
                         selected = false,
                         onClick = {
@@ -293,7 +293,7 @@ internal fun MasksSection(
                     )
                 }
 
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Opacity",
                     value = activeMask.opacity,
                     valueRange = 0f..100f,
@@ -303,7 +303,7 @@ internal fun MasksSection(
 
                 when (activeMask.kind) {
                     MaskShapeKind.LINEAR_GRADIENT -> {
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Reach",
                             value = activeMask.y1,
                             valueRange = 0.05f..1.0f,
@@ -312,28 +312,28 @@ internal fun MasksSection(
                         )
                     }
                     MaskShapeKind.RADIAL_GRADIENT -> {
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Center X",
                             value = activeMask.x0,
                             valueRange = 0f..1f,
                             valueText = "${(activeMask.x0 * 100f).roundToInt()}%",
                             onValueChange = { updateMask(activeMask.copy(x0 = it)) }
                         )
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Center Y",
                             value = activeMask.y0,
                             valueRange = 0f..1f,
                             valueText = "${(activeMask.y0 * 100f).roundToInt()}%",
                             onValueChange = { updateMask(activeMask.copy(y0 = it)) }
                         )
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Radius",
                             value = activeMask.radiusX,
                             valueRange = 0.05f..0.85f,
                             valueText = "${(activeMask.radiusX * 100f).roundToInt()}%",
                             onValueChange = { updateMask(activeMask.copy(radiusX = it, radiusY = it)) }
                         )
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Feather",
                             value = activeMask.feather,
                             valueRange = 5f..100f,
@@ -342,14 +342,14 @@ internal fun MasksSection(
                         )
                     }
                     MaskShapeKind.LUMINANCE_RANGE -> {
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Luma Min",
                             value = activeMask.rangeMin,
                             valueRange = 0f..0.95f,
                             valueText = "${(activeMask.rangeMin * 100f).roundToInt()}%",
                             onValueChange = { updateMask(activeMask.copy(rangeMin = it.coerceAtMost(activeMask.rangeMax - 0.05f))) }
                         )
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Luma Max",
                             value = activeMask.rangeMax,
                             valueRange = 0.05f..1f,
@@ -358,14 +358,14 @@ internal fun MasksSection(
                         )
                     }
                     MaskShapeKind.COLOR_RANGE -> {
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Target Hue",
                             value = activeMask.targetHueDeg,
                             valueRange = 0f..360f,
                             valueText = "${activeMask.targetHueDeg.roundToInt()}°",
                             onValueChange = { updateMask(activeMask.copy(targetHueDeg = it)) }
                         )
-                        ToolboxSliderRow(
+                        StudioSliderRow(
                             label = "Range",
                             value = activeMask.rangeSmooth,
                             valueRange = 5f..100f,
@@ -379,63 +379,63 @@ internal fun MasksSection(
 
             AdvCard {
                 val adj = activeMask.adjust
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Exposure",
                     value = adj.exposure,
                     valueRange = -2.5f..2.5f,
                     valueText = String.format(Locale.US, "%+.2f EV", adj.exposure),
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(exposure = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Contrast",
                     value = adj.contrast,
                     valueRange = -100f..100f,
                     valueText = "${adj.contrast.roundToInt()}",
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(contrast = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Highlights",
                     value = adj.highlights,
                     valueRange = -100f..100f,
                     valueText = "${adj.highlights.roundToInt()}",
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(highlights = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Shadows",
                     value = adj.shadows,
                     valueRange = -100f..100f,
                     valueText = "${adj.shadows.roundToInt()}",
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(shadows = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Temp",
                     value = adj.tempShift,
                     valueRange = -100f..100f,
                     valueText = "${adj.tempShift.roundToInt()}",
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(tempShift = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Tint",
                     value = adj.tintShift,
                     valueRange = -100f..100f,
                     valueText = "${adj.tintShift.roundToInt()}",
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(tintShift = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Saturation",
                     value = adj.saturation,
                     valueRange = -100f..100f,
                     valueText = "${adj.saturation.roundToInt()}",
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(saturation = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Clarity",
                     value = adj.clarity,
                     valueRange = -100f..100f,
                     valueText = "${adj.clarity.roundToInt()}",
                     onValueChange = { updateMask(activeMask.copy(adjust = adj.copy(clarity = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Dehaze",
                     value = adj.dehaze,
                     valueRange = -100f..100f,
@@ -472,21 +472,21 @@ internal fun LensBlurSection(
         }
 
         if (blur.enabled) {
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = LensBlurFocusMode.entries,
                 label = { it.label },
                 selected = { blur.focusMode == it },
                 minItemWidth = 80.dp,
                 onClick = { onChange(settings.copy(lensBlur = blur.copy(focusMode = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Blur Amount",
                 value = blur.amount,
                 valueRange = 0f..100f,
                 valueText = "${blur.amount.roundToInt()}",
                 onValueChange = { onChange(settings.copy(lensBlur = blur.copy(amount = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Bokeh Boost",
                 value = blur.bokehBoost,
                 valueRange = 0f..100f,
@@ -495,7 +495,7 @@ internal fun LensBlurSection(
             )
             if (blur.focusMode != LensBlurFocusMode.SUBJECT) {
                 if (blur.focusMode == LensBlurFocusMode.RADIAL) {
-                    ToolboxSliderRow(
+                    StudioSliderRow(
                         label = "Focus X",
                         value = blur.focusX,
                         valueRange = 0f..1f,
@@ -503,21 +503,21 @@ internal fun LensBlurSection(
                         onValueChange = { onChange(settings.copy(lensBlur = blur.copy(focusX = it))) }
                     )
                 }
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Focus Y",
                     value = blur.focusY,
                     valueRange = 0f..1f,
                     valueText = "${(blur.focusY * 100f).roundToInt()}%",
                     onValueChange = { onChange(settings.copy(lensBlur = blur.copy(focusY = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Focus Range",
                     value = blur.focusRadius,
                     valueRange = 0.05f..0.65f,
                     valueText = "${(blur.focusRadius * 100f).roundToInt()}%",
                     onValueChange = { onChange(settings.copy(lensBlur = blur.copy(focusRadius = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Transition",
                     value = blur.transition,
                     valueRange = 0f..100f,
@@ -546,14 +546,14 @@ internal fun OpticsSection(
                     { onChange(settings.copy(optics = OpticsSettings())) }
                 } else null
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Distortion",
                 value = o.distortion,
                 valueRange = -100f..100f,
                 valueText = "${o.distortion.roundToInt()}",
                 onValueChange = { onChange(settings.copy(optics = o.copy(distortion = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Lens Vignette",
                 value = o.vignetting,
                 valueRange = -100f..100f,
@@ -561,7 +561,7 @@ internal fun OpticsSection(
                 onValueChange = { onChange(settings.copy(optics = o.copy(vignetting = it))) }
             )
             if (kotlin.math.abs(o.vignetting) >= 0.5f) {
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Midpoint",
                     value = o.vignetteMidpoint,
                     valueRange = 0f..100f,
@@ -571,28 +571,28 @@ internal fun OpticsSection(
             }
         }
         AdvCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "CA Red/Cyan",
                 value = o.caRed,
                 valueRange = -100f..100f,
                 valueText = "${o.caRed.roundToInt()}",
                 onValueChange = { onChange(settings.copy(optics = o.copy(caRed = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "CA Blue/Yellow",
                 value = o.caBlue,
                 valueRange = -100f..100f,
                 valueText = "${o.caBlue.roundToInt()}",
                 onValueChange = { onChange(settings.copy(optics = o.copy(caBlue = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Defringe Purple",
                 value = o.defringePurple,
                 valueRange = 0f..100f,
                 valueText = "${o.defringePurple.roundToInt()}",
                 onValueChange = { onChange(settings.copy(optics = o.copy(defringePurple = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Defringe Green",
                 value = o.defringeGreen,
                 valueRange = 0f..100f,
@@ -620,28 +620,28 @@ internal fun GeometrySection(
                     { onChange(settings.copy(geometry = GeometrySettings())) }
                 } else null
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Vertical",
                 value = g.vertical,
                 valueRange = -100f..100f,
                 valueText = "${g.vertical.roundToInt()}",
                 onValueChange = { onChange(settings.copy(geometry = g.copy(vertical = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Horizontal",
                 value = g.horizontal,
                 valueRange = -100f..100f,
                 valueText = "${g.horizontal.roundToInt()}",
                 onValueChange = { onChange(settings.copy(geometry = g.copy(horizontal = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Rotate",
                 value = g.rotate,
                 valueRange = -45f..45f,
                 valueText = String.format(Locale.US, "%+.1f°", g.rotate),
                 onValueChange = { onChange(settings.copy(geometry = g.copy(rotate = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Aspect",
                 value = g.aspect,
                 valueRange = -100f..100f,
@@ -650,21 +650,21 @@ internal fun GeometrySection(
             )
         }
         AdvCard {
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Scale",
                 value = g.scale,
                 valueRange = 50f..150f,
                 valueText = "${g.scale.roundToInt()}%",
                 onValueChange = { onChange(settings.copy(geometry = g.copy(scale = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "X Offset",
                 value = g.offsetX,
                 valueRange = -100f..100f,
                 valueText = "${g.offsetX.roundToInt()}",
                 onValueChange = { onChange(settings.copy(geometry = g.copy(offsetX = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Y Offset",
                 value = g.offsetY,
                 valueRange = -100f..100f,
@@ -720,7 +720,7 @@ internal fun RetouchSection(
                 spacing = 8.dp,
                 outlinedRow = true
             ) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "+ Heal",
                     selected = false,
                     onClick = {
@@ -730,7 +730,7 @@ internal fun RetouchSection(
                         onChange(settings.copy(spots = settings.spots + next))
                     }
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "+ Clone",
                     selected = false,
                     onClick = {
@@ -741,7 +741,7 @@ internal fun RetouchSection(
                     }
                 )
                 settings.spots.forEachIndexed { idx, s ->
-                    ToolboxPillChip(
+                    StudioPillChip(
                         label = "${s.kind.label} #${idx + 1}",
                         selected = spot?.id == s.id,
                         onClick = { selectedSpotId = s.id }
@@ -753,56 +753,56 @@ internal fun RetouchSection(
                 fun updateSpot(next: SpotRemovalEntry) {
                     onChange(settings.copy(spots = settings.spots.map { if (it.id == next.id) next else it }))
                 }
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Target X",
                     value = spot.x,
                     valueRange = 0f..1f,
                     valueText = "${(spot.x * 100f).roundToInt()}%",
                     onValueChange = { updateSpot(spot.copy(x = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Target Y",
                     value = spot.y,
                     valueRange = 0f..1f,
                     valueText = "${(spot.y * 100f).roundToInt()}%",
                     onValueChange = { updateSpot(spot.copy(y = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Source X",
                     value = spot.sourceX,
                     valueRange = 0f..1f,
                     valueText = "${(spot.sourceX * 100f).roundToInt()}%",
                     onValueChange = { updateSpot(spot.copy(sourceX = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Source Y",
                     value = spot.sourceY,
                     valueRange = 0f..1f,
                     valueText = "${(spot.sourceY * 100f).roundToInt()}%",
                     onValueChange = { updateSpot(spot.copy(sourceY = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Size",
                     value = spot.radius,
                     valueRange = 0.008f..0.18f,
                     valueText = "${(spot.radius * 100f).roundToInt()}%",
                     onValueChange = { updateSpot(spot.copy(radius = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Feather",
                     value = spot.feather,
                     valueRange = 5f..100f,
                     valueText = "${spot.feather.roundToInt()}%",
                     onValueChange = { updateSpot(spot.copy(feather = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Opacity",
                     value = spot.opacity,
                     valueRange = 10f..100f,
                     valueText = "${spot.opacity.roundToInt()}%",
                     onValueChange = { updateSpot(spot.copy(opacity = it)) }
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Remove Spot",
                     selected = false,
                     onClick = {
@@ -829,7 +829,7 @@ internal fun RetouchSection(
                 spacing = 8.dp,
                 outlinedRow = true
             ) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "+ Red Eye",
                     selected = false,
                     onClick = {
@@ -839,7 +839,7 @@ internal fun RetouchSection(
                         onChange(settings.copy(redEyes = settings.redEyes + next))
                     }
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "+ Pet Eye",
                     selected = false,
                     onClick = {
@@ -850,7 +850,7 @@ internal fun RetouchSection(
                     }
                 )
                 settings.redEyes.forEachIndexed { idx, e ->
-                    ToolboxPillChip(
+                    StudioPillChip(
                         label = (if (e.petEye) "Pet" else "Eye") + " #${idx + 1}",
                         selected = eye?.id == e.id,
                         onClick = { selectedEyeId = e.id }
@@ -861,35 +861,35 @@ internal fun RetouchSection(
                 fun updateEye(next: RedEyeEntry) {
                     onChange(settings.copy(redEyes = settings.redEyes.map { if (it.id == next.id) next else it }))
                 }
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Center X",
                     value = eye.x,
                     valueRange = 0f..1f,
                     valueText = "${(eye.x * 100f).roundToInt()}%",
                     onValueChange = { updateEye(eye.copy(x = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Center Y",
                     value = eye.y,
                     valueRange = 0f..1f,
                     valueText = "${(eye.y * 100f).roundToInt()}%",
                     onValueChange = { updateEye(eye.copy(y = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Pupil Size",
                     value = eye.radius,
                     valueRange = 0.008f..0.12f,
                     valueText = "${(eye.radius * 100f).roundToInt()}%",
                     onValueChange = { updateEye(eye.copy(radius = it)) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Darken",
                     value = eye.darken,
                     valueRange = 0f..100f,
                     valueText = "${eye.darken.roundToInt()}%",
                     onValueChange = { updateEye(eye.copy(darken = it)) }
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Remove Eye",
                     selected = false,
                     onClick = {
@@ -923,49 +923,49 @@ internal fun CalibrationAndChannelMixerSection(
                     { onChange(settings.copy(calibration = CameraCalibrationSettings())) }
                 } else null
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Shadow Tint",
                 value = cal.shadowTint,
                 valueRange = -100f..100f,
                 valueText = "${cal.shadowTint.roundToInt()}",
                 onValueChange = { onChange(settings.copy(calibration = cal.copy(shadowTint = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Red Primary Hue",
                 value = cal.redHue,
                 valueRange = -100f..100f,
                 valueText = "${cal.redHue.roundToInt()}",
                 onValueChange = { onChange(settings.copy(calibration = cal.copy(redHue = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Red Primary Sat",
                 value = cal.redSat,
                 valueRange = -100f..100f,
                 valueText = "${cal.redSat.roundToInt()}",
                 onValueChange = { onChange(settings.copy(calibration = cal.copy(redSat = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Green Primary Hue",
                 value = cal.greenHue,
                 valueRange = -100f..100f,
                 valueText = "${cal.greenHue.roundToInt()}",
                 onValueChange = { onChange(settings.copy(calibration = cal.copy(greenHue = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Green Primary Sat",
                 value = cal.greenSat,
                 valueRange = -100f..100f,
                 valueText = "${cal.greenSat.roundToInt()}",
                 onValueChange = { onChange(settings.copy(calibration = cal.copy(greenSat = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Blue Primary Hue",
                 value = cal.blueHue,
                 valueRange = -100f..100f,
                 valueText = "${cal.blueHue.roundToInt()}",
                 onValueChange = { onChange(settings.copy(calibration = cal.copy(blueHue = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Blue Primary Sat",
                 value = cal.blueSat,
                 valueRange = -100f..100f,
@@ -990,19 +990,19 @@ internal fun CalibrationAndChannelMixerSection(
                 spacing = 8.dp,
                 outlinedRow = true
             ) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Infrared R↔B",
                     selected = cm == ChannelMixerSettings.INFRARED_SWAP,
                     onClick = { onChange(settings.copy(channelMixer = ChannelMixerSettings.INFRARED_SWAP)) }
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Identity",
                     selected = cm.isIdentity,
                     onClick = { onChange(settings.copy(channelMixer = ChannelMixerSettings.IDENTITY)) }
                 )
             }
 
-            ToolboxAdaptivePillRow(
+            StudioAdaptivePillRow(
                 items = listOf("Red", "Green", "Blue"),
                 label = { "$it Out" },
                 selected = { activeChannelOut == it },
@@ -1012,19 +1012,19 @@ internal fun CalibrationAndChannelMixerSection(
 
             when (activeChannelOut) {
                 "Red" -> {
-                    ToolboxSliderRow("Red In", cm.rr, -200f..200f, "${cm.rr.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(rr = it))) })
-                    ToolboxSliderRow("Green In", cm.rg, -200f..200f, "${cm.rg.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(rg = it))) })
-                    ToolboxSliderRow("Blue In", cm.rb, -200f..200f, "${cm.rb.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(rb = it))) })
+                    StudioSliderRow("Red In", cm.rr, -200f..200f, "${cm.rr.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(rr = it))) })
+                    StudioSliderRow("Green In", cm.rg, -200f..200f, "${cm.rg.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(rg = it))) })
+                    StudioSliderRow("Blue In", cm.rb, -200f..200f, "${cm.rb.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(rb = it))) })
                 }
                 "Green" -> {
-                    ToolboxSliderRow("Red In", cm.gr, -200f..200f, "${cm.gr.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(gr = it))) })
-                    ToolboxSliderRow("Green In", cm.gg, -200f..200f, "${cm.gg.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(gg = it))) })
-                    ToolboxSliderRow("Blue In", cm.gb, -200f..200f, "${cm.gb.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(gb = it))) })
+                    StudioSliderRow("Red In", cm.gr, -200f..200f, "${cm.gr.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(gr = it))) })
+                    StudioSliderRow("Green In", cm.gg, -200f..200f, "${cm.gg.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(gg = it))) })
+                    StudioSliderRow("Blue In", cm.gb, -200f..200f, "${cm.gb.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(gb = it))) })
                 }
                 else -> {
-                    ToolboxSliderRow("Red In", cm.br, -200f..200f, "${cm.br.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(br = it))) })
-                    ToolboxSliderRow("Green In", cm.bg, -200f..200f, "${cm.bg.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(bg = it))) })
-                    ToolboxSliderRow("Blue In", cm.bb, -200f..200f, "${cm.bb.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(bb = it))) })
+                    StudioSliderRow("Red In", cm.br, -200f..200f, "${cm.br.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(br = it))) })
+                    StudioSliderRow("Green In", cm.bg, -200f..200f, "${cm.bg.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(bg = it))) })
+                    StudioSliderRow("Blue In", cm.bb, -200f..200f, "${cm.bb.roundToInt()}%", { onChange(settings.copy(channelMixer = cm.copy(bb = it))) })
                 }
             }
         }
@@ -1061,32 +1061,32 @@ internal fun NegativeSection(
                 spacing = 8.dp,
                 outlinedRow = true
             ) {
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "Color",
                     selected = !neg.isMonochrome,
                     onClick = { onChange(settings.copy(negative = neg.copy(isMonochrome = false))) }
                 )
-                ToolboxPillChip(
+                StudioPillChip(
                     label = "B&W",
                     selected = neg.isMonochrome,
                     onClick = { onChange(settings.copy(negative = neg.copy(isMonochrome = true))) }
                 )
             }
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Density Gamma",
                 value = neg.densityGamma,
                 valueRange = 0.35f..1.40f,
                 valueText = String.format(Locale.US, "%.2f", neg.densityGamma),
                 onValueChange = { onChange(settings.copy(negative = neg.copy(densityGamma = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "Black Point",
                 value = neg.blackPoint,
                 valueRange = -50f..50f,
                 valueText = "${neg.blackPoint.roundToInt()}",
                 onValueChange = { onChange(settings.copy(negative = neg.copy(blackPoint = it))) }
             )
-            ToolboxSliderRow(
+            StudioSliderRow(
                 label = "White Point",
                 value = neg.whitePoint,
                 valueRange = -50f..50f,
@@ -1094,14 +1094,14 @@ internal fun NegativeSection(
                 onValueChange = { onChange(settings.copy(negative = neg.copy(whitePoint = it))) }
             )
             if (!neg.isMonochrome) {
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Warmth",
                     value = neg.warmth,
                     valueRange = -100f..100f,
                     valueText = "${neg.warmth.roundToInt()}",
                     onValueChange = { onChange(settings.copy(negative = neg.copy(warmth = it))) }
                 )
-                ToolboxSliderRow(
+                StudioSliderRow(
                     label = "Tint",
                     value = neg.tint,
                     valueRange = -100f..100f,

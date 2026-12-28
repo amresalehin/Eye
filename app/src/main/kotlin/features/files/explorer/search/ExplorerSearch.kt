@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
+import com.amresalehin.emre.search.FuzzySearchMatcher
 import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Locale

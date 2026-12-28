@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -69,12 +69,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.bookmarks.WebClipResult
-import com.amresalehin.emregallery.bookmarks.WebClipperEngine
-import com.amresalehin.emregallery.core.ui.EmreTheme
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.bookmarks.WebClipResult
+import com.amresalehin.emre.bookmarks.WebClipperEngine
+import com.amresalehin.emre.core.ui.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -82,8 +82,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.ai.indexing.service.*
-import com.amresalehin.emregallery.gallery.viewer.pip.*
+import com.amresalehin.emre.ai.indexing.service.*
+import com.amresalehin.emre.gallery.viewer.pip.*
 
 /**
  * Dedicated translucent Android share-sheet target for Webclipping to Vault.

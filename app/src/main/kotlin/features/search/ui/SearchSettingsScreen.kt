@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee

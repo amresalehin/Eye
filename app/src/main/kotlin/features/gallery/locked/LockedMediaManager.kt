@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.locked
+package com.amresalehin.emre.gallery.locked
 
 import android.content.ContentValues
 import android.content.Context
@@ -9,7 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
-import com.amresalehin.emregallery.AppNotifications
+import com.amresalehin.emre.AppNotifications
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,8 +22,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.media.VideoThumbnailExtractor
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.VideoThumbnailExtractor
 
 data class VaultLockResult(
     val lockedItems: List<MediaItem>,

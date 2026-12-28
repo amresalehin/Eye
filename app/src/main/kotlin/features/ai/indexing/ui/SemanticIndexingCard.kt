@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -26,21 +26,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.people.ui.IndexingCardAction
-import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.people.ui.IndexingCardAction
+import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 
 @Composable
 private fun SemanticSearchIcon(
@@ -532,7 +532,7 @@ fun SemanticIndexingCard(
 
                     val normalizedSemanticSelected = remember(semanticState.selectedFolders) {
                         semanticState.selectedFolders.mapTo(HashSet()) {
-                            com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(it)
+                            com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(it)
                         }
                     }
                     CenteredScrollablePillRow(
@@ -540,7 +540,7 @@ fun SemanticIndexingCard(
                         spacing = 8.dp
                     ) {
                         availableFolders.forEach { folder ->
-                            val normalizedPath = com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(folder.path)
+                            val normalizedPath = com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings.normalizeFolderPath(folder.path)
                             val selected = !semanticState.isAllFolders && normalizedPath in normalizedSemanticSelected
                             SemanticFolderChip(
                                 label = folder.name,

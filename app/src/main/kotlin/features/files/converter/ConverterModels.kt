@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import androidx.compose.runtime.Immutable
 import java.util.zip.Deflater
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 enum class ConvertCategory(val label: String) {
     IMAGE("Image"),

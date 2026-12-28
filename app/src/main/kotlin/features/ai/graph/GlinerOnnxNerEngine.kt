@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
-import com.amresalehin.emregallery.ai.embeddings.HuggingFaceTokenizer
+import com.amresalehin.emre.ai.embeddings.HuggingFaceTokenizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -172,7 +172,7 @@ object GlinerOnnxNerEngine {
                 connectTimeout = 20_000
                 readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "EmreGallery/1.0")
+                setRequestProperty("User-Agent", "Emre/1.0")
             }
             try {
                 val code = conn.responseCode

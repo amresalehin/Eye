@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
-import com.amresalehin.emregallery.core.ui.LocalEmreGalleryDarkTheme
+import com.amresalehin.emre.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.LocalEmreDarkTheme
 
 import android.graphics.Bitmap
 import android.media.MediaPlayer
@@ -70,20 +70,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.files.rclone.RcloneEngine
+import com.amresalehin.emre.files.rclone.RcloneEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.formatBytes
-import com.amresalehin.emregallery.core.media.formatDuration
-import com.amresalehin.emregallery.core.ui.EmreMicIcon
-import com.amresalehin.emregallery.core.ui.rememberVoiceInputController
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollStateScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.media.formatBytes
+import com.amresalehin.emre.core.media.formatDuration
+import com.amresalehin.emre.core.ui.EmreMicIcon
+import com.amresalehin.emre.core.ui.rememberVoiceInputController
+import com.amresalehin.emre.gallery.home.HomeFastScrollStateScrollbar
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 private const val HEX_PAGE_SIZE = 4096
 private val FLOATING_TOP_BAR_CLEARANCE = 72.dp
@@ -239,16 +239,16 @@ fun FileViewerScreen(
                                     .lowercase(Locale.ROOT)
                                 if (extLower == "md" || extLower == "markdown") {
                                     runCatching {
-                                        com.amresalehin.emregallery.notes.KnowledgeLinkStore
+                                        com.amresalehin.emre.notes.KnowledgeLinkStore
                                             .getInstance(context.applicationContext)
                                             .syncLinksFromText(
-                                                sourceUri = com.amresalehin.emregallery.notes.KnowledgeUri.forNote(entry.path),
+                                                sourceUri = com.amresalehin.emre.notes.KnowledgeUri.forNote(entry.path),
                                                 text = updated
                                             )
-                                        com.amresalehin.emregallery.notes.KnowledgeLinkEvents.notifyChanged()
+                                        com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged()
                                     }
                                 }
-                                com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer.indexSingleFileAsync(
+                                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.indexSingleFileAsync(
                                     context = context.applicationContext,
                                     file = File(entry.path)
                                 )
@@ -645,7 +645,7 @@ private fun PdfViewerContent(
             else -> formatBytes(entry.sizeBytes)
         },
         onBack = onBack,
-        backgroundColor = if (LocalEmreGalleryDarkTheme.current) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerLow,
+        backgroundColor = if (LocalEmreDarkTheme.current) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerLow,
         showChrome = showControls,
         topActions = {
             IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {

@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
-import com.amresalehin.emregallery.files.explorer.FileContentSearchEngine
-import com.amresalehin.emregallery.files.explorer.FileEntry
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeDocumentBuilder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.speech.SpeechToTextEngine
-import com.amresalehin.emregallery.ai.speech.SpeechToTextSettings
+import com.amresalehin.emre.files.explorer.FileContentSearchEngine
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.speech.SpeechToTextEngine
+import com.amresalehin.emre.ai.speech.SpeechToTextSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,10 +16,10 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.io.File
-import com.amresalehin.emregallery.ai.graph.KnowledgeGraphExtractor
-import com.amresalehin.emregallery.ai.research.ResearchContentChunker
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.graph.KnowledgeGraphExtractor
+import com.amresalehin.emre.ai.research.ResearchContentChunker
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 /** Single-file, directory, and multi-root document ingestion into [MediaKnowledgeStore]. */
 internal object UnifiedKnowledgeFileIndexer {
@@ -197,7 +197,7 @@ internal object UnifiedKnowledgeFileIndexer {
         appCtx: Context,
         file: File,
         isVaultRoot: Boolean,
-        profile: com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile,
+        profile: com.amresalehin.emre.ai.embeddings.SemanticModelProfile,
         knowledgeStore: MediaKnowledgeStore,
         existingHashLookup: (String) -> String?,
         existingFingerprintLookup: (String) -> String? = { null },

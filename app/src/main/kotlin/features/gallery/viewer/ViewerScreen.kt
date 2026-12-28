@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.viewer
+package com.amresalehin.emre.gallery.viewer
 
 import android.app.Activity
 import android.graphics.Rect
@@ -26,12 +26,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import com.amresalehin.emregallery.gallery.viewer.pip.PipPlaybackSession
-import com.amresalehin.emregallery.gallery.viewer.pip.PlayerPipActivity
-import com.amresalehin.emregallery.gallery.viewer.pip.supportsPictureInPicture
-import com.amresalehin.emregallery.gallery.viewer.pip.displayOrientedVideoDimensions
-import com.amresalehin.emregallery.gallery.viewer.pip.resolvePictureInPictureVideoGeometry
-import com.amresalehin.emregallery.core.catalog.StoryGroup
+import com.amresalehin.emre.gallery.viewer.pip.PipPlaybackSession
+import com.amresalehin.emre.gallery.viewer.pip.PlayerPipActivity
+import com.amresalehin.emre.gallery.viewer.pip.supportsPictureInPicture
+import com.amresalehin.emre.gallery.viewer.pip.displayOrientedVideoDimensions
+import com.amresalehin.emre.gallery.viewer.pip.resolvePictureInPictureVideoGeometry
+import com.amresalehin.emre.core.catalog.StoryGroup
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -90,10 +90,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaItem
 import android.graphics.RectF
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
+import com.amresalehin.emre.people.engine.FaceImageDecoder
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -117,18 +117,18 @@ import android.provider.MediaStore
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import com.amresalehin.emregallery.files.explorer.ClipboardOperation
-import com.amresalehin.emregallery.files.explorer.ConflictPolicy
-import com.amresalehin.emregallery.files.explorer.FileClipboard
-import com.amresalehin.emregallery.files.explorer.FileExplorerEngine
+import com.amresalehin.emre.files.explorer.ClipboardOperation
+import com.amresalehin.emre.files.explorer.ConflictPolicy
+import com.amresalehin.emre.files.explorer.FileClipboard
+import com.amresalehin.emre.files.explorer.FileExplorerEngine
 import java.io.File
 import java.io.FileOutputStream
-import com.amresalehin.emregallery.core.media.ThumbnailBoundsTracker
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.gallery.collections.ViewerPhotoStackStrip
-import com.amresalehin.emregallery.people.ui.ViewerFaceBoxesOverlay
-import com.amresalehin.emregallery.people.ui.ViewerOverlayFace
+import com.amresalehin.emre.core.media.ThumbnailBoundsTracker
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.gallery.collections.ViewerPhotoStackStrip
+import com.amresalehin.emre.people.ui.ViewerFaceBoxesOverlay
+import com.amresalehin.emre.people.ui.ViewerOverlayFace
 
 /**
  * Returns true when a media item's vertical axis is its longer axis.
@@ -218,7 +218,7 @@ fun ViewerScreen(
     }
 
     val viewerPrefsRepo = remember(context) {
-        com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context.applicationContext)
+        com.amresalehin.emre.core.preferences.PreferencesRepository.getInstance(context.applicationContext)
     }
     val viewerPhotoStacksEnabled by viewerPrefsRepo.photoStacksEnabled.collectAsState(initial = false)
     val viewerUnstackedStackIds by viewerPrefsRepo.unstackedStackIds.collectAsState(initial = emptySet())
@@ -226,7 +226,7 @@ fun ViewerScreen(
     val viewerFavourites by viewerPrefsRepo.favourites.collectAsState(initial = emptySet())
     var localBinnedStackUris by remember(items) { mutableStateOf<Set<String>>(emptySet()) }
     var viewerStackVisualSignals by remember {
-        mutableStateOf(com.amresalehin.emregallery.gallery.collections.PhotoStackSignalStore.peekCachedSignals())
+        mutableStateOf(com.amresalehin.emre.gallery.collections.PhotoStackSignalStore.peekCachedSignals())
     }
     LaunchedEffect(hasCompletedEnterTransition, viewerPhotoStacksEnabled, items, localBinnedStackUris, storyGroups) {
         if (!hasCompletedEnterTransition) return@LaunchedEffect
@@ -234,7 +234,7 @@ fun ViewerScreen(
         if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
             return@LaunchedEffect
         }
-        val loaded = com.amresalehin.emregallery.gallery.collections.PhotoStackSignalStore.loadSignalsForMedia(
+        val loaded = com.amresalehin.emre.gallery.collections.PhotoStackSignalStore.loadSignalsForMedia(
             context = context,
             media = eligibleItems,
             onProgressiveUpdate = { partial -> viewerStackVisualSignals = partial }
@@ -242,7 +242,7 @@ fun ViewerScreen(
         viewerStackVisualSignals = loaded
     }
     val viewerStackProjection by produceState(
-        initialValue = com.amresalehin.emregallery.gallery.collections.StackedMediaProjection(items, emptyMap(), emptyMap()),
+        initialValue = com.amresalehin.emre.gallery.collections.StackedMediaProjection(items, emptyMap(), emptyMap()),
         hasCompletedEnterTransition,
         items,
         localBinnedStackUris,
@@ -257,9 +257,9 @@ fun ViewerScreen(
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
             if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
-                com.amresalehin.emregallery.gallery.collections.StackedMediaProjection(eligibleItems, emptyMap(), emptyMap())
+                com.amresalehin.emre.gallery.collections.StackedMediaProjection(eligibleItems, emptyMap(), emptyMap())
             } else {
-                com.amresalehin.emregallery.gallery.collections.PhotoStackEngine.project(
+                com.amresalehin.emre.gallery.collections.PhotoStackEngine.project(
                     sortedMedia = eligibleItems,
                     unstackedIds = viewerUnstackedStackIds,
                     customTopPicks = viewerStackTopPicks,
@@ -281,10 +281,10 @@ fun ViewerScreen(
     var sessionPlayIntent by remember { mutableStateOf(true) }
 
     val isRemoteStream = remember(item.uri) {
-        com.amresalehin.emregallery.files.rclone.RcloneServeManager.isLocalStreamUri(item.uri)
+        com.amresalehin.emre.files.rclone.RcloneServeManager.isLocalStreamUri(item.uri)
     }
     val isAudioItem = remember(item.uri, item.name, item.mimeType) {
-        com.amresalehin.emregallery.core.media.MediaClassifier.isAudioMimeOrUri(item.mimeType, item.name.ifBlank { item.uri })
+        com.amresalehin.emre.core.media.MediaClassifier.isAudioMimeOrUri(item.mimeType, item.name.ifBlank { item.uri })
     }
     val isPlayableMedia = item.isVideo || isAudioItem
 
@@ -425,7 +425,7 @@ fun ViewerScreen(
     var isCurrentZoomed by remember { mutableStateOf(false) }
 
     // Smart dynamic on-photo OCR text selection overlay state
-    var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emregallery.ai.ocr.OcrTextBox>>(emptyList()) }
+    var viewerTextBoxes by remember(item.uri) { mutableStateOf<List<com.amresalehin.emre.ai.ocr.OcrTextBox>>(emptyList()) }
     var isTextSelectionActive by remember(item.uri) { mutableStateOf(false) }
     var isScanningTextForOverlay by remember(item.uri) { mutableStateOf(false) }
     var selectedTextBoxIndices by remember(item.uri) { mutableStateOf<Set<Int>>(emptySet()) }
@@ -439,19 +439,19 @@ fun ViewerScreen(
         }
         val targetUri = item.uri
         val (cachedBoxes, hasCompletedScan) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val results = com.amresalehin.emregallery.ai.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(targetUri))
-            val resolvedEngine = com.amresalehin.emregallery.ai.ocr.OcrEngine.fromId(defaultOcrEngine)
+            val results = com.amresalehin.emre.ai.ocr.TesseractOcr.readCachedResults(context, android.net.Uri.parse(targetUri))
+            val resolvedEngine = com.amresalehin.emre.ai.ocr.OcrEngine.fromId(defaultOcrEngine)
             val preferredEngine = resolvedEngine.id
             val activeLanguages = when (resolvedEngine) {
-                com.amresalehin.emregallery.ai.ocr.OcrEngine.PP_OCRV5 -> defaultPpOcrScriptPacks
-                com.amresalehin.emregallery.ai.ocr.OcrEngine.GOOGLE_ML_KIT -> defaultMlKitLanguages
-                com.amresalehin.emregallery.ai.ocr.OcrEngine.TESSERACT -> defaultOcrLanguages
-                com.amresalehin.emregallery.ai.ocr.OcrEngine.DEEP_READ_VLM -> emptySet()
+                com.amresalehin.emre.ai.ocr.OcrEngine.PP_OCRV5 -> defaultPpOcrScriptPacks
+                com.amresalehin.emre.ai.ocr.OcrEngine.GOOGLE_ML_KIT -> defaultMlKitLanguages
+                com.amresalehin.emre.ai.ocr.OcrEngine.TESSERACT -> defaultOcrLanguages
+                com.amresalehin.emre.ai.ocr.OcrEngine.VLM_OCR -> emptySet()
             }
             val engineMatches = results.filter { it.engine.equals(preferredEngine, ignoreCase = true) && it.hasBoxes }
             val activeMatches = if (activeLanguages.isNotEmpty()) {
                 engineMatches.filter { res ->
-                    val modelMatches = resolvedEngine != com.amresalehin.emregallery.ai.ocr.OcrEngine.TESSERACT ||
+                    val modelMatches = resolvedEngine != com.amresalehin.emre.ai.ocr.OcrEngine.TESSERACT ||
                         res.modelId.equals(defaultOcrModel, ignoreCase = true)
                     modelMatches && activeLanguages.any { it.equals(res.languageCode, ignoreCase = true) }
                 }
@@ -462,14 +462,14 @@ fun ViewerScreen(
                 activeMatches.isNotEmpty() -> activeMatches
                 engineMatches.isNotEmpty() -> engineMatches
                 else -> {
-                    val ppMatches = results.filter { it.engine == com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
+                    val ppMatches = results.filter { it.engine == com.amresalehin.emre.ai.ocr.PpOcrV5Engine.ENGINE_ID && it.hasBoxes }
                     if (ppMatches.isNotEmpty()) ppMatches else results.filter { it.hasBoxes }
                 }
             }
-            val merged = com.amresalehin.emregallery.ai.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(boxPool)
+            val merged = com.amresalehin.emre.ai.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(boxPool)
             val scannedBefore = results.any {
-                it.status == com.amresalehin.emregallery.ai.ocr.OcrResultStatus.SUCCESS ||
-                    it.status == com.amresalehin.emregallery.ai.ocr.OcrResultStatus.EMPTY
+                it.status == com.amresalehin.emre.ai.ocr.OcrResultStatus.SUCCESS ||
+                    it.status == com.amresalehin.emre.ai.ocr.OcrResultStatus.EMPTY
             }
             merged to scannedBefore
         }
@@ -493,17 +493,17 @@ fun ViewerScreen(
         val detectedBoxes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             try {
                 val uri = android.net.Uri.parse(targetUri)
-                val resolvedEngine = com.amresalehin.emregallery.ai.ocr.OcrEngine.fromId(defaultOcrEngine)
-                val usePpOcr = resolvedEngine == com.amresalehin.emregallery.ai.ocr.OcrEngine.PP_OCRV5 &&
-                    com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
-                        .all { com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
+                val resolvedEngine = com.amresalehin.emre.ai.ocr.OcrEngine.fromId(defaultOcrEngine)
+                val usePpOcr = resolvedEngine == com.amresalehin.emre.ai.ocr.OcrEngine.PP_OCRV5 &&
+                    com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
+                        .all { com.amresalehin.emre.ai.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
                 val recognized = if (usePpOcr) {
-                    com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
+                    com.amresalehin.emre.ai.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
                 } else {
-                    com.amresalehin.emregallery.ai.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                    com.amresalehin.emre.ai.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
                 }
-                com.amresalehin.emregallery.ai.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
-                com.amresalehin.emregallery.ai.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(recognized)
+                com.amresalehin.emre.ai.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
+                com.amresalehin.emre.ai.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(recognized)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 emptyList()
@@ -524,7 +524,7 @@ fun ViewerScreen(
     }
     LaunchedEffect(item.uri, isPlayableMedia) {
         if (isPlayableMedia) return@LaunchedEffect
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.mutatedUris.collect { mutatedUri ->
             if (mutatedUri == null || mutatedUri == item.uri) {
                 loadViewerTextBoxesForCurrentItem(allowAutoDetect = false)
             }
@@ -547,26 +547,26 @@ fun ViewerScreen(
                     val (detectedBoxes, fellBackToMlKit) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         try {
                             val uri = android.net.Uri.parse(targetUri)
-                            val resolvedEngine = com.amresalehin.emregallery.ai.ocr.OcrEngine.fromId(defaultOcrEngine)
-                            val wantsPpOcr = resolvedEngine == com.amresalehin.emregallery.ai.ocr.OcrEngine.PP_OCRV5
+                            val resolvedEngine = com.amresalehin.emre.ai.ocr.OcrEngine.fromId(defaultOcrEngine)
+                            val wantsPpOcr = resolvedEngine == com.amresalehin.emre.ai.ocr.OcrEngine.PP_OCRV5
                             val usePpOcr = wantsPpOcr &&
-                                com.amresalehin.emregallery.ai.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
-                                    .all { com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
+                                com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack.resolveSelection(defaultPpOcrScriptPacks)
+                                    .all { com.amresalehin.emre.ai.ocr.PpOcrV5ModelManager.isPackReady(context, it) }
                             val recognized = when {
-                                usePpOcr -> com.amresalehin.emregallery.ai.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
-                                resolvedEngine == com.amresalehin.emregallery.ai.ocr.OcrEngine.TESSERACT -> {
-                                    val tessModel = com.amresalehin.emregallery.ai.ocr.TesseractModel.fromId(defaultOcrModel)
+                                usePpOcr -> com.amresalehin.emre.ai.ocr.PpOcrV5Engine.recognizeResults(context, uri, defaultPpOcrScriptPacks)
+                                resolvedEngine == com.amresalehin.emre.ai.ocr.OcrEngine.TESSERACT -> {
+                                    val tessModel = com.amresalehin.emre.ai.ocr.TesseractModel.fromId(defaultOcrModel)
                                     val tessLangs = defaultOcrLanguages.toList().ifEmpty { listOf("eng") }
-                                    com.amresalehin.emregallery.ai.ocr.TesseractOcr.recognizeResults(context, uri, tessLangs, tessModel)
+                                    com.amresalehin.emre.ai.ocr.TesseractOcr.recognizeResults(context, uri, tessLangs, tessModel)
                                 }
-                                else -> com.amresalehin.emregallery.ai.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
+                                else -> com.amresalehin.emre.ai.ocr.MlKitOcr.recognizeResults(context, uri, defaultMlKitLanguages)
                             }
-                            com.amresalehin.emregallery.ai.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
-                            val mergedBoxes = com.amresalehin.emregallery.ai.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(recognized)
+                            com.amresalehin.emre.ai.ocr.TesseractOcr.saveCachedResults(context, uri, recognized)
+                            val mergedBoxes = com.amresalehin.emre.ai.ocr.OcrMultilingualMerger.mergeMultilingualBoxes(recognized)
                             mergedBoxes to (wantsPpOcr && !usePpOcr)
                         } catch (e: Exception) {
                             if (e is kotlinx.coroutines.CancellationException) throw e
-                            emptyList<com.amresalehin.emregallery.ai.ocr.OcrTextBox>() to false
+                            emptyList<com.amresalehin.emre.ai.ocr.OcrTextBox>() to false
                         }
                     }
                     if (latestTextItemUri == targetUri) {
@@ -767,7 +767,7 @@ fun ViewerScreen(
     if (isStoryMode) {
         val currentMediaList = currentStoryItems
         val currentActiveItem = currentMediaList.getOrNull(pagerState.currentPage) ?: item
-        val isCurrentItemVideo = currentActiveItem.isVideo || com.amresalehin.emregallery.core.media.MediaClassifier.isAudioMimeOrUri(
+        val isCurrentItemVideo = currentActiveItem.isVideo || com.amresalehin.emre.core.media.MediaClassifier.isAudioMimeOrUri(
             currentActiveItem.mimeType,
             currentActiveItem.name.ifBlank { currentActiveItem.uri }
         )
@@ -1002,7 +1002,7 @@ fun ViewerScreen(
                 val isCurrent = pageIndex == pagerState.currentPage
                 val currentBounds: androidx.compose.ui.geometry.Rect? = targetBounds
 
-                val isCurrentAudio = com.amresalehin.emregallery.core.media.MediaClassifier.isAudioMimeOrUri(
+                val isCurrentAudio = com.amresalehin.emre.core.media.MediaClassifier.isAudioMimeOrUri(
                     currentItem.mimeType,
                     currentItem.name.ifBlank { currentItem.uri }
                 )
@@ -1795,7 +1795,7 @@ private fun ZoomableMediaItem(
     targetBounds: androidx.compose.ui.geometry.Rect? = null,
     dismissOffsetYProvider: () -> Float = { 0f },
     isVideoSurfaceReady: Boolean = true,
-    textSelectionBoxes: List<com.amresalehin.emregallery.ai.ocr.OcrTextBox> = emptyList(),
+    textSelectionBoxes: List<com.amresalehin.emre.ai.ocr.OcrTextBox> = emptyList(),
     selectedTextBoxIndices: Set<Int> = emptySet(),
     isTextSelectionActive: Boolean = false,
     onToggleTextBox: (Int) -> Unit = {},
@@ -2551,13 +2551,13 @@ private fun Context.findActivity(): Activity? {
 
 private fun resolveSafeExternalViewerUri(context: Context, item: MediaItem): Uri? {
     val parsed = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return null
-    if (com.amresalehin.emregallery.gallery.locked.VaultCrypto.isVaultUri(context, parsed)) {
+    if (com.amresalehin.emre.gallery.locked.VaultCrypto.isVaultUri(context, parsed)) {
         return null
     }
     return if (parsed.scheme.equals("file", ignoreCase = true) || parsed.scheme.isNullOrBlank()) {
         val path = if (parsed.scheme.isNullOrBlank()) item.uri else parsed.path
         val file = path?.let(::File)?.takeIf { it.exists() } ?: return null
-        com.amresalehin.emregallery.files.explorer.FileExplorerHardening.safeGetShareableUri(context, file)
+        com.amresalehin.emre.files.explorer.FileExplorerHardening.safeGetShareableUri(context, file)
     } else {
         parsed
     }
@@ -2573,7 +2573,7 @@ private fun shareMediaItem(context: Context, item: MediaItem) {
         context.startActivity(
             Intent.createChooser(
                 Intent(Intent.ACTION_SEND).apply {
-                    type = item.mimeType ?: com.amresalehin.emregallery.core.media.MediaClassifier.resolveLocalMediaMimeType(item.name.ifBlank { item.uri }).mimeType
+                    type = item.mimeType ?: com.amresalehin.emre.core.media.MediaClassifier.resolveLocalMediaMimeType(item.name.ifBlank { item.uri }).mimeType
                     putExtra(Intent.EXTRA_STREAM, shareUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 },
@@ -2624,7 +2624,7 @@ private suspend fun shareRemoteStreamMediaItem(context: Context, item: MediaItem
         return
     }
 
-    val shareUri = com.amresalehin.emregallery.files.explorer.FileExplorerHardening.safeGetShareableUri(context, cachedFile)
+    val shareUri = com.amresalehin.emre.files.explorer.FileExplorerHardening.safeGetShareableUri(context, cachedFile)
     if (shareUri == null) {
         Toast.makeText(context, "Could not prepare shareable link", Toast.LENGTH_SHORT).show()
         return
@@ -2633,7 +2633,7 @@ private suspend fun shareRemoteStreamMediaItem(context: Context, item: MediaItem
         context.startActivity(
             Intent.createChooser(
                 Intent(Intent.ACTION_SEND).apply {
-                    type = item.mimeType ?: com.amresalehin.emregallery.core.media.MediaClassifier.resolveLocalMediaMimeType(item.name.ifBlank { cachedFile.name }).mimeType
+                    type = item.mimeType ?: com.amresalehin.emre.core.media.MediaClassifier.resolveLocalMediaMimeType(item.name.ifBlank { cachedFile.name }).mimeType
                     putExtra(Intent.EXTRA_STREAM, shareUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 },

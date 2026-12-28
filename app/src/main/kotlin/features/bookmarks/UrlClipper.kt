@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.KnowledgeVaultManager
 
 internal object WebClipperUrlClipper : WebClipperUrlClippingContract {
 

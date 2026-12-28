@@ -1,12 +1,12 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import kotlinx.coroutines.flow.update
-import com.amresalehin.emregallery.notes.KnowledgeKind
-import com.amresalehin.emregallery.notes.KnowledgeLinkType
-import com.amresalehin.emregallery.notes.KnowledgeUri
-import com.amresalehin.emregallery.notes.ParsedLink
+import com.amresalehin.emre.notes.KnowledgeKind
+import com.amresalehin.emre.notes.KnowledgeLinkType
+import com.amresalehin.emre.notes.KnowledgeUri
+import com.amresalehin.emre.notes.ParsedLink
 
 /** Photo EXIF, visual entity, document graph ingestion and orphan pruning for [KnowledgeGraphStore]. */
 internal class KnowledgeGraphIngestionDao(

@@ -1,16 +1,16 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.ai.rag.AskEmrePromptProfile
-import com.amresalehin.emregallery.ai.rag.KnowledgeIndexingConfig
-import com.amresalehin.emregallery.ai.rag.KnowledgeIndexingSettings
-import com.amresalehin.emregallery.ai.rag.VaultAiRequestDraft
-import com.amresalehin.emregallery.ai.rag.VaultGroundedQaEngine
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.ai.rag.AskEmrePromptProfile
+import com.amresalehin.emre.ai.rag.KnowledgeIndexingConfig
+import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.rag.VaultAiRequestDraft
+import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.client.*
 
 class AskEmreRequestPayloadTest {
 

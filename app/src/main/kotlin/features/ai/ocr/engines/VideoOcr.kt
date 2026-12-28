@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -136,7 +136,7 @@ object VideoOcrTextMerger {
  * - Google ML Kit (`google_mlkit`)
  * - PP-OCRv5 Mobile (`pp_ocrv5`)
  * - Tesseract (`tesseract` Fast/Best)
- * - Deep Read VLM (`deep_read_vlm`)
+ * - VLM OCR (`deep_read_vlm`)
  *
  * Samples representative frames with [MediaMetadataRetriever], runs the selected engine's
  * bitmap recognizer on each frame while immediately recycling bitmaps to bound peak memory,
@@ -160,7 +160,7 @@ object VideoOcrRecognizer {
             tesseractModel = tesseractModel,
             vlmOcrModel = vlmOcrModel
         )
-        val maxFrames = if (resolvedEngine == OcrEngine.DEEP_READ_VLM) {
+        val maxFrames = if (resolvedEngine == OcrEngine.VLM_OCR) {
             VideoOcrFrameSamplingPolicy.MAX_DEEP_READ_FRAMES
         } else {
             VideoOcrFrameSamplingPolicy.MAX_SAMPLED_FRAMES
@@ -251,10 +251,10 @@ object VideoOcrRecognizer {
         tesseractModel: TesseractModel = TesseractModel.FAST,
         vlmOcrModel: VlmOcrModel = VlmOcrModel.DEFAULT
     ): List<OcrLanguageResult> = when (engine) {
-        OcrEngine.DEEP_READ_VLM -> listOf(
+        OcrEngine.VLM_OCR -> listOf(
             OcrLanguageResult(
                 languageCode = VlmOcrEngine.LANGUAGE_CODE,
-                languageName = "Deep Read (${vlmOcrModel.shortName})",
+                languageName = "VLM OCR (${vlmOcrModel.shortName})",
                 engine = VlmOcrEngine.ENGINE_ID,
                 status = OcrResultStatus.EMPTY,
                 modelId = vlmOcrModel.id
@@ -374,7 +374,7 @@ object VideoOcrRecognizer {
         tesseractModel: TesseractModel,
         vlmOcrModel: VlmOcrModel
     ): List<OcrLanguageResult> = when (engine) {
-        OcrEngine.DEEP_READ_VLM -> listOf(
+        OcrEngine.VLM_OCR -> listOf(
             VlmOcrEngine.recognizeDocument(
                 context = context,
                 bitmap = bitmap,

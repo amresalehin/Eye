@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import android.net.Uri

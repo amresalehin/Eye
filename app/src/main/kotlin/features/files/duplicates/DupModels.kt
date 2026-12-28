@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.files.duplicates
+package com.amresalehin.emre.files.duplicates
 
 import android.system.Os
 import androidx.compose.runtime.Immutable
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.DuplicateGroup
-import com.amresalehin.emregallery.files.explorer.FileCategory
-import com.amresalehin.emregallery.files.explorer.FileEntry
-import com.amresalehin.emregallery.files.converter.*
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.explorer.DuplicateGroup
+import com.amresalehin.emre.files.explorer.FileCategory
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.files.converter.*
+import com.amresalehin.emre.files.disktree.*
 
 enum class CleanupScanMode(val label: String, val isGrouped: Boolean) {
     DUPLICATES("Duplicates", true),

@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.files.converter
+package com.amresalehin.emre.files.converter
 
 import java.io.File
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emregallery.files.disktree.*
-import com.amresalehin.emregallery.files.duplicates.*
+import com.amresalehin.emre.files.disktree.*
+import com.amresalehin.emre.files.duplicates.*
 
 /**
  * Format extension registry, quick presets, smart batch target resolution,

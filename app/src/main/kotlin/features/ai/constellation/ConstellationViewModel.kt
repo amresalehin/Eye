@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.ai.constellation
+package com.amresalehin.emre.ai.constellation
 
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,11 +18,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.ai.embeddings.*
+import com.amresalehin.emre.ai.embeddings.*
 
 /**
  * Preserved compatibility cache hook cleared during backup/restore by
- * [com.amresalehin.emregallery.backup.AiBackupManager].
+ * [com.amresalehin.emre.backup.AiBackupManager].
  */
 internal object ConstellationOverviewSnapshotCache {
     private const val PREFS_NAME = "knowledge_overview_snapshot_cache"
@@ -67,11 +67,11 @@ data class ConstellationUiState(
     val searchMatchScores: Map<String, Float> = emptyMap(),
     val focusedNeighbors: List<SimilarPhotoNeighbor> = emptyList(),
     val layoutMode: ConstellationLayoutMode = ConstellationLayoutMode.VISUAL_SIMILARITY,
-    val spatialNodes: List<com.amresalehin.emregallery.ai.graph.SpatialGraphNode> = emptyList(),
-    val spatialEdges: List<com.amresalehin.emregallery.ai.graph.GraphRelation> = emptyList(),
-    val spatialBucketTargets: Map<String, com.amresalehin.emregallery.ai.graph.TimeBucketCameraTarget> = emptyMap(),
-    val pendingCameraTarget: com.amresalehin.emregallery.ai.graph.TimeBucketCameraTarget? = null,
-    val focusedGraphNeighbors: List<com.amresalehin.emregallery.ai.graph.GraphNeighborHit> = emptyList()
+    val spatialNodes: List<com.amresalehin.emre.ai.graph.SpatialGraphNode> = emptyList(),
+    val spatialEdges: List<com.amresalehin.emre.ai.graph.GraphRelation> = emptyList(),
+    val spatialBucketTargets: Map<String, com.amresalehin.emre.ai.graph.TimeBucketCameraTarget> = emptyMap(),
+    val pendingCameraTarget: com.amresalehin.emre.ai.graph.TimeBucketCameraTarget? = null,
+    val focusedGraphNeighbors: List<com.amresalehin.emre.ai.graph.GraphNeighborHit> = emptyList()
 )
 
 class ConstellationViewModel(application: Application) : AndroidViewModel(application) {
@@ -557,17 +557,17 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
 
     fun refreshTimeDepthGraph(
         focusedNodeId: String? = activeFocusedUri,
-        granularity: com.amresalehin.emregallery.ai.graph.TimeBucketGranularity =
-            com.amresalehin.emregallery.ai.graph.TimeBucketGranularity.MONTH
+        granularity: com.amresalehin.emre.ai.graph.TimeBucketGranularity =
+            com.amresalehin.emre.ai.graph.TimeBucketGranularity.MONTH
     ) {
         timeDepthJob?.cancel()
         timeDepthJob = viewModelScope.launch {
             try {
                 val snap = withContext(Dispatchers.Default) {
-                    val kg = com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
+                    val kg = com.amresalehin.emre.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
                     val entities = kg.getAllEntities(limit = 0)
                     val relations = kg.getAllRelations(limit = 0)
-                    com.amresalehin.emregallery.ai.graph.TimeDepthGraphLayout.buildLayout(
+                    com.amresalehin.emre.ai.graph.TimeDepthGraphLayout.buildLayout(
                         entities = entities,
                         relations = relations,
                         focusedNodeId = focusedNodeId,
@@ -576,7 +576,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                 }
                 val graphNeighbors = if (!focusedNodeId.isNullOrBlank()) {
                     withContext(Dispatchers.IO) {
-                        com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
+                        com.amresalehin.emre.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
                             .getNeighborhood(listOf(focusedNodeId), maxDepth = 1, maxNodes = 24)
                     }
                 } else {
@@ -605,17 +605,17 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     fun navigateToTarget(expression: String) {
         val trimmed = expression.trim()
         if (trimmed.isEmpty()) return
-        val range = com.amresalehin.emregallery.ai.graph.TemporalQueryParser.scanDateRange(trimmed)
+        val range = com.amresalehin.emre.ai.graph.TemporalQueryParser.scanDateRange(trimmed)
         if (range != null) {
             navigateToTimeExpression(trimmed)
             return
         }
         viewModelScope.launch {
-            val kg = com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
+            val kg = com.amresalehin.emre.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
             val matched = withContext(Dispatchers.IO) { kg.findEntitiesByQuery(trimmed, limit = 1).firstOrNull() }
                 ?: return@launch
             val snap = withContext(Dispatchers.Default) {
-                com.amresalehin.emregallery.ai.graph.TimeDepthGraphLayout.buildLayout(
+                com.amresalehin.emre.ai.graph.TimeDepthGraphLayout.buildLayout(
                     entities = kg.getAllEntities(limit = 0),
                     relations = kg.getAllRelations(limit = 0),
                     focusedNodeId = matched.id
@@ -632,7 +632,7 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                     spatialEdges = snap.edges,
                     spatialBucketTargets = snap.bucketTargets,
                     focusedGraphNeighbors = neighbors,
-                    pendingCameraTarget = com.amresalehin.emregallery.ai.graph.TimeBucketCameraTarget(
+                    pendingCameraTarget = com.amresalehin.emre.ai.graph.TimeBucketCameraTarget(
                         bucketKey = matched.label,
                         centerX = spatialMatch.x,
                         centerY = spatialMatch.y,
@@ -645,17 +645,17 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun navigateToTimeExpression(expression: String) {
-        val range = com.amresalehin.emregallery.ai.graph.TemporalQueryParser.scanDateRange(expression) ?: return
+        val range = com.amresalehin.emre.ai.graph.TemporalQueryParser.scanDateRange(expression) ?: return
         viewModelScope.launch {
             if (_uiState.value.spatialBucketTargets.isEmpty()) {
-                val kg = com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
+                val kg = com.amresalehin.emre.ai.graph.KnowledgeGraphStore.getInstance(appCtx)
                 val snap = withContext(Dispatchers.Default) {
-                    com.amresalehin.emregallery.ai.graph.TimeDepthGraphLayout.buildLayout(
+                    com.amresalehin.emre.ai.graph.TimeDepthGraphLayout.buildLayout(
                         entities = kg.getAllEntities(limit = 0),
                         relations = kg.getAllRelations(limit = 0)
                     )
                 }
-                val target = com.amresalehin.emregallery.ai.graph.TimeDepthGraphLayout.resolveCameraTarget(snap, range)
+                val target = com.amresalehin.emre.ai.graph.TimeDepthGraphLayout.resolveCameraTarget(snap, range)
                 _uiState.update {
                     it.copy(
                         layoutMode = ConstellationLayoutMode.TIME_DEPTH_GRAPH,
@@ -666,12 +666,12 @@ class ConstellationViewModel(application: Application) : AndroidViewModel(applic
                     )
                 }
             } else {
-                val current = com.amresalehin.emregallery.ai.graph.SpatialGraphSnapshot(
+                val current = com.amresalehin.emre.ai.graph.SpatialGraphSnapshot(
                     nodes = _uiState.value.spatialNodes,
                     edges = _uiState.value.spatialEdges,
                     bucketTargets = _uiState.value.spatialBucketTargets
                 )
-                val target = com.amresalehin.emregallery.ai.graph.TimeDepthGraphLayout.resolveCameraTarget(current, range)
+                val target = com.amresalehin.emre.ai.graph.TimeDepthGraphLayout.resolveCameraTarget(current, range)
                 _uiState.update {
                     it.copy(
                         layoutMode = ConstellationLayoutMode.TIME_DEPTH_GRAPH,

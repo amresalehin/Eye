@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery
+package com.amresalehin.emre
 
 import android.app.Activity
 import android.content.Intent
@@ -58,19 +58,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emregallery.ai.rag.VaultGroundedQaEngine
-import com.amresalehin.emregallery.ai.rag.VaultQaAnswer
-import com.amresalehin.emregallery.ai.rag.VaultQaTurn
-import com.amresalehin.emregallery.notes.VaultWorkspace
-import com.amresalehin.emregallery.notes.VaultWorkspaceStore
-import com.amresalehin.emregallery.core.ui.EmreTheme
+import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.rag.VaultQaAnswer
+import com.amresalehin.emre.ai.rag.VaultQaTurn
+import com.amresalehin.emre.notes.VaultWorkspace
+import com.amresalehin.emre.notes.VaultWorkspaceStore
+import com.amresalehin.emre.core.ui.EmreTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.amresalehin.emregallery.ai.indexing.service.*
-import com.amresalehin.emregallery.gallery.viewer.pip.*
+import com.amresalehin.emre.ai.indexing.service.*
+import com.amresalehin.emre.gallery.viewer.pip.*
 
 enum class ProcessTextPreset(val label: String, val instruction: String) {
     SUMMARIZE("Summarize", "Summarize the following text concisely into key points:"),

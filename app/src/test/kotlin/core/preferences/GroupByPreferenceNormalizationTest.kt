@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

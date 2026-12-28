@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 /**
  * Shared thresholds, cache TTLs, and limits used across the Files explorer modules.

@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
 import android.content.Context
-import com.amresalehin.emregallery.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiConfig
 import okhttp3.OkHttpClient
 import org.json.JSONObject
-import com.amresalehin.emregallery.ai.chat.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.chat.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Unified custom API client façade.

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
@@ -26,7 +26,7 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.zip.Inflater
 import java.util.zip.ZipFile
-import com.amresalehin.emregallery.files.converter.FileConverterEngine
+import com.amresalehin.emre.files.converter.FileConverterEngine
 
 /**
  * A file matched by searching inside its text/document contents, along with a short

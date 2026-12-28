@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
@@ -16,7 +16,7 @@ import java.nio.LongBuffer
 import java.util.Locale
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.math.exp
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 /**
  * AnythingLLM-style on-device Cross-Encoder Reranker (`Xenova/ms-marco-MiniLM-L-6-v2` INT8 ONNX,
@@ -263,7 +263,7 @@ object OnDeviceReranker {
                 connectTimeout = 20_000
                 readTimeout = 30_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "EmreGallery/1.0")
+                setRequestProperty("User-Agent", "Emre/1.0")
             }
             val code = conn.responseCode
             if (code !in 200..299) {

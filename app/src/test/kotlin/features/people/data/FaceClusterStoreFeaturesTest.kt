@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
-import com.amresalehin.emregallery.ai.settings.AiMediaAnalysis
-import com.amresalehin.emregallery.people.engine.PetDetection
-import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
-import com.amresalehin.emregallery.people.engine.PetSpecies
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.engine.YoloFacePipeline
+import com.amresalehin.emre.people.engine.RawFaceDetection
+import com.amresalehin.emre.ai.settings.AiMediaAnalysis
+import com.amresalehin.emre.people.engine.PetDetection
+import com.amresalehin.emre.people.engine.PetRecognitionEngine
+import com.amresalehin.emre.people.engine.PetSpecies
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFacePipeline
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -688,7 +688,7 @@ class FaceClusterStoreFeaturesTest {
 
     @Test
     fun renameAndSplitPeople_updateCachesInPlaceWithoutInvalidationStorm() {
-        val engineId = com.amresalehin.emregallery.people.engine.YoloFaceConstants.ENGINE_ID
+        val engineId = com.amresalehin.emre.people.engine.YoloFaceConstants.ENGINE_ID
         val embA = FloatArray(128) { i -> if (i == 0) 1f else 0f }
         val embB = FloatArray(128) { i -> if (i == 0) 0.92f else if (i == 1) 0.39f else 0f }
 

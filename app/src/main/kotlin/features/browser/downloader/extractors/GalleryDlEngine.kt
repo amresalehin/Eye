@@ -1,5 +1,5 @@
-package com.amresalehin.emregallery.browser.downloader
-import com.amresalehin.emregallery.core.storage.PythonRuntimeBridge
+package com.amresalehin.emre.browser.downloader
+import com.amresalehin.emre.core.storage.PythonRuntimeBridge
 
 import android.content.Context
 import android.graphics.BitmapFactory
@@ -13,12 +13,12 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import com.amresalehin.emregallery.browser.web.BrowserBlobCaptureStore
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.browser.web.BrowserBlobCaptureStore
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 data class GalleryDlStatus(
     val available: Boolean,
@@ -775,8 +775,8 @@ object GalleryDlEngine {
 
             val userAgent = headers?.get("User-Agent") ?: OkHttpDownloader.DEFAULT_USER_AGENT
             val effectiveCookies = cookies ?: headers?.get("Cookie")
-            val qualityCap = com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context)
-            val audioOnly = com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.isAudioOnlySync(context)
+            val qualityCap = com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.getVideoQualityCapSync(context)
+            val audioOnly = com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.isAudioOnlySync(context)
             val headersJson = run {
                 val json = JSONObject()
                 headers?.forEach { (k, v) -> json.put(k, v) }

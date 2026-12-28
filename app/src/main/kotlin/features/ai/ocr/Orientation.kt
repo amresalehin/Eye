@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
@@ -13,7 +13,7 @@ import kotlin.math.sin
 
 /**
  * Shared page-orientation detection, bitmap rotation, coordinate un-rotation, and oriented
- * quadrilateral helpers used across all OCR engines (PP-OCRv5, ML Kit, Tesseract, Deep Read VLM).
+ * quadrilateral helpers used across all OCR engines (PP-OCRv5, ML Kit, Tesseract, VLM OCR).
  *
  * All bounding boxes persisted in [OcrLanguageResult.boxes] MUST remain in the original
  * EXIF-oriented image coordinate space ([0f, 1f]) so live text selection overlays stay aligned
@@ -249,7 +249,7 @@ object OcrOrientationHelper {
         prioritizeCandidateRotations(forcePreferSideways || isLikelySideways(bitmap))
 
     /**
-     * Lightweight pre-rotation detector for heavy engines like [com.amresalehin.emregallery.ocr.vlm.VlmOcrEngine].
+     * Lightweight pre-rotation detector for heavy engines like [com.amresalehin.emre.ocr.vlm.VlmOcrEngine].
      * Uses a fast ML Kit Latin probe on a downscaled copy (<= 720px) so a sideways or upside-down
      * document is rotated upright *once* before expensive VLM inference.
      * Always fails open to 0° if ML Kit is unavailable.

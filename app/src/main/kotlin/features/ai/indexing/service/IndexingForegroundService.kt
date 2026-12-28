@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.app.Notification
 import android.app.Service
@@ -7,13 +7,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import com.amresalehin.emregallery.ai.indexing.service.IndexingResumeCoordinator
-import com.amresalehin.emregallery.ai.indexing.service.IndexingStateStore
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
+import com.amresalehin.emre.ai.indexing.service.IndexingResumeCoordinator
+import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.people.engine.YoloFaceConstants
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
-import com.amresalehin.emregallery.*
+import com.amresalehin.emre.*
 
 /**
  * Thin Android [Service] shell for background indexing.

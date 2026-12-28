@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import android.graphics.BitmapFactory
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.Locale
 import kotlin.math.min
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.KnowledgeVaultManager
 
 /**
  * Downloads and caches hero and inline Markdown images locally under `<VaultRoot>/clips/assets/<id>/`.

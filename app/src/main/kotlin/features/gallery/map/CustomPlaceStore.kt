@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import kotlin.math.*
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
+import com.amresalehin.emre.search.FuzzySearchMatcher
 
 enum class CustomPlaceShape {
     CIRCLE,

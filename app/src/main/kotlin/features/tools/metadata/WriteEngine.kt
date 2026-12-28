@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.metadata
+package com.amresalehin.emre.metadata
 
 import android.content.ContentValues
 import android.content.Context
@@ -7,9 +7,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
 import org.osmdroid.util.GeoPoint
 import java.io.File
 import java.text.SimpleDateFormat

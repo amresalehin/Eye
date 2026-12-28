@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import androidx.compose.runtime.Immutable
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -194,7 +194,7 @@ private fun fastScrollSortLabel(
     sortOrder: String,
     dateFormat: SimpleDateFormat
 ): String = when {
-    com.amresalehin.emregallery.core.catalog.RandomSortOrder.isRandom(sortOrder) ->
+    com.amresalehin.emre.core.catalog.RandomSortOrder.isRandom(sortOrder) ->
         "Random"
 
     sortOrder.startsWith("name_") ->
@@ -478,8 +478,8 @@ fun groupMediaByFolder(media: List<MediaItem>, sortOrder: String = "name_asc"): 
             "oldest" -> left.oldestTimestamp.compareTo(right.oldestTimestamp)
             "most_items" -> right.items.size.compareTo(left.items.size)
             "fewest_items" -> left.items.size.compareTo(right.items.size)
-            "random" -> com.amresalehin.emregallery.core.catalog.RandomSortOrder.hashKey(left.path)
-                .compareTo(com.amresalehin.emregallery.core.catalog.RandomSortOrder.hashKey(right.path))
+            "random" -> com.amresalehin.emre.core.catalog.RandomSortOrder.hashKey(left.path)
+                .compareTo(com.amresalehin.emre.core.catalog.RandomSortOrder.hashKey(right.path))
             else -> labelCompare
         }
         if (primary != 0) primary else left.path.compareTo(right.path)

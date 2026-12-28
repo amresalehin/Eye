@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.video
+package com.amresalehin.emre.video
 
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

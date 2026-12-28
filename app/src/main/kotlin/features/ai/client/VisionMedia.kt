@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
 import android.content.ContentResolver
 import android.content.Context
@@ -12,12 +12,12 @@ import android.os.Process
 import android.provider.MediaStore
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.core.preferences.isLocalEndpoint
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.preferences.isLocalEndpoint
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -30,8 +30,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.ai.chat.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.chat.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * Media metadata/EXIF prompt builders, EXIF-oriented JPEG encoding, vision probe generation,
@@ -48,8 +48,8 @@ internal object AiVisionMediaSupport {
     ): Result<AiMediaAnalysis> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
-            if (com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                return@suspendRunCatching com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.analyzeImage(
+            if (com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                return@suspendRunCatching com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.analyzeImage(
                     context = context,
                     mediaUri = mediaUri,
                     config = config
@@ -122,8 +122,8 @@ internal object AiVisionMediaSupport {
             require(config.enabled) { "AI features are currently paused." }
             val trimmedQuestion = question.trim()
             require(trimmedQuestion.isNotEmpty()) { "Enter a question first." }
-            if (com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                return@suspendRunCatching com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.askAboutImage(
+            if (com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                return@suspendRunCatching com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.askAboutImage(
                     context = context,
                     mediaUri = mediaUri,
                     question = trimmedQuestion,
@@ -179,9 +179,9 @@ internal object AiVisionMediaSupport {
     ): Result<String> = withContext(Dispatchers.IO) {
         suspendRunCatching {
             require(config.enabled) { "AI features are currently paused." }
-            if (com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+            if (com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
                 require(!isVideo) { "On-device VLM extraction supports image items only." }
-                return@suspendRunCatching com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.extractMultimodalKnowledge(
+                return@suspendRunCatching com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.extractMultimodalKnowledge(
                     context = context,
                     mediaUri = mediaUri,
                     prompt = prompt,

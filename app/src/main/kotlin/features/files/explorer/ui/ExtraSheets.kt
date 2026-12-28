@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
-import com.amresalehin.emregallery.core.ui.EmreTextField
+import com.amresalehin.emre.core.ui.EmreTextField
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -97,7 +97,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.amresalehin.emregallery.core.media.formatBytes
+import com.amresalehin.emre.core.media.formatBytes
 
 @Composable
 fun FileTransferProgressBanner(

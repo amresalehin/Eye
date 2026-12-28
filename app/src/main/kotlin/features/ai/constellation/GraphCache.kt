@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.constellation
+package com.amresalehin.emre.ai.constellation
 
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.amresalehin.emregallery.ai.embeddings.*
+import com.amresalehin.emre.ai.embeddings.*
 
 /**
  * WAL-mode SQLite cache for computed [EmbeddingGraphSnapshot] layouts so opening

@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.client
+package com.amresalehin.emre.ai.client
 
-import com.amresalehin.emregallery.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -12,8 +12,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
-import com.amresalehin.emregallery.ai.chat.*
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.chat.*
+import com.amresalehin.emre.ai.settings.*
 
 /**
  * SSE streaming chat execution across OpenAI-compatible, Gemini native, and Anthropic native endpoints.
@@ -37,7 +37,7 @@ internal class AiChatStreaming(
         onDelta: suspend (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         suspendRunCatching {
-            require(!com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+            require(!com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
                 "On-device vision sentinel endpoint cannot be used for remote chat."
             }
             AiHttpSupport.validateCredentials(config)

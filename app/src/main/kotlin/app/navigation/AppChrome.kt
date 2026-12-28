@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -37,9 +37,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.browser.downloader.FullScreenBrowserView
-import com.amresalehin.emregallery.metadata.MetadataEditorBottomSheet
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.browser.downloader.FullScreenBrowserView
+import com.amresalehin.emre.metadata.MetadataEditorBottomSheet
 
 /**
  * Renders the top/bottom floating chrome, edge gradient blurs, multi-select toolbar,

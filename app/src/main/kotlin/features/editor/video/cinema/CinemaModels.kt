@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.video.cinema
+package com.amresalehin.emre.video.cinema
 
 import android.net.Uri
 import androidx.compose.runtime.Immutable
@@ -8,7 +8,7 @@ import kotlin.math.abs
 
 /**
  * Pure-Kotlin video editing models ported & optimized from FilmCraft (storytold/filmcraft)
- * and branded as Emre Cinema for Emre Gallery.
+ * and branded as Emre Cinema for Emre.
  */
 
 enum class FilmLogProfile(val label: String) {

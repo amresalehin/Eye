@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
-import com.amresalehin.emregallery.core.preferences.ShieldsBlockingMode
-import com.amresalehin.emregallery.core.preferences.BrowserSettingsSnapshot
+import com.amresalehin.emre.core.preferences.ShieldsBlockingMode
+import com.amresalehin.emre.core.preferences.BrowserSettingsSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

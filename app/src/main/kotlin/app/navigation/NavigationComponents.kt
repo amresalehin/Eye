@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.CancellationException
@@ -69,7 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.amresalehin.emregallery.R
+import com.amresalehin.emre.R
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -404,7 +404,7 @@ fun SideNavigationDrawer(
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
                             Triple(Destination.CONSTELLATION, "Constellation", Icons.Outlined.AutoAwesome),
                             Triple(Destination.VISUAL_GRAPH, "Visual", Icons.Outlined.Layers),
-                            Triple(Destination.IMAGE_TOOLBOX, "Image Toolbox", Icons.Outlined.Tune),
+                            Triple(Destination.IMAGE_STUDIO, "Image Studio", Icons.Outlined.Tune),
                             Triple(Destination.VIDEO_EDITOR, "Video Editor", Icons.Default.VideoLibrary),
                             Triple(Destination.BATCH_ORGANIZER, "Batch Organizer", Icons.Outlined.DriveFileMove),
                             Triple(Destination.DATE_FIXER, "Date Fixer", Icons.Outlined.Schedule)
@@ -548,7 +548,7 @@ fun HomeSelectionToolbar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Edit in Image Toolbox",
+                            contentDescription = "Edit in Image Studio",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
                         )

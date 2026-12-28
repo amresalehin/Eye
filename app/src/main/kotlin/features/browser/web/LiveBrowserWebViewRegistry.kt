@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.os.SystemClock
 import android.webkit.WebView
@@ -11,9 +11,9 @@ import java.net.URI
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
-import com.amresalehin.emregallery.browser.downloader.MediaExtractionResult
-import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
-import com.amresalehin.emregallery.core.media.MediaClassifier
+import com.amresalehin.emre.browser.downloader.MediaExtractionResult
+import com.amresalehin.emre.browser.downloader.ScrapedMediaItem
+import com.amresalehin.emre.core.media.MediaClassifier
 
 /**
  * Non-owning access to the browser tab already displayed by DirectBrowserView.

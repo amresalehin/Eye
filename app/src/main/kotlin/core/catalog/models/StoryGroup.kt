@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 /**
  * Represents a cohesive collection of memories (e.g. "On this day · 2024", "Trip to Paris").

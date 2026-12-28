@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import kotlin.math.abs
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 
 internal const val DEFAULT_RAM_LOOK_AHEAD_ROWS = 3
 internal const val DEFAULT_RAM_PREFETCH_ITEMS = 120

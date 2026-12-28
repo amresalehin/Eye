@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.agent
+package com.amresalehin.emre.ai.agent
 
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emregallery.ai.rag.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.notes.*
 
 data class GroundedContextChunk(
     val sourceUri: String,

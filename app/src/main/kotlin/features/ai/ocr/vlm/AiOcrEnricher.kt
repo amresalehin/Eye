@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.client.AiChatMessage
-import com.amresalehin.emregallery.ai.client.AiClient
-import com.amresalehin.emregallery.ai.client.TruncatedJson
-import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
-import com.amresalehin.emregallery.core.preferences.AiPreferencesManager
-import com.amresalehin.emregallery.ai.ocr.OcrLanguageResult
-import com.amresalehin.emregallery.ai.ocr.OcrResultStatus
+import com.amresalehin.emre.ai.client.AiChatMessage
+import com.amresalehin.emre.ai.client.AiClient
+import com.amresalehin.emre.ai.client.TruncatedJson
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.ai.ocr.OcrLanguageResult
+import com.amresalehin.emre.ai.ocr.OcrResultStatus
 import org.json.JSONObject
 
 /**
@@ -26,7 +26,7 @@ data class AiOcrEnrichment(
  * AI OCR text-enrichment engine.
  *
  * Runs configured cloud/local providers or on-device GGUF models over already-parsed OCR text
- * (from Tier-1 ML Kit / PP-OCRv5 / Tesseract or Tier-2 Deep Read) to fix raw OCR text into clean
+ * (from Tier-1 ML Kit / PP-OCRv5 / Tesseract or Tier-2 VLM OCR) to fix raw OCR text into clean
  * readable text using a minimal `{"clean_text":"..."}` JSON schema.
  *
  * Results are stored under `engine_id = "ai_ocr_enrichment"` so original raw OCR text and
@@ -146,7 +146,7 @@ object AiOcrEnricher {
             )
         }
         val config = runCatching {
-            AiPreferencesManager(context.applicationContext).currentConfigFor(AiFeatureSlot.OCR_DEEP_READ)
+            AiPreferencesManager(context.applicationContext).currentConfigFor(AiFeatureSlot.OCR_VLM)
         }.getOrNull()
 
         if (config != null && config.isConfigured) {

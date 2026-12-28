@@ -1,20 +1,20 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.DeviceFolderCollectionLoader
-import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.MediaLibraryState
-import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
-import com.amresalehin.emregallery.core.catalog.PreparedFolderCollection
-import com.amresalehin.emregallery.core.preferences.EmrePreferencesStateHolder
-import com.amresalehin.emregallery.gallery.albums.normalizeDeviceFolderPath
-import com.amresalehin.emregallery.gallery.map.PhotoMapBackgroundIndexer
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.navigation.Destination
-import com.amresalehin.emregallery.navigation.EmreNavigationController
-import com.amresalehin.emregallery.navigation.EmreNavigationState
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.DeviceFolderCollectionLoader
+import com.amresalehin.emre.core.catalog.EmreMediaFilter
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaLibraryState
+import com.amresalehin.emre.core.catalog.MetadataNameNormalizer
+import com.amresalehin.emre.core.catalog.PreparedFolderCollection
+import com.amresalehin.emre.core.preferences.EmrePreferencesStateHolder
+import com.amresalehin.emre.gallery.albums.normalizeDeviceFolderPath
+import com.amresalehin.emre.gallery.map.PhotoMapBackgroundIndexer
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.navigation.Destination
+import com.amresalehin.emre.navigation.EmreNavigationController
+import com.amresalehin.emre.navigation.EmreNavigationState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -110,7 +110,7 @@ internal class EmreVisibleMediaCoordinator(
                             homeVisibleMediaReady = isReady
                         )
                     }
-                    if (filtered.size > 90 && com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache.hasMediaLocationPermission(appContext)) {
+                    if (filtered.size > 90 && com.amresalehin.emre.gallery.map.PhotoMapLocationCache.hasMediaLocationPermission(appContext)) {
                         PhotoMapBackgroundIndexer.ensureIndexing(appContext, filtered, forceRescan = false)
                     }
                 }

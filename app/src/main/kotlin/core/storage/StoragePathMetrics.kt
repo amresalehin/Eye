@@ -1,13 +1,13 @@
-package com.amresalehin.emregallery.core.storage
+package com.amresalehin.emre.core.storage
 
 import android.content.Context
 import android.os.StatFs
 import kotlinx.coroutines.flow.first
 import org.osmdroid.config.Configuration
 import java.io.File
-import com.amresalehin.emregallery.core.catalog.MediaCatalogDatabase
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.core.catalog.MediaCatalogDatabase
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
 
 /**
  * Shared storage path definitions, crash-orphan detection, and deduplicated disk-usage measurement.

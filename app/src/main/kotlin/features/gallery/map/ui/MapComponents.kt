@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
 import android.view.MotionEvent
@@ -90,8 +90,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.R
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.R
+import com.amresalehin.emre.core.catalog.MediaItem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.osmdroid.config.Configuration
@@ -115,15 +115,15 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.setValue
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
-import com.amresalehin.emregallery.metadata.MetadataWriteMode
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.gallery.albums.CollectionBackToTopButton
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastGridScrollbar
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.search.FuzzySearchMatcher
+import com.amresalehin.emre.metadata.MetadataWriteMode
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 enum class PhotoMapTab {
     EXPLORE,
@@ -369,7 +369,7 @@ fun PhotoMapViewContainer(
             AndroidView(
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(20.dp)),
                 factory = { ctx ->
-                    com.amresalehin.emregallery.core.storage.AppStorageCleanupManager.configureBoundedMapTileCache(ctx)
+                    com.amresalehin.emre.core.storage.AppStorageCleanupManager.configureBoundedMapTileCache(ctx)
                     Configuration.getInstance().userAgentValue = ctx.packageName
                     val savedCamera = loadSavedPhotoMapCamera(ctx)
                     MapView(ctx).apply {
@@ -2102,7 +2102,7 @@ data class TimelineFolderOption(
 
 data class TimelineReviewItem(
     val item: MediaItem,
-    val estimate: com.amresalehin.emregallery.gallery.map.EstimatedPhotoLocation,
+    val estimate: com.amresalehin.emre.gallery.map.EstimatedPhotoLocation,
     val captureTimeMs: Long,
     val placeName: String? = null
 )

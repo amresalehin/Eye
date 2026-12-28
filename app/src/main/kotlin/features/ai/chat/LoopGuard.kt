@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.ai.client.*
 
 /**
  * Dual-channel ReAct tool-loop circuit breaker & parallel tool-call policy,

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.video
+package com.amresalehin.emre.video
 
 import android.content.ContentValues
 import android.content.Context
@@ -44,10 +44,10 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
-import com.amresalehin.emregallery.video.cinema.EmreFilmAudioDsp
-import com.amresalehin.emregallery.video.cinema.EmreFilmCaptionsAndTime
-import com.amresalehin.emregallery.video.cinema.EmreFilmColorPipeline
-import com.amresalehin.emregallery.video.cinema.EmreFilmScopes
+import com.amresalehin.emre.video.cinema.EmreFilmAudioDsp
+import com.amresalehin.emre.video.cinema.EmreFilmCaptionsAndTime
+import com.amresalehin.emre.video.cinema.EmreFilmColorPipeline
+import com.amresalehin.emre.video.cinema.EmreFilmScopes
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -440,7 +440,7 @@ object VideoEditorEngine {
 
     /**
      * Exports a trimmed/split/edited video or merged multi-clip sequence with optional background
-     * music track into Movies/EmreGallery via MediaStore.
+     * music track into Movies/Emre via MediaStore.
      */
     @OptIn(UnstableApi::class)
     suspend fun exportVideo(
@@ -521,7 +521,7 @@ object VideoEditorEngine {
         }
     }
 
-    /** Extracts the audio track from the selected video as an AAC .m4a file in Music/EmreGallery. */
+    /** Extracts the audio track from the selected video as an AAC .m4a file in Music/Emre. */
     @OptIn(UnstableApi::class)
     suspend fun extractAudio(
         context: Context,
@@ -685,7 +685,7 @@ object VideoEditorEngine {
         }.getOrNull()
     }
 
-    /** Captures a still JPEG frame at [positionMs] into Pictures/EmreGallery. */
+    /** Captures a still JPEG frame at [positionMs] into Pictures/Emre. */
     suspend fun captureFrame(
         context: Context,
         uri: Uri,
@@ -720,7 +720,7 @@ object VideoEditorEngine {
         }
     }
 
-    /** Saves a previewed transparent AI cutout bitmap as PNG into Pictures/EmreGallery. */
+    /** Saves a previewed transparent AI cutout bitmap as PNG into Pictures/Emre. */
     suspend fun saveCutoutBitmap(
         context: Context,
         cutout: Bitmap,
@@ -775,7 +775,7 @@ object VideoEditorEngine {
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/EmreGallery")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Emre")
                     put(MediaStore.Video.Media.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -798,7 +798,7 @@ object VideoEditorEngine {
                 @Suppress("DEPRECATION")
                 val moviesDir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-                    "EmreGallery",
+                    "Emre",
                 ).apply { mkdirs() }
                 val destFile = File(moviesDir, displayName)
                 sourceFile.copyTo(destFile, overwrite = true)
@@ -817,7 +817,7 @@ object VideoEditorEngine {
                 val values = ContentValues().apply {
                     put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
                     put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
-                    put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/EmreGallery")
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/Emre")
                     put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -840,7 +840,7 @@ object VideoEditorEngine {
                 @Suppress("DEPRECATION")
                 val musicDir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
-                    "EmreGallery",
+                    "Emre",
                 ).apply { mkdirs() }
                 val destFile = File(musicDir, displayName)
                 sourceFile.copyTo(destFile, overwrite = true)
@@ -862,7 +862,7 @@ object VideoEditorEngine {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
                 put(MediaStore.Images.Media.MIME_TYPE, mime)
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/EmreGallery")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Emre")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -885,7 +885,7 @@ object VideoEditorEngine {
             @Suppress("DEPRECATION")
             val picsDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                "EmreGallery",
+                "Emre",
             ).apply { mkdirs() }
             val destFile = File(picsDir, displayName)
             FileOutputStream(destFile).use { out ->

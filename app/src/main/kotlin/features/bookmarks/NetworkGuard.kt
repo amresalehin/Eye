@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.network.OkHttpDownloader
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -14,7 +14,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.KnowledgeVaultManager
 
 internal object WebClipperNetworkGuard : WebClipperNetworkContract {
 

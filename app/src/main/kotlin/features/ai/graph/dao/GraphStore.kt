@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.graph
+package com.amresalehin.emre.ai.graph
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.time.LocalDate
-import com.amresalehin.emregallery.notes.ParsedLink
+import com.amresalehin.emre.notes.ParsedLink
 
 /**
  * Local-first SQLite WAL entity-and-relation knowledge graph for Emre,

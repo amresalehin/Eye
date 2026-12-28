@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.assist
+package com.amresalehin.emre.assist
 
 import android.app.assist.AssistContent
 import android.app.assist.AssistStructure

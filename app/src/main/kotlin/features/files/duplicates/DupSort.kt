@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.files.duplicates
+package com.amresalehin.emre.files.duplicates
 
 import java.util.Locale
-import com.amresalehin.emregallery.files.explorer.DuplicateGroup
-import com.amresalehin.emregallery.files.explorer.FileEntry
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.explorer.DuplicateGroup
+import com.amresalehin.emre.files.explorer.FileEntry
+import com.amresalehin.emre.files.disktree.*
 
 /** Group sorting, Krokiet selection rules, wildcard path filters, and selection inversion. */
 internal object DuplicateSelectionAndSorting {

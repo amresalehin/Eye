@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.app.Notification
 import android.app.PendingIntent
@@ -6,8 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.R
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.R
 
 /**
  * Builds and throttles single-task and multi-task aggregate foreground notifications

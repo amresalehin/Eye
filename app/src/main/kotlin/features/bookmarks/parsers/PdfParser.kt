@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -7,16 +7,16 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import java.io.FileOutputStream
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
-import com.amresalehin.emregallery.files.explorer.FileContentSearchEngine
+import com.amresalehin.emre.core.network.OkHttpDownloader
+import com.amresalehin.emre.files.explorer.FileContentSearchEngine
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.ai.rag.PdfOcrExtractor
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.ai.rag.PdfOcrExtractor
 
 /**
  * Direct PDF download, text/OCR extraction, first-page thumbnail rendering,

@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.backup.BackupRestoreUiController
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.backup.BackupRestoreUiController
 
 /**
  * Handles interactive notification action controls (download Pause/Resume/Cancel and backup Cancel),

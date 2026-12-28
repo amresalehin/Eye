@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 /**
  * Official PP-OCRv5 Mobile recognition families exported for ONNX Runtime.

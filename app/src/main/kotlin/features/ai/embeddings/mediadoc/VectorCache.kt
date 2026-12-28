@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.ai.embeddings
+package com.amresalehin.emre.ai.embeddings
 
 import android.database.sqlite.SQLiteDatabase
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.ai.constellation.*
+import com.amresalehin.emre.ai.constellation.*
 
 /** In-memory quantized chunk vector cache and lazy IVF index for [MediaKnowledgeStore]. */
 internal class MediaKnowledgeVectorCache(

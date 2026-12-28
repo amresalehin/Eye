@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import android.net.Uri
-import com.amresalehin.emregallery.ai.settings.AiStoreEvents
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.preferences.MediaCollectionsPreferencesManager
+import com.amresalehin.emre.ai.settings.AiStoreEvents
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.preferences.MediaCollectionsPreferencesManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -171,7 +171,7 @@ internal object BackupRestoreOrchestrator {
                     if (raw.isBlank()) {
                         null
                     } else {
-                        if (!com.amresalehin.emregallery.gallery.map.CustomPlaceStore.getInstance(appCtx).isValidBackupJson(raw)) {
+                        if (!com.amresalehin.emre.gallery.map.CustomPlaceStore.getInstance(appCtx).isValidBackupJson(raw)) {
                             throw InvalidBackupArchiveException("Backup archive contains invalid custom_places.json.")
                         }
                         raw
@@ -199,11 +199,11 @@ internal object BackupRestoreOrchestrator {
                 // the user's databases in a half-restored state.
                 val collectionsRestored = withContext(NonCancellable) {
                     onProgress(BackupProgress("Applying restored databases…", 0.87f))
-                    runCatching { com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.cancelAndAwaitIdle(appCtx) }
+                    runCatching { com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.cancelAndAwaitIdle(appCtx) }
                     val quiesceDeadline = System.currentTimeMillis() + 5_000L
                     while (System.currentTimeMillis() < quiesceDeadline) {
-                        val faceBusy = com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator.isBusy()
-                        val serviceRunning = com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.taskStates.value.values.any { it.running }
+                        val faceBusy = com.amresalehin.emre.people.engine.FaceProcessingCoordinator.isBusy()
+                        val serviceRunning = com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.taskStates.value.values.any { it.running }
                         if (!faceBusy && !serviceRunning) break
                         delay(100L)
                     }
@@ -225,7 +225,7 @@ internal object BackupRestoreOrchestrator {
 
                     // Restore custom map places if present in backup.
                     if (validatedCustomPlacesJson != null) {
-                        com.amresalehin.emregallery.gallery.map.CustomPlaceStore.getInstance(appCtx)
+                        com.amresalehin.emre.gallery.map.CustomPlaceStore.getInstance(appCtx)
                             .restoreFromBackupJson(
                                 rawJson = validatedCustomPlacesJson,
                                 replaceExisting = (restoreMode == RestoreMode.REPLACE)
@@ -260,23 +260,23 @@ internal object BackupRestoreOrchestrator {
                     // Invalidate all in-memory/persistent caches and notify every store event bus
                     // so all mounted ViewModels, SearchEngine, and UI screens resync immediately.
                     BackupSummaryInspector.invalidateCachedLocalSummary()
-                    runCatching { com.amresalehin.emregallery.ai.indexing.IndexingStatusCountsCache.clear(appCtx) }
-                    runCatching { com.amresalehin.emregallery.ai.constellation.ConstellationOverviewSnapshotCache.clear(appCtx) }
+                    runCatching { com.amresalehin.emre.ai.indexing.IndexingStatusCountsCache.clear(appCtx) }
+                    runCatching { com.amresalehin.emre.ai.constellation.ConstellationOverviewSnapshotCache.clear(appCtx) }
                     if (BackupCategory.SEMANTIC in effectiveCategories) {
-                        runCatching { com.amresalehin.emregallery.ai.constellation.EmbeddingGraphCacheStore.getInstance(appCtx).clearAll() }
+                        runCatching { com.amresalehin.emre.ai.constellation.EmbeddingGraphCacheStore.getInstance(appCtx).clearAll() }
                     }
-                    runCatching { com.amresalehin.emregallery.ai.constellation.ConstellationViewModel.clearCachedState() }
-                    runCatching { com.amresalehin.emregallery.search.SearchEngine.clearDiscoveryCache() }
-                    runCatching { com.amresalehin.emregallery.gallery.map.PhotoMapBackgroundIndexer.resetForRestore() }
-                    runCatching { com.amresalehin.emregallery.people.data.FaceThumbnailFetcher.clearAll(appCtx) }
+                    runCatching { com.amresalehin.emre.ai.constellation.ConstellationViewModel.clearCachedState() }
+                    runCatching { com.amresalehin.emre.search.SearchEngine.clearDiscoveryCache() }
+                    runCatching { com.amresalehin.emre.gallery.map.PhotoMapBackgroundIndexer.resetForRestore() }
+                    runCatching { com.amresalehin.emre.people.data.FaceThumbnailFetcher.clearAll(appCtx) }
                     runCatching { AiStoreEvents.notifyMediaUpdated() }
-                    runCatching { com.amresalehin.emregallery.people.data.FaceStoreEvents.notifyAllUpdated() }
-                    runCatching { com.amresalehin.emregallery.ai.embeddings.SemanticStoreEvents.notifyUpdated() }
-                    runCatching { com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEvents.notifyUpdated() }
-                    runCatching { com.amresalehin.emregallery.core.catalog.MediaNoteEvents.notifyChanged() }
-                    runCatching { com.amresalehin.emregallery.core.catalog.MediaColorEvents.notifyChanged() }
-                    runCatching { com.amresalehin.emregallery.notes.KnowledgeLinkEvents.notifyChanged() }
-                    runCatching { com.amresalehin.emregallery.ai.graph.KnowledgeGraphEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emre.people.data.FaceStoreEvents.notifyAllUpdated() }
+                    runCatching { com.amresalehin.emre.ai.embeddings.SemanticStoreEvents.notifyUpdated() }
+                    runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEvents.notifyUpdated() }
+                    runCatching { com.amresalehin.emre.core.catalog.MediaNoteEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emre.core.catalog.MediaColorEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emre.ai.graph.KnowledgeGraphEvents.notifyChanged() }
                     runCatching { BackupRestoreEvents.notifyRestoreCompleted(effectiveCategories) }
                     restoredCollections
                 }

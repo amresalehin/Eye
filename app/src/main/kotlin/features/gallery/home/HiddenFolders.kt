@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.gallery.home
+package com.amresalehin.emre.gallery.home
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.HiddenMediaScanner
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.gallery.albums.normalizeDeviceFolderPath
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.core.catalog.HiddenMediaScanner
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.gallery.albums.normalizeDeviceFolderPath
+import com.amresalehin.emre.navigation.Destination
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.ui
+package com.amresalehin.emre.people.ui
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -420,7 +420,7 @@ internal fun PeopleFloatingSelectionActionBar(
 
 /**
  * Long-tap + drag/scroll-to-select controller for ID-keyed grids (e.g. People avatars).
- * Mirrors [com.amresalehin.emregallery.gallery.home.HomeSlideSelectionController] behavior.
+ * Mirrors [com.amresalehin.emre.gallery.home.HomeSlideSelectionController] behavior.
  */
 @Stable
 internal class PeopleIdSlideSelectionController {

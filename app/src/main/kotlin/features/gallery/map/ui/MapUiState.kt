@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import androidx.compose.runtime.saveable.Saver
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.PlaceLocationResolver
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.PlaceLocationResolver
 import org.json.JSONArray
 import org.json.JSONObject
 import org.osmdroid.util.BoundingBox

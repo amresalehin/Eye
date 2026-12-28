@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.ai.client.*
 
 /**
  * Privacy classification level for prompts and tool payloads, ported from PoLang's

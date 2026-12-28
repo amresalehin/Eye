@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.people.data
+package com.amresalehin.emre.people.data
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -6,17 +6,17 @@ import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.people.engine.DecodedOrientedImage
-import com.amresalehin.emregallery.people.engine.DetailedDownloadProgress
-import com.amresalehin.emregallery.people.engine.FaceClustering
-import com.amresalehin.emregallery.people.engine.FaceEngine
-import com.amresalehin.emregallery.people.engine.FaceEngineFactory
-import com.amresalehin.emregallery.people.engine.FaceImageDecoder
-import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
-import com.amresalehin.emregallery.people.engine.RawFaceDetection
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.people.engine.DecodedOrientedImage
+import com.amresalehin.emre.people.engine.DetailedDownloadProgress
+import com.amresalehin.emre.people.engine.FaceClustering
+import com.amresalehin.emre.people.engine.FaceEngine
+import com.amresalehin.emre.people.engine.FaceEngineFactory
+import com.amresalehin.emre.people.engine.FaceImageDecoder
+import com.amresalehin.emre.people.engine.PetRecognitionEngine
+import com.amresalehin.emre.people.engine.RawFaceDetection
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.people.engine.YoloFaceEngineFactory
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

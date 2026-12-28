@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Data
@@ -6,8 +6,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.notes.VaultNoteMetadata
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.notes.VaultNoteMetadata
 import org.junit.Test
 import java.io.File
 import org.junit.runner.RunWith

@@ -1,15 +1,15 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.ai.ocr.OcrResultStore
-import com.amresalehin.emregallery.ai.ocr.OcrSearchIndex
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.ai.ocr.OcrResultStore
+import com.amresalehin.emre.ai.ocr.OcrSearchIndex
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
 import java.io.File
 
 /**
@@ -190,18 +190,18 @@ internal object BackupDatabaseSwapHelper {
         runCatching { AiMetadataStore.resetInstanceForRestore() }
         runCatching { SemanticEmbeddingStore.resetInstanceForRestore() }
         runCatching { MediaKnowledgeStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.core.catalog.MediaNoteStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.notes.KnowledgeLinkStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.notes.VaultWorkspaceStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.ai.constellation.EmbeddingGraphCacheStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.core.catalog.MediaNoteStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.notes.KnowledgeLinkStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.ai.graph.KnowledgeGraphStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.notes.VaultWorkspaceStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.ai.constellation.EmbeddingGraphCacheStore.resetInstanceForRestore() }
         runCatching { ExifMetadataCache.resetInstanceForRestore() }
         runCatching { PhotoMapLocationCache.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.gallery.map.CustomPlaceStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.metadata.UnifiedMetadataStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.metadata.MetadataUndoStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.files.explorer.FileExplorerDatabase.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.gallery.map.CustomPlaceStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.metadata.UnifiedMetadataStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.metadata.MetadataUndoStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.files.explorer.FileExplorerDatabase.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.core.catalog.MediaColorPaletteStore.resetInstanceForRestore() }
     }
 
     private fun checkpointDatabase(dbFile: File): Boolean {

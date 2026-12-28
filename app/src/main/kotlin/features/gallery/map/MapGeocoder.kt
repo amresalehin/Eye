@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.PlaceLocationResolver
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,8 +17,8 @@ import kotlinx.coroutines.yield
 import org.osmdroid.util.GeoPoint
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.core.media.getPlaceDisplayName
-import com.amresalehin.emregallery.core.media.reverseGeocodeLocation
+import com.amresalehin.emre.core.media.getPlaceDisplayName
+import com.amresalehin.emre.core.media.reverseGeocodeLocation
 import kotlinx.coroutines.CoroutineScope
 
 /**

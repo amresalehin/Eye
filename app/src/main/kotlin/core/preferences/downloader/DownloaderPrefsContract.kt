@@ -1,7 +1,7 @@
-package com.amresalehin.emregallery.core.preferences
+package com.amresalehin.emre.core.preferences
 
 import kotlinx.coroutines.flow.Flow
-import com.amresalehin.emregallery.core.media.BrowserSearchEngine
+import com.amresalehin.emre.core.media.BrowserSearchEngine
 
 /** Media downloader quality, filter, subfolder, concurrency, and browser search preferences contract. */
 interface DownloaderPreferencesContract {

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.settings
+package com.amresalehin.emre.ai.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -67,15 +67,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.core.preferences.AiProviderProfile
-import com.amresalehin.emregallery.core.preferences.isOllamaEndpoint
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiProviderProfile
+import com.amresalehin.emre.core.preferences.isOllamaEndpoint
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.core.ui.EmreTextField
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.ai.client.*
+import com.amresalehin.emre.core.ui.EmreTextField
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.ai.client.*
 
 private data class AiProviderQuickPreset(
     val label: String,

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.search
+package com.amresalehin.emre.search
 
 import android.Manifest
 import android.widget.Toast
@@ -29,11 +29,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.*
-import com.amresalehin.emregallery.ai.settings.AiStoreEvents
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEvents
-import com.amresalehin.emregallery.ai.embeddings.SemanticStoreEvents
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.people.data.FaceStoreEvents
+import com.amresalehin.emre.ai.settings.AiStoreEvents
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEvents
+import com.amresalehin.emre.ai.embeddings.SemanticStoreEvents
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.people.data.FaceStoreEvents
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.map
@@ -70,7 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.TesseractOcr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
@@ -90,38 +90,38 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import com.amresalehin.emregallery.core.catalog.CustomAlbum
-import com.amresalehin.emregallery.core.catalog.MediaColorEvents
-import com.amresalehin.emregallery.core.catalog.MediaColorPaletteStore
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.MediaNoteEvents
-import com.amresalehin.emregallery.core.catalog.NamedColorFilter
-import com.amresalehin.emregallery.core.catalog.RandomSortOrder
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.hasMediaLocationPermission
-import com.amresalehin.emregallery.core.ui.rememberAutoHideFilterRow
-import com.amresalehin.emregallery.core.ui.shouldInterceptSearchBack
-import com.amresalehin.emregallery.gallery.albums.CatalogueSelectionBadge
-import com.amresalehin.emregallery.gallery.home.DayGroup
-import com.amresalehin.emregallery.gallery.home.FastScrollSection
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
-import com.amresalehin.emregallery.gallery.home.HomeSlideSelectionController
-import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
-import com.amresalehin.emregallery.gallery.home.JustifiedMosaicRow
-import com.amresalehin.emregallery.gallery.home.ObserveScrollBusy
-import com.amresalehin.emregallery.gallery.home.TrueMosaicRow
-import com.amresalehin.emregallery.gallery.home.buildFastScrollSections
-import com.amresalehin.emregallery.gallery.home.buildFastScrollSortPreviewSections
-import com.amresalehin.emregallery.gallery.home.buildGroupedRows
-import com.amresalehin.emregallery.gallery.home.groupMediaBy
-import com.amresalehin.emregallery.gallery.home.normalizeHomeGridStyle
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.gallery.map.CustomPlaceStore
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.gallery.viewer.FaceCropThumbnail
-import com.amresalehin.emregallery.navigation.HomeSelectionToolbar
-import com.amresalehin.emregallery.navigation.SearchStage
-import com.amresalehin.emregallery.notes.InAppMarkdownNoteDialog
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.core.catalog.MediaColorEvents
+import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaNoteEvents
+import com.amresalehin.emre.core.catalog.NamedColorFilter
+import com.amresalehin.emre.core.catalog.RandomSortOrder
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.hasMediaLocationPermission
+import com.amresalehin.emre.core.ui.rememberAutoHideFilterRow
+import com.amresalehin.emre.core.ui.shouldInterceptSearchBack
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionBadge
+import com.amresalehin.emre.gallery.home.DayGroup
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.gallery.home.HomeSlideSelectionController
+import com.amresalehin.emre.gallery.home.HomeViewOptionsBottomSheet
+import com.amresalehin.emre.gallery.home.JustifiedMosaicRow
+import com.amresalehin.emre.gallery.home.ObserveScrollBusy
+import com.amresalehin.emre.gallery.home.TrueMosaicRow
+import com.amresalehin.emre.gallery.home.buildFastScrollSections
+import com.amresalehin.emre.gallery.home.buildFastScrollSortPreviewSections
+import com.amresalehin.emre.gallery.home.buildGroupedRows
+import com.amresalehin.emre.gallery.home.groupMediaBy
+import com.amresalehin.emre.gallery.home.normalizeHomeGridStyle
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.map.CustomPlaceStore
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.gallery.viewer.FaceCropThumbnail
+import com.amresalehin.emre.navigation.HomeSelectionToolbar
+import com.amresalehin.emre.navigation.SearchStage
+import com.amresalehin.emre.notes.InAppMarkdownNoteDialog
 
 internal fun shouldExitSearchToOriginOnBack(
     returnToOriginOnActiveFilter: Boolean,
@@ -192,7 +192,7 @@ fun SearchScreen(
     val rawFaceEngineId by remember(context) {
         FaceRecognitionSettings.activeEngineFlow(context)
     }.collectAsStateWithLifecycle()
-    val faceEngineId = com.amresalehin.emregallery.people.data.FaceRecognitionSettings.normalizeEngineId(rawFaceEngineId)
+    val faceEngineId = com.amresalehin.emre.people.data.FaceRecognitionSettings.normalizeEngineId(rawFaceEngineId)
     var faceStoreUpdateTick by remember { mutableIntStateOf(0) }
     var searchSuggestionConfig by remember(context) {
         mutableStateOf(SearchSuggestionLayoutPrefs.load(context))
@@ -343,7 +343,7 @@ fun SearchScreen(
         AiStoreEvents.updates.debounce(400L).collectLatest { aiUpdateTick++ }
     }
     LaunchedEffect(Unit) {
-        com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
+        com.amresalehin.emre.backup.BackupRestoreEvents.restoreCompleted.collect {
             ocrIndexTick++
             aiUpdateTick++
             faceStoreUpdateTick++
@@ -386,7 +386,7 @@ fun SearchScreen(
     // from Viewer, Background Worker, Foreground Service, or OCR Settings.
     LaunchedEffect(context) {
         var first = true
-        com.amresalehin.emregallery.ai.ocr.OcrSyncEvents.dataVersion
+        com.amresalehin.emre.ai.ocr.OcrSyncEvents.dataVersion
             .debounce(180L)
             .collectLatest {
                 if (first) {
@@ -1019,7 +1019,7 @@ fun SearchScreen(
             file = noteFile,
             onDismiss = { activeSuggestionNoteFile = null },
             onSaved = {
-                com.amresalehin.emregallery.notes.KnowledgeLinkEvents.notifyChanged()
+                com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged()
             }
         )
     }

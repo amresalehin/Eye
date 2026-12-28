@@ -145,7 +145,7 @@ struct OcrRuntimeState {
         __android_log_print(
             ANDROID_LOG_INFO,
             kLogTag,
-            "Loading Deep Read VLM: model=%s mmproj=%s threads=%d",
+            "Loading VLM OCR: model=%s mmproj=%s threads=%d",
             new_model_path.c_str(),
             new_mmproj_path.c_str(),
             clamped_threads
@@ -192,7 +192,7 @@ struct OcrRuntimeState {
         }
         if (ctx == nullptr) {
             release_locked();
-            throw std::runtime_error("Failed to initialize llama_context for Deep Read.");
+            throw std::runtime_error("Failed to initialize llama_context for VLM OCR.");
         }
 
         mtmd_context_params mtmd_params = mtmd_context_params_default();
@@ -733,7 +733,7 @@ std::string run_inference_locked(
                 __android_log_print(
                     ANDROID_LOG_WARN,
                     kLogTag,
-                    "Stopped Deep Read decoding early after detecting a 3x repetition loop at token %d.",
+                    "Stopped VLM OCR decoding early after detecting a 3x repetition loop at token %d.",
                     i
                 );
                 break;
@@ -746,12 +746,12 @@ std::string run_inference_locked(
             __android_log_print(
                 ANDROID_LOG_ERROR,
                 kLogTag,
-                "llama_decode failed during Deep Read token generation (rc=%d, token=%d).",
+                "llama_decode failed during VLM OCR token generation (rc=%d, token=%d).",
                 decode_rc,
                 i
             );
             if (output.empty()) {
-                throw std::runtime_error("llama_decode failed during Deep Read token generation.");
+                throw std::runtime_error("llama_decode failed during VLM OCR token generation.");
             }
             break;
         }
@@ -1379,7 +1379,7 @@ std::string run_text_stream_locked(
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_amresalehin_emregallery_ai_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb(
+Java_com_amresalehin_emre_ai_ocr_vlm_LlamaCppBridge_nativeExtractDocumentRgb(
     JNIEnv * env,
     jclass /*clazz*/,
     jstring jModelPath,
@@ -1434,18 +1434,18 @@ Java_com_amresalehin_emregallery_ai_ocr_vlm_LlamaCppBridge_nativeExtractDocument
         );
         return utf8_to_jstring(env, text);
     } catch (const std::exception & ex) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Deep Read native error: %s", ex.what());
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "VLM OCR native error: %s", ex.what());
         throw_illegal_state(env, ex.what());
         return nullptr;
     } catch (...) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "Deep Read native unknown error");
-        throw_illegal_state(env, "Unexpected native error during Deep Read inference.");
+        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "VLM OCR native unknown error");
+        throw_illegal_state(env, "Unexpected native error during VLM OCR inference.");
         return nullptr;
     }
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_amresalehin_emregallery_ai_ocr_vlm_LlamaCppBridge_nativeGenerateText(
+Java_com_amresalehin_emre_ai_ocr_vlm_LlamaCppBridge_nativeGenerateText(
     JNIEnv * env,
     jclass /*clazz*/,
     jstring jModelPath,
@@ -1482,7 +1482,7 @@ Java_com_amresalehin_emregallery_ai_ocr_vlm_LlamaCppBridge_nativeGenerateText(
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_amresalehin_emregallery_ai_ocr_vlm_LlamaCppBridge_nativeGenerateTextStream(
+Java_com_amresalehin_emre_ai_ocr_vlm_LlamaCppBridge_nativeGenerateTextStream(
     JNIEnv * env,
     jclass /*clazz*/,
     jstring jModelPath,
@@ -1543,7 +1543,7 @@ Java_com_amresalehin_emregallery_ai_ocr_vlm_LlamaCppBridge_nativeGenerateTextStr
 }
 
 JNIEXPORT void JNICALL
-Java_com_amresalehin_emregallery_ai_ocr_vlm_LlamaCppBridge_nativeRelease(
+Java_com_amresalehin_emre_ai_ocr_vlm_LlamaCppBridge_nativeRelease(
     JNIEnv * /*env*/,
     jclass /*clazz*/
 ) {

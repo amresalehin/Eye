@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
@@ -87,8 +87,8 @@ class OcrLanguageResultCacheTest {
     @Test
     fun deepReadSelectionShowsOnlyTheSelectedModel() {
         val cached = listOf(
-            OcrLanguageResult("markdown", "Deep Read GLM", "deep_read_vlm", OcrResultStatus.SUCCESS, "GLM output", modelId = "glm_ocr_0_9b_q4_k_m"),
-            OcrLanguageResult("markdown", "Deep Read Paddle", "deep_read_vlm", OcrResultStatus.SUCCESS, "Paddle output", modelId = "paddleocr_vl_1_6_q4_k_m")
+            OcrLanguageResult("markdown", "VLM OCR GLM", "deep_read_vlm", OcrResultStatus.SUCCESS, "GLM output", modelId = "glm_ocr_0_9b_q4_k_m"),
+            OcrLanguageResult("markdown", "VLM OCR Paddle", "deep_read_vlm", OcrResultStatus.SUCCESS, "Paddle output", modelId = "paddleocr_vl_1_6_q4_k_m")
         )
 
         val selected = filterOcrLanguageResults(

@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -51,12 +51,12 @@ class MediaStoreThumbnailFetcher(
 
     private val cacheVersion: String
         get() = options.parameters.value<String>(
-            com.amresalehin.emregallery.core.media.ThumbnailUtils.PARAM_CACHE_VERSION
+            com.amresalehin.emre.core.media.ThumbnailUtils.PARAM_CACHE_VERSION
         ).orEmpty()
 
     override suspend fun fetch(): FetchResult? {
         val isPrefetch = options.parameters.value<Boolean>(
-            com.amresalehin.emregallery.core.media.ThumbnailUtils.PARAM_IS_PREFETCH
+            com.amresalehin.emre.core.media.ThumbnailUtils.PARAM_IS_PREFETCH
         ) == true
         return if (isPrefetch) {
             // Prefer not to compete with visible cells for decode / IPC bandwidth, but still

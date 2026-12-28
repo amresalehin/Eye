@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import java.util.UUID
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
 
 /** Queueing, progress updates, pause/cancel/resume/retry controls, and history pruning for [DownloadActivityManager]. */
 internal object DownloadActivityLifecycleController {
@@ -166,9 +166,9 @@ internal object DownloadActivityLifecycleController {
         }
         DownloadActivityState.activitiesFlow.value = current
         DownloadActivityState.appContext?.let { ctx ->
-            com.amresalehin.emregallery.AppNotifications.safeCancel(
+            com.amresalehin.emre.AppNotifications.safeCancel(
                 ctx,
-                com.amresalehin.emregallery.AppNotifications.downloadNotificationId(itemId)
+                com.amresalehin.emre.AppNotifications.downloadNotificationId(itemId)
             )
         }
         DownloadActivityPersistence.persistActivities(immediate = true)
@@ -200,7 +200,7 @@ internal object DownloadActivityLifecycleController {
             current[index] = pausedItem
             DownloadActivityState.activitiesFlow.value = current
             DownloadActivityPersistence.persistActivities(immediate = true)
-            com.amresalehin.emregallery.AppNotifications.showPausedDownloadNotification(
+            com.amresalehin.emre.AppNotifications.showPausedDownloadNotification(
                 context = context,
                 itemId = pausedItem.id,
                 title = pausedItem.title,
@@ -237,9 +237,9 @@ internal object DownloadActivityLifecycleController {
                 .cancelAllWorkByTag("item_$itemId")
         }
         DownloadQueueManager.markDownloadCompleted(itemId)
-        com.amresalehin.emregallery.AppNotifications.safeCancel(
+        com.amresalehin.emre.AppNotifications.safeCancel(
             context,
-            com.amresalehin.emregallery.AppNotifications.downloadNotificationId(itemId)
+            com.amresalehin.emre.AppNotifications.downloadNotificationId(itemId)
         )
     }
 
@@ -311,9 +311,9 @@ internal object DownloadActivityLifecycleController {
         current.removeAll { it.id == itemId }
         DownloadActivityState.activitiesFlow.value = current
         DownloadActivityState.appContext?.let { ctx ->
-            com.amresalehin.emregallery.AppNotifications.safeCancel(
+            com.amresalehin.emre.AppNotifications.safeCancel(
                 ctx,
-                com.amresalehin.emregallery.AppNotifications.downloadNotificationId(itemId)
+                com.amresalehin.emre.AppNotifications.downloadNotificationId(itemId)
             )
         }
         DownloadActivityPersistence.persistActivities(immediate = true)
@@ -332,9 +332,9 @@ internal object DownloadActivityLifecycleController {
                 current[i].status == DownloadActivityStatus.RETRYING ||
                 current[i].status == DownloadActivityStatus.PAUSED
             ) {
-                com.amresalehin.emregallery.AppNotifications.safeCancel(
+                com.amresalehin.emre.AppNotifications.safeCancel(
                     context,
-                    com.amresalehin.emregallery.AppNotifications.downloadNotificationId(current[i].id)
+                    com.amresalehin.emre.AppNotifications.downloadNotificationId(current[i].id)
                 )
                 current[i] = current[i].copy(
                     status = DownloadActivityStatus.FAILED,

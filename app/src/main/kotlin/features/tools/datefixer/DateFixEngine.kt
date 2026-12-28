@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.datefixer
+package com.amresalehin.emre.datefixer
 
 import android.content.Context
 import android.os.Environment

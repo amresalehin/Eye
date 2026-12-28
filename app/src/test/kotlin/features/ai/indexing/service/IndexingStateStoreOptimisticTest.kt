@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

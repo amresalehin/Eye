@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.speech
+package com.amresalehin.emre.ai.speech
 
-import com.amresalehin.emregallery.ai.indexing.IndexingCardIssuesSection
+import com.amresalehin.emre.ai.indexing.IndexingCardIssuesSection
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
@@ -66,14 +66,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.backup.BackupRestoreEvents
-import com.amresalehin.emregallery.notes.KnowledgeLinkEvents
-import com.amresalehin.emregallery.notes.KnowledgeUri
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.backup.BackupRestoreEvents
+import com.amresalehin.emre.notes.KnowledgeLinkEvents
+import com.amresalehin.emre.notes.KnowledgeUri
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,10 +81,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.files.explorer.FileToolScrollableChoicePillRow
-import com.amresalehin.emregallery.people.ui.IndexingCardAction
-import com.amresalehin.emregallery.people.ui.IndexingCardActionButtonGrid
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import com.amresalehin.emre.people.ui.IndexingCardAction
+import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 
 @Composable
 private fun SpeechScannerIcon(tint: Color, modifier: Modifier = Modifier) {
@@ -319,7 +319,7 @@ fun SpeechIndexingCard(
 
     val failedAudioFiles = audioCounts.failedAudioFiles
     val deviceSpeechReady = remember(context) {
-        com.amresalehin.emregallery.ai.speech.AndroidLiveSpeechEngine.supportsAudioSourcePipe(context)
+        com.amresalehin.emre.ai.speech.AndroidLiveSpeechEngine.supportsAudioSourcePipe(context)
     }
     val engineReady = when (config.engineMode) {
         SpeechEngineMode.AUTO -> whisperAvailable || cloudReady || deviceSpeechReady

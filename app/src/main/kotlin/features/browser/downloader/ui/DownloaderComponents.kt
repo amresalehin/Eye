@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Intent
 import android.net.Uri
@@ -12,7 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import com.amresalehin.emregallery.core.ui.LocalEmreGalleryDarkTheme
+import com.amresalehin.emre.core.ui.LocalEmreDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -81,12 +81,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager
-import com.amresalehin.emregallery.core.preferences.DownloaderResultsSettingsSnapshot
+import com.amresalehin.emre.core.preferences.DownloaderPreferencesManager
+import com.amresalehin.emre.core.preferences.DownloaderResultsSettingsSnapshot
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import com.amresalehin.emregallery.core.preferences.DownloaderSubfolderMode
-import com.amresalehin.emregallery.core.preferences.DownloaderVideoQuality
+import com.amresalehin.emre.core.preferences.DownloaderSubfolderMode
+import com.amresalehin.emre.core.preferences.DownloaderVideoQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -99,18 +99,18 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
-import com.amresalehin.emregallery.core.media.BrowserSearchEngine
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.media.formatDuration
-import com.amresalehin.emregallery.core.storage.AppStorageCleanupManager
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
-import com.amresalehin.emregallery.core.storage.StorageCleanupCategory
-import com.amresalehin.emregallery.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emregallery.gallery.albums.CollectionTile
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.media.BrowserSearchEngine
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.media.formatDuration
+import com.amresalehin.emre.core.storage.AppStorageCleanupManager
+import com.amresalehin.emre.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.storage.StorageCleanupCategory
+import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionTile
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 /**
  * Recognized media platforms with custom brand color and iconography.
@@ -262,7 +262,7 @@ fun DownloaderSearchMainPage(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val inboxSearchHistory = remember { com.amresalehin.emregallery.browser.downloader.MediaInboxSearchHistory(context) }
+    val inboxSearchHistory = remember { com.amresalehin.emre.browser.downloader.MediaInboxSearchHistory(context) }
     val recentInboxSearches by inboxSearchHistory.recentSearches.collectAsState(initial = emptyList())
     val downloaderPrefs = remember { DownloaderPreferencesManager(context) }
     var showDownloaderSettings by remember { mutableStateOf(false) }
@@ -860,7 +860,7 @@ fun SavedPreviewSection(
     onSelectStack: (MediaInboxStack) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalEmreGalleryDarkTheme.current
+    val isDark = LocalEmreDarkTheme.current
     val listState = rememberLazyListState()
     val containerShape = RoundedCornerShape(24.dp)
 
@@ -1011,7 +1011,7 @@ fun SavedStackPreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isDark = LocalEmreGalleryDarkTheme.current
+    val isDark = LocalEmreDarkTheme.current
     val layer1Color = MaterialTheme.colorScheme.surfaceContainerHigh
     val layer2Color = MaterialTheme.colorScheme.surfaceContainerHighest
     val layer1Border = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.55f else 0.65f)

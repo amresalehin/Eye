@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.storage
+package com.amresalehin.emre.core.storage
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -11,7 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
-import com.amresalehin.emregallery.core.catalog.MediaCaptureDateResolver
+import com.amresalehin.emre.core.catalog.MediaCaptureDateResolver
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])

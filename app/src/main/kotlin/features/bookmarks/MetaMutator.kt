@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import java.io.File
 import java.util.Locale
 import kotlin.math.max
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
 
 internal object WebClipperMetadataMutator : WebClipperMetadataContract {
 

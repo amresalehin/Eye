@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.media
+package com.amresalehin.emre.core.media
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -6,7 +6,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import okhttp3.Request
 import java.io.File
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 data class ExtractedVideoPreview(
     val thumbnailPath: String?,

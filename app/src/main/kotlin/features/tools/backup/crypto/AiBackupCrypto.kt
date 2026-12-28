@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -24,7 +24,7 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Portable passphrase-based AES-256-GCM encryption for `.emrebak` archives.
  *
- * Unlike [com.amresalehin.emregallery.data.VaultCrypto] (which binds keys to the device's
+ * Unlike [com.amresalehin.emre.data.VaultCrypto] (which binds keys to the device's
  * AndroidKeyStore), backup archives must decrypt cleanly on any new device, so keys are
  * derived via PBKDF2WithHmacSHA256 from a user-supplied passphrase and random per-archive salt.
  *

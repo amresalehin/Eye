@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import java.io.File
 import java.text.SimpleDateFormat
@@ -6,8 +6,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 data class VaultNoteMetadata(
     val id: String = UUID.randomUUID().toString().replace("-", ""),

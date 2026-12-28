@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.app.Service
 import android.content.Intent
 import android.util.Log
-import com.amresalehin.emregallery.ai.indexing.service.IndexingNotificationController
-import com.amresalehin.emregallery.ai.indexing.service.IndexingStateStore
+import com.amresalehin.emre.ai.indexing.service.IndexingNotificationController
+import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job

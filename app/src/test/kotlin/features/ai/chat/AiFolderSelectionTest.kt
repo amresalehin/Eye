@@ -1,9 +1,9 @@
-package com.amresalehin.emregallery.ai.chat
+package com.amresalehin.emre.ai.chat
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emregallery.ai.settings.*
+import com.amresalehin.emre.ai.settings.*
 
 class AiFolderSelectionTest {
 

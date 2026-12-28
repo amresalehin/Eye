@@ -1,11 +1,11 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.PlaceLocationResolver
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +48,7 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
     init {
         customPlaceController.startObserving()
         viewModelScope.launch {
-            com.amresalehin.emregallery.backup.BackupRestoreEvents.restoreCompleted.collect {
+            com.amresalehin.emre.backup.BackupRestoreEvents.restoreCompleted.collect {
                 geocodingCoordinator.clearPlaceNameCache()
                 PlaceLocationResolver.clearInMemoryCache()
                 customPlaceStore.reloadFromDisk()

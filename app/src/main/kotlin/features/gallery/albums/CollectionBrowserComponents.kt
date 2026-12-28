@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.gallery.albums
+package com.amresalehin.emre.gallery.albums
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -59,10 +59,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.gallery.home.HomeSlideSelectionController
-import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.gallery.home.HomeSlideSelectionController
+import com.amresalehin.emre.gallery.home.rememberSlideSelectionTargetModifier
 
 @Composable
 fun CollectionBrowserSearchBar(

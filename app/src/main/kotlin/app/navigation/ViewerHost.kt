@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -8,13 +8,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.people.engine.FaceEngineRegistry
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.imagestudio.ImageStudioTool
-import com.amresalehin.emregallery.core.ui.MediaActionsController
-import com.amresalehin.emregallery.gallery.home.EmreViewModel
-import com.amresalehin.emregallery.gallery.viewer.ViewerScreen
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.people.engine.FaceEngineRegistry
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.imagestudio.ImageStudioTool
+import com.amresalehin.emre.core.ui.MediaActionsController
+import com.amresalehin.emre.gallery.home.EmreViewModel
+import com.amresalehin.emre.gallery.viewer.ViewerScreen
 
 /**
  * Hosts the full-screen media viewer overlay with saveable state per media URI.

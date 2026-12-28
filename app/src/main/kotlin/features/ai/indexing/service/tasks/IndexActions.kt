@@ -1,10 +1,10 @@
-package com.amresalehin.emregallery.ai.indexing.service
+package com.amresalehin.emre.ai.indexing.service
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.os.Build
 import android.util.Log
-import com.amresalehin.emregallery.ai.indexing.service.IndexingStateStore
+import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
 import kotlinx.coroutines.launch
 
 /**

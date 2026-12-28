@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.ocr.vlm
+package com.amresalehin.emre.ai.ocr.vlm
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

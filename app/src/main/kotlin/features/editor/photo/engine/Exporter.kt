@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.content.ContentValues
 import android.content.Context
@@ -10,16 +10,16 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.imagestudio.BatchEditProgress
-import com.amresalehin.emregallery.imagestudio.CropShape
-import com.amresalehin.emregallery.imagestudio.GridSplitOptions
-import com.amresalehin.emregallery.imagestudio.ImageStudioEngine
-import com.amresalehin.emregallery.imagestudio.OutputImageFormat
-import com.amresalehin.emregallery.imagestudio.ResizeConvertOptions
-import com.amresalehin.emregallery.imagestudio.ResizeMode
-import com.amresalehin.emregallery.imagestudio.StudioEditSnapshot
-import com.amresalehin.emregallery.imagestudio.ToolboxSaveResult
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.imagestudio.BatchEditProgress
+import com.amresalehin.emre.imagestudio.CropShape
+import com.amresalehin.emre.imagestudio.GridSplitOptions
+import com.amresalehin.emre.imagestudio.ImageStudioEngine
+import com.amresalehin.emre.imagestudio.OutputImageFormat
+import com.amresalehin.emre.imagestudio.ResizeConvertOptions
+import com.amresalehin.emre.imagestudio.ResizeMode
+import com.amresalehin.emre.imagestudio.StudioEditSnapshot
+import com.amresalehin.emre.imagestudio.ToolboxSaveResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -40,8 +40,8 @@ import kotlin.coroutines.coroutineContext
  */
 internal object StudioStorageExporter {
 
-    private const val TOOLBOX_RELATIVE_PICTURES_DIR = "Pictures/EmreGallery/ImageToolbox"
-    private const val TOOLBOX_RELATIVE_DOCUMENTS_DIR = "Documents/EmreGallery"
+    private const val STUDIO_RELATIVE_PICTURES_DIR = "Pictures/Emre/ImageStudio"
+    private const val STUDIO_RELATIVE_DOCUMENTS_DIR = "Documents/Emre"
 
     private val PRESERVED_EXIF_TAGS = listOf(
         ExifInterface.TAG_DATETIME,
@@ -85,7 +85,7 @@ internal object StudioStorageExporter {
     }
 
     /**
-     * Writes a document (PDF, ZIP, etc.) to `Documents/EmreGallery` via MediaStore `IS_PENDING`
+     * Writes a document (PDF, ZIP, etc.) to `Documents/Emre` via MediaStore `IS_PENDING`
      * on Android Q+ or legacy external storage + `MediaScannerConnection` on older API levels.
      * Cleans up the pending entry or output file if [writer] throws.
      */
@@ -99,7 +99,7 @@ internal object StudioStorageExporter {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                put(MediaStore.Downloads.RELATIVE_PATH, TOOLBOX_RELATIVE_DOCUMENTS_DIR)
+                put(MediaStore.Downloads.RELATIVE_PATH, STUDIO_RELATIVE_DOCUMENTS_DIR)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -116,7 +116,7 @@ internal object StudioStorageExporter {
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
-                    return Triple(uri.toString(), "$TOOLBOX_RELATIVE_DOCUMENTS_DIR/$fileName", bytesWritten)
+                    return Triple(uri.toString(), "$STUDIO_RELATIVE_DOCUMENTS_DIR/$fileName", bytesWritten)
                 } catch (t: Throwable) {
                     runCatching { resolver.delete(uri, null, null) }
                     throw t
@@ -126,7 +126,7 @@ internal object StudioStorageExporter {
 
         val dir = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-            "EmreGallery"
+            "Emre"
         ).apply { mkdirs() }
         val outFile = File(dir, fileName)
         val bytesWritten = try {
@@ -178,7 +178,7 @@ internal object StudioStorageExporter {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
-                put(MediaStore.Images.Media.RELATIVE_PATH, TOOLBOX_RELATIVE_PICTURES_DIR)
+                put(MediaStore.Images.Media.RELATIVE_PATH, STUDIO_RELATIVE_PICTURES_DIR)
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val insertedUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -210,7 +210,7 @@ internal object StudioStorageExporter {
 
             ToolboxSaveResult(
                 savedUris = listOf(insertedUri.toString()),
-                savedPaths = listOf("$TOOLBOX_RELATIVE_PICTURES_DIR/$fileName"),
+                savedPaths = listOf("$STUDIO_RELATIVE_PICTURES_DIR/$fileName"),
                 totalOutputBytes = bytes.size.toLong(),
                 summary = "Saved $fileName (${ImageCodecAndColor.formatByteCount(bytes.size.toLong())})",
                 savedMimeType = format.mimeType,
@@ -220,7 +220,7 @@ internal object StudioStorageExporter {
         } else {
             val dir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
-                "EmreGallery/ImageToolbox"
+                "Emre/ImageStudio"
             ).apply { mkdirs() }
             var outFile = File(dir, fileName)
             var dedup = 1
@@ -439,7 +439,7 @@ internal object StudioStorageExporter {
     ): ToolboxSaveResult = withContext(Dispatchers.IO) {
         require(items.isNotEmpty()) { "Select at least one image to export as ZIP." }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-        val fileName = "ImageToolbox_$stamp.zip"
+        val fileName = "ImageStudio_$stamp.zip"
         var exportedCount = 0
         var failedCount = 0
         val usedNames = HashSet<String>()

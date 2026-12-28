@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.explorer
+package com.amresalehin.emre.files.explorer
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -65,8 +65,8 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Videocam
-import com.amresalehin.emregallery.files.converter.ConvertCategory
-import com.amresalehin.emregallery.files.duplicates.CleanupScanMode
+import com.amresalehin.emre.files.converter.ConvertCategory
+import com.amresalehin.emre.files.duplicates.CleanupScanMode
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.Bolt
@@ -82,12 +82,12 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
-import com.amresalehin.emregallery.batchorganizer.BatchActionType
-import com.amresalehin.emregallery.batchorganizer.BatchOrganizerRequest
-import com.amresalehin.emregallery.batchorganizer.BatchOrganizerTab
-import com.amresalehin.emregallery.datefixer.DateFixerMode
-import com.amresalehin.emregallery.datefixer.DateFixerRequest
-import com.amresalehin.emregallery.datefixer.DateFixerTab
+import com.amresalehin.emre.batchorganizer.BatchActionType
+import com.amresalehin.emre.batchorganizer.BatchOrganizerRequest
+import com.amresalehin.emre.batchorganizer.BatchOrganizerTab
+import com.amresalehin.emre.datefixer.DateFixerMode
+import com.amresalehin.emre.datefixer.DateFixerRequest
+import com.amresalehin.emre.datefixer.DateFixerTab
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -131,8 +131,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
-import com.amresalehin.emregallery.gallery.albums.CollectionTile
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.gallery.albums.CollectionTile
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 @Composable
 fun FilesFloatingTopBar(

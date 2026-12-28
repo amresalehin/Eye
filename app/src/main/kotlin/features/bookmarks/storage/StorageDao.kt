@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.bookmarks
+package com.amresalehin.emre.bookmarks
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -7,9 +7,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emregallery.notes.KnowledgeVaultManager
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
-import com.amresalehin.emregallery.notes.VaultNoteMetadata
+import com.amresalehin.emre.notes.KnowledgeVaultManager
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.notes.VaultNoteMetadata
 
 internal object WebClipperStorageDao : WebClipperStorageContract {
 

@@ -1,19 +1,19 @@
-package com.amresalehin.emregallery.ai.rag
+package com.amresalehin.emre.ai.rag
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
-import com.amresalehin.emregallery.core.preferences.EmreLimitsConfig
-import com.amresalehin.emregallery.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
 import android.os.ParcelFileDescriptor
 import android.net.Uri
-import com.amresalehin.emregallery.core.preferences.AiConfig
-import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import java.io.FileOutputStream
-import com.amresalehin.emregallery.ai.ocr.MlKitLanguage
-import com.amresalehin.emregallery.ai.ocr.MlKitOcr
+import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.ocr.MlKitOcr
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import java.io.File
@@ -21,13 +21,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.notes.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.notes.*
 
 /**
  * On-device scanned-PDF OCR fallback using Android's built-in [PdfRenderer] and [MlKitOcr].
  *
- * Triggered only when [com.amresalehin.emregallery.files.FileContentSearchEngine.extractPdfText]
+ * Triggered only when [com.amresalehin.emre.files.FileContentSearchEngine.extractPdfText]
  * yields near-empty text (< [MIN_EMBEDDED_TEXT_CHARS] chars), keeping text-based PDFs fast
  * while making scanned PDFs searchable in the unified knowledge index.
  */

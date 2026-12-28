@@ -18,7 +18,7 @@ endif()
 
 if (NOT DEFINED LLAMA_CPP_DIR OR NOT EXISTS "${LLAMA_CPP_DIR}/CMakeLists.txt")
     include(FetchContent)
-    message(STATUS "Fetching llama.cpp (${EMRE_LLAMA_CPP_COMMIT}) for Deep Read OCR runtime...")
+    message(STATUS "Fetching llama.cpp (${EMRE_LLAMA_CPP_COMMIT}) for VLM OCR runtime...")
     FetchContent_Declare(
         llama_cpp_src
         GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git

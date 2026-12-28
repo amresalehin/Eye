@@ -1,19 +1,19 @@
-package com.amresalehin.emregallery.core.storage
+package com.amresalehin.emre.core.storage
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceModelManager
-import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
-import com.amresalehin.emregallery.ai.ocr.OcrSyncEvents
-import com.amresalehin.emregallery.ai.ocr.PpOcrV5ModelManager
-import com.amresalehin.emregallery.ai.ocr.TesseractModel
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emregallery.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emregallery.ai.ocr.vlm.LlamaCppBridge
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.engine.YoloFaceModelManager
+import com.amresalehin.emre.people.engine.FaceProcessingCoordinator
+import com.amresalehin.emre.ai.ocr.OcrSyncEvents
+import com.amresalehin.emre.ai.ocr.PpOcrV5ModelManager
+import com.amresalehin.emre.ai.ocr.TesseractModel
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -32,7 +32,7 @@ internal object ModelStorageCleaner {
         ModelStorageGroup.SEMANTIC_SEARCH ->
             IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_SEMANTIC) ||
                 IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_SEMANTIC_MODEL)
-        ModelStorageGroup.DEEP_READ_VLM ->
+        ModelStorageGroup.VLM_OCR ->
             IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_OCR) ||
                 IndexingForegroundService.isTaskActiveInProcess(IndexingForegroundService.TASK_AI)
         ModelStorageGroup.PP_OCR_V5,
@@ -89,7 +89,7 @@ internal object ModelStorageCleaner {
                     runCatching { SemanticModelManager.deleteModel(context, profile) }
                 }
             }
-            ModelStorageGroup.DEEP_READ_VLM -> {
+            ModelStorageGroup.VLM_OCR -> {
                 runCatching { LlamaCppBridge.release() }
                 VlmOcrModel.entries.forEach { model ->
                     runCatching { VlmModelManager.deleteModel(context, model) }
@@ -110,7 +110,7 @@ internal object ModelStorageCleaner {
             }
         }
 
-        if (group == ModelStorageGroup.DEEP_READ_VLM ||
+        if (group == ModelStorageGroup.VLM_OCR ||
             group == ModelStorageGroup.PP_OCR_V5 ||
             group == ModelStorageGroup.TESSERACT_OCR
         ) {
@@ -143,7 +143,7 @@ internal object ModelStorageCleaner {
         ModelStorageGroup.SEMANTIC_SEARCH -> SemanticModelProfile.entries.map { profile ->
             SemanticModelManager.getModelDir(context, profile)
         }
-        ModelStorageGroup.DEEP_READ_VLM -> VlmOcrModel.entries.map { model ->
+        ModelStorageGroup.VLM_OCR -> VlmOcrModel.entries.map { model ->
             VlmModelManager.getModelDir(context, model)
         }
         ModelStorageGroup.PP_OCR_V5 -> listOf(PpOcrV5ModelManager.getStorageDir(context))

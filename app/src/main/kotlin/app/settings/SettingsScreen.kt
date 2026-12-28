@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.settings
+package com.amresalehin.emre.settings
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
@@ -42,9 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emregallery.core.storage.AppStorageCleanupManager
-import com.amresalehin.emregallery.search.FuzzySearchMatcher
-import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.core.storage.AppStorageCleanupManager
+import com.amresalehin.emre.search.FuzzySearchMatcher
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 private data class SettingsTileEntry(
     val title: String,

@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.gallery.map
+package com.amresalehin.emre.gallery.map
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.search.PlaceLocationResolver
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,7 +16,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import org.osmdroid.util.GeoPoint
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 
 data class MapBackgroundIndexSnapshot(
     val cachedLocations: Map<String, GeoPoint> = emptyMap(),

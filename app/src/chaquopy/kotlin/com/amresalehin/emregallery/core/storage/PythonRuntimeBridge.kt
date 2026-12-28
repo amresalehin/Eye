@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.storage
+package com.amresalehin.emre.core.storage
 
 import android.content.Context
 import com.chaquo.python.Python

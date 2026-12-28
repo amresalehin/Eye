@@ -1,14 +1,14 @@
-package com.amresalehin.emregallery.notes
+package com.amresalehin.emre.notes
 
 import android.content.Context
-import com.amresalehin.emregallery.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaItem
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emregallery.ai.agent.*
-import com.amresalehin.emregallery.ai.rag.*
+import com.amresalehin.emre.ai.agent.*
+import com.amresalehin.emre.ai.rag.*
 
 /** Markdown note creation/update, media-to-note promotion, and thread-safe daily note operations. */
 internal object VaultNoteWriter {

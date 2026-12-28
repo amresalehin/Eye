@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.browser.adblock
+package com.amresalehin.emre.browser.adblock
 
 import android.content.Context
 import android.util.Log
-import com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager
+import com.amresalehin.emre.core.preferences.DownloaderPreferencesManager
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -106,7 +106,7 @@ internal object AdBlockNativeRuleLoader {
                 if (restoredCount > 0) AdBlockStatsTracker.adBlockRuleCount = restoredCount
                 AdBlockStatsTracker.adBlockReady = true
                 AdBlockStatsTracker.publishStats()
-                Log.i(TAG, "Loaded Brave adblock-rust engine from cache (${cacheFile.length()} bytes, ${AdBlockStatsTracker.adBlockRuleCount} rules)")
+                Log.i(TAG, "Loaded adblock-rust engine from cache (${cacheFile.length()} bytes, ${AdBlockStatsTracker.adBlockRuleCount} rules)")
                 return AdBlockStatsTracker.adBlockRuleCount
             } else {
                 runCatching { cacheFile.delete() }
@@ -181,7 +181,7 @@ internal object AdBlockNativeRuleLoader {
             AdBlockStatsTracker.adBlockRuleCount = parsedRules
             AdBlockStatsTracker.adBlockReady = true
             AdBlockStatsTracker.publishStats()
-            Log.i(TAG, "Initialized Brave adblock-rust engine with $parsedRules filter rules")
+            Log.i(TAG, "Initialized adblock-rust engine with $parsedRules filter rules")
 
             // Clean old cache snapshots and persist new FlatBuffer snapshot
             runCatching {
@@ -203,7 +203,7 @@ internal object AdBlockNativeRuleLoader {
             }
             return parsedRules
         } else {
-            Log.w(TAG, "Failed to initialize Brave adblock-rust engine (code=$parsedRules)")
+            Log.w(TAG, "Failed to initialize adblock-rust engine (code=$parsedRules)")
             AdBlockStatsTracker.publishStats()
             return 0
         }

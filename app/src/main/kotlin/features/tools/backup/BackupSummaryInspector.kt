@@ -1,8 +1,8 @@
-package com.amresalehin.emregallery.backup
+package com.amresalehin.emre.backup
 
 import android.content.Context
 import android.net.Uri
-import com.amresalehin.emregallery.core.preferences.MediaCollectionsPreferencesManager
+import com.amresalehin.emre.core.preferences.MediaCollectionsPreferencesManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext

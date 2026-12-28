@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.ai.indexing.runners
+package com.amresalehin.emre.ai.indexing.runners
 
 import android.content.Context
 import android.net.Uri
@@ -6,34 +6,34 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.util.Log
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_SEMANTIC
-import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_SEMANTIC_MODEL
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.core.catalog.MediaNoteStore
-import com.amresalehin.emregallery.core.catalog.MediaRepository
-import com.amresalehin.emregallery.core.media.ExifMetadataCache
-import com.amresalehin.emregallery.core.preferences.PreferencesRepository
-import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
-import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
-import com.amresalehin.emregallery.ai.settings.AiMetadataStore
-import com.amresalehin.emregallery.ai.graph.KnowledgeGraphStore
-import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
-import com.amresalehin.emregallery.ai.ocr.TesseractOcr
-import com.amresalehin.emregallery.ai.embeddings.ClipOnnxEngine
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeDocumentBuilder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeEmbedder
-import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticEmbeddingStore
-import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
-import com.amresalehin.emregallery.people.data.FaceClusterStore
-import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
-import com.amresalehin.emregallery.notes.KnowledgeKind
-import com.amresalehin.emregallery.notes.KnowledgeLinkStore
-import com.amresalehin.emregallery.notes.KnowledgeUri
-import com.amresalehin.emregallery.search.PlaceLocationResolver
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.TASK_SEMANTIC
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.TASK_SEMANTIC_MODEL
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.core.catalog.MediaNoteStore
+import com.amresalehin.emre.core.catalog.MediaRepository
+import com.amresalehin.emre.core.media.ExifMetadataCache
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
+import com.amresalehin.emre.ai.settings.AiMetadataStore
+import com.amresalehin.emre.ai.graph.KnowledgeGraphStore
+import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.embeddings.ClipOnnxEngine
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocumentBuilder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore
+import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelManager
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.people.data.FaceClusterStore
+import com.amresalehin.emre.people.data.FaceRecognitionSettings
+import com.amresalehin.emre.notes.KnowledgeKind
+import com.amresalehin.emre.notes.KnowledgeLinkStore
+import com.amresalehin.emre.notes.KnowledgeUri
+import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -517,7 +517,7 @@ internal class SemanticIndexingRunner(
         val customTagsMap: Map<String, Set<String>>,
         val customPeopleMap: Map<String, Set<String>>,
         val albumsByUri: Map<String, List<String>>,
-        val aiAnalyses: Map<String, com.amresalehin.emregallery.ai.settings.AiMediaAnalysis>,
+        val aiAnalyses: Map<String, com.amresalehin.emre.ai.settings.AiMediaAnalysis>,
         val exifMap: Map<String, ExifMetadataCache.CachedExif>,
         val faceCounts: Map<String, Int>,
         val namedPeopleByUri: Map<String, List<String>>

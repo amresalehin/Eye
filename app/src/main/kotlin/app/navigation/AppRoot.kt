@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.navigation
+package com.amresalehin.emre.navigation
 
 import android.content.Context
 import android.os.Build
@@ -50,29 +50,29 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.BrowserTabOpenRequest
-import com.amresalehin.emregallery.AskEmreOpenRequest
-import com.amresalehin.emregallery.LaunchState
-import com.amresalehin.emregallery.NotificationTargetOpenRequest
-import com.amresalehin.emregallery.core.catalog.MediaItem
-import com.amresalehin.emregallery.gallery.map.TimelineImportManager
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.BrowserTabOpenRequest
+import com.amresalehin.emre.AskEmreOpenRequest
+import com.amresalehin.emre.LaunchState
+import com.amresalehin.emre.NotificationTargetOpenRequest
+import com.amresalehin.emre.core.catalog.MediaItem
+import com.amresalehin.emre.gallery.map.TimelineImportManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
-import com.amresalehin.emregallery.browser.downloader.DownloaderViewMode
-import com.amresalehin.emregallery.core.catalog.EmreMediaFilter
-import com.amresalehin.emregallery.core.catalog.MediaStoreObserverEffect
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.hasAllFilesAccess
-import com.amresalehin.emregallery.core.media.hasMediaPermission
-import com.amresalehin.emregallery.core.media.hasNotificationPermission
-import com.amresalehin.emregallery.core.ui.rememberMediaActionsController
-import com.amresalehin.emregallery.core.ui.resolvePredictivePeekDestination
-import com.amresalehin.emregallery.core.ui.shouldEnableRootPredictiveBack
-import com.amresalehin.emregallery.gallery.albums.formatItemCount
-import com.amresalehin.emregallery.gallery.home.EmreViewModel
-import com.amresalehin.emregallery.settings.WelcomeScreen
+import com.amresalehin.emre.browser.downloader.DownloaderViewMode
+import com.amresalehin.emre.core.catalog.EmreMediaFilter
+import com.amresalehin.emre.core.catalog.MediaStoreObserverEffect
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.hasAllFilesAccess
+import com.amresalehin.emre.core.media.hasMediaPermission
+import com.amresalehin.emre.core.media.hasNotificationPermission
+import com.amresalehin.emre.core.ui.rememberMediaActionsController
+import com.amresalehin.emre.core.ui.resolvePredictivePeekDestination
+import com.amresalehin.emre.core.ui.shouldEnableRootPredictiveBack
+import com.amresalehin.emre.gallery.albums.formatItemCount
+import com.amresalehin.emre.gallery.home.EmreViewModel
+import com.amresalehin.emre.settings.WelcomeScreen
 
 val LocalViewerCoordinatedProgress = compositionLocalOf<() -> Float> { { 0f } }
 
@@ -104,10 +104,10 @@ fun EmreApp(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            com.amresalehin.emregallery.ai.rag.KnowledgeFileWatcher.stop()
+            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.stop()
         }
     }
-    val knowledgeLinkVersion by com.amresalehin.emregallery.notes.KnowledgeLinkEvents.version.collectAsStateWithLifecycle()
+    val knowledgeLinkVersion by com.amresalehin.emre.notes.KnowledgeLinkEvents.version.collectAsStateWithLifecycle()
 
     val scope = rememberCoroutineScope()
 
@@ -140,17 +140,17 @@ fun EmreApp(
 
     LaunchedEffect(isAppReady, isLifecycleStarted) {
         if (isAppReady && isLifecycleStarted) {
-            com.amresalehin.emregallery.ai.rag.KnowledgeFileWatcher.start(context)
-            (context.applicationContext as? com.amresalehin.emregallery.EmreApplication)
+            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.start(context)
+            (context.applicationContext as? com.amresalehin.emre.EmreApplication)
                 ?.startDeferredWarmups()
         } else {
-            com.amresalehin.emregallery.ai.rag.KnowledgeFileWatcher.stop()
+            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.stop()
         }
     }
 
     LaunchedEffect(knowledgeLinkVersion) {
         if (knowledgeLinkVersion > 0L && isAppReady && isLifecycleStarted) {
-            com.amresalehin.emregallery.ai.rag.KnowledgeFileWatcher.refreshRoots(context)
+            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.refreshRoots(context)
         }
     }
 

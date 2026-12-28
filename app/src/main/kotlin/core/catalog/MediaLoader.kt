@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.core.catalog
+package com.amresalehin.emre.core.catalog
 
 import android.content.Context
 import android.database.ContentObserver
@@ -11,7 +11,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import com.amresalehin.emregallery.gallery.locked.LockedVaultManager
+import com.amresalehin.emre.gallery.locked.LockedVaultManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +27,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
-import com.amresalehin.emregallery.core.media.ThumbnailUtils
-import com.amresalehin.emregallery.core.media.hasMediaPermission
-import com.amresalehin.emregallery.gallery.albums.normalizeDeviceFolderPath
-import com.amresalehin.emregallery.navigation.Destination
+import com.amresalehin.emre.core.media.ThumbnailUtils
+import com.amresalehin.emre.core.media.hasMediaPermission
+import com.amresalehin.emre.gallery.albums.normalizeDeviceFolderPath
+import com.amresalehin.emre.navigation.Destination
 
 @Immutable
 data class MediaLibraryState(

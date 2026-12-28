@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.imagestudio.engine
+package com.amresalehin.emre.imagestudio.engine
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -7,8 +7,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import com.amresalehin.emregallery.imagestudio.WatermarkAnchor
-import com.amresalehin.emregallery.imagestudio.WatermarkOptions
+import com.amresalehin.emre.imagestudio.WatermarkAnchor
+import com.amresalehin.emre.imagestudio.WatermarkOptions
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max

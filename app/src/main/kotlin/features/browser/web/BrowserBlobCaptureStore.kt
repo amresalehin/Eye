@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.web
+package com.amresalehin.emre.browser.web
 
 import android.content.Context
 import android.util.Base64
@@ -8,12 +8,12 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
-import com.amresalehin.emregallery.browser.downloader.DownloadActivityManager
-import com.amresalehin.emregallery.browser.downloader.DownloadActivityStatus
-import com.amresalehin.emregallery.browser.downloader.MediaProvenance
-import com.amresalehin.emregallery.browser.downloader.ScrapedMediaItem
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaClassifier
+import com.amresalehin.emre.browser.downloader.DownloadActivityManager
+import com.amresalehin.emre.browser.downloader.DownloadActivityStatus
+import com.amresalehin.emre.browser.downloader.MediaProvenance
+import com.amresalehin.emre.browser.downloader.ScrapedMediaItem
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaClassifier
 
 /**
  * Receives Blob bytes from the originating WebView in bounded Base64 chunks.

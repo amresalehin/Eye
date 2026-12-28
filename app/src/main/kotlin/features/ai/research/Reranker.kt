@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.research
+package com.amresalehin.emre.ai.research
 
-import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeHit
+import com.amresalehin.emre.ai.rag.UnifiedKnowledgeHit
 import java.util.Locale
 import kotlin.math.ln
 

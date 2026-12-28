@@ -1,15 +1,15 @@
-package com.amresalehin.emregallery.ai.indexing
+package com.amresalehin.emre.ai.indexing
 
 import android.content.Context
-import com.amresalehin.emregallery.ai.embeddings.SemanticModelProfile
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 
-import com.amresalehin.emregallery.people.engine.BuffaloLFaceEngine
-import com.amresalehin.emregallery.people.engine.YoloFaceConstants
-import com.amresalehin.emregallery.people.data.FaceClusterSummary
-import com.amresalehin.emregallery.core.preferences.AiProviderProfile
+import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
+import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.data.FaceClusterSummary
+import com.amresalehin.emre.core.preferences.AiProviderProfile
 
-import com.amresalehin.emregallery.people.data.StageProgress
-import com.amresalehin.emregallery.people.data.StageState
+import com.amresalehin.emre.people.data.StageProgress
+import com.amresalehin.emre.people.data.StageState
 
 data class OcrState(
     val processed: Int = 0,

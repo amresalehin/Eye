@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.content.Context
 import android.util.Log
@@ -17,12 +17,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.URL
-import com.amresalehin.emregallery.browser.adblock.AdBlockEngine
-import com.amresalehin.emregallery.browser.web.BrowserMediaExtractor
-import com.amresalehin.emregallery.browser.web.LiveBrowserWebViewRegistry
-import com.amresalehin.emregallery.core.media.MediaCategory
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.browser.adblock.AdBlockEngine
+import com.amresalehin.emre.browser.web.BrowserMediaExtractor
+import com.amresalehin.emre.browser.web.LiveBrowserWebViewRegistry
+import com.amresalehin.emre.core.media.MediaCategory
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 data class MediaRequestContext(
     val url: String,

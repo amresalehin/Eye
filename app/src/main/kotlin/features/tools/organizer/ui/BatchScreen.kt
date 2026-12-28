@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.batchorganizer
+package com.amresalehin.emre.batchorganizer
 
 import android.os.Environment
 import androidx.compose.animation.core.Spring
@@ -50,8 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.amresalehin.emregallery.AppNotifications
-import com.amresalehin.emregallery.files.duplicates.CleanupScanMode
+import com.amresalehin.emre.AppNotifications
+import com.amresalehin.emre.files.duplicates.CleanupScanMode
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -66,10 +66,10 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
-import com.amresalehin.emregallery.files.explorer.FileToolFloatingTopBar
-import com.amresalehin.emregallery.files.duplicates.DuplicateFinderScreen
-import com.amresalehin.emregallery.files.duplicates.FolderPickerDialog
-import com.amresalehin.emregallery.gallery.home.HomeFastScrollbar
+import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
+import com.amresalehin.emre.files.duplicates.DuplicateFinderScreen
+import com.amresalehin.emre.files.duplicates.FolderPickerDialog
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

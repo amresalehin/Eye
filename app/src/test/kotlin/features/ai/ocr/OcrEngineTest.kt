@@ -1,6 +1,6 @@
-package com.amresalehin.emregallery.ai.ocr
+package com.amresalehin.emre.ai.ocr
 
-import com.amresalehin.emregallery.ai.indexing.OcrState
+import com.amresalehin.emre.ai.indexing.OcrState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

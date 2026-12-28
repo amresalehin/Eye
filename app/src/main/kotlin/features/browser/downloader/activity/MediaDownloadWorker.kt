@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.browser.downloader
+package com.amresalehin.emre.browser.downloader
 
 import android.app.Notification
 import android.content.Context
@@ -10,19 +10,19 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.amresalehin.emregallery.AppNotifications
+import com.amresalehin.emre.AppNotifications
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import kotlinx.coroutines.CancellationException
-import com.amresalehin.emregallery.core.media.DeliveryProtocol
-import com.amresalehin.emregallery.core.media.ExtractedVideoPreview
-import com.amresalehin.emregallery.core.media.LiveStatus
-import com.amresalehin.emregallery.core.media.MediaClassifier
-import com.amresalehin.emregallery.core.media.MediaKind
-import com.amresalehin.emregallery.core.media.VideoPreviewExtractor
-import com.amresalehin.emregallery.core.network.OkHttpDownloader
+import com.amresalehin.emre.core.media.DeliveryProtocol
+import com.amresalehin.emre.core.media.ExtractedVideoPreview
+import com.amresalehin.emre.core.media.LiveStatus
+import com.amresalehin.emre.core.media.MediaClassifier
+import com.amresalehin.emre.core.media.MediaKind
+import com.amresalehin.emre.core.media.VideoPreviewExtractor
+import com.amresalehin.emre.core.network.OkHttpDownloader
 
 /**
  * Persistent background downloader worker powered by Android Jetpack WorkManager.
@@ -129,7 +129,7 @@ class MediaDownloadWorker(
             downloadHeaders["Cookie"]?.takeIf { it.isNotBlank() }
                 ?: OkHttpDownloader.sharedCookieJar.getCookieString(mediaUrl).takeIf { it.isNotBlank() }
         }
-        val resolvedSubfolder = com.amresalehin.emregallery.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
+        val resolvedSubfolder = com.amresalehin.emre.core.preferences.DownloaderPreferencesManager.resolveSubfolderName(
             context = applicationContext,
             sourceDomain = sourceDomain,
             stackTitle = stackTitle

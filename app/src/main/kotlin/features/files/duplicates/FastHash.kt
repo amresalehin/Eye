@@ -1,4 +1,4 @@
-package com.amresalehin.emregallery.files.duplicates
+package com.amresalehin.emre.files.duplicates
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -15,8 +15,8 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.CRC32
 import kotlin.coroutines.coroutineContext
-import com.amresalehin.emregallery.files.converter.*
-import com.amresalehin.emregallery.files.disktree.*
+import com.amresalehin.emre.files.converter.*
+import com.amresalehin.emre.files.disktree.*
 
 /**
  * High-speed hashing, BK-Tree perceptual indexing, magic-byte sniffing, and

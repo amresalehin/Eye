@@ -1758,6 +1758,11 @@ private fun PersonDetailView(
     val randomSeed by RandomSortOrder.seed.collectAsStateWithLifecycle()
     var actionFace by remember { mutableStateOf<StoredFace?>(null) }
     var detailTab by remember(person.id) { mutableStateOf(PersonDetailTab.PHOTOS) }
+    LaunchedEffect(reviewSuggestions.isEmpty(), isLoadingReviewSuggestions, detailTab) {
+        if (detailTab == PersonDetailTab.REVIEW && reviewSuggestions.isEmpty() && !isLoadingReviewSuggestions) {
+            detailTab = PersonDetailTab.PHOTOS
+        }
+    }
     val normalizedDetailStyle = normalizeHomeGridStyle(detailGridStyle)
     val useHomeRows = detailTab == PersonDetailTab.PHOTOS &&
         !detailListView &&
@@ -2685,6 +2690,7 @@ private fun PersonDetailView(
                     }
                     detailTab = tab
                 },
+                showReviewTab = reviewSuggestions.isNotEmpty(),
                 reviewBadgeCount = reviewSuggestions.size,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -2812,10 +2818,21 @@ private fun PersonDetailView(
                             val baseName = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
                             val sharedCount = coCountById[other.id]
                             val label = if (sharedCount != null) "$baseName ($sharedCount)" else baseName
-                            PeopleMinimalPill(
-                                label = label,
-                                selected = isSelected,
-                                onClick = {
+                            val pillBg = if (isSelected) {
+                                MaterialTheme.colorScheme.inverseSurface
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            }
+                            val pillFg = if (isSelected) {
+                                MaterialTheme.colorScheme.inverseOnSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = pillBg,
+                                contentColor = pillFg,
+                                modifier = Modifier.clickable {
                                     selectedCoPersonIds = if (isSelected) {
                                         selectedCoPersonIds - other.id
                                     } else {
@@ -2823,7 +2840,30 @@ private fun PersonDetailView(
                                     }
                                     if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
                                 }
-                            )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PeopleFaceThumbnail(
+                                        mediaUri = other.portraitUri,
+                                        faceIndex = other.portraitFaceIndex,
+                                        engineId = other.engineId,
+                                        bounds = other.portraitBounds,
+                                        fallbackText = baseName,
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

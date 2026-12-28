@@ -372,11 +372,17 @@ internal fun PeopleFloatingNavigationBar(
 internal fun PersonDetailFloatingNavigationBar(
     current: PersonDetailTab,
     onSelect: (PersonDetailTab) -> Unit,
+    showReviewTab: Boolean = false,
     reviewBadgeCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    val visibleTabs = if (showReviewTab) {
+        PersonDetailTab.entries
+    } else {
+        PersonDetailTab.entries.filter { it != PersonDetailTab.REVIEW }
+    }
     PeopleCapsuleBottomNavigationBar(
-        items = PersonDetailTab.entries.map { tab ->
+        items = visibleTabs.map { tab ->
             PeopleNavBarItem(
                 label = tab.label,
                 icon = tab.icon,

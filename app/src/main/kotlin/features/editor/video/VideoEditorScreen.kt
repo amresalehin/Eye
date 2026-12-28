@@ -62,6 +62,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
@@ -496,6 +497,9 @@ private fun VideoEditorStudio(
     var activeJob by remember { mutableStateOf<Job?>(null) }
     var isRunningAiCutout by remember { mutableStateOf(false) }
     var cutoutPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var cutoutStickerBorder by remember { mutableStateOf(true) }
+    var cutoutStickerFormat by remember { mutableStateOf(StickerExportFormat.PNG) }
+    var cutoutComposedSticker by remember { mutableStateOf<Bitmap?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     // Track whether video effects have been attached so we don't call setVideoEffects(emptyList()) unnecessarily on initial load
@@ -671,6 +675,7 @@ private fun VideoEditorStudio(
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             cutoutPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
+            cutoutComposedSticker?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 
@@ -1188,9 +1193,33 @@ private fun VideoEditorStudio(
                         }
                     }
 
-                    // Live ONNX AI Cutout Preview Overlay with transparent checkerboard backdrop
+                    // Live ONNX AI Cutout & Sticker Preview Overlay with transparent checkerboard backdrop
                     val cutoutBmp = cutoutPreviewBitmap
+                    LaunchedEffect(cutoutBmp, cutoutStickerBorder, cutoutStickerFormat) {
+                        if (cutoutBmp == null || cutoutBmp.isRecycled) {
+                            cutoutComposedSticker?.let { if (!it.isRecycled) it.recycle() }
+                            cutoutComposedSticker = null
+                            return@LaunchedEffect
+                        }
+                        val next = withContext(Dispatchers.Default) {
+                            runCatching {
+                                CutoutStickerComposer.composeSticker(
+                                    cutout = cutoutBmp,
+                                    options = CutoutStickerOptions(
+                                        trimToSubject = true,
+                                        whiteOutline = cutoutStickerBorder,
+                                        format = cutoutStickerFormat
+                                    )
+                                )
+                            }.getOrNull()
+                        }
+                        if (next != null) {
+                            cutoutComposedSticker?.let { if (!it.isRecycled) it.recycle() }
+                            cutoutComposedSticker = next
+                        }
+                    }
                     if (cutoutBmp != null && !cutoutBmp.isRecycled) {
+                        val displaySticker = cutoutComposedSticker?.takeIf { !it.isRecycled } ?: cutoutBmp
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1200,34 +1229,79 @@ private fun VideoEditorStudio(
                         ) {
                             CheckerboardBackdrop(modifier = Modifier.fillMaxSize())
                             Image(
-                                bitmap = cutoutBmp.asImageBitmap(),
-                                contentDescription = "AI Cutout Preview",
+                                bitmap = displaySticker.asImageBitmap(),
+                                contentDescription = "AI Cutout Sticker Preview",
                                 contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(12.dp),
+                                    .padding(start = 12.dp, end = 12.dp, top = 46.dp, bottom = 54.dp),
                             )
                             Row(
                                 modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 8.dp, start = 10.dp, end = 10.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                StudioPillChip(
+                                    label = "Border",
+                                    selected = cutoutStickerBorder,
+                                    icon = if (cutoutStickerBorder) Icons.Outlined.Check else null,
+                                    onClick = { cutoutStickerBorder = !cutoutStickerBorder },
+                                )
+                                StickerExportFormat.entries.forEach { fmt ->
+                                    StudioPillChip(
+                                        label = fmt.label,
+                                        selected = cutoutStickerFormat == fmt,
+                                        onClick = { cutoutStickerFormat = fmt },
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(10.dp),
+                                    .padding(10.dp)
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 StudioPillChip(
-                                    label = "Save PNG",
+                                    label = "Save Sticker",
                                     selected = true,
                                     icon = Icons.Outlined.Check,
                                     onClick = {
                                         scope.launch {
                                             runCatching {
-                                                VideoEditorEngine.saveCutoutBitmap(context, cutoutBmp)
+                                                CutoutStickerComposer.saveStickerToGallery(
+                                                    context = context,
+                                                    sticker = displaySticker,
+                                                    format = cutoutStickerFormat,
+                                                    baseName = uris.firstOrNull()?.let { resolveDisplayName(context, it) } ?: "EmreSticker"
+                                                )
                                             }.onSuccess { saved ->
-                                                statusMessage = "Saved AI Cutout PNG: ${saved.displayName}"
+                                                statusMessage = "Saved sticker: ${saved.displayName}"
+                                                cutoutComposedSticker?.recycle()
+                                                cutoutComposedSticker = null
                                                 cutoutPreviewBitmap?.recycle()
                                                 cutoutPreviewBitmap = null
                                             }.onFailure { err ->
-                                                statusMessage = err.message ?: "Could not save PNG"
+                                                statusMessage = err.message ?: "Could not save sticker"
                                             }
+                                        }
+                                    },
+                                )
+                                StudioPillChip(
+                                    label = "Share",
+                                    selected = false,
+                                    icon = Icons.Outlined.Share,
+                                    onClick = {
+                                        scope.launch {
+                                            val shared = CutoutStickerComposer.shareSticker(
+                                                context = context,
+                                                sticker = displaySticker,
+                                                format = cutoutStickerFormat,
+                                                baseName = uris.firstOrNull()?.let { resolveDisplayName(context, it) } ?: "EmreSticker"
+                                            )
+                                            if (!shared) statusMessage = "Could not share sticker"
                                         }
                                     },
                                 )
@@ -1236,6 +1310,8 @@ private fun VideoEditorStudio(
                                     selected = false,
                                     icon = Icons.Outlined.Close,
                                     onClick = {
+                                        cutoutComposedSticker?.recycle()
+                                        cutoutComposedSticker = null
                                         cutoutPreviewBitmap?.recycle()
                                         cutoutPreviewBitmap = null
                                     },

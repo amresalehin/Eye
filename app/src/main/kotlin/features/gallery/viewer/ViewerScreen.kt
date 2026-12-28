@@ -418,6 +418,7 @@ fun ViewerScreen(
 
     // "More" bottom sheet state
     var showMore by remember { mutableStateOf(false) }
+    var showStickerSheet by remember(item.uri) { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var folderTransferIsMove by remember { mutableStateOf<Boolean?>(null) }
     var confirmPermanentDelete by remember { mutableStateOf(false) }
@@ -1503,6 +1504,15 @@ fun ViewerScreen(
                 )
             }
 
+            if (showStickerSheet) {
+                PhotoCutoutStickerBottomSheet(
+                    item = item,
+                    videoPositionMs = if (item.isVideo) videoState.positionMs else 0L,
+                    onDismiss = { showStickerSheet = false },
+                    onShowMessage = onShowMessage
+                )
+            }
+
             // End-of-memory constellation screen
             if (isStoryMode && showEndOfStory && !isClosing) {
                 EndOfStoryOverlay(
@@ -1677,6 +1687,7 @@ fun ViewerScreen(
                 }
             } else null,
             onConvertCompress = if (!item.isVideo && !isAudioItem && !isBin) onConvertCompress else null,
+            onMakeSticker = if (!isAudioItem && !isBin && !isRemoteStream) ({ showStickerSheet = true }) else null,
             onSetAsWallpaper = if (!item.isVideo && !isAudioItem) handleSetAsWallpaper else null,
             onPrint = if (!item.isVideo && !isAudioItem) handlePrintImage else null,
             onOpenWith = handleOpenWith,

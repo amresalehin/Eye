@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Info
@@ -646,6 +647,7 @@ fun ViewerMoreBottomSheet(
     onCopyToFolder: (() -> Unit)? = null,
     onRevealInFiles: (() -> Unit)? = null,
     onConvertCompress: (() -> Unit)? = null,
+    onMakeSticker: (() -> Unit)? = null,
     onSetAsWallpaper: (() -> Unit)? = null,
     onPrint: (() -> Unit)? = null,
     onOpenWith: (() -> Unit)? = null,
@@ -707,6 +709,9 @@ fun ViewerMoreBottomSheet(
     }
 
     val exportAndShareTiles = buildList {
+        if (!isAudio && !isBin && onMakeSticker != null) {
+            add(ViewerMoreTile("Make Sticker", "AI subject cutout", Icons.Outlined.AutoAwesome) { onDismiss(); onMakeSticker() })
+        }
         if (!isVideo && !isAudio && !isBin && onConvertCompress != null) {
             add(ViewerMoreTile("Convert", "Format & compress", Icons.Default.CompareArrows) { onDismiss(); onConvertCompress() })
         }

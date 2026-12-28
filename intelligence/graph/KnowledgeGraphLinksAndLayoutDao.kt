@@ -17,7 +17,7 @@ internal class KnowledgeGraphLinksAndLayoutDao(
         var saved = 0
         runCatching {
             val db = writableDb()
-            ensureIntelligentLinkTables(db)
+            KnowledgeGraphSchema.ensureIntelligentLinkTables(db)
             val dismissed = getDismissedPairKeysTx(db)
             db.beginTransaction()
             try {
@@ -107,7 +107,7 @@ internal class KnowledgeGraphLinksAndLayoutDao(
         var ok = false
         runCatching {
             val db = writableDb()
-            ensureIntelligentLinkTables(db)
+            KnowledgeGraphSchema.ensureIntelligentLinkTables(db)
             db.beginTransaction()
             try {
                 var relType = overrideType ?: GraphRelationType.RELATES_TO
@@ -147,7 +147,7 @@ internal class KnowledgeGraphLinksAndLayoutDao(
         var ok = false
         runCatching {
             val db = writableDb()
-            ensureIntelligentLinkTables(db)
+            KnowledgeGraphSchema.ensureIntelligentLinkTables(db)
             db.beginTransaction()
             try {
                 val cv = ContentValues().apply {
@@ -174,7 +174,7 @@ internal class KnowledgeGraphLinksAndLayoutDao(
         if (entityId.isBlank() || layoutKey.isBlank()) return
         runCatching {
             val db = writableDb()
-            ensurePinnedPositionsTable(db)
+            KnowledgeGraphSchema.ensurePinnedPositionsTable(db)
             val cv = ContentValues().apply {
                 put("entity_id", entityId)
                 put("layout_key", layoutKey)
@@ -229,8 +229,8 @@ internal class KnowledgeGraphLinksAndLayoutDao(
     fun clearAll() {
         runCatching {
             val db = writableDb()
-            ensurePinnedPositionsTable(db)
-            ensureIntelligentLinkTables(db)
+            KnowledgeGraphSchema.ensurePinnedPositionsTable(db)
+            KnowledgeGraphSchema.ensureIntelligentLinkTables(db)
             db.beginTransaction()
             try {
                 db.delete(KnowledgeGraphSchema.TABLE_RELATIONS, null, null)

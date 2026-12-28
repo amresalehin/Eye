@@ -559,6 +559,61 @@ private fun VideoEditorStudio(
         }
     }
 
+    val subtitleExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip")
+    ) { destUri ->
+        if (destUri != null) {
+            val cuesToExport = spec.film.captions
+            scope.launch {
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        val srtText = EmreFilmCaptionsAndTime.writeSrt(cuesToExport)
+                        context.contentResolver.openOutputStream(destUri)?.use { out ->
+                            out.write(srtText.toByteArray(Charsets.UTF_8))
+                        } ?: error("Could not open output file")
+                    }
+                }
+                statusMessage = if (result.isSuccess) {
+                    "Exported ${cuesToExport.size} captions (.srt)"
+                } else {
+                    "Subtitle export failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                }
+            }
+        }
+    }
+
+    val cubeLutExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { destUri ->
+        if (destUri != null) {
+            val gradeSnapshot = spec.film.grade
+            val lutSnapshot = parsedCustomLut
+            val title = metadata.displayName.substringBeforeLast('.').ifBlank { "Emre Grade" }
+            scope.launch {
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    runCatching {
+                        val cubeText = EmreFilmColorPipeline
+                            .bakeGradeToLut3D(gradeSnapshot, lutSnapshot, title = title, size = 33)
+                            .toCubeString()
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            context.contentResolver.openOutputStream(destUri)?.use { out ->
+                                out.write(cubeText.toByteArray(Charsets.UTF_8))
+                            } ?: error("Could not open output file")
+                        }
+                    }
+                }
+                statusMessage = if (result.isSuccess) {
+                    "Saved 3D LUT (.cube)"
+                } else {
+                    "LUT export failed: ${result.exceptionOrNull()?.message ?: "unknown error"}"
+                }
+            }
+        }
+    }
+
+    var loudnessReading by remember(uris) { mutableStateOf<EmreFilmAudioDsp.LoudnessReading?>(null) }
+    var isMeasuringLoudness by remember { mutableStateOf(false) }
+
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { audioUri ->
@@ -1605,6 +1660,10 @@ private fun VideoEditorStudio(
                                     exoPlayer.seekTo(target)
                                     currentPositionMs = target
                                 },
+                                onExportSubtitleFile = {
+                                    val base = metadata.displayName.substringBeforeLast('.').ifBlank { "captions" }
+                                    subtitleExporter.launch("$base.srt")
+                                },
                             )
                         }
                     }
@@ -1717,6 +1776,28 @@ private fun VideoEditorStudio(
                                 audioDsp = spec.film.audioDsp,
                                 hasBgm = spec.backgroundAudioUri != null,
                                 onChange = { dsp -> spec = spec.copy(film = spec.film.copy(audioDsp = dsp)) },
+                                loudnessReading = loudnessReading,
+                                isMeasuringLoudness = isMeasuringLoudness,
+                                onMeasureLoudness = {
+                                    if (!isMeasuringLoudness) {
+                                        isMeasuringLoudness = true
+                                        scope.launch {
+                                            val reading = EmreFilmAudioDsp.measureMediaLoudness(
+                                                context = context,
+                                                uri = uris.first(),
+                                                trimStartMs = spec.trimStartMs,
+                                                trimEndMs = spec.trimEndMs,
+                                            )
+                                            loudnessReading = reading
+                                            isMeasuringLoudness = false
+                                            statusMessage = if (reading != null) {
+                                                "Loudness: ${EmreFilmAudioDsp.formatLufsReadout(reading.integratedLufs)}"
+                                            } else {
+                                                "No audio track to measure"
+                                            }
+                                        }
+                                    }
+                                },
                             )
                         }
                     }
@@ -1751,6 +1832,10 @@ private fun VideoEditorStudio(
                                             customLut = parsedCustomLut,
                                         )
                                     }
+                                },
+                                onExportCubeLut = {
+                                    val base = metadata.displayName.substringBeforeLast('.').ifBlank { "emre_grade" }
+                                    cubeLutExporter.launch("${base}_grade.cube")
                                 },
                             )
                         }

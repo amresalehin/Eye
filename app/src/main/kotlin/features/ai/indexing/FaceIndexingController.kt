@@ -5,6 +5,7 @@ import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
 import com.amresalehin.emre.people.engine.BuffaloLFaceEngine
 import com.amresalehin.emre.people.engine.FaceClustering
 import com.amresalehin.emre.people.engine.YoloFaceConstants
+import com.amresalehin.emre.people.engine.YoloFaceModelManager
 import com.amresalehin.emre.people.data.FaceStoreEvents
 import com.amresalehin.emre.people.data.StageProgress
 import com.amresalehin.emre.people.data.StageState
@@ -255,6 +256,35 @@ internal class FaceIndexingController(
             runtime.uiState.update {
                 it.copy(modelDownload = it.modelDownload.copy(isDownloading = false, isPaused = false))
             }
+        }
+    }
+
+    fun deleteFaceModels(engineId: String = YoloFaceConstants.ENGINE_ID) {
+        val state = runtime.uiState.value
+        if (state.modelDownload.isDownloading || state.yoloModelDownload.isDownloading ||
+            state.faceFinding.isRunning || state.yoloFaceFinding.isRunning ||
+            state.clustering.isClusteringRunning || state.yoloClustering.isClusteringRunning
+        ) return
+
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                if (engineId == YoloFaceConstants.ENGINE_ID) {
+                    YoloFaceModelManager.deleteModels(context)
+                } else {
+                    BuffaloLFaceEngine.deleteModels(context)
+                }
+            }
+            val buffaloInstalled = runCatching { BuffaloLFaceEngine.isModelInstalled(context) }.getOrDefault(false)
+            val yoloInstalled = runCatching { YoloFaceModelManager.isInstalled(context) }.getOrDefault(false)
+            runtime.uiState.update {
+                it.copy(
+                    engine = it.engine.copy(
+                        isBuffaloLInstalled = buffaloInstalled,
+                        isYoloInstalled = yoloInstalled
+                    )
+                )
+            }
+            onRefreshCounts()
         }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -73,6 +74,7 @@ fun FaceRecognitionCard(
     onRescanRequested: (String) -> Unit,
     onDownloadModel: (force: Boolean, engineId: String) -> Unit,
     onCancelDownload: (String) -> Unit,
+    onDeleteModel: ((String) -> Unit)? = null,
     onClusterFaces: (Float, String) -> Unit,
     onResetClusters: (String) -> Unit,
     onComparePipelines: (() -> Unit)? = null,
@@ -150,6 +152,7 @@ fun FaceRecognitionCard(
         currentFindingState.failedCount > 0
 
     var showTuningDialog by remember { mutableStateOf(false) }
+    var showDeleteModelConfirm by remember { mutableStateOf(false) }
 
     fun selectOption(option: String) {
         when (option) {
@@ -766,6 +769,18 @@ fun FaceRecognitionCard(
                                 )
                             )
                         }
+                        if (isModelInstalled && !isDownloading && !currentFindingState.isRunning && !isClusteringActive && onDeleteModel != null) {
+                            add(
+                                IndexingCardAction(
+                                    label = "Delete model",
+                                    leadingIcon = Icons.Outlined.Delete,
+                                    iconContentDescription = "Delete face model",
+                                    isDestructive = true,
+                                    onClick = { showDeleteModelConfirm = true },
+                                    testTag = "face_action_delete_model"
+                                )
+                            )
+                        }
                         if (currentFindingState.isRunning) {
                             add(
                                 IndexingCardAction(
@@ -837,6 +852,30 @@ fun FaceRecognitionCard(
             }
         }
     }
+    if (showDeleteModelConfirm && onDeleteModel != null) {
+        val modelLabel = if (isYolo) "YOLO Face" else "Buffalo-L"
+        AlertDialog(
+            onDismissRequest = { showDeleteModelConfirm = false },
+            title = { Text("Delete $modelLabel model?") },
+            text = { Text("Removes downloaded model files from storage. You can re-download them anytime.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteModelConfirm = false
+                        onDeleteModel(selectedEngineId)
+                    }
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteModelConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     if (showTuningDialog) {
         var confDraft by remember(selectedEngineId, currentFindingState.detectionConfidence) {
             mutableFloatStateOf(currentFindingState.detectionConfidence.coerceIn(0.35f, 0.95f))

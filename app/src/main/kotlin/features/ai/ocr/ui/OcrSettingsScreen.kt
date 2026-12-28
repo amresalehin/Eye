@@ -79,6 +79,7 @@ fun OcrSettingsScreen(
     var bestStorageBytes by remember { mutableLongStateOf(0L) }
     var ppOcrStorageBytes by remember { mutableLongStateOf(0L) }
     var installedPpOcrPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var ppOcrPackSizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var installingPpOcrPack by remember { mutableStateOf<String?>(null) }
     var ppOcrLanguageQuery by remember { mutableStateOf("") }
     var selectedVlmOcrModel by remember { mutableStateOf(VlmModelManager.getSelectedModel(context)) }
@@ -97,6 +98,9 @@ fun OcrSettingsScreen(
             val bestBytes = TesseractOcr.getModelStorageBytes(context, TesseractModel.BEST)
             val ppBytes = PpOcrV5ModelManager.getTotalStorageBytes(context)
             val ppInstalled = PpOcrV5ModelManager.installedPackCodes(context)
+            val ppSizes = PpOcrV5ScriptPack.entries.associate { pack ->
+                pack.code to PpOcrV5ModelManager.getPackStorageBytes(context, pack)
+            }
             val deepInstalled = VlmOcrModel.OCR_ONLY_MODELS
                 .filter { VlmModelManager.isModelInstalled(context, it) }
                 .mapTo(mutableSetOf()) { it.id }
@@ -106,6 +110,7 @@ fun OcrSettingsScreen(
                 bestStorageBytes = bestBytes
                 ppOcrStorageBytes = ppBytes
                 installedPpOcrPacks = ppInstalled
+                ppOcrPackSizes = ppSizes
                 installedVlmOcrModels = deepInstalled
             }
         }
@@ -389,6 +394,7 @@ fun OcrSettingsScreen(
                     val familyCode = language.modelFamily.code
                     val isInstalled = familyCode in installedPpOcrPacks
                     val isInstalling = installingPpOcrPack == familyCode
+                    val packBytes = ppOcrPackSizes[language.code] ?: 0L
 
                     fun installRecognizerAndSelect() {
                         if (installingPpOcrPack != null) return
@@ -448,8 +454,13 @@ fun OcrSettingsScreen(
                                     softWrap = false,
                                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
+                                val sizeSuffix = if (isInstalled && packBytes > 0L) {
+                                    " · ${"%.1f".format(packBytes / (1024f * 1024f))} MB"
+                                } else {
+                                    ""
+                                }
                                 Text(
-                                    "${language.code} · ${language.modelFamily.modelName}",
+                                    "${language.code} · ${language.modelFamily.modelName}$sizeSuffix",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -460,7 +471,34 @@ fun OcrSettingsScreen(
                             Spacer(Modifier.width(8.dp))
                             when {
                                 isInstalling -> CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                isInstalled -> Icon(Icons.Outlined.CheckCircle, contentDescription = "Recognizer installed", tint = MaterialTheme.colorScheme.primary)
+                                isInstalled -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Outlined.CheckCircle, contentDescription = "Recognizer installed", tint = MaterialTheme.colorScheme.primary)
+                                    IconButton(
+                                        onClick = {
+                                            if (installingPpOcrPack != null) return@IconButton
+                                            scope.launch(Dispatchers.IO) {
+                                                val deleted = PpOcrV5ModelManager.deletePack(context, language)
+                                                com.amresalehin.emre.ai.ocr.OcrSyncEvents.refreshModelInventory(context)
+                                                withContext(Dispatchers.Main) {
+                                                    actionMessageIsError = !deleted
+                                                    actionMessage = if (deleted) {
+                                                        "Deleted ${language.modelFamily.modelName}"
+                                                    } else {
+                                                        "Could not delete ${language.modelFamily.modelName}"
+                                                    }
+                                                    refreshStats()
+                                                }
+                                            }
+                                        },
+                                        enabled = installingPpOcrPack == null
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Delete ${language.title} language pack",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                                 else -> Icon(Icons.Default.Download, contentDescription = "Download recognizer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }

@@ -3,6 +3,14 @@ package com.amresalehin.emre.video.cinema
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
+import java.util.Locale
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import android.net.Uri
+import android.media.MediaFormat
+import android.media.MediaExtractor
+import android.media.MediaCodec
+import android.content.Context
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
@@ -213,6 +221,153 @@ object EmreFilmAudioDsp {
         companion object {
             fun energyToLufs(energy: Double): Double =
                 if (energy <= 0.0) Double.NEGATIVE_INFINITY else -0.691 + 10.0 * log10(energy)
+        }
+    }
+
+    data class LoudnessReading(
+        val integratedLufs: Double,
+        val peakDbfs: Double,
+        val durationSeconds: Double,
+    )
+
+    fun formatLufsReadout(lufs: Double): String =
+        if (!lufs.isFinite() || lufs <= -70.0) "Silent"
+        else String.format(Locale.US, "%.1f LUFS", lufs)
+
+    fun formatPeakDbfs(peakDbfs: Double): String =
+        if (!peakDbfs.isFinite() || peakDbfs <= -96.0) "-∞ dBFS"
+        else String.format(Locale.US, "%.1f dBFS", peakDbfs)
+
+    /**
+     * Decodes PCM samples from the audio track of [uri] (within the optional trim window)
+     * and measures ITU-R BS.1770-4 / EBU R128 integrated loudness via [LoudnessMeter].
+     */
+    suspend fun measureMediaLoudness(
+        context: Context,
+        uri: Uri,
+        trimStartMs: Long = 0L,
+        trimEndMs: Long = -1L,
+        maxAnalyzeMs: Long = 90_000L,
+    ): LoudnessReading? = withContext(Dispatchers.IO) {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(context, uri, null)
+            var audioTrackIndex = -1
+            var audioFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    audioTrackIndex = i
+                    audioFormat = fmt
+                    break
+                }
+            }
+            if (audioTrackIndex < 0 || audioFormat == null) return@withContext null
+
+            extractor.selectTrack(audioTrackIndex)
+            val startUs = (trimStartMs.coerceAtLeast(0L)) * 1_000L
+            if (startUs > 0L) {
+                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+            val endUs = when {
+                trimEndMs > trimStartMs -> minOf(trimEndMs * 1_000L, startUs + maxAnalyzeMs * 1_000L)
+                else -> startUs + maxAnalyzeMs * 1_000L
+            }
+
+            val mime = audioFormat.getString(MediaFormat.KEY_MIME) ?: return@withContext null
+            var sampleRate = audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+            var channels = audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+            var meter = LoudnessMeter(sampleRate.toDouble(), channels)
+
+            codec = MediaCodec.createDecoderByType(mime).apply {
+                configure(audioFormat, null, null, 0)
+                start()
+            }
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var peakAbs = 0.0
+            var totalFrames = 0L
+            var floatScratch = FloatArray(4096)
+
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIdx = codec.dequeueInputBuffer(10_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
+                        val sampleTimeUs = extractor.sampleTime
+                        if (sampleSize < 0 || (endUs > 0L && sampleTimeUs > endUs)) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            codec.queueInputBuffer(inIdx, 0, sampleSize, sampleTimeUs, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+
+                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFmt = codec.outputFormat
+                        val newRate = if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        } else sampleRate
+                        val newCh = if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        } else channels
+                        if (newRate != sampleRate || newCh != channels) {
+                            sampleRate = newRate.coerceAtLeast(8_000)
+                            channels = newCh.coerceIn(1, 8)
+                            meter = LoudnessMeter(sampleRate.toDouble(), channels)
+                            totalFrames = 0L
+                            peakAbs = 0.0
+                        }
+                    }
+                    outIdx >= 0 -> {
+                        val outBuf = codec.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufferInfo.size > 0 && bufferInfo.presentationTimeUs >= startUs) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val sampleCount = bufferInfo.size / 2
+                            if (floatScratch.size < sampleCount) {
+                                floatScratch = FloatArray(sampleCount)
+                            }
+                            val shortBuf = outBuf.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            for (i in 0 until sampleCount) {
+                                val f = shortBuf.get(i) / 32768f
+                                floatScratch[i] = f
+                                val a = abs(f.toDouble())
+                                if (a > peakAbs) peakAbs = a
+                            }
+                            meter.feedInterleaved(floatScratch, sampleCount, channels)
+                            totalFrames += sampleCount / channels
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true
+                        }
+                    }
+                }
+            }
+
+            if (totalFrames <= 0L) return@withContext null
+            val peakDbfs = if (peakAbs <= 1e-9) Double.NEGATIVE_INFINITY else 20.0 * log10(peakAbs)
+            LoudnessReading(
+                integratedLufs = meter.integratedLufs(),
+                peakDbfs = peakDbfs,
+                durationSeconds = totalFrames.toDouble() / sampleRate.toDouble(),
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
         }
     }
 

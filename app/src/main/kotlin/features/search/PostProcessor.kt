@@ -213,11 +213,11 @@ internal class SearchResultPostProcessor(
         freeText: String,
         ocrMatchUris: Set<String>,
         includeHeavyEnrichment: Boolean,
+        @Suppress("UNUSED_PARAMETER")
         searchSettings: SearchSettings
     ): Map<String, String> {
         val ocrSnippetsByUri: Map<String, String> = if (
             includeHeavyEnrichment &&
-            searchSettings.showMatchBadges &&
             freeText.isNotBlank() &&
             ocrMatchUris.isNotEmpty()
         ) {
@@ -231,8 +231,19 @@ internal class SearchResultPostProcessor(
             } else {
                 withContext(Dispatchers.IO) {
                     runCatchingNonCancellation {
-                        com.amresalehin.emre.ai.ocr.OcrSearchIndex.get(context)
-                            .searchSnippetsForUris(freeText, matchedOcrResultUris)
+                        val index = com.amresalehin.emre.ai.ocr.OcrSearchIndex.get(context)
+                        val matchedSet = matchedOcrResultUris.toHashSet()
+                        val merged = LinkedHashMap<String, String>(matchedOcrResultUris.size)
+                        index.searchSnippets(freeText).forEach { (uri, snippet) ->
+                            if (uri in matchedSet && snippet.isNotBlank()) {
+                                merged[uri] = snippet
+                            }
+                        }
+                        val missing = matchedOcrResultUris.filter { it !in merged }
+                        if (missing.isNotEmpty()) {
+                            merged.putAll(index.searchSnippetsForUris(freeText, missing))
+                        }
+                        merged
                     }.getOrDefault(emptyMap())
                 }
             }

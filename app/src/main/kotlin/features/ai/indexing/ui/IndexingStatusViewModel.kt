@@ -173,6 +173,9 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
     fun cancelModelDownload(engineId: String = YoloFaceConstants.ENGINE_ID) =
         faceController.cancelModelDownload(engineId = engineId)
 
+    fun deleteFaceModels(engineId: String = YoloFaceConstants.ENGINE_ID) =
+        faceController.deleteFaceModels(engineId = engineId)
+
     fun runFaceClustering(
         threshold: Float,
         engineId: String = YoloFaceConstants.ENGINE_ID,

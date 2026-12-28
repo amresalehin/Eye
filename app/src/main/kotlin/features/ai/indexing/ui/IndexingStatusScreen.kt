@@ -455,6 +455,7 @@ fun IndexingStatusScreen(
                     viewModel.startModelDownload(force, eng)
                 },
                 onCancelDownload = { eng -> viewModel.cancelModelDownload(eng) },
+                onDeleteModel = { eng -> viewModel.deleteFaceModels(eng) },
                 onClusterFaces = { threshold, eng -> viewModel.runFaceClustering(threshold, eng) },
                 onResetClusters = { eng -> viewModel.resetFaceClusters(eng) },
                 onRetryFailedFaces = { eng -> viewModel.retryFailedFaces(eng) },

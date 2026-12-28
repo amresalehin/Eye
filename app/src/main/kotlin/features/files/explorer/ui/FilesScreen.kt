@@ -199,6 +199,8 @@ fun FilesScreen(
 
     var vaultRootPath by remember { mutableStateOf<String?>(null) }
 
+    var recentDirectories by remember { mutableStateOf(FilesPreferencesStore.loadRecentDirectories(context)) }
+
     fun navigateToPath(targetPath: String, newVolumeRoot: String? = null) {
         val resolvedRoot = when {
             newVolumeRoot != null -> newVolumeRoot
@@ -221,6 +223,16 @@ fun FilesScreen(
                 activeCategory = null,
                 isOnLanding = false
             )
+        }
+        val normalizedTarget = targetPath.trimEnd('/')
+        val normalizedRoot = resolvedRoot.trimEnd('/')
+        if (normalizedTarget.isNotEmpty() && normalizedTarget != normalizedRoot) {
+            scope.launch(Dispatchers.IO) {
+                val updated = FilesPreferencesStore.recordRecentDirectory(context, targetPath)
+                withContext(Dispatchers.Main) {
+                    recentDirectories = updated
+                }
+            }
         }
     }
 
@@ -1711,6 +1723,21 @@ fun FilesScreen(
                             item(key = "storage_dashboard_header") {
                                 FilesRootDashboard(
                                     volumes = storageVolumes,
+                                    recentDirectories = recentDirectories,
+                                    onSelectRecentDirectory = { path -> navigateToPath(path) },
+                                    onRemoveRecentDirectory = { path ->
+                                        val remaining = recentDirectories.filterNot { it == path }
+                                        recentDirectories = remaining
+                                        scope.launch(Dispatchers.IO) {
+                                            FilesPreferencesStore.saveRecentDirectories(context, remaining)
+                                        }
+                                    },
+                                    onClearRecentDirectories = {
+                                        recentDirectories = emptyList()
+                                        scope.launch(Dispatchers.IO) {
+                                            FilesPreferencesStore.clearRecentDirectories(context)
+                                        }
+                                    },
                                     customBookmarks = customBookmarks,
                                     categoryCounts = categoryCounts,
                                     trashCount = trashCount,
@@ -2915,6 +2942,10 @@ private fun FilesGroupHeader(
 @Composable
 private fun FilesRootDashboard(
     volumes: List<StorageVolumeInfo>,
+    recentDirectories: List<String> = emptyList(),
+    onSelectRecentDirectory: (String) -> Unit = {},
+    onRemoveRecentDirectory: (String) -> Unit = {},
+    onClearRecentDirectories: () -> Unit = {},
     customBookmarks: List<QuickBookmark>,
     categoryCounts: Map<FileCategory, Int>,
     trashCount: Int,
@@ -2938,6 +2969,92 @@ private fun FilesRootDashboard(
         modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+
+        if (recentDirectories.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("files_recent_folders_section"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Recent",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Clear",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearRecentDirectories)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("files_recent_folders_clear")
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    recentDirectories.forEach { dirPath ->
+                        val folderLabel = dirPath.trimEnd('/').substringAfterLast('/').ifBlank { dirPath }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onSelectRecentDirectory(dirPath) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = folderLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .widthIn(max = 140.dp)
+                                        .basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Remove $folderLabel from recent",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveRecentDirectory(dirPath) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // Storage volumes, Recycle Bin, and SAF Storage Access grouped together at the top
         val mountedSafCount = remember(volumes) {

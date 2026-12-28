@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,6 +110,7 @@ fun EmreFilmGradeControls(
     onCopyRecipe: () -> Unit,
     onPasteRecipe: () -> Unit,
     onRefreshScopes: () -> Unit,
+    onExportCubeLut: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var subTab by remember { mutableStateOf(CinemaGradeSubTab.PRESETS) }
@@ -275,6 +277,14 @@ fun EmreFilmGradeControls(
                                         )
                                     )
                                 },
+                            )
+                        }
+                        if (onExportCubeLut != null) {
+                            StudioPillChip(
+                                label = "Save grade as .cube",
+                                selected = false,
+                                onClick = onExportCubeLut,
+                                modifier = Modifier.testTag("cinema_export_cube_lut_button"),
                             )
                         }
                     }
@@ -860,6 +870,9 @@ fun EmreFilmAudioDspControls(
     audioDsp: FilmAudioDspSpec,
     hasBgm: Boolean,
     onChange: (FilmAudioDspSpec) -> Unit,
+    loudnessReading: EmreFilmAudioDsp.LoudnessReading? = null,
+    isMeasuringLoudness: Boolean = false,
+    onMeasureLoudness: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val hpOptions = listOf(0, 60, 80, 100, 120)
@@ -897,7 +910,38 @@ fun EmreFilmAudioDspControls(
                 valueText = "%.1fs".format(audioDsp.fadeOutMs / 1000f),
                 onValueChange = { onChange(audioDsp.copy(fadeOutMs = (it * 1000f).toLong())) },
             )
-            Text("Loudness Target", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Loudness Target", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    if (loudnessReading != null) {
+                        val lufsText = EmreFilmAudioDsp.formatLufsReadout(loudnessReading.integratedLufs)
+                        val peakText = EmreFilmAudioDsp.formatPeakDbfs(loudnessReading.peakDbfs)
+                        Text(
+                            text = "$lufsText · Peak $peakText",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = colors.onSurface,
+                            modifier = Modifier.testTag("cinema_lufs_readout"),
+                        )
+                    }
+                }
+                if (onMeasureLoudness != null) {
+                    StudioPillChip(
+                        label = when {
+                            isMeasuringLoudness -> "Measuring…"
+                            loudnessReading != null -> "Re-measure"
+                            else -> "Measure LUFS"
+                        },
+                        selected = loudnessReading != null,
+                        onClick = { if (!isMeasuringLoudness) onMeasureLoudness() },
+                        modifier = Modifier.testTag("cinema_measure_lufs_button"),
+                    )
+                }
+            }
             StudioAdaptivePillRow(
                 items = FilmLoudnessTarget.entries,
                 label = { it.label },
@@ -993,6 +1037,7 @@ fun EmreFilmCaptionsControls(
     onFilmSpecChange: (EmreFilmEditSpec) -> Unit,
     onImportSubtitleFile: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onExportSubtitleFile: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var newCueText by remember { mutableStateOf("") }
@@ -1009,12 +1054,25 @@ fun EmreFilmCaptionsControls(
                 fontWeight = FontWeight.SemiBold,
                 color = colors.onSurface,
             )
-            StudioPillChip(
-                label = "Import",
-                selected = false,
-                icon = Icons.Outlined.Add,
-                onClick = onImportSubtitleFile,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onExportSubtitleFile != null && filmSpec.captions.isNotEmpty()) {
+                    StudioPillChip(
+                        label = "Export .srt",
+                        selected = false,
+                        onClick = onExportSubtitleFile,
+                        modifier = Modifier.testTag("cinema_export_srt_button"),
+                    )
+                }
+                StudioPillChip(
+                    label = "Import",
+                    selected = false,
+                    icon = Icons.Outlined.Add,
+                    onClick = onImportSubtitleFile,
+                )
+            }
         }
 
         StudioAdaptivePillRow(

@@ -757,6 +757,62 @@ object EmreFilmColorPipeline {
         }
     }
 
+    /**
+     * Bakes the current FilmCraft color grade (including Log profile, curves, and any imported
+     * external LUT) into a floating-point [Lut3D] ready for `.cube` export via [Lut3D.toCubeString].
+     */
+    fun bakeGradeToLut3D(
+        grade: FilmColorGradeSpec,
+        customLut: ParsedLut? = null,
+        title: String = "Emre Grade",
+        size: Int = 33,
+    ): Lut3D {
+        val n = size.coerceIn(9, 33)
+        val inv = 1f / (n - 1).toFloat()
+        val hasMaster = !FilmColorGradeSpec.isIdentityCurve(grade.masterCurve)
+        val hasRed = !FilmColorGradeSpec.isIdentityCurve(grade.redCurve)
+        val hasGreen = !FilmColorGradeSpec.isIdentityCurve(grade.greenCurve)
+        val hasBlue = !FilmColorGradeSpec.isIdentityCurve(grade.blueCurve)
+        val masterEval = if (hasMaster) CurveEval(grade.masterCurve) else null
+        val redEval = if (hasRed) CurveEval(grade.redCurve) else null
+        val greenEval = if (hasGreen) CurveEval(grade.greenCurve) else null
+        val blueEval = if (hasBlue) CurveEval(grade.blueCurve) else null
+
+        val data = FloatArray(n * n * n * 3)
+        val out = FloatArray(3)
+        // Standard Adobe .cube ordering: red varies fastest (r + g*n + b*n*n)
+        for (bIdx in 0 until n) {
+            val bf = bIdx * inv
+            for (gIdx in 0 until n) {
+                val gf = gIdx * inv
+                for (rIdx in 0 until n) {
+                    val rf = rIdx * inv
+                    evaluatePixel(rf, gf, bf, grade, customLut, out)
+                    var rr = out[0]
+                    var gg = out[1]
+                    var bb = out[2]
+                    if (masterEval != null) {
+                        rr = masterEval.eval(rr)
+                        gg = masterEval.eval(gg)
+                        bb = masterEval.eval(bb)
+                    }
+                    if (redEval != null) rr = redEval.eval(rr)
+                    if (greenEval != null) gg = greenEval.eval(gg)
+                    if (blueEval != null) bb = blueEval.eval(bb)
+                    val base = (rIdx + gIdx * n + bIdx * n * n) * 3
+                    data[base] = rr.coerceIn(0f, 1f)
+                    data[base + 1] = gg.coerceIn(0f, 1f)
+                    data[base + 2] = bb.coerceIn(0f, 1f)
+                }
+            }
+        }
+        return Lut3D(
+            title = title.ifBlank { "Emre Grade" },
+            size = n,
+            data = data,
+        )
+    }
+
     /** Builds a Media3 GPU-accelerated [SingleColorLut] from the FilmCraft grade & optional external LUT. */
     @OptIn(UnstableApi::class)
     fun buildMedia3LutEffect(

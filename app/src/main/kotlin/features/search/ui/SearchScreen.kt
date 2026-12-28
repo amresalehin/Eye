@@ -2655,6 +2655,12 @@ private fun SubmittedResultsContent(
                                     },
                                     onOpen = onOpenMedia
                                 )
+                                OcrRowSnippetsStrip(
+                                    rowItems = rows[rowIndex],
+                                    snippetsByUri = resultsData.ocrSnippetsByUri,
+                                    onOpen = onOpenMedia,
+                                    isDark = isDark
+                                )
                             }
                         }
                         }
@@ -2697,6 +2703,12 @@ private fun SubmittedResultsContent(
                                     },
                                     onOpen = onOpenMedia
                                 )
+                                OcrRowSnippetsStrip(
+                                    rowItems = rows[rowIndex],
+                                    snippetsByUri = resultsData.ocrSnippetsByUri,
+                                    onOpen = onOpenMedia,
+                                    isDark = isDark
+                                )
                             }
                         }
                         }
@@ -2711,22 +2723,30 @@ private fun SubmittedResultsContent(
                             },
                             contentType = { rowIndex -> "search_square_row_${rows[rowIndex].size}" }
                         ) { rowIndex ->
-                            JustifiedMosaicRow(
-                                items = rows[rowIndex],
-                                containerWidth = containerWidth,
-                                rowIndex = rowIndex,
-                                isSquare = true,
-                                selectedUris = selectedResultUris,
-                                dragSelectionController = slideSelectionController,
-                                onToggleSelection = { item ->
-                                    selectedResultUris = if (item.uri in selectedResultUris) {
-                                        selectedResultUris - item.uri
-                                    } else {
-                                        selectedResultUris + item.uri
-                                    }
-                                },
-                                onOpen = onOpenMedia
-                            )
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                JustifiedMosaicRow(
+                                    items = rows[rowIndex],
+                                    containerWidth = containerWidth,
+                                    rowIndex = rowIndex,
+                                    isSquare = true,
+                                    selectedUris = selectedResultUris,
+                                    dragSelectionController = slideSelectionController,
+                                    onToggleSelection = { item ->
+                                        selectedResultUris = if (item.uri in selectedResultUris) {
+                                            selectedResultUris - item.uri
+                                        } else {
+                                            selectedResultUris + item.uri
+                                        }
+                                    },
+                                    onOpen = onOpenMedia
+                                )
+                                OcrRowSnippetsStrip(
+                                    rowItems = rows[rowIndex],
+                                    snippetsByUri = resultsData.ocrSnippetsByUri,
+                                    onOpen = onOpenMedia,
+                                    isDark = isDark
+                                )
+                            }
                         }
                         }
                     }
@@ -2769,11 +2789,7 @@ private fun SubmittedResultsContent(
                                 } else {
                                     emptySet()
                                 },
-                                ocrSnippet = if (searchSettings.showMatchBadges) {
-                                    resultsData.ocrSnippetsByUri[rowItem.uri]
-                                } else {
-                                    null
-                                },
+                                ocrSnippet = resultsData.ocrSnippetsByUri[rowItem.uri],
                                 isDark = isDark
                             )
                         }
@@ -3088,4 +3104,72 @@ private fun hasSearchResultsChanged(old: SearchResultData, new: SearchResultData
         if (old.items[i].uri != new.items[i].uri) return true
     }
     return false
+}
+
+@Composable
+private fun OcrRowSnippetsStrip(
+    rowItems: List<MediaItem>,
+    snippetsByUri: Map<String, String>,
+    onOpen: (MediaItem) -> Unit,
+    isDark: Boolean
+) {
+    if (snippetsByUri.isEmpty()) return
+    val matchedEntries = remember(rowItems, snippetsByUri) {
+        rowItems.mapNotNull { item ->
+            val snippet = snippetsByUri[item.uri]?.trim()?.takeIf { it.isNotEmpty() }
+            if (snippet != null) item to snippet else null
+        }
+    }
+    if (matchedEntries.isEmpty()) return
+
+    val cardSurface = searchCardSurfaceColor(isDark)
+    val dividerColor = searchDividerColor(isDark)
+    val secondaryText = searchSecondaryTextColor(isDark)
+    val textColor = searchPrimaryTextColor(isDark)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 4.dp)
+            .testTag("search_ocr_snippets_strip"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        matchedEntries.forEach { (item, snippet) ->
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = cardSurface,
+                border = BorderStroke(1.dp, dividerColor.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpen(item) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = item.name.substringBeforeLast('.'),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 96.dp)
+                    )
+                    Text(
+                        text = "“$snippet”",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
 }

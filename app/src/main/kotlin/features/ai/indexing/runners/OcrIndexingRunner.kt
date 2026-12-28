@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
@@ -96,7 +97,7 @@ internal class OcrIndexingRunner(
         }
 
         if (rescanAll) {
-            withContext(Dispatchers.IO) {
+            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                 TesseractOcr.clearCachedResultsForSelection(
                     context = appCtx,
                     mediaUris = photos.map { it.uri },
@@ -106,7 +107,7 @@ internal class OcrIndexingRunner(
                 )
             }
         }
-        val doneSet = withContext(Dispatchers.IO) {
+        val doneSet = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
             TesseractOcr.cachedUriSetForSelection(appCtx, selectedEngineId, selectedCodes, selectedModelId)
         }
         val pending = if (doneSet != null) {
@@ -162,11 +163,25 @@ internal class OcrIndexingRunner(
                     } else {
                         when {
                             isDeepRead -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                                listOf(DeepReadOcrEngine.recognizeDocument(appCtx, mediaUri, deepReadModel))
+                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                    listOf(DeepReadOcrEngine.recognizeDocument(appCtx, mediaUri, deepReadModel))
+                                }
                             }
-                            isPpOcr -> PpOcrV5Engine.recognizeResults(appCtx, mediaUri, ppOcrPacks)
-                            isMlKit -> MlKitOcr.recognizeResults(appCtx, mediaUri, mlKitLanguages)
-                            else -> TesseractOcr.recognizeResults(appCtx, mediaUri, languages, model)
+                            isPpOcr -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                    PpOcrV5Engine.recognizeResults(appCtx, mediaUri, ppOcrPacks)
+                                }
+                            }
+                            isMlKit -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                    MlKitOcr.recognizeResults(appCtx, mediaUri, mlKitLanguages)
+                                }
+                            }
+                            else -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                    TesseractOcr.recognizeResults(appCtx, mediaUri, languages, model)
+                                }
+                            }
                         }
                     }
 

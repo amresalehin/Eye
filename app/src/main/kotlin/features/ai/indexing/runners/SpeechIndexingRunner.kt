@@ -3,6 +3,7 @@ package com.amresalehin.emregallery.ai.indexing.runners
 import android.util.Log
 import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_SPEECH
 import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
 import com.amresalehin.emregallery.ai.speech.SpeechToTextEngine
@@ -14,6 +15,7 @@ import com.amresalehin.emregallery.ai.rag.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.yield
 
 /**
@@ -132,15 +134,20 @@ internal class SpeechIndexingRunner(
         targetFiles.forEachIndexed { index, file ->
             runnerContext.awaitResume(TASK_SPEECH)
             currentCoroutineContext().ensureActive()
+            runnerContext.awaitThermalCooldown(task = TASK_SPEECH, delayMs = 10_000L)
             try {
                 val inVault = UnifiedKnowledgeIndexer.isPathInsideRoot(file.absolutePath, vaultRoot.absolutePath)
-                val outcome = UnifiedKnowledgeIndexer.indexSingleFileOutcome(
-                    context = appCtx,
-                    file = file,
-                    isVaultRoot = inVault,
-                    forceAudioTranscription = true,
-                    rescanAll = rescanAll || retryFailedOnly
-                )
+                val outcome = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                    UiResponsivenessCoordinator.withBackgroundPriority {
+                        UnifiedKnowledgeIndexer.indexSingleFileOutcome(
+                            context = appCtx,
+                            file = file,
+                            isVaultRoot = inVault,
+                            forceAudioTranscription = true,
+                            rescanAll = rescanAll || retryFailedOnly
+                        )
+                    }
+                }
                 when (outcome) {
                     UnifiedKnowledgeIndexer.FileIndexOutcome.INDEXED -> indexed++
                     UnifiedKnowledgeIndexer.FileIndexOutcome.SKIPPED_UNCHANGED -> skipped++

@@ -15,6 +15,7 @@ import com.amresalehin.emregallery.people.engine.FaceEngineFactory
 import com.amresalehin.emregallery.people.engine.FaceImageDecoder
 import com.amresalehin.emregallery.people.engine.PetRecognitionEngine
 import com.amresalehin.emregallery.people.engine.RawFaceDetection
+import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.people.engine.YoloFaceEngineFactory
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -25,6 +26,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 data class FaceIndexProgress(
@@ -88,7 +90,7 @@ class FaceIndexingRepository(
         targetUrisOnly: Set<String>? = null,
         awaitIfResumed: (suspend () -> Unit)? = null,
         onProgress: (FaceIndexProgress) -> Unit = {}
-    ): FaceIndexProgress = withContext(Dispatchers.IO) {
+    ): FaceIndexProgress = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
         val engineId = engineFactory.engineId
         val activeStore = store ?: this@FaceIndexingRepository.store
         val includeVideos = FaceRecognitionSettings.isVideoRecognitionEnabled(appContext)
@@ -201,29 +203,34 @@ class FaceIndexingRepository(
                     }
                 )
 
-                val thumbWriterJob = launch(Dispatchers.IO) {
-                    for ((file, bmp) in thumbChannel) {
-                        FaceThumbnailFetcher.persistExtractedFaceCrop(file, bmp)
+                val thumbWriterJob = launch(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                    UiResponsivenessCoordinator.withBackgroundPriority {
+                        for ((file, bmp) in thumbChannel) {
+                            FaceThumbnailFetcher.persistExtractedFaceCrop(file, bmp)
+                        }
                     }
                 }
 
                 val decoderWorkerCount = if (pending.size <= 1) 1 else DECODER_WORKERS
                 val decoderJobs = List(decoderWorkerCount) {
-                    launch(Dispatchers.IO) {
+                    launch(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                         for (item in workQueue) {
                             awaitIfResumed?.invoke()
+                            UiResponsivenessCoordinator.awaitUiIdle()
                             currentCoroutineContext().ensureActive()
                             if (item.isVideo) {
                                 decodedChannel.send(DecodedPendingItem(item = item))
                             } else {
                                 val decoded = try {
-                                    FaceImageDecoder.decodeOrientedImage(
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        FaceImageDecoder.decodeOrientedImage(
                                         context = appContext,
                                         uri = Uri.parse(item.uri),
-                                        maxDimension = 1600,
-                                        skipVideoCheck = true,
-                                        requireOriginal = false
-                                    )
+                                            maxDimension = 1600,
+                                            skipVideoCheck = true,
+                                            requireOriginal = false
+                                        )
+                                    }
                                 } catch (t: Throwable) {
                                     if (t is CancellationException) throw t
                                     decodedChannel.send(DecodedPendingItem(item = item, decodeError = t.message ?: "Decode failed"))
@@ -240,7 +247,7 @@ class FaceIndexingRepository(
                 }
 
                 // Close decodedChannel as soon as all decoder workers finish
-                launch(Dispatchers.IO) {
+                launch(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                     try {
                         decoderJobs.joinAll()
                     } finally {
@@ -256,12 +263,16 @@ class FaceIndexingRepository(
                         val creationTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
                         try {
                             if (item.isVideo) {
-                                val detections = detectFacesInVideo(
-                                    engine = engine,
-                                    videoUri = Uri.parse(item.uri),
-                                    detectionThreshold = detectionThreshold,
-                                    dedupDistance = recognitionDistance.toDouble()
-                                )
+                                val detections = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        detectFacesInVideo(
+                                            engine = engine,
+                                            videoUri = Uri.parse(item.uri),
+                                            detectionThreshold = detectionThreshold,
+                                            dedupDistance = recognitionDistance.toDouble()
+                                        )
+                                    }
+                                }
                                 pendingDbBatch.add(
                                     FaceClusterStore.MediaFacesBatchEntry(
                                         mediaUri = item.uri,
@@ -282,7 +293,11 @@ class FaceIndexingRepository(
                                     failed++
                                 } else {
                                     try {
-                                        val detections = engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
+                                        val detections = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                            UiResponsivenessCoordinator.withBackgroundPriority {
+                                                engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
+                                            }
+                                        }
                                         pendingDbBatch.add(
                                             FaceClusterStore.MediaFacesBatchEntry(
                                                 mediaUri = item.uri,

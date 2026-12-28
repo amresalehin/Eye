@@ -4,6 +4,7 @@ import android.os.Process
 import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_LOCATION
 import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
 import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -23,9 +24,9 @@ internal class LocationIndexingRunner(
         val photos = runnerContext.loadPhotos()
         val cache = PhotoMapLocationCache.getInstance(appCtx)
         if (rescanAll) {
-            withContext(Dispatchers.IO) { cache.clearAll() }
+            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { cache.clearAll() }
         }
-        val cached = withContext(Dispatchers.IO) { cache.loadAll() }
+        val cached = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { cache.loadAll() }
         val pending = if (rescanAll) photos else photos.filterNot { cached.containsKey(it.uri) }
         var locatedCount = cached.values.count { it.point != null }
         val doneCount = photos.size - pending.size
@@ -45,10 +46,12 @@ internal class LocationIndexingRunner(
         for (item in pending) {
             runnerContext.awaitResume(TASK_LOCATION)
             currentCoroutineContext().ensureActive()
-            val point = withContext(Dispatchers.IO) {
-                PhotoMapLocationCache.extractLocation(appCtx, item.uri, isVideo = item.isVideo)
+            val point = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                UiResponsivenessCoordinator.withBackgroundPriority {
+                    PhotoMapLocationCache.extractLocation(appCtx, item.uri, isVideo = item.isVideo)
+                }
             }
-            withContext(Dispatchers.IO) {
+            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                 cache.save(item.uri, point)
             }
             if (point != null) locatedCount++

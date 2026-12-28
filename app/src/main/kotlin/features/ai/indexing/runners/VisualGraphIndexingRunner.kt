@@ -12,12 +12,14 @@ import com.amresalehin.emregallery.ai.graph.GlinerOnnxNerEngine
 import com.amresalehin.emregallery.ai.graph.KnowledgeGraphEvents
 import com.amresalehin.emregallery.ai.graph.KnowledgeGraphExtractor
 import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -49,7 +51,7 @@ internal class VisualGraphIndexingRunner(
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
-        val docs = withContext(Dispatchers.IO) {
+        val docs = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
             mediaStore.listIndexedDocuments(
                 modelId = profile.knowledgeModelId,
                 onlyFilesAndNotes = true,
@@ -95,17 +97,20 @@ internal class VisualGraphIndexingRunner(
         for ((index, doc) in docs.withIndex()) {
             currentCoroutineContext().ensureActive()
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
-            val text = withContext(Dispatchers.IO) {
+            runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
+            val text = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                 mediaStore.getDocumentFullText(doc.mediaUri, modelId = profile.knowledgeModelId)
             }
             if (!text.isNullOrBlank()) {
-                addedTotal += withContext(Dispatchers.Default) {
-                    KnowledgeGraphExtractor.ingestHeuristicTriples(
+                addedTotal += withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                    UiResponsivenessCoordinator.withBackgroundPriority {
+                        KnowledgeGraphExtractor.ingestHeuristicTriples(
                         context = appCtx,
                         sourceUri = doc.mediaUri,
                         docTitle = doc.title,
-                        sourceText = text
-                    )
+                            sourceText = text
+                        )
+                    }
                 }
             }
             val processed = index + 1
@@ -153,7 +158,7 @@ internal class VisualGraphIndexingRunner(
     private suspend fun runEnrich(): String? {
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        val allDocs = withContext(Dispatchers.IO) {
+        val allDocs = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
             MediaKnowledgeStore.getInstance(appCtx).listIndexedDocuments(
                 modelId = profile.knowledgeModelId,
                 onlyFilesAndNotes = true,
@@ -205,12 +210,17 @@ internal class VisualGraphIndexingRunner(
         for ((index, doc) in docs.withIndex()) {
             currentCoroutineContext().ensureActive()
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
-            val result = KnowledgeGraphExtractor.enrichSource(
-                context = appCtx,
-                sourceUri = doc.mediaUri,
-                docTitle = doc.title,
-                beforeEachChunk = { runnerContext.awaitResume(TASK_VISUAL_GRAPH) }
-            )
+            runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
+            val result = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                UiResponsivenessCoordinator.withBackgroundPriority {
+                    KnowledgeGraphExtractor.enrichSource(
+                        context = appCtx,
+                        sourceUri = doc.mediaUri,
+                        docTitle = doc.title,
+                        beforeEachChunk = { runnerContext.awaitResume(TASK_VISUAL_GRAPH) }
+                    )
+                }
+            }
             addedTotal += result.triplesAdded
             if (result.usedLlm) llmHits++
             if (result.llmFailed) failedCount++
@@ -321,7 +331,7 @@ internal class VisualGraphIndexingRunner(
         )
         runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Removing GLiNER model…", 0, 1, force = true)
         runnerContext.awaitResume(TASK_VISUAL_GRAPH)
-        val removed = withContext(Dispatchers.IO) { GlinerOnnxNerEngine.deleteModel(appCtx) }
+        val removed = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { GlinerOnnxNerEngine.deleteModel(appCtx) }
         if (!removed) return "Could not remove GLiNER model"
 
         KnowledgeGraphEvents.notifyChanged()

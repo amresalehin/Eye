@@ -1,8 +1,10 @@
 package com.amresalehin.emregallery.ai.indexing.runners
 
+import android.os.Process
 import android.util.Log
 import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_KNOWLEDGE
 import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.ai.embeddings.SemanticIndexingSettings
 import com.amresalehin.emregallery.ai.embeddings.SemanticModelManager
 import com.amresalehin.emregallery.notes.KnowledgeLinkEvents
@@ -25,7 +27,7 @@ internal class KnowledgeIndexingRunner(
         if (!SemanticModelManager.isKnowledgeModelInstalled(appCtx, profile)) {
             return "Embedding model (${profile.displayName}) is not installed."
         }
-        val totalFiles = withContext(Dispatchers.IO) {
+        val totalFiles = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
             UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx, forceRefresh = true)
         }
         runnerContext.updateState(
@@ -47,6 +49,8 @@ internal class KnowledgeIndexingRunner(
                 beforeEachFile = {
                     currentCoroutineContext().ensureActive()
                     runnerContext.awaitResume(TASK_KNOWLEDGE)
+                    runnerContext.awaitThermalCooldown(task = TASK_KNOWLEDGE, delayMs = 10_000L)
+                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                 },
                 onProgressWithFailures = { processed, total, failed, currentName ->
                     runnerContext.updateState(

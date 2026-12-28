@@ -55,9 +55,9 @@ internal class AiVisionIndexingRunner(
 
         try {
             if (rescanAll) {
-                withContext(Dispatchers.IO) { aiStore.clearForUris(photos.map { it.uri }) }
+                withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { aiStore.clearForUris(photos.map { it.uri }) }
             }
-            val pending = withContext(Dispatchers.IO) {
+            val pending = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                 if (retryFailedOnly) {
                     val failedUris = aiStore.getFailedUris()
                     photos.filter { it.uri in failedUris }
@@ -67,10 +67,10 @@ internal class AiVisionIndexingRunner(
                     photos.filterNot { it.uri in completedUris || it.uri in failedUris }
                 }
             }
-            val alreadyDone = withContext(Dispatchers.IO) {
+            val alreadyDone = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                 aiStore.getCompletedCount(photos.map { it.uri })
             }
-            failedCount = withContext(Dispatchers.IO) {
+            failedCount = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                 if (retryFailedOnly) 0 else aiStore.getFailedItems(photos.map { it.uri }).size
             }
 
@@ -97,7 +97,7 @@ internal class AiVisionIndexingRunner(
                 pendingAlbumsBatch.clear()
                 lastPrefsFlushMs = SystemClock.elapsedRealtime()
                 runCatching {
-                    withContext(Dispatchers.IO) {
+                    withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
                         prefsRepo.applyAiMetadataBatch(tagsCopy, albumsCopy)
                     }
                 }.onFailure { Log.w(TAG, "Failed to flush AI auto-tags/albums batch", it) }
@@ -110,6 +110,9 @@ internal class AiVisionIndexingRunner(
                         flushAutoMetadataBatch()
                     }
                     runnerContext.awaitResume(TASK_AI)
+                    if (isOnDeviceAiVlm) {
+                        runnerContext.awaitThermalCooldown(task = TASK_AI, delayMs = 10_000L)
+                    }
                     currentCoroutineContext().ensureActive()
                     val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
                     if (index == 0) {
@@ -126,13 +129,15 @@ internal class AiVisionIndexingRunner(
                     try {
                         val result = if (isOnDeviceAiVlm) {
                             UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                                aiClient.analyzeImage(context = appCtx, mediaUri = item.uri, config = config)
+                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                    aiClient.analyzeImage(context = appCtx, mediaUri = item.uri, config = config)
+                                }
                             }
                         } else {
                             aiClient.analyzeImage(context = appCtx, mediaUri = item.uri, config = config)
                         }
                         result.onSuccess { parsed ->
-                            withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
+                            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { aiStore.saveAnalysis(parsed) }
                             if (config.autoApplyTags && parsed.tags.isNotEmpty()) {
                                 pendingTagsBatch[item.uri] = parsed.tags
                             }
@@ -152,7 +157,7 @@ internal class AiVisionIndexingRunner(
                             failedCount++
                             val errMsg = err.message ?: "AI analysis failed"
                             lastError = errMsg
-                            withContext(Dispatchers.IO) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
+                            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -160,7 +165,7 @@ internal class AiVisionIndexingRunner(
                         failedCount++
                         val errMsg = e.message ?: "AI analysis failed"
                         lastError = errMsg
-                        withContext(Dispatchers.IO) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
+                        withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
                     }
 
                     runnerContext.updateState(

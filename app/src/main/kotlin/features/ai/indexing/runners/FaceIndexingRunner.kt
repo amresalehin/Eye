@@ -5,6 +5,7 @@ import com.amresalehin.emregallery.AppNotifications
 import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_FACE
 import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_MODEL
 import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
+import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.people.data.FaceClusterStore
 import com.amresalehin.emregallery.people.data.FaceIndexingRepository
 import com.amresalehin.emregallery.people.data.FaceRecognitionSettings
@@ -119,6 +120,7 @@ internal class FaceIndexingRunner(
                 awaitIfResumed = {
                     runnerContext.awaitResume(TASK_FACE)
                     currentCoroutineContext().ensureActive()
+                    runnerContext.awaitThermalCooldown(task = TASK_FACE, delayMs = 10_000L)
                 },
                 onProgress = { p ->
                     val done = p.processed.coerceAtMost(relevantPhotos.size)
@@ -264,7 +266,7 @@ internal class FaceIndexingRunner(
         folderFilter: Set<String>?
     ) {
         val appCtx = runnerContext.appContext
-        withContext(Dispatchers.IO) {
+        withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
             if (FaceRecognitionSettings.isIndexAllFolders(appCtx) && folderFilter.isNullOrEmpty()) {
                 store.writableDatabase.delete("indexed_media", "engine_id=?", arrayOf(engineId))
             } else {

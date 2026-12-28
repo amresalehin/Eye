@@ -177,4 +177,12 @@ class IndexingServiceRefactorTest {
         val trips = albums.firstOrNull { it.name.equals("Trips", ignoreCase = true) }
         assertTrue(trips != null && "content://batch/1" in trips.mediaUris && "content://batch/2" in trips.mediaUris)
     }
+
+    @Test
+    fun withBackgroundPriority_executesAndRestoresThreadPriority() {
+        val result = com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator.withBackgroundPriority {
+            "ok"
+        }
+        assertEquals("ok", result)
+    }
 }

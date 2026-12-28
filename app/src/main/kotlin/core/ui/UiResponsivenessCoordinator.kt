@@ -1,5 +1,6 @@
 package com.amresalehin.emregallery.core.ui
 
+import android.os.Process
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,23 @@ object UiResponsivenessCoordinator {
         val nowBusy = activeUiSources.isNotEmpty()
         if (_isUiBusy.value != nowBusy) {
             _isUiBusy.value = nowBusy
+        }
+    }
+
+    /**
+     * Executes [block] at [Process.THREAD_PRIORITY_BACKGROUND] and restores the previous
+     * thread priority when finished, preventing pooled dispatcher threads from competing
+     * with the UI/RenderThread during local indexing.
+     */
+    inline fun <T> withBackgroundPriority(block: () -> T): T {
+        val prevPriority = runCatching { Process.getThreadPriority(Process.myTid()) }.getOrNull()
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+        return try {
+            block()
+        } finally {
+            if (prevPriority != null) {
+                runCatching { Process.setThreadPriority(prevPriority) }
+            }
         }
     }
 

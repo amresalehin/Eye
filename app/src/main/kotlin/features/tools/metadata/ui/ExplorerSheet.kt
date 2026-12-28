@@ -77,6 +77,9 @@ fun MetadataActionsSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isExportingSidecar by remember(item.uri) { mutableStateOf(false) }
+    val copiedSnapshot by MetadataClipboard.snapshot.collectAsState()
+    var showPasteSheet by remember(item.uri) { mutableStateOf(false) }
+    val isCopiedSource = copiedSnapshot?.sourceUri == item.uri
 
     Column(
         modifier = modifier
@@ -126,6 +129,31 @@ fun MetadataActionsSection(
                 onClick = { meta?.let(onOpenEditor) }
             )
             MetadataActionPill(
+                label = if (isCopiedSource) "Copied" else "Copy",
+                tag = "metadata_action_copy",
+                icon = if (isCopiedSource) Icons.Default.Check else Icons.Default.ContentCopy,
+                enabled = meta != null,
+                onClick = {
+                    meta?.let {
+                        MetadataClipboard.copy(
+                            sourceUri = item.uri,
+                            sourceName = item.name,
+                            metadata = it
+                        )
+                        Toast.makeText(context, "Copied metadata from ${item.name}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+            if (copiedSnapshot != null) {
+                MetadataActionPill(
+                    label = "Paste",
+                    tag = "metadata_action_paste",
+                    icon = Icons.Default.ContentPaste,
+                    enabled = !isCopiedSource,
+                    onClick = { showPasteSheet = true }
+                )
+            }
+            MetadataActionPill(
                 label = if (isExportingSidecar) "Saving..." else "Sync .xmp",
                 tag = "metadata_action_sync_xmp",
                 icon = Icons.Default.InsertDriveFile,
@@ -161,6 +189,15 @@ fun MetadataActionsSection(
                 onClick = onOpenUndoHistory
             )
         }
+    }
+
+    val activeSnapshot = copiedSnapshot
+    if (showPasteSheet && activeSnapshot != null) {
+        MetadataPasteBottomSheet(
+            targetItem = item,
+            snapshot = activeSnapshot,
+            onDismiss = { showPasteSheet = false }
+        )
     }
 }
 

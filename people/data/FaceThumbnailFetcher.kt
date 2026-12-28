@@ -256,33 +256,6 @@ class FaceThumbnailFetcher(
             }
         }
 
-        fun warmFaceCropFromBitmap(
-            context: Context,
-            mediaUri: String,
-            faceIndex: Int,
-            engineId: String,
-            bitmap: Bitmap,
-            originalWidth: Int,
-            originalHeight: Int,
-            box: RectF,
-            cropExpansion: Float = DEFAULT_AVATAR_CROP_EXPANSION,
-            squareCrop: Boolean = true
-        ) {
-            val pair = extractFaceCropForAsyncPersist(
-                context = context,
-                mediaUri = mediaUri,
-                faceIndex = faceIndex,
-                engineId = engineId,
-                bitmap = bitmap,
-                originalWidth = originalWidth,
-                originalHeight = originalHeight,
-                box = box,
-                cropExpansion = cropExpansion,
-                squareCrop = squareCrop
-            ) ?: return
-            persistExtractedFaceCrop(pair.first, pair.second)
-        }
-
         /**
          * Cooperatively warms face avatars for all supplied people off the Main Thread without
          * any artificial count cap, pausing while the UI is actively scrolling and bounding

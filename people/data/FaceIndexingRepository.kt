@@ -78,41 +78,6 @@ class FaceIndexingRepository(
         }
     }
 
-    suspend fun indexSingleMedia(
-        mediaUri: String,
-        creationTimeMs: Long = System.currentTimeMillis(),
-        detectionThreshold: Float = FaceRecognitionSettings.detectionConfidence(appContext, engineFactory.engineId),
-        recognitionDistance: Float = FaceRecognitionSettings.recognitionDistance(appContext, engineFactory.engineId),
-        isVideo: Boolean = false
-    ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (!engineFactory.isInstalled(appContext)) error("Face models are not installed")
-            engineFactory.create(appContext).use { engine ->
-                val detections = if (isVideo) {
-                    detectFacesInVideo(engine, Uri.parse(mediaUri), detectionThreshold, recognitionDistance.toDouble())
-                } else {
-                    val decoded = FaceImageDecoder.decodeOrientedImage(
-                        appContext,
-                        Uri.parse(mediaUri),
-                        maxDimension = 1600,
-                        skipVideoCheck = true,
-                        requireOriginal = false
-                    ) ?: error("Unable to decode image")
-                    try {
-                        engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
-                    } finally {
-                        if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
-                    }
-                }
-                store.replaceFacesForMedia(mediaUri, detections, creationTimeMs, engine.engineId, engine.modelVersion)
-                if (detections.isNotEmpty()) {
-                    store.runIncrementalClustering(recognitionDistance.toDouble(), engine.engineId)
-                }
-                detections.size
-            }
-        }
-    }
-
     suspend fun indexNewMedia(
         media: List<MediaItem>,
         rescanAll: Boolean = false,

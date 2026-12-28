@@ -24,14 +24,7 @@ enum class PetSpecies(val label: String, val displayLabel: String) {
     RABBIT("rabbit", "Rabbit"),
     HAMSTER("hamster", "Hamster"),
     HORSE("horse", "Horse"),
-    OTHER_PET("pet", "Pet");
-
-    companion object {
-        fun fromLabel(raw: String?): PetSpecies {
-            val clean = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
-            return entries.firstOrNull { it.label == clean } ?: OTHER_PET
-        }
-    }
+    OTHER_PET("pet", "Pet")
 }
 
 /**

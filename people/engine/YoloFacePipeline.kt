@@ -13,9 +13,6 @@ import android.graphics.PointF
 import android.graphics.RectF
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import java.io.Closeable
 import java.nio.FloatBuffer
 import kotlin.math.abs
@@ -38,13 +35,11 @@ object YoloFaceConstants {
     const val FACE_INPUT_SIZE = 112
     const val IOU_THRESHOLD = 0.4f
     const val DEFAULT_DETECTION_CONFIDENCE = 0.50f
-    const val MIN_SHOW_SCORE = 0.75f
     const val MIN_QUALITY_FACE_SCORE = 0.80f
     const val LAPLACIAN_HARD_THRESHOLD = 10.0f
     const val REMOVE_SIDE_COLUMNS = 56
     const val MIN_FACE_SIZE_PX = 24f
     const val DEFAULT_RECOGNITION_DISTANCE = 0.55f
-    const val CONSERVATIVE_RECOGNITION_DISTANCE = 0.44f
     const val DEFAULT_MIN_GROUP_FACES = 2
 
     val IDEAL_5_LANDMARKS = arrayOf(
@@ -143,8 +138,6 @@ object FaceEngineRegistry {
             ?: if (engineId == BuffaloLFaceEngine.ENGINE_ID) BuffaloLFaceEngineFactory else YoloFaceEngineFactory
     }
 
-    fun allFactories(): List<FaceEngineFactory> =
-        if (factories.isEmpty()) listOf(YoloFaceEngineFactory, BuffaloLFaceEngineFactory) else factories.values.toList()
 }
 
 object YoloFaceEngineFactory : FaceEngineFactory {
@@ -197,14 +190,6 @@ object FaceProcessingCoordinator {
     }
 
     fun isBusy(@Suppress("UNUSED_PARAMETER") context: Context? = null): Boolean = active.get() != null
-
-    fun currentOperation(): FaceProcessingOperation? = active.get()
-
-    fun tryAcquire(op: FaceProcessingOperation): Handle? =
-        if (active.compareAndSet(null, op)) {
-            _isProcessingActive.value = true
-            Handle(op)
-        } else null
 
     fun beginOperation(
         @Suppress("UNUSED_PARAMETER") operationId: String = "",
@@ -675,13 +660,6 @@ class YoloFacePipeline(context: Context) : FaceEngine {
                 noseX > maxEye - eyeSpan * 0.15f -> FaceDirection.RIGHT
                 else -> FaceDirection.STRAIGHT
             }
-        }
-
-        fun computeLaplacianVariance(aligned112: Bitmap, direction: FaceDirection): Float {
-            val w = aligned112.width
-            val h = aligned112.height
-            if (w < 4 || h < 4) return 0f
-            return computeLaplacianVarianceInternal(aligned112, direction, IntArray(w * h), FloatArray(w * h))
         }
 
         internal fun computeLaplacianVarianceInternal(

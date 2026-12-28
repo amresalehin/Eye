@@ -11,7 +11,6 @@ import java.util.UUID
  * Handles pet person tagging and incremental pet-detection clustering.
  */
 internal class FacePetClusteringDao(
-    private val readableDb: () -> SQLiteDatabase,
     private val writableDb: () -> SQLiteDatabase,
     private val cache: FaceClusterCache
 ) {

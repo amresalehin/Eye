@@ -148,14 +148,6 @@ object FaceRecognitionSettings {
 
     fun disableFaceRecognition(context: Context) = setFaceRecognitionEnabled(context, false)
 
-    fun videoRecognitionEnabledFlow(context: Context): StateFlow<Boolean> {
-        if (!videoEnabledLoaded) {
-            _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, true)
-            videoEnabledLoaded = true
-        }
-        return _videoEnabled.asStateFlow()
-    }
-
     fun isVideoRecognitionEnabled(context: Context): Boolean {
         if (!videoEnabledLoaded) {
             _videoEnabled.value = prefs(context).getBoolean(KEY_VIDEO_ENABLED, true)
@@ -168,14 +160,6 @@ object FaceRecognitionSettings {
         prefs(context).edit().putBoolean(KEY_VIDEO_ENABLED, enabled).apply()
         _videoEnabled.value = enabled
         videoEnabledLoaded = true
-    }
-
-    fun petRecognitionEnabledFlow(context: Context): StateFlow<Boolean> {
-        if (!petEnabledLoaded) {
-            _petEnabled.value = prefs(context).getBoolean(KEY_PET_ENABLED, true)
-            petEnabledLoaded = true
-        }
-        return _petEnabled.asStateFlow()
     }
 
     fun isPetRecognitionEnabled(context: Context): Boolean {

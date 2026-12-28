@@ -35,16 +35,9 @@ import com.amresalehin.emregallery.core.catalog.RandomSortOrder
 import com.amresalehin.emregallery.gallery.home.HomeViewOptionsBottomSheet
 import com.amresalehin.emregallery.core.media.ThumbnailUtils
 import com.amresalehin.emregallery.gallery.home.PrefetchUpcomingMediaThumbnails
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
-import com.amresalehin.emregallery.gallery.home.HomeFastStaggeredGridScrollbar
 import com.amresalehin.emregallery.gallery.home.SectionSelectAllHeader
 import com.amresalehin.emregallery.gallery.home.normalizeHomeGridStyle
 import com.amresalehin.emregallery.gallery.home.rememberGalleryFlingBehavior
-import com.amresalehin.emregallery.gallery.home.trueMediaAspectRatio
 import kotlin.math.roundToInt
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionGestureModifier
 import com.amresalehin.emregallery.gallery.home.rememberSlideSelectionTargetModifier
@@ -101,7 +94,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
@@ -112,14 +104,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
 import com.amresalehin.emregallery.navigation.GalleryFloatingSnackbarHost
 import androidx.compose.material3.SnackbarHostState

@@ -92,7 +92,6 @@ class FaceClusterStore private constructor(context: Context) :
     )
 
     private val petDao = FacePetClusteringDao(
-        readableDb = { readableDatabase },
         writableDb = { writableDatabase },
         cache = cache
     )
@@ -206,9 +205,6 @@ class FaceClusterStore private constructor(context: Context) :
     ) =
         mutationDao.removeFaceFromPerson(mediaUri, faceIndex, engineId)
 
-    fun assignFaceToPerson(mediaUri: String, faceIndex: Int, targetPersonId: String, engineId: String? = null) =
-        mutationDao.assignFaceToPerson(mediaUri, faceIndex, targetPersonId, engineId)
-
     fun createPersonWithName(name: String, engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): String =
         mutationDao.createPersonWithName(name, engineId)
 
@@ -231,20 +227,6 @@ class FaceClusterStore private constructor(context: Context) :
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): String =
         mutationDao.addManualFaceTag(mediaUri, left, top, right, bottom, targetPersonId, newPersonName, rawEmbedding, engineId)
-
-    fun updateFaceBoundingBox(
-        mediaUri: String,
-        faceIndex: Int,
-        left: Float,
-        top: Float,
-        right: Float,
-        bottom: Float,
-        engineId: String? = null
-    ) =
-        mutationDao.updateFaceBoundingBox(mediaUri, faceIndex, left, top, right, bottom, engineId)
-
-    fun deleteFace(mediaUri: String, faceIndex: Int, engineId: String? = null) =
-        mutationDao.deleteFace(mediaUri, faceIndex, engineId)
 
     fun loadAllPeopleCached(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): List<PersonSummary> =
         queryDao.loadAllPeopleCached(engineId)
@@ -304,9 +286,6 @@ class FaceClusterStore private constructor(context: Context) :
 
     fun getCachedFacesForPerson(personId: String): List<StoredFace>? =
         cache.getCachedFacesForPerson(personId)
-
-    fun preloadAllPeopleFaces(engineId: String = YoloFaceConstants.ENGINE_ID) =
-        queryDao.preloadAllPeopleFaces(engineId)
 
     fun facesForPerson(personId: String): List<StoredFace> =
         queryDao.facesForPerson(personId)

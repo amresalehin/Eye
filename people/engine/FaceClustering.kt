@@ -458,26 +458,6 @@ object FaceClustering {
     private fun normalizedQuality(face: FaceNode): Float =
         if (face.quality.isFinite()) face.quality.coerceIn(0.05f, 1.0f) else if (face.bad) 0.35f else 0.85f
 
-    fun suggestSimilarClusters(
-        personCentroid: FloatArray,
-        candidateMeans: Map<String, ClusterMean>,
-        excludedClusterIds: Set<String> = emptySet(),
-        maxDistance: Double = 0.62,
-        limit: Int = 200
-    ): List<Pair<String, Double>> {
-        val matches = ArrayList<Pair<String, Double>>()
-        for ((clusterId, mean) in candidateMeans) {
-            if (clusterId in excludedClusterIds) continue
-            if (mean.mean.size != personCentroid.size) continue
-            val d = cosineDistance(personCentroid, mean.mean)
-            if (d <= maxDistance) {
-                matches.add(clusterId to d)
-            }
-        }
-        matches.sortBy { it.second }
-        return if (matches.size > limit) matches.subList(0, limit) else matches
-    }
-
     fun cosineDistance(a: FloatArray, b: FloatArray): Double {
         val len = min(a.size, b.size)
         var dot = 0.0

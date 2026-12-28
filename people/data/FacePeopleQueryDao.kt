@@ -21,10 +21,8 @@ internal class FacePeopleQueryDao(
         }
     }
 
-
     fun loadAllPeopleCached(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): List<PersonSummary> =
         loadAllPeople(engineId)
-
 
     fun loadVisiblePeopleCached(engineId: String = YoloFaceConstants.ENGINE_ID): List<PersonSummary> {
         val v = FaceStoreEvents.currentVersion()
@@ -423,48 +421,6 @@ internal class FacePeopleQueryDao(
         return null
     }
 
-    fun getCachedFacesForPerson(personId: String): List<StoredFace>? =
-        cache.personFacesCache[personId]
-
-    fun preloadAllPeopleFaces(engineId: String = YoloFaceConstants.ENGINE_ID) {
-        if (cache.allFacesPreloadedEngine == engineId && cache.personFacesCache.isNotEmpty()) return
-        val sql = """
-            SELECT cp.person_id, f.media_uri, f.face_index, fc.cluster_id, f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways, f.engine_id
-            FROM faces f
-            JOIN face_clusters fc ON f.face_id = fc.face_id
-            JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
-            WHERE f.engine_id = ?
-            ORDER BY f.creation_time DESC
-        """.trimIndent()
-        val grouped = HashMap<String, ArrayList<StoredFace>>(64)
-        readableDb().rawQuery(sql, arrayOf(engineId)).use { c ->
-            while (c.moveToNext()) {
-                val pid = c.getString(0)
-                grouped.getOrPut(pid) { ArrayList() }.add(
-                    StoredFace(
-                        mediaUri = c.getString(1),
-                        faceIndex = c.getInt(2),
-                        clusterId = c.getString(3),
-                        embedding = FloatArray(0),
-                        personId = pid,
-                        boxLeft = c.getFloat(4),
-                        boxTop = c.getFloat(5),
-                        boxRight = c.getFloat(6),
-                        boxBottom = c.getFloat(7),
-                        confidence = c.getFloat(8),
-                        blurValue = c.getFloat(9),
-                        isSideways = c.getInt(10) != 0,
-                        engineId = c.getString(11)
-                    )
-                )
-            }
-        }
-        for ((pid, faces) in grouped) {
-            cache.personFacesCache[pid] = faces
-        }
-        cache.allFacesPreloadedEngine = engineId
-    }
-
     fun facesForPerson(personId: String): List<StoredFace> {
         cache.personFacesCache[personId]?.let { return it }
         val sql = """
@@ -665,13 +621,11 @@ internal class FacePeopleQueryDao(
         return map
     }
 
-
     fun ensurePersonCovers(engineId: String = YoloFaceConstants.ENGINE_ID) {
         runCatching { batchPickPortraitFaces(engineId, neededPersonIds = null) }
     }
 
     // ---- Auto-Merge Suggestion Queue & Per-Person Review Suggestions ----
-
 
     fun resolvePersonEngineId(db: SQLiteDatabase, personId: String): String =
         querySingleString(db, "SELECT engine_id FROM people WHERE person_id = ?", arrayOf(personId))

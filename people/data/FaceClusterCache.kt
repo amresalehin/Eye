@@ -36,7 +36,6 @@ internal class FaceClusterCache(
     val reviewSuggestionsCacheByPerson = ConcurrentHashMap<String, ReviewSuggestionsCacheEntry>()
     val personFacesCache = ConcurrentHashMap<String, List<StoredFace>>()
     @Volatile
-    var allFacesPreloadedEngine: String? = null
 
     fun invalidateCaches(engineId: String? = null) {
         if (engineId == null) {
@@ -51,11 +50,9 @@ internal class FaceClusterCache(
             runCatching { writableDb().delete("people_summary_snapshot", "engine_id = ?", arrayOf(engineId)) }
         }
         personFacesCache.clear()
-        allFacesPreloadedEngine = null
     }
 
     // ---- Ingestion & Indexing ----
-
 
     fun getCachedVisiblePeople(engineId: String): List<PersonSummary>? {
         val engine = FaceRecognitionSettings.normalizeEngineId(engineId)

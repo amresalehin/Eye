@@ -514,66 +514,6 @@ internal class FacePersonMutationDao(
         return pid
     }
 
-    fun updateFaceBoundingBox(
-        mediaUri: String,
-        faceIndex: Int,
-        left: Float,
-        top: Float,
-        right: Float,
-        bottom: Float,
-        engineId: String? = null
-    ) {
-        val cv = ContentValues().apply {
-            put("box_left", left)
-            put("box_top", top)
-            put("box_right", right)
-            put("box_bottom", bottom)
-        }
-        if (engineId != null) {
-            writableDb().update("faces", cv, "face_id = ?", arrayOf(faceKey(engineId, mediaUri, faceIndex)))
-        } else {
-            writableDb().update("faces", cv, "media_uri = ? AND face_index = ?", arrayOf(mediaUri, faceIndex.toString()))
-        }
-        FaceThumbnailFetcher.clearMetadataCache()
-        cache.invalidateCaches(engineId)
-        FaceStoreEvents.notifyAllUpdated()
-    }
-
-    fun deleteFace(mediaUri: String, faceIndex: Int, engineId: String? = null) {
-        val db = writableDb()
-        db.beginTransaction()
-        try {
-            if (engineId != null) {
-                val fid = faceKey(engineId, mediaUri, faceIndex)
-                db.execSQL("UPDATE people SET cover_face_id = NULL WHERE cover_face_id = ?", arrayOf(fid))
-                db.delete("face_clusters", "face_id = ?", arrayOf(fid))
-                db.delete("not_person_feedback", "face_id = ?", arrayOf(fid))
-                db.delete("faces", "face_id = ?", arrayOf(fid))
-            } else {
-                db.execSQL(
-                    "UPDATE people SET cover_face_id = NULL WHERE cover_face_id IN (SELECT face_id FROM faces WHERE media_uri = ? AND face_index = ?)",
-                    arrayOf(mediaUri, faceIndex.toString())
-                )
-                db.execSQL(
-                    "DELETE FROM face_clusters WHERE face_id IN (SELECT face_id FROM faces WHERE media_uri = ? AND face_index = ?)",
-                    arrayOf(mediaUri, faceIndex.toString())
-                )
-                db.execSQL(
-                    "DELETE FROM not_person_feedback WHERE face_id IN (SELECT face_id FROM faces WHERE media_uri = ? AND face_index = ?)",
-                    arrayOf(mediaUri, faceIndex.toString())
-                )
-                db.delete("faces", "media_uri = ? AND face_index = ?", arrayOf(mediaUri, faceIndex.toString()))
-            }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-        cache.invalidateCaches(engineId)
-        FaceStoreEvents.notifyAllUpdated()
-    }
-
-
-
     fun dismissFaces(
         faces: List<Pair<String, Int>>,
         engineId: String = YoloFaceConstants.ENGINE_ID
@@ -604,6 +544,5 @@ internal class FacePersonMutationDao(
         }
         return pid
     }
-
 
 }

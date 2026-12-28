@@ -10,14 +10,13 @@ import java.util.Locale
 import kotlin.math.max
 import com.amresalehin.emregallery.pkm.vault.KnowledgeUri
 
-internal object WebClipperSearchService {
+internal object WebClipperSearchService : WebClipperSearchContract {
 
-    suspend fun searchClips(
+    override suspend fun searchClips(
         context: Context,
         scopedClips: List<WebClipRecord>,
         query: String,
-        mode: BookmarkSearchMode = BookmarkSearchMode.HYBRID
-    ): List<Pair<WebClipRecord, String?>> = withContext(Dispatchers.IO) {
+        mode: BookmarkSearchMode): List<Pair<WebClipRecord, String?>> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext scopedClips.map { it to null }
         val appCtx = context.applicationContext
@@ -156,7 +155,7 @@ internal object WebClipperSearchService {
         }
     }
 
-    fun searchClipsFullText(
+    override fun searchClipsFullText(
         scopedClips: List<WebClipRecord>,
         query: String
     ): List<Pair<WebClipRecord, String?>> {

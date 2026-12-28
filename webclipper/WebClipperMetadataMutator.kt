@@ -7,17 +7,17 @@ import kotlin.math.max
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
 
-internal object WebClipperMetadataMutator {
+internal object WebClipperMetadataMutator : WebClipperMetadataContract {
 
-    fun setClipLists(context: Context, file: File, listIds: List<String>): WebClipRecord? {
+    override fun setClipLists(context: Context, file: File, listIds: List<String>): WebClipRecord? {
         val cleanIds = listIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         return WebClipperStorageDao.updateClipMetadata(context, file) { it.copy(listIds = cleanIds) }
     }
 
-    fun togglePin(context: Context, file: File): WebClipRecord? =
+    override fun togglePin(context: Context, file: File): WebClipRecord? =
         WebClipperStorageDao.updateClipMetadata(context, file) { it.copy(isPinned = !it.isPinned) }
 
-    fun toggleArchive(context: Context, file: File): WebClipRecord? {
+    override fun toggleArchive(context: Context, file: File): WebClipRecord? {
         val rules = WebClipperSettingsStore.getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_ARCHIVE }
         return WebClipperStorageDao.updateClipMetadata(context, file) { meta ->
             val nextArchived = !meta.isArchived
@@ -26,7 +26,7 @@ internal object WebClipperMetadataMutator {
         }
     }
 
-    fun toggleRead(context: Context, file: File): WebClipRecord? {
+    override fun toggleRead(context: Context, file: File): WebClipRecord? {
         val autoArchive = WebClipperSettingsStore.getSettings(context).autoArchiveOnRead
         return WebClipperStorageDao.updateClipMetadata(context, file) { meta ->
             val nextRead = !meta.isRead
@@ -37,7 +37,7 @@ internal object WebClipperMetadataMutator {
         }
     }
 
-    fun markRead(context: Context, file: File, isRead: Boolean): WebClipRecord? {
+    override fun markRead(context: Context, file: File, isRead: Boolean): WebClipRecord? {
         val autoArchive = WebClipperSettingsStore.getSettings(context).autoArchiveOnRead
         return WebClipperStorageDao.updateClipMetadata(context, file) { meta ->
             meta.copy(
@@ -47,7 +47,7 @@ internal object WebClipperMetadataMutator {
         }
     }
 
-    fun updateReadingProgress(context: Context, file: File, progress: Float): WebClipRecord? {
+    override fun updateReadingProgress(context: Context, file: File, progress: Float): WebClipRecord? {
         val clamped = progress.coerceIn(0f, 1f)
         val autoArchive = WebClipperSettingsStore.getSettings(context).autoArchiveOnRead
         val reachedEnd = clamped >= 0.90f
@@ -61,7 +61,7 @@ internal object WebClipperMetadataMutator {
         }
     }
 
-    fun bulkMarkRead(context: Context, files: List<File>, isRead: Boolean) {
+    override fun bulkMarkRead(context: Context, files: List<File>, isRead: Boolean) {
         files.forEach { markRead(context, it, isRead) }
         WebClipperStorageDao.notifyClipsChanged()
     }
@@ -69,7 +69,7 @@ internal object WebClipperMetadataMutator {
     /**
      * Renames a bookmark tag (and any slash-delimited child tags) across all active clips.
      */
-    fun renameTag(context: Context, oldTag: String, newTag: String): Int {
+    override fun renameTag(context: Context, oldTag: String, newTag: String): Int {
         val oldClean = oldTag.trim().trimStart('#').trim('/')
         val newClean = newTag.trim().trimStart('#').trim('/')
         if (oldClean.isEmpty() || newClean.isEmpty() || oldClean.equals(newClean, ignoreCase = true)) return 0
@@ -98,7 +98,7 @@ internal object WebClipperMetadataMutator {
     /**
      * Deletes a bookmark tag (and optionally its slash-delimited child tags) across all active clips.
      */
-    fun deleteTag(context: Context, tagPath: String, includeChildren: Boolean = true): Int {
+    override fun deleteTag(context: Context, tagPath: String, includeChildren: Boolean): Int {
         val target = tagPath.trim().trimStart('#').trim('/')
         if (target.isEmpty()) return 0
         var updatedCount = 0
@@ -120,7 +120,7 @@ internal object WebClipperMetadataMutator {
         return updatedCount
     }
 
-    fun bulkAddTags(context: Context, files: List<File>, tagsToAdd: List<String>) {
+    override fun bulkAddTags(context: Context, files: List<File>, tagsToAdd: List<String>) {
         val clean = normalizeBookmarkTags(tagsToAdd)
         if (clean.isEmpty()) return
         val rules = WebClipperSettingsStore.getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_TAG_CHANGE }
@@ -137,7 +137,7 @@ internal object WebClipperMetadataMutator {
         WebClipperStorageDao.notifyClipsChanged()
     }
 
-    fun updateTags(context: Context, file: File, tags: List<String>): WebClipRecord? {
+    override fun updateTags(context: Context, file: File, tags: List<String>): WebClipRecord? {
         val cleanTags = normalizeBookmarkTags(tags)
         val rules = WebClipperSettingsStore.getSettings(context).rules.filter { it.trigger == WebClipRuleTrigger.ON_TAG_CHANGE }
         return WebClipperStorageDao.updateClipMetadata(context, file) { meta ->
@@ -151,13 +151,12 @@ internal object WebClipperMetadataMutator {
         }
     }
 
-    fun addHighlight(
+    override fun addHighlight(
         context: Context,
         file: File,
         highlightText: String,
-        note: String? = null,
-        color: String = "yellow"
-    ): WebClipRecord? {
+        note: String?,
+        color: String): WebClipRecord? {
         val clean = highlightText.trim()
         if (clean.isEmpty() || !file.exists()) return null
         val safeColor = color.lowercase(Locale.ROOT).takeIf { it in setOf("yellow", "green", "blue", "pink") } ?: "yellow"
@@ -182,7 +181,7 @@ internal object WebClipperMetadataMutator {
         }.getOrNull()
     }
 
-    fun updatePersonalNote(context: Context, file: File, note: String): WebClipRecord? {
+    override fun updatePersonalNote(context: Context, file: File, note: String): WebClipRecord? {
         if (!file.exists()) return null
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
@@ -200,7 +199,7 @@ internal object WebClipperMetadataMutator {
         }.getOrNull()
     }
 
-    fun listAllHighlights(context: Context): List<ClipHighlight> {
+    override fun listAllHighlights(context: Context): List<ClipHighlight> {
         val clips = WebClipperStorageDao.listClips(context)
         val all = ArrayList<ClipHighlight>()
         for (clip in clips) {

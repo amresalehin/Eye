@@ -17,19 +17,19 @@ import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.pkm.vault.VaultGroundedQaEngine
 
-internal object WebClipperAiEnricher {
+internal object WebClipperAiEnricher : WebClipperAiEnrichmentContract {
 
     /**
      * Single source of truth for whether a bookmark has been AI-enriched.
      * Never treats scraped HTML `<meta description>` or placeholder summaries as AI-enriched.
      */
-    fun isClipAiEnriched(clip: WebClipRecord): Boolean =
+    override fun isClipAiEnriched(clip: WebClipRecord): Boolean =
         clip.aiEnriched || clip.aiTags.isNotEmpty()
 
     /**
      * Only bookmarks that have finished initial fetching are eligible for AI enrichment.
      */
-    fun isClipEligibleForAiEnrichment(clip: WebClipRecord): Boolean =
+    override fun isClipEligibleForAiEnrichment(clip: WebClipRecord): Boolean =
         !clip.clipStatus.equals("pending", ignoreCase = true)
 
     /**
@@ -37,7 +37,7 @@ internal object WebClipperAiEnricher {
      * [generateAiEnrichmentDetailed]: either a valid configured non-vision LLM provider
      * for [AiFeatureSlot.BOOKMARKS] or an installed local GGUF text model.
      */
-    suspend fun isAiEnrichmentReady(context: Context): Boolean {
+    override suspend fun isAiEnrichmentReady(context: Context): Boolean {
         val appCtx = context.applicationContext
         val providerConfig = runCatching {
             AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.BOOKMARKS)
@@ -61,7 +61,7 @@ internal object WebClipperAiEnricher {
      * Clears AI enrichment state (`aiEnriched` flag and AI-generated tags) across all saved
      * bookmarks while preserving user-added tags, highlights, notes, and bookmark files.
      */
-    suspend fun clearAiEnrichment(context: Context): Int = withContext(Dispatchers.IO) {
+    override suspend fun clearAiEnrichment(context: Context): Int = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val clips = runCatching { WebClipperStorageDao.listClips(appCtx) }.getOrDefault(emptyList())
         var cleared = 0
@@ -88,7 +88,7 @@ internal object WebClipperAiEnricher {
         cleared
     }
 
-    suspend fun enrichClipWithAiDetailed(context: Context, clip: WebClipRecord): WebClipperEngine.AiEnrichmentOutcome = withContext(Dispatchers.IO) {
+    override suspend fun enrichClipWithAiDetailed(context: Context, clip: WebClipRecord): WebClipperEngine.AiEnrichmentOutcome = withContext(Dispatchers.IO) {
         try {
             if (!clip.file.exists()) return@withContext WebClipperEngine.AiEnrichmentOutcome.Failure("Bookmark file not found")
             val appCtx = context.applicationContext

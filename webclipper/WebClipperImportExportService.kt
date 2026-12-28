@@ -11,14 +11,14 @@ import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.TagSpacesSidecarCodec
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
 
-internal object WebClipperImportExportService {
+internal object WebClipperImportExportService : WebClipperImportExportContract {
 
     /**
      * Parses Netscape Bookmark HTML (Chrome, Firefox, Safari, Pocket, Raindrop) while pairing
      * `<H3>` headings strictly with their following `<DL>` / `</DL>` blocks so malformed or
      * unpaired tags cannot corrupt subsequent bookmarks' folder paths.
      */
-    internal fun parseNetscapeBookmarksHtml(html: String): List<ParsedNetscapeBookmark> {
+    override fun parseNetscapeBookmarksHtml(html: String): List<ParsedNetscapeBookmark> {
         val folderStack = ArrayDeque<String?>() // null marks a <DL> with no preceding <H3>
         var pendingFolder: String? = null
         val tokenRegex = Regex(
@@ -73,12 +73,11 @@ internal object WebClipperImportExportService {
         return parsed
     }
 
-    suspend fun importNetscapeBookmarksHtml(
+    override suspend fun importNetscapeBookmarksHtml(
         context: Context,
         html: String,
-        reuseFoldersAsTags: Boolean = true,
-        enrichInBackground: Boolean = true
-    ): BookmarkImportResult = withContext(Dispatchers.IO) {
+        reuseFoldersAsTags: Boolean,
+        enrichInBackground: Boolean): BookmarkImportResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         // Prime canonical index once in O(N) instead of O(N^2) per bookmark!
         val existingCanonicals = HashSet<String>()
@@ -167,7 +166,7 @@ internal object WebClipperImportExportService {
         )
     }
 
-    suspend fun exportNetscapeBookmarksHtml(context: Context): File = withContext(Dispatchers.IO) {
+    override suspend fun exportNetscapeBookmarksHtml(context: Context): File = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val clips = WebClipperStorageDao.listClips(appCtx)
         val outDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "clips").apply { mkdirs() }
@@ -202,7 +201,7 @@ internal object WebClipperImportExportService {
     /**
      * Exports all highlights across all clips into a single Obsidian/Readwise-ready Markdown digest.
      */
-    suspend fun exportHighlightsMarkdown(context: Context): File = withContext(Dispatchers.IO) {
+    override suspend fun exportHighlightsMarkdown(context: Context): File = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val allHighlights = WebClipperMetadataMutator.listAllHighlights(appCtx)
         val outDir = File(KnowledgeVaultManager.resolveVaultRoot(appCtx), "notes").apply { mkdirs() }
@@ -233,7 +232,7 @@ internal object WebClipperImportExportService {
         outFile
     }
 
-    suspend fun previewTidyUpTags(context: Context): TagTidyPlan = withContext(Dispatchers.IO) {
+    override suspend fun previewTidyUpTags(context: Context): TagTidyPlan = withContext(Dispatchers.IO) {
         val clips = WebClipperStorageDao.listClips(context.applicationContext)
         val counts = HashMap<String, Int>()
         clips.forEach { clip ->
@@ -265,7 +264,7 @@ internal object WebClipperImportExportService {
         TagTidyPlan(merges = merges, affectedClipCount = affected)
     }
 
-    suspend fun applyTidyUpTags(context: Context, plan: TagTidyPlan): TagTidyResult = withContext(Dispatchers.IO) {
+    override suspend fun applyTidyUpTags(context: Context, plan: TagTidyPlan): TagTidyResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val clips = WebClipperStorageDao.listClips(appCtx)
         val previousTags = LinkedHashMap<String, List<String>>()
@@ -292,7 +291,7 @@ internal object WebClipperImportExportService {
         )
     }
 
-    suspend fun undoTidyUpTags(context: Context, previousTagsByPath: Map<String, List<String>>): Int = withContext(Dispatchers.IO) {
+    override suspend fun undoTidyUpTags(context: Context, previousTagsByPath: Map<String, List<String>>): Int = withContext(Dispatchers.IO) {
         if (previousTagsByPath.isEmpty()) return@withContext 0
         val appCtx = context.applicationContext
         var restored = 0

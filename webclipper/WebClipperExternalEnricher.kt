@@ -10,9 +10,9 @@ import java.net.URLEncoder
 import java.util.Locale
 import com.amresalehin.emregallery.pkm.vault.TagSpacesSidecarCodec
 
-internal object WebClipperExternalEnricher {
+internal object WebClipperExternalEnricher : WebClipperExternalEnrichmentContract {
 
-    suspend fun lookupWaybackSnapshot(url: String): WaybackLookupResult = withContext(Dispatchers.IO) {
+    override suspend fun lookupWaybackSnapshot(url: String): WaybackLookupResult = withContext(Dispatchers.IO) {
         val saveUrl = "https://web.archive.org/save/$url"
         runCatching {
             val encoded = URLEncoder.encode(url, "UTF-8")
@@ -49,7 +49,7 @@ internal object WebClipperExternalEnricher {
         "sponsors", "trending", "collections", "events", "issues", "pulls"
     )
 
-    fun extractGitHubRepoSlug(url: String?): Pair<String, String>? {
+    override fun extractGitHubRepoSlug(url: String?): Pair<String, String>? {
         if (url.isNullOrBlank()) return null
         return runCatching {
             val uri = URI(url.trim())
@@ -65,7 +65,7 @@ internal object WebClipperExternalEnricher {
         }.getOrNull()
     }
 
-    suspend fun enrichGitHubRepoClip(context: Context, record: WebClipRecord): GitHubRepoMetadata? = withContext(Dispatchers.IO) {
+    override suspend fun enrichGitHubRepoClip(context: Context, record: WebClipRecord): GitHubRepoMetadata? = withContext(Dispatchers.IO) {
         val (owner, repoName) = extractGitHubRepoSlug(record.url) ?: return@withContext null
         runCatching {
             val req = Request.Builder()

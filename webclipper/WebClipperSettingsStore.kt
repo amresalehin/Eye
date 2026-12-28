@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 
-internal object WebClipperSettingsStore {
+internal object WebClipperSettingsStore : WebClipperSettingsContract {
 
     internal const val PREFS_NAME = "emre_web_clipper_prefs"
     private const val KEY_DUPLICATE_POLICY = "duplicate_policy"
@@ -38,10 +38,10 @@ internal object WebClipperSettingsStore {
     private const val KEY_READER_THEME = "reader_theme"
 
     private val _settingsFlow = MutableStateFlow(WebClipperSettings())
-    val settingsFlow: StateFlow<WebClipperSettings> = _settingsFlow.asStateFlow()
+    override val settingsFlow: StateFlow<WebClipperSettings> = _settingsFlow.asStateFlow()
 
     private val _readerPrefsFlow = MutableStateFlow(ReaderTypographyPrefs())
-    val readerPrefsFlow: StateFlow<ReaderTypographyPrefs> = _readerPrefsFlow.asStateFlow()
+    override val readerPrefsFlow: StateFlow<ReaderTypographyPrefs> = _readerPrefsFlow.asStateFlow()
 
     @Volatile
     private var settingsInitialized = false
@@ -104,7 +104,7 @@ internal object WebClipperSettingsStore {
         }
     }
 
-    fun getSettings(context: Context): WebClipperSettings {
+    override fun getSettings(context: Context): WebClipperSettings {
         if (!settingsInitialized) {
             synchronized(this) {
                 if (!settingsInitialized) {
@@ -234,7 +234,7 @@ internal object WebClipperSettingsStore {
         return _settingsFlow.value
     }
 
-    fun updateSettings(context: Context, update: (WebClipperSettings) -> WebClipperSettings): WebClipperSettings {
+    override fun updateSettings(context: Context, update: (WebClipperSettings) -> WebClipperSettings): WebClipperSettings {
         val current = getSettings(context)
         val next = normalizeBookmarkAiSettings(
             update(current).let { updated ->
@@ -270,7 +270,7 @@ internal object WebClipperSettingsStore {
         return next
     }
 
-    fun getReaderTypographyPrefs(context: Context): ReaderTypographyPrefs {
+    override fun getReaderTypographyPrefs(context: Context): ReaderTypographyPrefs {
         if (!readerPrefsInitialized) {
             synchronized(this) {
                 if (!readerPrefsInitialized) {
@@ -304,7 +304,7 @@ internal object WebClipperSettingsStore {
         return _readerPrefsFlow.value
     }
 
-    fun updateReaderTypographyPrefs(
+    override fun updateReaderTypographyPrefs(
         context: Context,
         update: (ReaderTypographyPrefs) -> ReaderTypographyPrefs
     ): ReaderTypographyPrefs {

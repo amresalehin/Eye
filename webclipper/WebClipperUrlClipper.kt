@@ -8,20 +8,19 @@ import java.util.Locale
 import java.util.UUID
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 
-internal object WebClipperUrlClipper {
+internal object WebClipperUrlClipper : WebClipperUrlClippingContract {
 
     /**
      * Durable instant share-to-save: commits a placeholder clip immediately (preserving tags
      * and shared quote/highlight) so nothing is lost if the share sheet
      * closes, then enqueues [WebClipWorker] to scrape & enrich.
      */
-    suspend fun enqueueDurableUrlClip(
+    override suspend fun enqueueDurableUrlClip(
         context: Context,
         url: String,
-        fallbackTitle: String? = null,
-        baseTags: List<String> = emptyList(),
-        initialHighlight: String? = null
-    ): WebClipResult = withContext(Dispatchers.IO) {
+        fallbackTitle: String?,
+        baseTags: List<String>,
+        initialHighlight: String?): WebClipResult = withContext(Dispatchers.IO) {
         // Only hard-block invalid schemes or literal non-public IPs here so transient
         // DNS/offline errors still save a pending bookmark for WorkManager to retry.
         if (!WebClipperNetworkGuard.isSafePublicHttpUrlSyntax(url)) {
@@ -79,17 +78,16 @@ internal object WebClipperUrlClipper {
         WebClipResult.Saved(record = record, updatedExisting = existingFile != null)
     }
 
-    suspend fun clipUrl(
+    override suspend fun clipUrl(
         context: Context,
         url: String,
-        fallbackTitle: String? = null,
-        baseTags: List<String> = emptyList(),
-        archivePath: String? = null,
-        createdIsoOverride: String? = null,
-        existingFileOverride: File? = null,
-        forceRefresh: Boolean = false,
-        clipTypeOverride: String? = null
-    ): WebClipResult = withContext(Dispatchers.IO) {
+        fallbackTitle: String?,
+        baseTags: List<String>,
+        archivePath: String?,
+        createdIsoOverride: String?,
+        existingFileOverride: File?,
+        forceRefresh: Boolean,
+        clipTypeOverride: String?): WebClipResult = withContext(Dispatchers.IO) {
         // Reject unsafe targets before site-specific parsers or any network access,
         // while distinguishing transient DNS/network errors from genuinely blocked IPs.
         when (WebClipperNetworkGuard.checkPublicHttpUrl(url)) {
@@ -310,7 +308,7 @@ internal object WebClipperUrlClipper {
      * Captures a fresh off-screen WebView screenshot for an existing bookmark and replaces its
      * thumbnail only after the new screenshot file is successfully written and verified.
      */
-    suspend fun captureManualScreenshot(
+    override suspend fun captureManualScreenshot(
         context: Context,
         clip: WebClipRecord
     ): WebClipResult = withContext(Dispatchers.IO) {
@@ -363,7 +361,7 @@ internal object WebClipperUrlClipper {
         WebClipResult.Saved(record = updated, updatedExisting = true)
     }
 
-    fun markClipFailed(context: Context, file: File, reason: String) {
+    override fun markClipFailed(context: Context, file: File, reason: String) {
         if (!file.exists()) return
         WebClipperStorageDao.updateClipMetadata(context, file) { meta ->
             meta.copy(
@@ -377,7 +375,7 @@ internal object WebClipperUrlClipper {
         }
     }
 
-    fun retryFailedClips(context: Context): Int {
+    override fun retryFailedClips(context: Context): Int {
         val failed = WebClipperStorageDao.listClips(context).filter {
             it.clipStatus.equals("failed", ignoreCase = true) ||
                 it.clipStatus.equals("partial", ignoreCase = true) ||

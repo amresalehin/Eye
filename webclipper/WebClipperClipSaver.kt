@@ -12,22 +12,21 @@ import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.TagSpacesSidecarCodec
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
 
-internal object WebClipperClipSaver {
+internal object WebClipperClipSaver : WebClipperClipSavingContract {
 
-    suspend fun saveExtractedClip(
+    override suspend fun saveExtractedClip(
         context: Context,
         url: String,
         extracted: ExtractedWebPage,
-        baseTags: List<String> = emptyList(),
-        archivePath: String? = null,
-        createdIsoOverride: String? = null,
-        existingFileOverride: File? = null,
-        forceRefresh: Boolean = false,
-        clipTypeOverride: String? = null,
-        clipStatusOverride: String? = null,
-        screenshotFallbackPath: String? = null,
-        screenshotAlreadyAttempted: Boolean = false
-    ): WebClipResult = withContext(Dispatchers.IO) {
+        baseTags: List<String>,
+        archivePath: String?,
+        createdIsoOverride: String?,
+        existingFileOverride: File?,
+        forceRefresh: Boolean,
+        clipTypeOverride: String?,
+        clipStatusOverride: String?,
+        screenshotFallbackPath: String?,
+        screenshotAlreadyAttempted: Boolean): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val settings = WebClipperSettingsStore.getSettings(appCtx)
         val canonical = WebClipperNetworkGuard.canonicalizeUrl(url)

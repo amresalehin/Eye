@@ -13,15 +13,14 @@ import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.TagSpacesSidecarCodec
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
 
-internal object WebClipperMediaBookmarkService {
+internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract {
 
-    suspend fun saveQuickNoteBookmark(
+    override suspend fun saveQuickNoteBookmark(
         context: Context,
         title: String?,
         body: String,
-        tags: List<String> = emptyList(),
-        listIds: List<String> = emptyList()
-    ): WebClipResult = withContext(Dispatchers.IO) {
+        tags: List<String>,
+        listIds: List<String>): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val cleanBody = body.trim()
         if (cleanBody.isEmpty()) return@withContext WebClipResult.Failed("Note body is empty")
@@ -74,14 +73,13 @@ internal object WebClipperMediaBookmarkService {
     /**
      * Saves a shared or picked image as a Bookmark with on-device ML Kit OCR text extraction.
      */
-    suspend fun saveImageBookmark(
+    override suspend fun saveImageBookmark(
         context: Context,
         imageUri: Uri,
-        title: String? = null,
-        note: String? = null,
-        tags: List<String> = emptyList(),
-        listIds: List<String> = emptyList()
-    ): WebClipResult = withContext(Dispatchers.IO) {
+        title: String?,
+        note: String?,
+        tags: List<String>,
+        listIds: List<String>): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val clipId = UUID.randomUUID().toString().replace("-", "")
         val displayName = resolveContentDisplayName(appCtx, imageUri)
@@ -189,13 +187,12 @@ internal object WebClipperMediaBookmarkService {
     /**
      * Saves a shared or picked local PDF as a searchable Bookmark (text extraction + scanned PDF OCR fallback).
      */
-    suspend fun savePdfBookmark(
+    override suspend fun savePdfBookmark(
         context: Context,
         pdfUri: Uri,
-        title: String? = null,
-        tags: List<String> = emptyList(),
-        listIds: List<String> = emptyList()
-    ): WebClipResult = withContext(Dispatchers.IO) {
+        title: String?,
+        tags: List<String>,
+        listIds: List<String>): WebClipResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val clipId = UUID.randomUUID().toString().replace("-", "")
         val displayName = resolveContentDisplayName(appCtx, pdfUri) ?: "document_$clipId.pdf"

@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 
-internal object WebClipperNetworkGuard {
+internal object WebClipperNetworkGuard : WebClipperNetworkContract {
 
     internal const val MAX_FETCH_BYTES = 25 * 1024 * 1024
 
@@ -78,10 +78,10 @@ internal object WebClipperNetworkGuard {
             .build()
     }
 
-    internal fun activeHttpClient(useBrowserCookies: Boolean): OkHttpClient =
+    override fun activeHttpClient(useBrowserCookies: Boolean): OkHttpClient =
         if (useBrowserCookies) browserCookieHttpClient else httpClient
 
-    internal fun checkPublicHttpUrl(rawUrl: String): WebClipperEngine.UrlSafetyCheck {
+    override fun checkPublicHttpUrl(rawUrl: String): WebClipperEngine.UrlSafetyCheck {
         if (!isSafePublicHttpUrlSyntax(rawUrl)) return WebClipperEngine.UrlSafetyCheck.BLOCKED_UNSAFE
         val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return WebClipperEngine.UrlSafetyCheck.BLOCKED_UNSAFE
         val host = uri.host?.trim()?.lowercase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]")
@@ -99,7 +99,7 @@ internal object WebClipperNetworkGuard {
      * Fast synchronous URL syntax & literal-host check (safe to call on the main thread, e.g. from
      * `WebViewClient.shouldOverrideUrlLoading`). Does not perform DNS lookups.
      */
-    internal fun isSafePublicHttpUrlSyntax(rawUrl: String): Boolean {
+    override fun isSafePublicHttpUrlSyntax(rawUrl: String): Boolean {
         val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
         if (scheme != "http" && scheme != "https") return false
@@ -116,7 +116,7 @@ internal object WebClipperNetworkGuard {
         return true
     }
 
-    internal fun isSafePublicHttpUrl(rawUrl: String): Boolean {
+    override fun isSafePublicHttpUrl(rawUrl: String): Boolean {
         if (!isSafePublicHttpUrlSyntax(rawUrl)) return false
         val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
         val host = uri.host?.trim()?.lowercase(Locale.ROOT)?.removePrefix("[")?.removeSuffix("]") ?: return false
@@ -128,7 +128,7 @@ internal object WebClipperNetworkGuard {
         return addresses.all(::isPublicInetAddress)
     }
 
-    internal fun isPublicInetAddress(addr: InetAddress): Boolean {
+    override fun isPublicInetAddress(addr: InetAddress): Boolean {
         if (addr.isAnyLocalAddress ||
             addr.isLoopbackAddress ||
             addr.isLinkLocalAddress ||
@@ -222,11 +222,10 @@ internal object WebClipperNetworkGuard {
         return null
     }
 
-    internal fun executeSafeRequest(
+    override fun executeSafeRequest(
         initialRequest: Request,
-        maxRedirects: Int = 10,
-        client: OkHttpClient = httpClient
-    ): okhttp3.Response? {
+        maxRedirects: Int,
+        client: OkHttpClient): okhttp3.Response? {
         var currentReq = initialRequest
         repeat(maxRedirects + 1) {
             if (!isSafePublicHttpUrl(currentReq.url.toString())) return null
@@ -246,7 +245,7 @@ internal object WebClipperNetworkGuard {
         return null
     }
 
-    fun canonicalizeUrl(rawUrl: String?): String? {
+    override fun canonicalizeUrl(rawUrl: String?): String? {
         val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return runCatching {
             val uri = URI(trimmed)
@@ -272,7 +271,7 @@ internal object WebClipperNetworkGuard {
         }.getOrDefault(trimmed.substringBefore('#').trimEnd('/'))
     }
 
-    fun extractDomain(rawUrl: String?): String {
+    override fun extractDomain(rawUrl: String?): String {
         val clean = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return "vault"
         return runCatching {
             URI(clean).host?.removePrefix("www.")?.lowercase(Locale.ROOT)
@@ -280,14 +279,14 @@ internal object WebClipperNetworkGuard {
             ?: clean.removePrefix("https://").removePrefix("http://").substringBefore('/').substringBefore('?').ifBlank { "vault" }
     }
 
-    fun isVideoUrl(rawUrl: String?): Boolean {
+    override fun isVideoUrl(rawUrl: String?): Boolean {
         val u = rawUrl?.trim()?.lowercase(Locale.ROOT) ?: return false
         val domain = extractDomain(u)
         if (domain in VIDEO_DOMAINS) return true
         return u.contains("/reel/") || u.contains("/shorts/") || u.contains("/watch")
     }
 
-    fun estimateReadingMinutes(text: String): Int {
+    override fun estimateReadingMinutes(text: String): Int {
         val words = text.trim().split(Regex("\\s+")).count { it.isNotBlank() }
         return max(1, (words + 199) / 200)
     }

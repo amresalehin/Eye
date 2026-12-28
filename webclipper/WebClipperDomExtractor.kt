@@ -7,11 +7,11 @@ import com.amresalehin.emregallery.core.storage.OkHttpDownloader
 import org.json.JSONObject
 import java.util.Locale
 
-internal object WebClipperDomExtractor {
+internal object WebClipperDomExtractor : WebClipperDomExtractionContract {
 
     internal const val MAX_CLIP_MARKDOWN_CHARS = Int.MAX_VALUE
 
-    fun parseExtractedJson(rawJson: String?): ExtractedWebPage {
+    override fun parseExtractedJson(rawJson: String?): ExtractedWebPage {
         val json = runCatching { JSONObject(rawJson.orEmpty()) }.getOrNull()
             ?: return ExtractedWebPage(null, null, null, null, null, "")
         return ExtractedWebPage(
@@ -29,7 +29,7 @@ internal object WebClipperDomExtractor {
      * Produces a useful URL-only bookmark when the source is private, temporarily unavailable,
      * or blocks the app's unauthenticated fetch. The record remains refreshable.
      */
-    internal fun createUnavailablePreview(url: String, fallbackTitle: String? = null): ExtractedWebPage {
+    override fun createUnavailablePreview(url: String, fallbackTitle: String?): ExtractedWebPage {
         val domain = WebClipperNetworkGuard.extractDomain(url)
         return ExtractedWebPage(
             title = fallbackTitle?.trim()?.takeIf { it.isNotBlank() } ?: domain,
@@ -45,13 +45,12 @@ internal object WebClipperDomExtractor {
      * Keeps a successful visual capture usable even when both the HTTP and WebView DOM
      * extractors fail. The original URL remains as minimal readable bookmark content.
      */
-    internal fun attachScreenshotFallback(
+    override fun attachScreenshotFallback(
         extracted: ExtractedWebPage?,
         screenshotPath: String?,
         url: String,
         fallbackTitle: String?,
-        force: Boolean = false
-    ): ExtractedWebPage? {
+        force: Boolean): ExtractedWebPage? {
         val screenshot = screenshotPath?.takeIf { it.isNotBlank() } ?: return extracted
         if (!force && !extracted?.imageUrl.isNullOrBlank()) return extracted
 
@@ -70,7 +69,7 @@ internal object WebClipperDomExtractor {
         )
     }
 
-    internal fun resolveBookmarkThumbnailAfterCache(
+    override fun resolveBookmarkThumbnailAfterCache(
         candidateThumbnail: String?,
         screenshotFallbackPath: String?,
         thumbnailCachedLocally: Boolean,
@@ -152,7 +151,7 @@ internal object WebClipperDomExtractor {
      * Delegates to [ReadItLaterParsers.extractArticleWithJsoup] for full DOM Readability
      * scoring, JSON-LD metadata, tables, images, and indentation-preserving Markdown.
      */
-    internal fun extractFromHtml(html: String, baseUrl: String? = null): ExtractedWebPage {
+    override fun extractFromHtml(html: String, baseUrl: String?): ExtractedWebPage {
         return ReadItLaterParsers.extractArticleWithJsoup(html, baseUrl)
     }
 

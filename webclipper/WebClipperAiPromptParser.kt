@@ -5,17 +5,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-internal object WebClipperAiPromptParser {
+internal object WebClipperAiPromptParser : WebClipperAiPromptContract {
 
     internal const val BOOKMARK_ENRICHMENT_SYSTEM_PROMPT = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
 
-    internal fun previewAiEnrichmentRequest(
+    override fun previewAiEnrichmentRequest(
         settings: WebClipperSettings,
-        systemPromptOverride: String = settings.aiEnrichmentSystemPrompt,
-        userPromptOverride: String = settings.aiEnrichmentPrompt,
-        sampleExistingTags: List<String> = listOf("research", "android", "reading-list"),
-        finalPromptOverride: String = settings.aiEnrichmentFinalPromptOverride
-    ): Pair<String, String> {
+        systemPromptOverride: String,
+        userPromptOverride: String,
+        sampleExistingTags: List<String>,
+        finalPromptOverride: String): Pair<String, String> {
         val system = systemPromptOverride.trim()
         val customFinal = finalPromptOverride.trim()
         if (customFinal.isNotEmpty()) {
@@ -31,12 +30,11 @@ internal object WebClipperAiPromptParser {
         return system to user
     }
 
-    internal fun resolveBookmarkFinalPrompt(
+    override fun resolveBookmarkFinalPrompt(
         override: String,
         title: String,
         excerpt: String,
-        existingTags: List<String> = emptyList()
-    ): String {
+        existingTags: List<String>): String {
         val existingTagsCsv = existingTags.joinToString(", ")
         return override.trim()
             .replace("<Webpage Title>", title)
@@ -46,7 +44,7 @@ internal object WebClipperAiPromptParser {
             .replace("{{existing_tags}}", existingTagsCsv)
     }
 
-    fun collectExistingTagVocabulary(context: Context, limit: Int = 500): List<String> {
+    override fun collectExistingTagVocabulary(context: Context, limit: Int): List<String> {
         val counts = HashMap<String, Int>()
         val excluded = setOf("web-clip", "quick-note", "image", "pdf", "ocr")
         for (clip in WebClipperStorageDao.listClips(context)) {
@@ -63,12 +61,11 @@ internal object WebClipperAiPromptParser {
             .map { it.key }
     }
 
-    internal fun buildAiEnrichmentPrompt(
+    override fun buildAiEnrichmentPrompt(
         title: String,
         excerpt: String,
-        template: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
-        existingTags: List<String> = emptyList()
-    ): String {
+        template: String,
+        existingTags: List<String>): String {
         val existingTagsCsv = existingTags.joinToString(", ")
         val effectiveTemplate = normalizeBookmarkAiEnrichmentPrompt(template)
         return Regex("""\{\{(title|content|existing_tags)\}\}""").replace(effectiveTemplate) { match ->
@@ -85,7 +82,7 @@ internal object WebClipperAiPromptParser {
      * Strips markdown image/URL noise and large code blocks so token budget goes to prose,
      * keeping both the opening and conclusion of long articles.
      */
-    internal fun prepareAiExcerpt(markdown: String, maxChars: Int = 0): String {
+    override fun prepareAiExcerpt(markdown: String, maxChars: Int): String {
         val cleaned = markdown
             .replace(Regex("""!\[[^\]]*\]\([^)]+\)"""), "")
             .replace(Regex("""```[\s\S]*?```""")) { m ->
@@ -108,10 +105,9 @@ internal object WebClipperAiPromptParser {
      * - Extracts balanced JSON objects even if commentary contains braces
      * - Accepts tags as an array, JSON-encoded array, or delimited string
      */
-    internal fun parseAiEnrichmentJson(
+    override fun parseAiEnrichmentJson(
         rawOutput: String,
-        maxTags: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS
-    ): WebClipperEngine.AiClipEnrichment? {
+        maxTags: Int): WebClipperEngine.AiClipEnrichment? {
         val withoutClosedThink = rawOutput
             .replace(Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE), "")
         val withoutThink = if (withoutClosedThink.contains("<think>", ignoreCase = true) &&

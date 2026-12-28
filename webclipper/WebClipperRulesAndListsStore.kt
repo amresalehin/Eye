@@ -5,21 +5,20 @@ import java.util.Locale
 import com.amresalehin.emregallery.pkm.vault.TagSpacesSidecarCodec
 import com.amresalehin.emregallery.pkm.vault.VaultNoteMetadata
 
-internal object WebClipperRulesAndListsStore {
+internal object WebClipperRulesAndListsStore : WebClipperRulesAndListsContract {
 
-    fun addRule(
+    override fun addRule(
         context: Context,
-        urlContains: String = "",
-        tags: List<String> = emptyList(),
-        autoPin: Boolean = false,
-        trigger: WebClipRuleTrigger = WebClipRuleTrigger.ON_SAVE,
-        titleContains: String = "",
-        hasTag: String = "",
-        clipTypeFilter: String? = null,
-        addToListId: String? = null,
-        autoArchive: Boolean = false,
-        saveOfflineArchive: Boolean = false
-    ) {
+        urlContains: String,
+        tags: List<String>,
+        autoPin: Boolean,
+        trigger: WebClipRuleTrigger,
+        titleContains: String,
+        hasTag: String,
+        clipTypeFilter: String?,
+        addToListId: String?,
+        autoArchive: Boolean,
+        saveOfflineArchive: Boolean) {
         val cleanUrl = urlContains.trim().lowercase(Locale.ROOT)
         val cleanTitle = titleContains.trim()
         val cleanHasTag = hasTag.trim().removePrefix("#").lowercase(Locale.ROOT)
@@ -40,20 +39,19 @@ internal object WebClipperRulesAndListsStore {
         WebClipperSettingsStore.updateSettings(context) { it.copy(rules = it.rules + rule) }
     }
 
-    fun updateRule(
+    override fun updateRule(
         context: Context,
         ruleId: String,
-        urlContains: String = "",
-        tags: List<String> = emptyList(),
-        autoPin: Boolean = false,
-        trigger: WebClipRuleTrigger = WebClipRuleTrigger.ON_SAVE,
-        titleContains: String = "",
-        hasTag: String = "",
-        clipTypeFilter: String? = null,
-        addToListId: String? = null,
-        autoArchive: Boolean = false,
-        saveOfflineArchive: Boolean = false
-    ) {
+        urlContains: String,
+        tags: List<String>,
+        autoPin: Boolean,
+        trigger: WebClipRuleTrigger,
+        titleContains: String,
+        hasTag: String,
+        clipTypeFilter: String?,
+        addToListId: String?,
+        autoArchive: Boolean,
+        saveOfflineArchive: Boolean) {
         val cleanUrl = urlContains.trim().lowercase(Locale.ROOT)
         val cleanTitle = titleContains.trim()
         val cleanHasTag = hasTag.trim().removePrefix("#").lowercase(Locale.ROOT)
@@ -77,11 +75,11 @@ internal object WebClipperRulesAndListsStore {
         }
     }
 
-    fun deleteRule(context: Context, ruleId: String) {
+    override fun deleteRule(context: Context, ruleId: String) {
         WebClipperSettingsStore.updateSettings(context) { it.copy(rules = it.rules.filterNot { r -> r.id == ruleId }) }
     }
 
-    fun addList(context: Context, name: String, parentId: String? = null): BookmarkList? {
+    override fun addList(context: Context, name: String, parentId: String?): BookmarkList? {
         val clean = name.trim()
         if (clean.isEmpty()) return null
         val list = BookmarkList(name = clean, parentId = parentId?.trim()?.takeIf { it.isNotEmpty() })
@@ -89,7 +87,7 @@ internal object WebClipperRulesAndListsStore {
         return list
     }
 
-    fun updateList(context: Context, listId: String, newName: String, newParentId: String? = null): BookmarkList? {
+    override fun updateList(context: Context, listId: String, newName: String, newParentId: String?): BookmarkList? {
         val clean = newName.trim()
         if (clean.isEmpty()) return null
         var result: BookmarkList? = null
@@ -110,7 +108,7 @@ internal object WebClipperRulesAndListsStore {
         return result
     }
 
-    fun deleteList(context: Context, listId: String) {
+    override fun deleteList(context: Context, listId: String) {
         var removedIds: Set<String> = emptySet()
         WebClipperSettingsStore.updateSettings(context) { s ->
             removedIds = collectListAndDescendantIds(s.lists, listId)
@@ -138,7 +136,7 @@ internal object WebClipperRulesAndListsStore {
         }
     }
 
-    fun collectListAndDescendantIds(lists: List<BookmarkList>, rootId: String): Set<String> {
+    override fun collectListAndDescendantIds(lists: List<BookmarkList>, rootId: String): Set<String> {
         val result = LinkedHashSet<String>()
         val queue = ArrayDeque<String>()
         queue.add(rootId)
@@ -151,7 +149,7 @@ internal object WebClipperRulesAndListsStore {
         return result
     }
 
-    fun formatListDisplayPath(lists: List<BookmarkList>, listId: String): String {
+    override fun formatListDisplayPath(lists: List<BookmarkList>, listId: String): String {
         val byId = lists.associateBy { it.id }
         val parts = ArrayList<String>()
         var cursor: BookmarkList? = byId[listId]
@@ -163,16 +161,15 @@ internal object WebClipperRulesAndListsStore {
         return parts.asReversed().joinToString(" / ")
     }
 
-    fun addSmartList(
+    override fun addSmartList(
         context: Context,
         name: String,
-        query: String = "",
-        tag: String? = null,
-        clipType: String? = null,
-        unreadOnly: Boolean = false,
-        pinnedOnly: Boolean = false,
-        maxReadingMinutes: Int? = null
-    ): SmartBookmarkList? {
+        query: String,
+        tag: String?,
+        clipType: String?,
+        unreadOnly: Boolean,
+        pinnedOnly: Boolean,
+        maxReadingMinutes: Int?): SmartBookmarkList? {
         val clean = name.trim()
         if (clean.isEmpty()) return null
         val smart = SmartBookmarkList(
@@ -188,17 +185,16 @@ internal object WebClipperRulesAndListsStore {
         return smart
     }
 
-    fun updateSmartList(
+    override fun updateSmartList(
         context: Context,
         smartListId: String,
         name: String,
-        query: String = "",
-        tag: String? = null,
-        clipType: String? = null,
-        unreadOnly: Boolean = false,
-        pinnedOnly: Boolean = false,
-        maxReadingMinutes: Int? = null
-    ): SmartBookmarkList? {
+        query: String,
+        tag: String?,
+        clipType: String?,
+        unreadOnly: Boolean,
+        pinnedOnly: Boolean,
+        maxReadingMinutes: Int?): SmartBookmarkList? {
         val clean = name.trim()
         if (clean.isEmpty()) return null
         val updated = SmartBookmarkList(
@@ -217,11 +213,11 @@ internal object WebClipperRulesAndListsStore {
         return updated
     }
 
-    fun deleteSmartList(context: Context, smartListId: String) {
+    override fun deleteSmartList(context: Context, smartListId: String) {
         WebClipperSettingsStore.updateSettings(context) { it.copy(smartLists = it.smartLists.filterNot { sl -> sl.id == smartListId }) }
     }
 
-    fun matchesSmartList(clip: WebClipRecord, smart: SmartBookmarkList): Boolean {
+    override fun matchesSmartList(clip: WebClipRecord, smart: SmartBookmarkList): Boolean {
         if (clip.isArchived) return false
         if (smart.unreadOnly && clip.isRead) return false
         if (smart.pinnedOnly && !clip.isPinned) return false

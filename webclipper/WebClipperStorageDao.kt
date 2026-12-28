@@ -11,10 +11,10 @@ import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
 import com.amresalehin.emregallery.pkm.vault.VaultNoteMetadata
 
-internal object WebClipperStorageDao {
+internal object WebClipperStorageDao : WebClipperStorageContract {
 
     private val _clipsVersion = MutableStateFlow(0L)
-    val clipsVersion: StateFlow<Long> = _clipsVersion.asStateFlow()
+    override val clipsVersion: StateFlow<Long> = _clipsVersion.asStateFlow()
 
     // Fast in-memory metadata cache keyed by absolutePath -> (fingerprint, WebClipRecord)
     internal val clipCache = ConcurrentHashMap<String, Pair<String, WebClipRecord>>()
@@ -24,7 +24,7 @@ internal object WebClipperStorageDao {
         _clipsVersion.value = _clipsVersion.value + 1L
     }
 
-    fun findClipByCanonicalUrlCached(context: Context, canonicalUrl: String): File? {
+    override fun findClipByCanonicalUrlCached(context: Context, canonicalUrl: String): File? {
         val key = canonicalUrl.trim().lowercase(Locale.ROOT)
         if (key.isEmpty()) return null
         canonicalPathIndex[key]?.let { path ->
@@ -43,7 +43,7 @@ internal object WebClipperStorageDao {
      * Returns matched clips paired with an optional body snippet when the match occurred in the body.
      */
 
-    fun readClipBody(file: File): String {
+    override fun readClipBody(file: File): String {
         if (!file.exists()) return ""
         return runCatching {
             val raw = file.readText(Charsets.UTF_8)
@@ -82,16 +82,16 @@ internal object WebClipperStorageDao {
         }.getOrNull()
     }
 
-    fun resolveArchiveOutputFile(context: Context, clipFile: File): File {
+    override fun resolveArchiveOutputFile(context: Context, clipFile: File): File {
         val dir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/archives").apply { mkdirs() }
         return File(dir, "${clipFile.nameWithoutExtension}.mht")
     }
 
-    fun attachArchivePath(context: Context, clipFile: File, archivePath: String) {
+    override fun attachArchivePath(context: Context, clipFile: File, archivePath: String) {
         updateClipMetadata(context, clipFile) { it.copy(archivePath = archivePath) }
     }
 
-    fun listClips(context: Context): List<WebClipRecord> {
+    override fun listClips(context: Context): List<WebClipRecord> {
         val clipsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips")
         if (!clipsDir.exists() || !clipsDir.isDirectory) return emptyList()
         val files = clipsDir.listFiles()
@@ -135,7 +135,7 @@ internal object WebClipperStorageDao {
         clipCache.remove(file.absolutePath)
     }
 
-    fun parseClipFile(file: File): WebClipRecord? {
+    override fun parseClipFile(file: File): WebClipRecord? {
         if (!file.exists() || !file.isFile) return null
         val fp = "${file.length()}:${file.lastModified()}"
         clipCache[file.absolutePath]?.let { (cachedFp, cachedRecord) ->

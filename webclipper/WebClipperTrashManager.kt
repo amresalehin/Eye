@@ -10,14 +10,14 @@ import com.amresalehin.emregallery.pkm.vault.KnowledgeUri
 import com.amresalehin.emregallery.pkm.vault.KnowledgeVaultManager
 import com.amresalehin.emregallery.pkm.vault.UnifiedKnowledgeIndexer
 
-internal object WebClipperTrashManager {
+internal object WebClipperTrashManager : WebClipperTrashContract {
 
     private const val TRASH_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
 
     private fun resolveTrashDir(context: Context): File =
         File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash").apply { mkdirs() }
 
-    fun moveToTrash(context: Context, record: WebClipRecord): File? {
+    override fun moveToTrash(context: Context, record: WebClipRecord): File? {
         if (!record.file.exists()) return null
         return runCatching {
             val trashDir = resolveTrashDir(context)
@@ -44,7 +44,7 @@ internal object WebClipperTrashManager {
         }.getOrNull()
     }
 
-    fun restoreFromTrash(context: Context, trashedFile: File): WebClipRecord? {
+    override fun restoreFromTrash(context: Context, trashedFile: File): WebClipRecord? {
         if (!trashedFile.exists()) return null
         return runCatching {
             val clipsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips").apply { mkdirs() }
@@ -66,7 +66,7 @@ internal object WebClipperTrashManager {
         }.getOrNull()
     }
 
-    fun listTrashedClips(context: Context): List<WebClipRecord> {
+    override fun listTrashedClips(context: Context): List<WebClipRecord> {
         val trashDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash")
         if (!trashDir.exists() || !trashDir.isDirectory) return emptyList()
         return trashDir.listFiles()
@@ -76,7 +76,7 @@ internal object WebClipperTrashManager {
             .orEmpty()
     }
 
-    fun purgeExpiredTrash(context: Context): Int {
+    override fun purgeExpiredTrash(context: Context): Int {
         val trashDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash")
         if (!trashDir.exists() || !trashDir.isDirectory) return 0
         val cutoff = System.currentTimeMillis() - TRASH_RETENTION_MS
@@ -118,7 +118,7 @@ internal object WebClipperTrashManager {
         return !file.exists() || runCatching { file.delete() }.getOrDefault(false)
     }
 
-    fun emptyTrash(context: Context): Int {
+    override fun emptyTrash(context: Context): Int {
         val trashDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/.trash")
         if (!trashDir.exists() || !trashDir.isDirectory) return 0
         var removed = 0
@@ -131,7 +131,7 @@ internal object WebClipperTrashManager {
         return removed
     }
 
-    fun deleteClip(context: Context, record: WebClipRecord) {
+    override fun deleteClip(context: Context, record: WebClipRecord) {
         runCatching {
             record.archivePath?.let { path ->
                 val f = File(path)

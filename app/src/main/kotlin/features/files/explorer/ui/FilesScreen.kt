@@ -988,7 +988,7 @@ fun FilesScreen(
             return
         }
         if (SafStorageBridge.isSafPath(entry.path)) {
-            if (GanderBridge.canOpenWithGander(entry)) {
+            if (DocumentViewerBridge.canOpenInDocumentViewer(entry)) {
                 onOpenFileInViewer(entry, FileViewerMode.DOCUMENT)
                 return
             }
@@ -1013,7 +1013,7 @@ fun FilesScreen(
                 onOpenMediaInViewer(targetItem, list)
             }
             FileOpenStrategy.PDF_VIEWER -> onOpenFileInViewer(entry, FileViewerMode.DOCUMENT)
-            FileOpenStrategy.GANDER_VIEWER -> onOpenFileInViewer(entry, FileViewerMode.DOCUMENT)
+            FileOpenStrategy.DOCUMENT_VIEWER -> onOpenFileInViewer(entry, FileViewerMode.DOCUMENT)
             FileOpenStrategy.AUDIO_PLAYER -> onOpenFileInViewer(entry, FileViewerMode.AUDIO)
             FileOpenStrategy.ZIP_BROWSER -> onOpenFileInViewer(entry, FileViewerMode.ZIP)
             FileOpenStrategy.APK_INSPECTOR -> onOpenFileInViewer(entry, FileViewerMode.APK)
@@ -2637,7 +2637,7 @@ fun FilesScreen(
 }
 
 private enum class SingleFileAction {
-    OPEN, OPEN_IN_GANDER, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, TOGGLE_KNOWLEDGE_INDEX, TAGS_AND_NOTE, PROPERTIES, DELETE
+    OPEN, OPEN_IN_DOCUMENT_VIEWER, OPEN_WITH, OPEN_IN_NEW_TAB, ANALYZE_TREE, CONVERT, INSPECT_HEX, RENAME, COPY, MOVE, COMPRESS, EXTRACT, ENCRYPT_DECRYPT, SHARE, BOOKMARK, TOGGLE_KNOWLEDGE_INDEX, TAGS_AND_NOTE, PROPERTIES, DELETE
 }
 
 private fun handleSingleFileAction(
@@ -2668,7 +2668,7 @@ private fun handleSingleFileAction(
 ) {
     when (action) {
         SingleFileAction.OPEN -> onOpen()
-        SingleFileAction.OPEN_IN_GANDER -> onOpenDocumentView()
+        SingleFileAction.OPEN_IN_DOCUMENT_VIEWER -> onOpenDocumentView()
         SingleFileAction.OPEN_WITH -> {
             if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
                 onMessage("No app found to open ${entry.name}")
@@ -3275,7 +3275,7 @@ private fun FileItemOptionsMenu(
             DropdownMenuItem(
                 text = { Text("Document View") },
                 leadingIcon = { Icon(Icons.Default.Description, contentDescription = null) },
-                onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_GANDER) }
+                onClick = { onDismiss(); onAction(SingleFileAction.OPEN_IN_DOCUMENT_VIEWER) }
             )
             DropdownMenuItem(
                 text = { Text("Open with…") },

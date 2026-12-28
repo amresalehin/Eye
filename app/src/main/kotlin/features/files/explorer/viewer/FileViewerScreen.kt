@@ -137,7 +137,7 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onShare = shareFile,
-            onOpenInGander = openInDocumentView,
+            onOpenInDocumentViewer = openInDocumentView,
             onOpenExternal = openExternal
         )
 
@@ -216,14 +216,14 @@ fun FileViewerScreen(
             entry = entry,
             onBack = onBack,
             onShare = shareFile,
-            onOpenInGander = openInDocumentView,
+            onOpenInDocumentViewer = openInDocumentView,
             onOpenExternal = openExternal
         )
 
         FileViewerMode.TEXT -> TextEditorContent(
             entry = entry,
             onBack = onBack,
-            onOpenInGander = openInDocumentView,
+            onOpenInDocumentViewer = openInDocumentView,
             onOpenExternal = openExternal,
             onSwitchToHex = { activeMode = FileViewerMode.HEX },
             onShowMessage = onShowMessage,
@@ -562,7 +562,7 @@ private fun PdfViewerContent(
     entry: FileEntry,
     onBack: () -> Unit,
     onShare: () -> Unit,
-    onOpenInGander: () -> Unit,
+    onOpenInDocumentViewer: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
     var pageCount by remember(entry.path) { mutableIntStateOf(0) }
@@ -648,7 +648,7 @@ private fun PdfViewerContent(
         backgroundColor = if (LocalEmreDarkTheme.current) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerLow,
         showChrome = showControls,
         topActions = {
-            IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onOpenInDocumentViewer, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
@@ -1476,7 +1476,7 @@ private fun HexViewerContent(
     entry: FileEntry,
     onBack: () -> Unit,
     onShare: () -> Unit,
-    onOpenInGander: () -> Unit,
+    onOpenInDocumentViewer: () -> Unit,
     onOpenExternal: () -> Unit
 ) {
     var offset by remember(entry.path) { mutableLongStateOf(0L) }
@@ -1501,7 +1501,7 @@ private fun HexViewerContent(
         subtitle = String.format(Locale.US, "Offset 0x%08X · %s", offset, formatBytes(totalBytes)),
         onBack = onBack,
         topActions = {
-            IconButton(onClick = onOpenInGander, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = onOpenInDocumentViewer, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onShare, modifier = Modifier.size(40.dp)) {
@@ -1621,7 +1621,7 @@ private fun splitForLargeTextViewer(
 private fun TextEditorContent(
     entry: FileEntry,
     onBack: () -> Unit,
-    onOpenInGander: () -> Unit,
+    onOpenInDocumentViewer: () -> Unit,
     onOpenExternal: () -> Unit,
     onSwitchToHex: () -> Unit,
     onShowMessage: (String) -> Unit = {},
@@ -1814,7 +1814,7 @@ private fun TextEditorContent(
                     }
                 }
             }
-            IconButton(onClick = onOpenInGander, modifier = Modifier.size(38.dp)) {
+            IconButton(onClick = onOpenInDocumentViewer, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(38.dp)) {

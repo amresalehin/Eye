@@ -159,3 +159,21 @@
 -keep class * implements com.amresalehin.emre.ai.ocr.aireader.LlamaTokenCallback {
     public boolean onToken(java.lang.String);
 }
+
+# Integrated offline document viewer rules
+-keep class com.amresalehin.emre.docviewer.ScrollProbeWebView {
+    public <init>(android.content.Context);
+    public <init>(android.content.Context, android.util.AttributeSet);
+    public <init>(android.content.Context, android.util.AttributeSet, int);
+}
+
+-keep class com.amresalehin.emre.docviewer.IPdfRenderer { *; }
+-keep class com.amresalehin.emre.docviewer.IPdfRenderer$** { *; }
+
+-keep class com.amresalehin.emre.docviewer.PdfRenderService { public <init>(); }
+-keep class com.amresalehin.emre.docviewer.PdfRenderService1 { public <init>(); }
+-keep class com.amresalehin.emre.docviewer.PdfRenderService2 { public <init>(); }
+-keep class com.amresalehin.emre.docviewer.PdfRenderService3 { public <init>(); }
+-keep class com.amresalehin.emre.docviewer.DocumentViewerActivity { public <init>(); }
+
+-dontwarn androidx.webkit.**

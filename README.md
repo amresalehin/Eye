@@ -89,7 +89,6 @@ Emre/
 │           ├── kotlin/                  # Unit tests mirroring app/, core/ & features/
 │           ├── python/                  # Python unit tests
 │           └── resources/               # Test fixtures
-├── gander/                              # Local network inspection library module
 ├── scripts/                             # Asset & native build scripts
 ├── docs/                                # Documentation & screenshots
 └── .github/                             # GitHub Actions CI workflows

@@ -28,7 +28,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Emre"
-include(":app", ":gander")
+include(":app")
 
 val enableImageToolbox = providers.gradleProperty("enableImageToolbox")
     .map { it.trim().toBooleanStrictOrNull() }

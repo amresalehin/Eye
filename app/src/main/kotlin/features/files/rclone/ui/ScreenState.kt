@@ -566,7 +566,7 @@ internal class RcloneScreenState(
                                 onOpenMediaInViewer(localItem, listOf(localItem))
                             }
                             FileOpenStrategy.PDF_VIEWER,
-                            FileOpenStrategy.GANDER_VIEWER -> onOpenFileInViewer(fileEntry, FileViewerMode.DOCUMENT)
+                            FileOpenStrategy.DOCUMENT_VIEWER -> onOpenFileInViewer(fileEntry, FileViewerMode.DOCUMENT)
                             FileOpenStrategy.AUDIO_PLAYER -> onOpenFileInViewer(fileEntry, FileViewerMode.AUDIO)
                             FileOpenStrategy.ZIP_BROWSER -> onOpenFileInViewer(fileEntry, FileViewerMode.ZIP)
                             FileOpenStrategy.APK_INSPECTOR -> onOpenFileInViewer(fileEntry, FileViewerMode.APK)

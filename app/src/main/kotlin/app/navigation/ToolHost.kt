@@ -73,7 +73,7 @@ fun EmreUtilityDestinationHost(
                 onOpenInViewer(item, listOf(item))
             }
             FileOpenStrategy.PDF_VIEWER,
-            FileOpenStrategy.GANDER_VIEWER -> {
+            FileOpenStrategy.DOCUMENT_VIEWER -> {
                 viewModel.navigation.openFileInViewer(entry, FileViewerMode.DOCUMENT)
             }
             FileOpenStrategy.AUDIO_PLAYER -> {

@@ -33,7 +33,7 @@ class EmreApplication : Application() {
      * The System option deliberately leaves the configuration untouched.
      */
     override fun attachBaseContext(base: Context) {
-        if (com.arjun.gander.GanderRuntime.isIsolatedProcess()) {
+        if (com.amresalehin.emre.docviewer.DocViewerRuntime.isIsolatedProcess()) {
             super.attachBaseContext(base)
             return
         }
@@ -59,9 +59,9 @@ class EmreApplication : Application() {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     override fun onCreate() {
         super.onCreate()
-        // Gander's isolated PDF renderer services spawn inside an isolatedProcess with no
+        // Emre's isolated PDF renderer services spawn inside an isolatedProcess with no
         // data directory or storage access; skip all host app initialization there.
-        if (com.arjun.gander.GanderRuntime.isIsolatedProcess()) return
+        if (com.amresalehin.emre.docviewer.DocViewerRuntime.isIsolatedProcess()) return
         // Warm the tiny SharedPreferences snapshot before DataStore and image work.
         LaunchState.warm(this)
         // Register notification channels upfront so Android Settings and workers share consistent channels.
@@ -171,7 +171,7 @@ class EmreApplication : Application() {
             launch {
                 com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.awaitUiIdle()
                 com.amresalehin.emre.core.storage.AppStorageCleanupManager.pruneWebViewCachesIfOverBudget(this@EmreApplication)
-                com.arjun.gander.GanderRuntime.warmUpWebView(this@EmreApplication)
+                com.amresalehin.emre.docviewer.DocViewerRuntime.warmUpWebView(this@EmreApplication)
             }
             launch {
                 com.amresalehin.emre.core.ui.UiResponsivenessCoordinator.awaitUiIdle()

@@ -66,16 +66,16 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.amresalehin.emre.core.ui.LocalEmreDarkTheme
-import com.arjun.gander.FileKind
-import com.arjun.gander.GanderDocumentCallbacks
-import com.arjun.gander.GanderDocumentController
-import com.arjun.gander.GanderOutlineItem
+import com.amresalehin.emre.docviewer.FileKind
+import com.amresalehin.emre.docviewer.DocumentViewerCallbacks
+import com.amresalehin.emre.docviewer.DocumentViewerController
+import com.amresalehin.emre.docviewer.DocumentOutlineItem
 import java.util.Locale
 import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 
 /**
- * Native Compose document viewer backed by the bundled Gander offline rendering engine
+ * Native Compose document viewer backed by the integrated offline document rendering engine
  * (pdf.js, docx-preview, SheetJS, PPTXjs, marked + KaTeX, DOMPurify, EPUB, STL, DXF,
  * and isolated-process PdfRenderer fallback), hosted directly inside Emre's
  * floating-pill chrome with zero Activity transition.
@@ -88,7 +88,8 @@ internal fun DocumentViewerContent(
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
     onShowMessage: (String) -> Unit,
-    onOpenRawText: (() -> Unit)? = null
+    onOpenRawText: (() -> Unit)? = null,
+    directUri: Uri? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -110,7 +111,7 @@ internal fun DocumentViewerContent(
     var currentPage by remember(entry.path) { mutableIntStateOf(0) }
     var totalPages by remember(entry.path) { mutableIntStateOf(0) }
     var nightMode by remember(entry.path) { mutableStateOf(false) }
-    var outlineItems by remember(entry.path) { mutableStateOf<List<GanderOutlineItem>>(emptyList()) }
+    var outlineItems by remember(entry.path) { mutableStateOf<List<DocumentOutlineItem>>(emptyList()) }
     var pageCovered by remember(entry.path) { mutableStateOf(false) }
     var renderError by remember(entry.path, reloadNonce) { mutableStateOf<String?>(null) }
     var pendingLinkOffer by remember(entry.path) { mutableStateOf<String?>(null) }
@@ -123,7 +124,7 @@ internal fun DocumentViewerContent(
     var showContentsSheet by remember { mutableStateOf(false) }
     var showGoToPageDialog by remember { mutableStateOf(false) }
 
-    val resolvedUri = remember(entry.path) { GanderBridge.resolveDocumentUri(context, entry) }
+    val resolvedUri = remember(entry.path, directUri) { directUri ?: DocumentViewerBridge.resolveDocumentUri(context, entry) }
     val ext = remember(entry.name, entry.extension) {
         entry.extension
             .ifBlank { if (entry.name.contains('.')) entry.name.substringAfterLast('.') else "" }
@@ -131,9 +132,9 @@ internal fun DocumentViewerContent(
     }
 
     val controller = remember(entry.path, reloadNonce) {
-        GanderDocumentController(
+        DocumentViewerController(
             context = context,
-            callbacks = object : GanderDocumentCallbacks {
+            callbacks = object : DocumentViewerCallbacks {
                 override fun onReady(
                     kind: FileKind,
                     canSearch: Boolean,
@@ -158,7 +159,7 @@ internal fun DocumentViewerContent(
                     searchMatchTotal = totalMatches
                 }
 
-                override fun onContentsReady(items: List<GanderOutlineItem>) {
+                override fun onContentsReady(items: List<DocumentOutlineItem>) {
                     outlineItems = items
                 }
 

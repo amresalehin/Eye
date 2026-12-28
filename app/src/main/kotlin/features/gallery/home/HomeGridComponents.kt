@@ -106,6 +106,7 @@ import com.amresalehin.emre.core.media.trackThumbnailBounds
 import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 
 val LocalPhotoStackCounts = androidx.compose.runtime.compositionLocalOf<Map<String, Int>> { emptyMap() }
+val LocalPhotoStackBadgeClick = androidx.compose.runtime.compositionLocalOf<((String) -> Unit)?> { null }
 
 internal const val GALLERY_FLING_BOOST_START_VELOCITY = 900f
 internal const val GALLERY_FLING_BOOST_FULL_VELOCITY = 2_800f
@@ -3409,8 +3410,11 @@ fun MosaicMediaItem(
             }
         }
         val stackCount = LocalPhotoStackCounts.current[item.uri] ?: 0
+        val onStackBadgeClick = LocalPhotoStackBadgeClick.current
         if (stackCount > 1 && !selected) {
             Surface(
+                onClick = { onStackBadgeClick?.invoke(item.uri) },
+                enabled = onStackBadgeClick != null,
                 shape = RoundedCornerShape(10.dp),
                 color = Color.Black.copy(alpha = 0.62f),
                 modifier = Modifier

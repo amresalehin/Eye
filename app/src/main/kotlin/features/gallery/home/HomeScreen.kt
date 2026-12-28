@@ -659,6 +659,15 @@ fun HomeScreen(
     val stackCountsByUri = remember(stackProjection) {
         stackProjection.stackByTopUri.mapValues { it.value.count }
     }
+    var activePhotoStackId by remember { mutableStateOf<String?>(null) }
+    var activePhotoStackAnchorUri by remember { mutableStateOf<String?>(null) }
+    val activePhotoStack = remember(stackProjection, activePhotoStackId, activePhotoStackAnchorUri) {
+        com.amresalehin.emre.gallery.collections.PhotoStackActionPlanner.resolveLiveStack(
+            projection = stackProjection,
+            stackId = activePhotoStackId,
+            fallbackMemberUri = activePhotoStackAnchorUri
+        )
+    }
     val normalizedGridStyle = normalizeHomeGridStyle(gridStyle)
     val isTrueMosaic = normalizedGridStyle == "mosaic"
     val initialCollectionGridSeed = remember(
@@ -1373,7 +1382,16 @@ fun HomeScreen(
                 }
                 .nestedScroll(predictivePrefetchConnection)
         ) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalPhotoStackCounts provides stackCountsByUri) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalPhotoStackCounts provides stackCountsByUri,
+            LocalPhotoStackBadgeClick provides { topUri ->
+                val clickedStack = stackProjection.stackByTopUri[topUri]
+                if (clickedStack != null && clickedStack.count > 1) {
+                    activePhotoStackId = clickedStack.id
+                    activePhotoStackAnchorUri = topUri
+                }
+            }
+        ) {
         LazyColumn(
             state = listState,
             flingBehavior = galleryFlingBehavior,
@@ -1913,6 +1931,37 @@ fun HomeScreen(
                 showCollectionDatePickerDialog = false
             },
             isDark = isDarkCollectionTheme
+        )
+    }
+
+    activePhotoStack?.let { sheetStack ->
+        com.amresalehin.emre.gallery.collections.PhotoStackSheet(
+            stack = sheetStack,
+            onDismiss = {
+                activePhotoStackId = null
+                activePhotoStackAnchorUri = null
+            },
+            onOpenInViewer = { chosen, _ ->
+                onOpen(chosen, expandedViewerMedia)
+            },
+            onSetTopPick = { stackId, mediaUri ->
+                homeScope.launch {
+                    homePrefsRepo.setPhotoStackTopPick(stackId, mediaUri)
+                }
+            },
+            onKeepOnlyTopPick = { urisToBin ->
+                if (urisToBin.isNotEmpty()) {
+                    if (selectedUris.any { it in urisToBin }) {
+                        onSelectionChange(selectedUris - urisToBin)
+                    }
+                    onMoveToBin(urisToBin)
+                }
+            },
+            onUnstack = { stackId ->
+                homeScope.launch {
+                    homePrefsRepo.unstackPhotoStack(stackId)
+                }
+            }
         )
     }
 }

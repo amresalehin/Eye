@@ -126,6 +126,7 @@ import java.io.FileOutputStream
 import com.amresalehin.emre.core.media.ThumbnailBoundsTracker
 import com.amresalehin.emre.core.media.ThumbnailUtils
 import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
+import com.amresalehin.emre.gallery.collections.PhotoStackSheet
 import com.amresalehin.emre.gallery.collections.ViewerPhotoStackStrip
 import com.amresalehin.emre.people.ui.ViewerFaceBoxesOverlay
 import com.amresalehin.emre.people.ui.ViewerOverlayFace
@@ -224,13 +225,14 @@ fun ViewerScreen(
     val viewerUnstackedStackIds by viewerPrefsRepo.unstackedStackIds.collectAsState(initial = emptySet())
     val viewerStackTopPicks by viewerPrefsRepo.stackTopPicks.collectAsState(initial = emptyMap())
     val viewerFavourites by viewerPrefsRepo.favourites.collectAsState(initial = emptySet())
-    var localBinnedStackUris by remember(items) { mutableStateOf<Set<String>>(emptySet()) }
+    val viewerInBin by viewerPrefsRepo.inBin.collectAsState(initial = emptySet())
+    var showPhotoStackSheet by remember { mutableStateOf(false) }
     var viewerStackVisualSignals by remember {
         mutableStateOf(com.amresalehin.emre.gallery.collections.PhotoStackSignalStore.peekCachedSignals())
     }
-    LaunchedEffect(hasCompletedEnterTransition, viewerPhotoStacksEnabled, items, localBinnedStackUris, storyGroups) {
+    LaunchedEffect(hasCompletedEnterTransition, viewerPhotoStacksEnabled, items, viewerInBin, storyGroups) {
         if (!hasCompletedEnterTransition) return@LaunchedEffect
-        val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
+        val eligibleItems = if (viewerInBin.isEmpty()) items else items.filterNot { it.isTrashed || it.uri in viewerInBin }
         if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
             return@LaunchedEffect
         }
@@ -245,7 +247,7 @@ fun ViewerScreen(
         initialValue = com.amresalehin.emre.gallery.collections.StackedMediaProjection(items, emptyMap(), emptyMap()),
         hasCompletedEnterTransition,
         items,
-        localBinnedStackUris,
+        viewerInBin,
         viewerPhotoStacksEnabled,
         viewerUnstackedStackIds,
         viewerStackTopPicks,
@@ -255,7 +257,7 @@ fun ViewerScreen(
     ) {
         if (!hasCompletedEnterTransition) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            val eligibleItems = if (localBinnedStackUris.isEmpty()) items else items.filterNot { it.uri in localBinnedStackUris }
+            val eligibleItems = if (viewerInBin.isEmpty()) items else items.filterNot { it.isTrashed || it.uri in viewerInBin }
             if (!viewerPhotoStacksEnabled || storyGroups.isNotEmpty() || eligibleItems.size < 2) {
                 com.amresalehin.emre.gallery.collections.StackedMediaProjection(eligibleItems, emptyMap(), emptyMap())
             } else {
@@ -1365,14 +1367,16 @@ fun ViewerScreen(
                                 }
                             },
                             onKeepOnlyCurrent = { others ->
-                                localBinnedStackUris = localBinnedStackUris + others.map { it.uri }
-                                onKeepOnlyStackPhoto?.invoke(others)
+                                if (others.isNotEmpty()) {
+                                    onKeepOnlyStackPhoto?.invoke(others)
+                                }
                             },
                             onUnstack = { stackId ->
                                 coroutineScope.launch {
                                     viewerPrefsRepo.unstackPhotoStack(stackId)
                                 }
                             },
+                            onOpenStackSheet = { showPhotoStackSheet = true },
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
@@ -1397,6 +1401,51 @@ fun ViewerScreen(
                         )
                     }
                 }
+            }
+
+            if (showPhotoStackSheet && activeViewerStack != null && !videoState.isFullscreen && !isStoryMode && !isClosing) {
+                PhotoStackSheet(
+                    stack = activeViewerStack,
+                    initialSelectedUri = item.uri,
+                    onDismiss = { showPhotoStackSheet = false },
+                    onOpenInViewer = { target, _ ->
+                        val targetIndex = items.indexOfFirst { it.uri == target.uri }
+                        if (targetIndex >= 0 && targetIndex != pagerState.currentPage) {
+                            coroutineScope.launch {
+                                pagerState.animateScrollToPage(targetIndex)
+                            }
+                        }
+                    },
+                    onSetTopPick = { stackId, mediaUri ->
+                        coroutineScope.launch {
+                            viewerPrefsRepo.setPhotoStackTopPick(stackId, mediaUri)
+                        }
+                    },
+                    onKeepOnlyTopPick = { urisToBin ->
+                        val others = activeViewerStack.items.filter { it.uri in urisToBin }
+                        if (others.isNotEmpty()) {
+                            onKeepOnlyStackPhoto?.invoke(others)
+                        }
+                    },
+                    onKeepBestShot = { plan ->
+                        if (plan.keptItem.uri != item.uri) {
+                            val keptIndex = items.indexOfFirst { it.uri == plan.keptItem.uri }
+                            if (keptIndex >= 0 && keptIndex != pagerState.currentPage) {
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(keptIndex)
+                                }
+                            }
+                        }
+                        if (plan.itemsToBin.isNotEmpty()) {
+                            onKeepOnlyStackPhoto?.invoke(plan.itemsToBin)
+                        }
+                    },
+                    onUnstack = { stackId ->
+                        coroutineScope.launch {
+                            viewerPrefsRepo.unstackPhotoStack(stackId)
+                        }
+                    }
+                )
             }
 
             // Native Media Details Drawer (Modal Bottom Sheet)

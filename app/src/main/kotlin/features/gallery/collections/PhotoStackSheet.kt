@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.media.ThumbnailUtils
@@ -41,10 +40,18 @@ fun PhotoStackSheet(
     onOpenInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onSetTopPick: (stackId: String, mediaUri: String) -> Unit,
     onKeepOnlyTopPick: (urisToBin: Set<String>) -> Unit,
-    onUnstack: (stackId: String) -> Unit
+    onUnstack: (stackId: String) -> Unit,
+    initialSelectedUri: String? = null,
+    onKeepBestShot: ((KeepBestShotPlan) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    var selectedItem by remember(stack.id) { mutableStateOf(stack.topPick) }
+    var selectedUri by remember(stack.id, initialSelectedUri) {
+        mutableStateOf(PhotoStackActionPlanner.resolveSelectedItem(stack, initialSelectedUri).uri)
+    }
+    val selectedItem = remember(stack, selectedUri) {
+        PhotoStackActionPlanner.resolveSelectedItem(stack, selectedUri)
+    }
+    var pendingKeepPlan by remember(stack.id) { mutableStateOf<KeepBestShotPlan?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -58,7 +65,8 @@ fun PhotoStackSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 28.dp)
+                .testTag("photo_stack_sheet"),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Header
@@ -174,7 +182,7 @@ fun PhotoStackSheet(
                         modifier = Modifier
                             .size(68.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { selectedItem = item }
+                            .clickable { selectedUri = item.uri }
                     ) {
                         AsyncImage(
                             model = ThumbnailUtils.buildThumbnailRequest(context, item.uri, 160, 160),
@@ -241,22 +249,56 @@ fun PhotoStackSheet(
 
                 OutlinedButton(
                     onClick = {
-                        val toBin = stack.items
-                            .filterNot { it.uri == selectedItem.uri }
-                            .mapTo(HashSet()) { it.uri }
-                        if (toBin.isNotEmpty()) {
-                            onKeepOnlyTopPick(toBin)
-                        }
-                        onDismiss()
+                        pendingKeepPlan = PhotoStackActionPlanner.planKeepBestShot(stack, selectedItem.uri)
                     },
-                    modifier = Modifier.weight(1f)
+                    enabled = stack.count > 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("photo_stack_keep_best_button")
                 ) {
                     Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Keep this only", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Keep best shot", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+    }
+
+    pendingKeepPlan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { pendingKeepPlan = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Keep this shot only?") },
+            text = {
+                Text(
+                    "Move ${plan.binCount} other ${if (plan.binCount == 1) "photo" else "photos"} in this stack to Bin?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingKeepPlan = null
+                        if (onKeepBestShot != null) {
+                            onKeepBestShot(plan)
+                        } else {
+                            onKeepOnlyTopPick(plan.urisToBin)
+                        }
+                        onDismiss()
+                    }
+                ) {
+                    Text(
+                        text = "Move to Bin",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingKeepPlan = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -272,6 +314,7 @@ fun ViewerPhotoStackStrip(
     onSetTopPick: (stackId: String, mediaUri: String) -> Unit,
     onKeepOnlyCurrent: (othersToBin: List<MediaItem>) -> Unit,
     onUnstack: (stackId: String) -> Unit,
+    onOpenStackSheet: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -309,22 +352,31 @@ fun ViewerPhotoStackStrip(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    onClick = { onOpenStackSheet?.invoke() },
+                    enabled = onOpenStackSheet != null,
+                    shape = CircleShape,
+                    color = if (onOpenStackSheet != null) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                    modifier = Modifier.testTag("viewer_photo_stack_open_sheet")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Layers,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "${currentIndex + 1} / ${stack.count}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Layers,
+                            contentDescription = "Manage photo stack",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${currentIndex + 1} / ${stack.count}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
                 }
 
                 Row(
@@ -399,6 +451,16 @@ fun ViewerPhotoStackStrip(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false }
                         ) {
+                            if (onOpenStackSheet != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Manage stack") },
+                                    leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onOpenStackSheet()
+                                    }
+                                )
+                            }
                             if (!isTopPick) {
                                 DropdownMenuItem(
                                     text = { Text("Set as top pick") },
@@ -410,7 +472,7 @@ fun ViewerPhotoStackStrip(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Keep this photo only") },
+                                text = { Text("Keep best shot") },
                                 leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
@@ -485,34 +547,35 @@ fun ViewerPhotoStackStrip(
     }
 
     if (confirmKeepOnly) {
-        val others = remember(stack.items, currentItem.uri) {
-            stack.items.filterNot { it.uri == currentItem.uri }
+        val plan = remember(stack, currentItem.uri) {
+            PhotoStackActionPlanner.planKeepBestShot(stack, currentItem.uri)
         }
-        AlertDialog(
-            onDismissRequest = { confirmKeepOnly = false },
-            title = { Text("Keep this photo only?") },
-            text = {
-                Text(
-                    "Move ${others.size} other ${if (others.size == 1) "photo" else "photos"} in this stack to Bin?"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmKeepOnly = false
-                        if (others.isNotEmpty()) {
-                            onKeepOnlyCurrent(others)
+        if (plan != null) {
+            AlertDialog(
+                onDismissRequest = { confirmKeepOnly = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                title = { Text("Keep this shot only?") },
+                text = {
+                    Text(
+                        "Move ${plan.binCount} other ${if (plan.binCount == 1) "photo" else "photos"} in this stack to Bin?"
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmKeepOnly = false
+                            onKeepOnlyCurrent(plan.itemsToBin)
                         }
+                    ) {
+                        Text("Move to Bin", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
                     }
-                ) {
-                    Text("Move to Bin", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmKeepOnly = false }) {
+                        Text("Cancel")
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmKeepOnly = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
+            )
+        }
     }
 }

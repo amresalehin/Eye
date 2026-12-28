@@ -177,3 +177,11 @@
 -keep class com.amresalehin.emre.docviewer.DocumentViewerActivity { public <init>(); }
 
 -dontwarn androidx.webkit.**
+
+# Home Screen Widgets
+-keep class * extends android.appwidget.AppWidgetProvider {
+    public <init>();
+}
+-keep class com.amresalehin.emre.widgets.EmrePhotoWidgetConfigActivity {
+    public <init>();
+}

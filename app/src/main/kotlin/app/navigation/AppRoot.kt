@@ -73,6 +73,9 @@ import com.amresalehin.emre.core.ui.shouldEnableRootPredictiveBack
 import com.amresalehin.emre.gallery.albums.formatItemCount
 import com.amresalehin.emre.gallery.home.EmreViewModel
 import com.amresalehin.emre.settings.WelcomeScreen
+import com.amresalehin.emre.widgets.EmreWidgetUpdater
+import com.amresalehin.emre.widgets.WidgetTarget
+import com.amresalehin.emre.widgets.WidgetTargetOpenRequest
 
 val LocalViewerCoordinatedProgress = compositionLocalOf<() -> Float> { { 0f } }
 
@@ -84,6 +87,8 @@ fun EmreApp(
     onExternalNotificationTargetConsumed: ((Long) -> Unit)? = null,
     externalAskEmreRequest: AskEmreOpenRequest? = null,
     onExternalAskEmreRequestConsumed: ((Long) -> Unit)? = null,
+    externalWidgetTargetRequest: WidgetTargetOpenRequest? = null,
+    onExternalWidgetTargetConsumed: ((Long) -> Unit)? = null,
     viewModel: EmreViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -196,9 +201,55 @@ fun EmreApp(
         onExternalAskEmreRequestConsumed?.invoke(request.requestId)
     }
 
+    var pendingWidgetMediaUri by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(externalWidgetTargetRequest?.requestId, isAppReady) {
+        if (!isAppReady) return@LaunchedEffect
+        val request = externalWidgetTargetRequest ?: return@LaunchedEffect
+        when (request.target) {
+            WidgetTarget.HOME -> viewModel.navigation.navigateTo(Destination.HOME)
+            WidgetTarget.SEARCH -> viewModel.navigation.navigateTo(Destination.SEARCH)
+            WidgetTarget.ASK_EMRE -> viewModel.navigation.navigateTo(Destination.ASK_EMRE)
+            WidgetTarget.FILES -> viewModel.navigation.navigateTo(Destination.FILES)
+            WidgetTarget.NOTES -> viewModel.navigation.navigateTo(Destination.TAG_TREE)
+            WidgetTarget.PEOPLE -> viewModel.navigation.navigateTo(Destination.PEOPLE)
+            WidgetTarget.FAVOURITES -> viewModel.navigation.navigateTo(Destination.FAVOURITES)
+            WidgetTarget.VIDEOS -> viewModel.navigation.navigateTo(Destination.VIDEOS)
+            WidgetTarget.MAP -> viewModel.navigation.navigateTo(Destination.MAP)
+            WidgetTarget.BOOKMARKS -> viewModel.navigation.navigateTo(Destination.BOOKMARKS)
+            WidgetTarget.INDEXING_STATUS -> viewModel.navigation.navigateTo(Destination.INDEXING_STATUS)
+            WidgetTarget.MEDIA_VIEWER -> {
+                val targetUri = request.mediaUri
+                if (targetUri != null) {
+                    val matched = mediaState.media.firstOrNull { it.uri == targetUri }
+                    if (matched != null) {
+                        viewModel.navigation.openMediaInViewer(matched, mediaState.media)
+                    } else {
+                        pendingWidgetMediaUri = targetUri
+                    }
+                } else {
+                    viewModel.navigation.navigateTo(Destination.HOME)
+                }
+            }
+        }
+        onExternalWidgetTargetConsumed?.invoke(request.requestId)
+    }
+
+    LaunchedEffect(pendingWidgetMediaUri, mediaState.media) {
+        val targetUri = pendingWidgetMediaUri ?: return@LaunchedEffect
+        if (mediaState.media.isEmpty()) return@LaunchedEffect
+        val matched = mediaState.media.firstOrNull { it.uri == targetUri }
+        if (matched != null) {
+            viewModel.navigation.openMediaInViewer(matched, mediaState.media)
+        }
+        pendingWidgetMediaUri = null
+    }
+
     MediaStoreObserverEffect(
         context = context,
-        onMediaStoreChanged = { viewModel.refreshMedia() }
+        onMediaStoreChanged = {
+            viewModel.refreshMedia()
+            EmreWidgetUpdater.refreshAllWidgets(context)
+        }
     )
 
     val actions = rememberMediaActionsController(

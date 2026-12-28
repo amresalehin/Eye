@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="emre_window_background">#101010</color>
+
+    <!-- Emre Style AMOLED Dark Mode tokens for Home Screen Widgets -->
+    <color name="widget_surface">#000000</color>
+    <color name="widget_card">#121212</color>
+    <color name="widget_elevated">#1C1C1C</color>
+    <color name="widget_border">#262626</color>
+    <color name="widget_text_primary">#F5F5F5</color>
+    <color name="widget_text_secondary">#8E8E8E</color>
+    <color name="widget_active_fill">#F5F5F5</color>
+    <color name="widget_active_text">#000000</color>
+    <color name="widget_photo_placeholder">#121212</color>
 </resources>

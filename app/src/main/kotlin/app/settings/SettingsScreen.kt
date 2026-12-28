@@ -22,7 +22,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Restore
+import com.amresalehin.emre.widgets.EmreWidgetPickerSheet
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
@@ -147,6 +149,12 @@ fun SettingsScreen(
                 keywords = listOf("Backup & Restore", "Export", "Import", "Migration")
             ),
             SettingsTileEntry(
+                title = "Widgets",
+                routeKey = "Widgets",
+                icon = Icons.Outlined.Apps,
+                keywords = listOf("Home Screen", "Widgets", "Photo Frame", "Search", "Quick Actions", "Pulse")
+            ),
+            SettingsTileEntry(
                 title = "About",
                 routeKey = "About",
                 icon = Icons.Outlined.Info,
@@ -168,6 +176,7 @@ fun SettingsScreen(
 
     val tileRows = remember(filteredTiles) { filteredTiles.chunked(2) }
     val hasAnyResult = themeMatches || filteredTiles.isNotEmpty()
+    var showWidgetsSheet by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -361,7 +370,13 @@ fun SettingsScreen(
                     row.forEach { entry ->
                         SettingsGridTile(
                             entry = entry,
-                            onClick = { onSettings(entry.routeKey) },
+                            onClick = {
+                                if (entry.routeKey == "Widgets") {
+                                    showWidgetsSheet = true
+                                } else {
+                                    onSettings(entry.routeKey)
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -448,6 +463,9 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+        if (showWidgetsSheet) {
+            EmreWidgetPickerSheet(onDismiss = { showWidgetsSheet = false })
         }
     }
 }

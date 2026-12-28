@@ -7,4 +7,30 @@
     <string name="share_ask_emre_label">Ask Emre</string>
     <string name="process_text_ask_emre_label">Ask Emre</string>
     <string name="assist_service_label">Emre Assistant</string>
+
+    <!-- Home Screen Widgets -->
+    <string name="widget_search_label">Emre Search</string>
+    <string name="widget_search_description">Search photos, notes, and files or jump straight into Ask Emre</string>
+    <string name="widget_search_hint">Search Emre…</string>
+    <string name="widget_photo_label">Emre Photo Frame</string>
+    <string name="widget_photo_description">Display recent, favourite, or On This Day photos on your home screen</string>
+    <string name="widget_photo_config_title">Photo Widget</string>
+    <string name="widget_photo_no_permission">Grant photo access</string>
+    <string name="widget_photo_empty">No photos yet</string>
+    <string name="widget_photo_next_cd">Next photo</string>
+    <string name="widget_quick_actions_label">Emre Quick Actions</string>
+    <string name="widget_quick_actions_description">One-tap monochrome shortcuts to Gallery, Search, Ask Emre, Files, Notes, and People</string>
+    <string name="widget_pulse_label">Emre Library Pulse</string>
+    <string name="widget_pulse_description">Live photo, video, and favourite counts with quick Ask Emre and Indexing links</string>
+    <string name="widget_refresh_cd">Refresh widget</string>
+    <string name="widget_action_gallery">Gallery</string>
+    <string name="widget_action_search">Search</string>
+    <string name="widget_action_ask">Ask Emre</string>
+    <string name="widget_action_files">Files</string>
+    <string name="widget_action_notes">Notes</string>
+    <string name="widget_action_people">People</string>
+    <string name="widget_action_indexing">Indexing</string>
+    <string name="widget_metric_photos">Photos</string>
+    <string name="widget_metric_videos">Videos</string>
+    <string name="widget_metric_favourites">Favourites</string>
 </resources>

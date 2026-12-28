@@ -22,6 +22,8 @@ import com.amresalehin.emre.core.ui.resolveEmreDarkTheme
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import com.amresalehin.emre.ai.indexing.service.*
+import com.amresalehin.emre.widgets.WidgetIntent
+import com.amresalehin.emre.widgets.WidgetTargetOpenRequest
 
 class MainActivity : FragmentActivity() {
     private val incomingBrowserRequest = mutableStateOf<BrowserTabOpenRequest?>(null)
@@ -30,6 +32,8 @@ class MainActivity : FragmentActivity() {
     private var nextNotificationTargetRequestId = 0L
     private val incomingAskEmreRequest = mutableStateOf<AskEmreOpenRequest?>(null)
     private var nextAskEmreRequestId = 0L
+    private val incomingWidgetTargetRequest = mutableStateOf<WidgetTargetOpenRequest?>(null)
+    private var nextWidgetTargetRequestId = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +42,7 @@ class MainActivity : FragmentActivity() {
         handleBrowserOpenIntent(intent)
         handleNotificationTargetIntent(intent)
         handleAskEmreIntent(intent)
+        handleWidgetTargetIntent(intent)
 
         val preferences = PreferencesRepository.getInstance(applicationContext)
         val themeFlow = preferences.theme.catch { error ->
@@ -80,6 +85,12 @@ class MainActivity : FragmentActivity() {
                             incomingAskEmreRequest.value = null
                         }
                         LaunchState.consumeAskEmreRequest(requestId)
+                    },
+                    externalWidgetTargetRequest = incomingWidgetTargetRequest.value,
+                    onExternalWidgetTargetConsumed = { requestId ->
+                        if (incomingWidgetTargetRequest.value?.requestId == requestId) {
+                            incomingWidgetTargetRequest.value = null
+                        }
                     }
                 )
             }
@@ -159,6 +170,7 @@ class MainActivity : FragmentActivity() {
         handleBrowserOpenIntent(intent)
         handleNotificationTargetIntent(intent)
         handleAskEmreIntent(intent)
+        handleWidgetTargetIntent(intent)
     }
 
     private fun handleNotificationTargetIntent(intent: Intent?) {
@@ -196,5 +208,11 @@ class MainActivity : FragmentActivity() {
                 incomingAskEmreRequest.value = staged
             }
         }
+    }
+
+    private fun handleWidgetTargetIntent(intent: Intent?) {
+        val parsed = WidgetIntent.parse(intent, ++nextWidgetTargetRequestId) ?: return
+        incomingWidgetTargetRequest.value = parsed
+        intent?.let(WidgetIntent::clearExtras)
     }
 }

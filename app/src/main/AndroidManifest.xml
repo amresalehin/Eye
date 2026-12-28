@@ -316,6 +316,68 @@
             android:name=".docviewer.PdfRenderService3"
             android:isolatedProcess="true"
             android:exported="false" />
+
+        <!-- Home Screen Widgets -->
+        <receiver
+            android:name=".widgets.EmreSearchWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_search_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_search_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.EmrePhotoFrameWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_photo_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.amresalehin.emre.widgets.ACTION_NEXT_PHOTO" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_photo_frame_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.EmreQuickActionsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_actions_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_actions_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.EmrePulseWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_pulse_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.amresalehin.emre.widgets.ACTION_REFRESH_PULSE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_library_pulse_info" />
+        </receiver>
+
+        <activity
+            android:name=".widgets.EmrePhotoWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_photo_config_title"
+            android:theme="@style/Theme.Emre"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

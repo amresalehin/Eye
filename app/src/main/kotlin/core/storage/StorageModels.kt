@@ -19,12 +19,12 @@ enum class ModelStorageGroup(
     val subtitle: String
 ) {
     SEMANTIC_SEARCH(
-        displayName = "Semantic Search (CLIP & Knowledge)",
-        subtitle = "On-device visual & text semantic search weights"
+        displayName = "Smart Search Models",
+        subtitle = "On-device models for searching photos by meaning"
     ),
     VLM_OCR(
-        displayName = "VLM OCR Local Model",
-        subtitle = "Local vision-language OCR & scene analysis weights"
+        displayName = "AI Text Reading Model",
+        subtitle = "On-device model for reading text and describing photos"
     ),
     PP_OCR_V5(
         displayName = "PP-OCRv5",
@@ -36,7 +36,7 @@ enum class ModelStorageGroup(
     ),
     FACE_RECOGNITION(
         displayName = "Face Recognition",
-        subtitle = "YOLO v5 & Buffalo L face detection and embedding weights"
+        subtitle = "On-device models for finding and grouping faces"
     )
 }
 

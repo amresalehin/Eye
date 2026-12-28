@@ -192,9 +192,9 @@ internal object BackupDatabaseSwapHelper {
         runCatching { MediaKnowledgeStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emre.core.catalog.MediaNoteStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emre.notes.KnowledgeLinkStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emre.ai.graph.KnowledgeGraphStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.ai.connections.KnowledgeGraphStore.resetInstanceForRestore() }
         runCatching { com.amresalehin.emre.notes.VaultWorkspaceStore.resetInstanceForRestore() }
-        runCatching { com.amresalehin.emre.ai.constellation.EmbeddingGraphCacheStore.resetInstanceForRestore() }
+        runCatching { com.amresalehin.emre.ai.gallery3d.EmbeddingGraphCacheStore.resetInstanceForRestore() }
         runCatching { ExifMetadataCache.resetInstanceForRestore() }
         runCatching { PhotoMapLocationCache.resetInstanceForRestore() }
         runCatching { com.amresalehin.emre.gallery.map.CustomPlaceStore.resetInstanceForRestore() }

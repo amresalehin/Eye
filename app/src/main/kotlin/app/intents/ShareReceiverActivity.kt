@@ -98,7 +98,7 @@ class ShareReceiverActivity : ComponentActivity() {
                             tags = listOf("quick-note")
                         )
                         runCatching {
-                            com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.indexSingleFile(
+                            com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.indexSingleFile(
                                 context = applicationContext,
                                 file = file,
                                 isVaultRoot = true

@@ -4,7 +4,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import java.util.Locale
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 data class WordPieceInput(
     val inputIds: LongArray,

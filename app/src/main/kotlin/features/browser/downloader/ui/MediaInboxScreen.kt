@@ -722,7 +722,7 @@ fun MediaInboxScreen(
                     ) {
                         Icon(Icons.Default.DeleteSweep, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Clear All Inbox Stacks")
+                        Text("Clear All Downloads")
                     }
                 }
 
@@ -1370,7 +1370,7 @@ fun MediaStackDetailTab(
                         )
                         HorizontalDivider()
                         DropdownMenuItem(
-                            text = { Text("Delete Stack", color = MaterialTheme.colorScheme.error) },
+                            text = { Text("Delete Group", color = MaterialTheme.colorScheme.error) },
                             leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error) },
                             onClick = {
                                 menuExpanded = false
@@ -1842,8 +1842,8 @@ fun MediaStackDetailTab(
     if (showDeleteConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirmDialog = false },
-            title = { Text("Delete Stack?") },
-            text = { Text("This will remove this stack and its downloaded files from your device.") },
+            title = { Text("Delete Group?") },
+            text = { Text("This will remove this download group and its files from your device.") },
             confirmButton = {
                 Button(
                     onClick = {

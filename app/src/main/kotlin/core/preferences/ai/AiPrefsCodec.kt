@@ -64,7 +64,7 @@ internal object AiPreferencesKeysAndCodec {
     fun profilesOf(context: Context, prefs: androidx.datastore.preferences.core.Preferences): List<AiProviderProfile> {
         val stored = storedProfilesOf(prefs)
         val onDevice = runCatching {
-            com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+            com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
         }.getOrDefault(emptyList())
         return stored + onDevice
     }

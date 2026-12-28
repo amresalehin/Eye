@@ -8,7 +8,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 /** Markdown note creation/update, media-to-note promotion, and thread-safe daily note operations. */
 internal object VaultNoteWriter {

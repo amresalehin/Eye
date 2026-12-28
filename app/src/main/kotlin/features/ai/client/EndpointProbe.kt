@@ -151,13 +151,13 @@ internal class AiEndpointDiscovery(
     ): Result<EndpointCapabilityReport> =
         withContext(Dispatchers.IO) {
             suspendRunCatching {
-                if (com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
-                    val model = com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.resolveModel(
+                if (com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                    val model = com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.resolveModel(
                         config.baseUrl,
                         config.modelId
                     )
                     val runtimeReady = model.isOnnxFlorence2 ||
-                        com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge.isAvailable()
+                        com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.isAvailable()
                     val visionSupported = model.supportsGeneralVision && runtimeReady
                     val visionDetail = when {
                         !model.supportsGeneralVision ->

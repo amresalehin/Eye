@@ -45,6 +45,12 @@ interface FaceClusterSuggestionsContract : FaceClusterStoreContext {
     fun hasPersistedMergeSuggestions(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
     ) : Boolean
+    fun hasPersistedReviewSuggestions(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ) : Boolean
+    fun warmPersistedSuggestionsIntoMemory(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    )
     fun precomputeAllSuggestions(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
     )
@@ -97,6 +103,10 @@ internal class FaceClusterSuggestionsAdapter(
         engineId: String) = suggestionsEngine.dismissReviewSuggestion(personId, mediaUri, faceIndex, engineId)
     override fun hasPersistedMergeSuggestions(
         engineId: String) : Boolean = suggestionsEngine.hasPersistedMergeSuggestions(engineId)
+    override fun hasPersistedReviewSuggestions(
+        engineId: String) : Boolean = suggestionsEngine.hasPersistedReviewSuggestions(engineId)
+    override fun warmPersistedSuggestionsIntoMemory(
+        engineId: String) = suggestionsEngine.warmPersistedSuggestionsIntoMemory(engineId)
     override fun precomputeAllSuggestions(
         engineId: String) = suggestionsEngine.precomputeAllSuggestions(engineId)
     override fun latestCorrectionId(

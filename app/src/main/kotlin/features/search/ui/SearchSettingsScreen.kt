@@ -395,14 +395,14 @@ private fun SearchSourceTilesGrid(
             onClick = { onUpdate { it.copy(includeAiMetadata = !it.includeAiMetadata) } }
         ),
         SearchSourceOption(
-            label = "Visual Semantic",
+            label = "Photo Meaning Search",
             icon = Icons.Filled.Image,
             selected = settings.includeVisualSemantic,
             testTag = "search_source_semantic",
             onClick = { onUpdate { it.copy(includeVisualSemantic = !it.includeVisualSemantic) } }
         ),
         SearchSourceOption(
-            label = "Knowledge",
+            label = "Documents & Notes",
             icon = Icons.Filled.Layers,
             selected = settings.includeKnowledgeSemantic,
             testTag = "search_source_knowledge",

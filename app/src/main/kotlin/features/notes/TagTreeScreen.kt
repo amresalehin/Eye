@@ -83,7 +83,7 @@ import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 import com.amresalehin.emre.gallery.home.buildGroupedFastScrollSections
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 enum class TagSourceFilter(val label: String) {
     ALL("All"),

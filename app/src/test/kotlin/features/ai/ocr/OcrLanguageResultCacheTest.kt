@@ -87,8 +87,8 @@ class OcrLanguageResultCacheTest {
     @Test
     fun deepReadSelectionShowsOnlyTheSelectedModel() {
         val cached = listOf(
-            OcrLanguageResult("markdown", "VLM OCR GLM", "deep_read_vlm", OcrResultStatus.SUCCESS, "GLM output", modelId = "glm_ocr_0_9b_q4_k_m"),
-            OcrLanguageResult("markdown", "VLM OCR Paddle", "deep_read_vlm", OcrResultStatus.SUCCESS, "Paddle output", modelId = "paddleocr_vl_1_6_q4_k_m")
+            OcrLanguageResult("markdown", "AI Text Reader GLM", "deep_read_vlm", OcrResultStatus.SUCCESS, "GLM output", modelId = "glm_ocr_0_9b_q4_k_m"),
+            OcrLanguageResult("markdown", "AI Text Reader Paddle", "deep_read_vlm", OcrResultStatus.SUCCESS, "Paddle output", modelId = "paddleocr_vl_1_6_q4_k_m")
         )
 
         val selected = filterOcrLanguageResults(

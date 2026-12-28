@@ -5,11 +5,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.amresalehin.emre.ai.rag.AskEmrePromptProfile
-import com.amresalehin.emre.ai.rag.KnowledgeIndexingConfig
-import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
-import com.amresalehin.emre.ai.rag.VaultAiRequestDraft
-import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.documents.AskEmrePromptProfile
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingConfig
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.documents.VaultAiRequestDraft
+import com.amresalehin.emre.ai.documents.VaultGroundedQaEngine
 import com.amresalehin.emre.ai.client.*
 
 class AskEmreRequestPayloadTest {

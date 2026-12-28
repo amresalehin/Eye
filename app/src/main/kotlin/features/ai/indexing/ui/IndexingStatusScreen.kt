@@ -56,7 +56,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import com.amresalehin.emre.core.media.hasNotificationPermission
 import com.amresalehin.emre.core.media.isNotificationChannelEnabled
 import com.amresalehin.emre.core.media.openNotificationSettings
-import com.amresalehin.emre.ai.graph.KnowledgeGraphIndexingCard
+import com.amresalehin.emre.ai.connections.KnowledgeGraphIndexingCard
 import com.amresalehin.emre.ai.ocr.OcrIndexingCard
 import com.amresalehin.emre.ai.speech.SpeechIndexingCard
 import com.amresalehin.emre.people.ui.FaceRecognitionCard
@@ -644,7 +644,7 @@ fun IndexingStatusScreen(
             onDismissRequest = { showComparisonDialog = false },
             title = {
                 Text(
-                    "Pipeline Comparison",
+                    "Engine Comparison",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

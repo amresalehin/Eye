@@ -4,7 +4,7 @@ import android.content.Context
 import com.amresalehin.emre.core.catalog.MediaItem
 import java.io.File
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 /**
  * Local-first Markdown Vault manager inspired by TagSpaces Web Clipper and Logseq daily notes.

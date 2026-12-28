@@ -19,9 +19,9 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import com.amresalehin.emre.ai.graph.KnowledgeGraphStore
-import com.amresalehin.emre.ai.graph.TemporalDateRange
-import com.amresalehin.emre.ai.graph.TemporalQueryParser
+import com.amresalehin.emre.ai.connections.KnowledgeGraphStore
+import com.amresalehin.emre.ai.connections.TemporalDateRange
+import com.amresalehin.emre.ai.connections.TemporalQueryParser
 import com.amresalehin.emre.ai.research.EmreDeepResearchEngine
 import com.amresalehin.emre.ai.research.ResearchMediaEngine
 import com.amresalehin.emre.ai.research.ResearchStore
@@ -31,7 +31,7 @@ import com.amresalehin.emre.core.preferences.EmreLimitsConfig
 import com.amresalehin.emre.core.preferences.EmreLimitsStore
 import com.amresalehin.emre.ai.chat.EmreChatArtifact
 import com.amresalehin.emre.ai.research.EmreWebSearchSettings
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 import com.amresalehin.emre.notes.*
 
 data class ToolExecutionScope(

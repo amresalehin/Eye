@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * - [IndexingStatusServiceMonitor] (foreground service task states & reactive store/inventory collectors)
  * - [FaceIndexingController] (face finding, model download, manual clustering/reset, tuning)
  * - [OcrAndLocationIndexingController] (OCR settings/indexing/cache and geolocation indexing)
- * - [AiVisionIndexingController] (AI Vision provider routing, local VLM downloads, and indexing)
+ * - [PhotoAnalysisIndexingController] (AI Vision provider routing, local VLM downloads, and indexing)
  * - [SemanticIndexingController] (Semantic/Knowledge model profiles, downloads, and indexing)
  */
 class IndexingStatusViewModel(application: Application) : AndroidViewModel(application) {
@@ -56,7 +56,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         onRefreshOcrCountsOnly = { countsCoordinator.refreshOcrCountsOnly() }
     )
 
-    private val aiVisionController = AiVisionIndexingController(
+    private val aiVisionController = PhotoAnalysisIndexingController(
         runtime = runtime,
         scope = viewModelScope,
         onRefreshCounts = { countsCoordinator.refreshCounts() }
@@ -201,7 +201,7 @@ class IndexingStatusViewModel(application: Application) : AndroidViewModel(appli
         aiVisionController.selectAiProvider(providerId = providerId)
 
     fun downloadLocalVlmForVision(
-        model: com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.LFM2_5_VL_450M
+        model: com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel = com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel.LFM2_5_VL_450M
     ) =
         aiVisionController.downloadLocalVlmForVision(model = model)
 

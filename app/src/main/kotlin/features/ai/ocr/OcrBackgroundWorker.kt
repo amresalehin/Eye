@@ -67,7 +67,7 @@ class OcrBackgroundWorker(
             .onFailure { if (it is CancellationException) throw it }
             .getOrDefault(PpOcrV5ScriptPack.DEFAULT_SELECTION)
 
-        val selectedVlmOcrModel = com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+        val selectedVlmOcrModel = com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
             .getSelectedModel(applicationContext)
         val partition = resolvePartition(
             engineId = engineRaw,
@@ -104,11 +104,11 @@ class OcrBackgroundWorker(
         val requestedMax = inputData.getInt(KEY_MAX_ITEMS_PER_RUN, configuredMax)
         val maxItems = if (requestedMax <= 0) Int.MAX_VALUE else requestedMax
 
-        val isVlmOcr = partition.engineId == com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID
+        val isVlmOcr = partition.engineId == com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID
         if (isVlmOcr) {
             if (selectedVlmOcrModel.supportsGeneralVision ||
-                !com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.isModelInstalled(applicationContext, selectedVlmOcrModel) ||
-                !com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge.isAvailable()
+                !com.amresalehin.emre.ai.ocr.aireader.VlmModelManager.isModelInstalled(applicationContext, selectedVlmOcrModel) ||
+                !com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.isAvailable()
             ) {
                 return@withContext Result.success()
             }
@@ -174,9 +174,9 @@ class OcrBackgroundWorker(
                         )
                     } else {
                         when (partition.engineId) {
-                            com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID ->
+                            com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID ->
                                 listOf(
-                                    com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.recognizeDocument(
+                                    com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.recognizeDocument(
                                         applicationContext,
                                         mediaUri,
                                         selectedVlmOcrModel
@@ -212,7 +212,7 @@ class OcrBackgroundWorker(
             }
         } finally {
             if (isVlmOcr) {
-                runCatching { com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge.release() }
+                runCatching { com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.release() }
             }
             if (partition.engineId == "google_mlkit") {
                 runCatching { MlKitOcr.close() }
@@ -246,12 +246,12 @@ class OcrBackgroundWorker(
             tesseractLanguages: Set<String>,
             mlKitLanguages: Set<String>,
             ppOcrPacks: Set<String>,
-            vlmOcrModelId: String = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.DEFAULT.id
+            vlmOcrModelId: String = com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel.DEFAULT.id
         ): OcrPartition = when (OcrEngine.fromId(engineId)) {
             OcrEngine.VLM_OCR -> OcrPartition(
-                engineId = com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
+                engineId = com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID,
                 modelId = vlmOcrModelId,
-                codes = listOf(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE)
+                codes = listOf(com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.LANGUAGE_CODE)
             )
             OcrEngine.PP_OCRV5 -> OcrPartition(
                 engineId = PpOcrV5Engine.ENGINE_ID,

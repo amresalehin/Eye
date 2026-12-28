@@ -11,7 +11,7 @@ internal fun isOllamaEndpoint(rawBaseUrl: String): Boolean =
     }.getOrDefault(false)
 
 internal fun isOnDeviceVlmOcrEndpoint(rawBaseUrl: String): Boolean =
-    com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(rawBaseUrl)
+    com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(rawBaseUrl)
 
 internal fun isLocalEndpoint(rawBaseUrl: String): Boolean =
     isOnDeviceVlmOcrEndpoint(rawBaseUrl) || isOllamaEndpoint(rawBaseUrl) || runCatching {
@@ -29,7 +29,7 @@ enum class AiFeatureSlot(val key: String, val label: String) {
     ASK_EMRE("ask_emre", "Ask Emre"),
     RESEARCH("research", "Research"),
     BOOKMARKS("bookmarks", "Bookmarks"),
-    OCR_VLM("ocr_deep_read", "OCR & VLM"),
+    OCR_VLM("ocr_deep_read", "Text Recognition (OCR)"),
     VISUAL_GRAPH("visual_graph", "Graph"),
     SPEECH_TRANSCRIPTION("speech_transcription", "Speech");
 

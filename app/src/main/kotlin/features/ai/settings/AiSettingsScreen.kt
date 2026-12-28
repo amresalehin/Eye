@@ -84,9 +84,9 @@ import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiProviderProfile
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
 import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Dispatchers
@@ -103,10 +103,10 @@ enum class AiSettingsDestination(val title: String) {
     ASK_EMRE("Ask Emre"),
     RESEARCH("Research"),
     BOOKMARKS("Bookmarks"),
-    OCR_VLM("OCR & VLM"),
-    GRAPH("Graph"),
+    OCR_VLM("Text Recognition (OCR)"),
+    GRAPH("Connections"),
     SPEECH("Speech"),
-    KNOWLEDGE_INDEXING("Knowledge Indexing")
+    KNOWLEDGE_INDEXING("Document Indexing")
 }
 
 @Composable
@@ -215,7 +215,7 @@ fun AiSettingsScreen(
                     AiCardDivider()
                     AiNavRow(
                         icon = Icons.Outlined.Folder,
-                        title = "Knowledge Indexing",
+                        title = "Document Indexing",
                         trailingValue = graphAssignedProvider?.name ?: defaultProvider?.name,
                         onClick = { destination = AiSettingsDestination.KNOWLEDGE_INDEXING },
                         modifier = Modifier.testTag("ai_nav_knowledge_indexing")
@@ -263,7 +263,7 @@ fun AiSettingsScreen(
                     AiCardDivider()
                     AiNavRow(
                         icon = Icons.Filled.TextFields,
-                        title = "OCR & VLM",
+                        title = "Text Recognition (OCR)",
                         trailingValue = assignedName(AiFeatureSlot.OCR_VLM),
                         onClick = { destination = AiSettingsDestination.OCR_VLM },
                         modifier = Modifier.testTag("ai_nav_ocr_deep_read")
@@ -271,7 +271,7 @@ fun AiSettingsScreen(
                     AiCardDivider()
                     AiNavRow(
                         icon = Icons.Outlined.Layers,
-                        title = "Graph",
+                        title = "Connections",
                         trailingValue = assignedName(AiFeatureSlot.VISUAL_GRAPH),
                         onClick = { destination = AiSettingsDestination.GRAPH },
                         modifier = Modifier.testTag("ai_nav_graph")
@@ -353,7 +353,7 @@ fun AiSettingsScreen(
             bottomBar = topLevelBottomBar
         )
 
-        AiSettingsDestination.GRAPH -> AiVisualGraphScreen(
+        AiSettingsDestination.GRAPH -> AiConnectionsScreen(
             configuredProviders = configuredProviders,
             assignedProviderId = featureAssignments[AiFeatureSlot.VISUAL_GRAPH],
             defaultProvider = defaultProvider,
@@ -524,7 +524,7 @@ private fun AiBottomNavigationBar(
         Triple(AiSettingsDestination.RESEARCH, "Research", Icons.Outlined.Tune),
         Triple(AiSettingsDestination.BOOKMARKS, "Bookmarks", Icons.Filled.Language),
         Triple(AiSettingsDestination.OCR_VLM, "OCR", Icons.Filled.TextFields),
-        Triple(AiSettingsDestination.GRAPH, "Graph", Icons.Outlined.Layers),
+        Triple(AiSettingsDestination.GRAPH, "Connections", Icons.Outlined.Layers),
         Triple(AiSettingsDestination.SPEECH, "Speech", Icons.Outlined.Audiotrack)
     )
     val navScrollState = rememberScrollState()

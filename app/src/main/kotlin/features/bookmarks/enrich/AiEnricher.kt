@@ -6,16 +6,16 @@ import com.amresalehin.emre.ai.client.AiChatMessage
 import com.amresalehin.emre.ai.client.AiClient
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiPreferencesManager
-import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
-import com.amresalehin.emre.ai.rag.AskLlmEngineMode
+import com.amresalehin.emre.ai.documents.AskLlmEngineMode
 import com.amresalehin.emre.notes.KnowledgeVaultManager
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
-import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.VaultGroundedQaEngine
 
 internal object WebClipperAiEnricher : WebClipperAiEnrichmentContract {
 

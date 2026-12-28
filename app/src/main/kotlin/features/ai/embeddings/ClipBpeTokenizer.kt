@@ -5,7 +5,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 data class ClipTokenizedInput(
     val inputIds: LongArray,

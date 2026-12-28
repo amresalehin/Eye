@@ -431,7 +431,7 @@ fun AlbumsScreen(
                     modifier = Modifier.weight(1f)
                 )
                 CollectionTile(
-                    title = "Inbox",
+                    title = "Downloads",
                     count = if (savedStackCount > 0) "$savedStackCount ${if (savedStackCount == 1) "item" else "items"}" else "Downloader",
                     icon = Icons.Default.Inbox,
                     iconTint = MaterialTheme.colorScheme.onSurface,
@@ -484,12 +484,12 @@ fun AlbumsScreen(
                     modifier = Modifier.weight(1f).testTag("albums_tag_tree_tile")
                 )
                 CollectionTile(
-                    title = "Constellation",
+                    title = "3D Gallery",
                     count = "Visual graph",
                     icon = Icons.Outlined.AutoAwesome,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    onClick = { onFilter("Constellation") },
+                    onClick = { onFilter("3D Gallery") },
                     modifier = Modifier.weight(1f).testTag("albums_constellation_tile")
                 )
             }
@@ -536,12 +536,12 @@ fun AlbumsScreen(
                     modifier = Modifier.weight(1f).testTag("albums_bookmarks_tile")
                 )
                 CollectionTile(
-                    title = "Visual",
+                    title = "Connections",
                     count = "Knowledge graph",
                     icon = Icons.Outlined.Layers,
                     iconTint = MaterialTheme.colorScheme.onSurface,
                     iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    onClick = { onFilter("Visual") },
+                    onClick = { onFilter("Connections") },
                     modifier = Modifier.weight(1f).testTag("albums_visual_tile")
                 )
             }

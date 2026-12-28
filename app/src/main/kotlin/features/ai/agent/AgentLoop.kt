@@ -16,7 +16,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 import com.amresalehin.emre.notes.*
 
 data class VaultToolTrace(

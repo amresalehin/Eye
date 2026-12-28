@@ -471,7 +471,7 @@ fun FilesScreen(
             val (resolvedVaultPath, count) = withContext(Dispatchers.IO) {
                 val appCtx = context.applicationContext
                 val rootPath = com.amresalehin.emre.notes.KnowledgeVaultManager.resolveVaultRoot(appCtx).absolutePath
-                val notes = com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(appCtx)
+                val notes = com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.countVaultNotes(appCtx)
                 rootPath to notes
             }
             vaultRootPath = resolvedVaultPath
@@ -1769,7 +1769,7 @@ fun FilesScreen(
                                                 runCatching {
                                                     val dailyFile = com.amresalehin.emre.notes.KnowledgeVaultManager.ensureDailyNoteFile(context.applicationContext)
                                                     val dailyEntry = FileExplorerEngine.toFileEntry(dailyFile)
-                                                    val count = com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(context.applicationContext)
+                                                    val count = com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.countVaultNotes(context.applicationContext)
                                                     dailyEntry to count
                                                 }.getOrNull()
                                             }
@@ -2398,7 +2398,7 @@ fun FilesScreen(
                             }
                             triggerRefresh(listOf(savedFile.absolutePath))
                             vaultNoteCount = withContext(Dispatchers.IO) {
-                                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countVaultNotes(context)
+                                com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.countVaultNotes(context)
                             }
                             onOpenFileInViewer(entry, FileViewerMode.TEXT)
                         }
@@ -3348,7 +3348,7 @@ private fun FileItemOptionsMenu(
                     )
                 }
                 DropdownMenuItem(
-                    text = { Text(if (isKnowledgeIndexed) "Remove from Knowledge Index" else "Index for Knowledge") },
+                    text = { Text(if (isKnowledgeIndexed) "Remove from Search Index" else "Add to Search Index") },
                     leadingIcon = { Icon(Icons.Outlined.FolderCopy, contentDescription = null) },
                     onClick = { onDismiss(); onAction(SingleFileAction.TOGGLE_KNOWLEDGE_INDEX) }
                 )

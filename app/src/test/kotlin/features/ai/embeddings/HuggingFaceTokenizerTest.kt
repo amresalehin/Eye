@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.charset.StandardCharsets
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

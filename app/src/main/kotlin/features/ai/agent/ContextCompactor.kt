@@ -3,7 +3,7 @@ package com.amresalehin.emre.ai.agent
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 import com.amresalehin.emre.notes.*
 
 data class GroundedContextChunk(

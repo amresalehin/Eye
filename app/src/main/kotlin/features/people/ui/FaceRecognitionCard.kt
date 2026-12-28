@@ -788,7 +788,7 @@ fun FaceRecognitionCard(
                         )
                         add(
                             IndexingCardAction(
-                                label = if (currentClusteringState.summaries.isNotEmpty()) "Re-cluster" else "Cluster",
+                                label = if (currentClusteringState.summaries.isNotEmpty()) "Regroup" else "Group",
                                 leadingIcon = Icons.Outlined.Face,
                                 enabled = (isModelInstalled || currentFindingState.processed > 0 || currentFindingState.totalDetected > 0) &&
                                     !isClusteringActive && !currentFindingState.isRunning,

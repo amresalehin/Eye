@@ -2,8 +2,8 @@ package com.amresalehin.emre.ai.ocr
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -95,7 +95,7 @@ class VideoOcrRecognizerTest {
                 listOf(
                     OcrLanguageResult(
                         languageCode = VlmOcrEngine.LANGUAGE_CODE,
-                        languageName = "VLM OCR (${VlmOcrModel.DEFAULT.shortName})",
+                        languageName = "AI Text Reader (${VlmOcrModel.DEFAULT.shortName})",
                         engine = VlmOcrEngine.ENGINE_ID,
                         status = OcrResultStatus.FAILED,
                         errorMessage = "Model not installed",

@@ -26,7 +26,7 @@ enum class BackupCategory(
     FACES(
         id = "faces",
         title = "People & Faces",
-        subtitle = "Named people, face clusters, embeddings & feedback",
+        subtitle = "Named people, face groups & saved corrections",
         dbFileNames = listOf("face_index.db")
     ),
     OCR(
@@ -43,8 +43,8 @@ enum class BackupCategory(
     ),
     SEMANTIC(
         id = "semantic",
-        title = "Semantic Search Index",
-        subtitle = "Visual embeddings, search chunks, knowledge graph & vault workspaces",
+        title = "Smart Search Index",
+        subtitle = "Search index, connections, notes & workspaces",
         dbFileNames = listOf(
             "emre_semantic_embeddings.db",
             "emre_media_knowledge.db",
@@ -73,8 +73,8 @@ enum class BackupCategory(
     ),
     LOCKED_VAULT(
         id = "locked_vault",
-        title = "Locked Folder Vault",
-        subtitle = "Encrypted private vault files (requires backup passphrase)",
+        title = "Locked Folder",
+        subtitle = "Encrypted private files (requires backup passphrase)",
         dbFileNames = emptyList(),
         defaultSelected = false,
         requiresEncryption = true

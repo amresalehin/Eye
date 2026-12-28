@@ -58,9 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
-import com.amresalehin.emre.ai.rag.VaultQaAnswer
-import com.amresalehin.emre.ai.rag.VaultQaTurn
+import com.amresalehin.emre.ai.documents.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.documents.VaultQaAnswer
+import com.amresalehin.emre.ai.documents.VaultQaTurn
 import com.amresalehin.emre.notes.VaultWorkspace
 import com.amresalehin.emre.notes.VaultWorkspaceStore
 import com.amresalehin.emre.core.ui.EmreTheme

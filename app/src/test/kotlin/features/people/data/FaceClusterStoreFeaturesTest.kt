@@ -733,4 +733,44 @@ class FaceClusterStoreFeaturesTest {
         assertEquals(1, afterMove.first { it.id == newPersonId }.faceCount)
         assertEquals(3, afterMove.first { it.id == personB.id }.faceCount)
     }
+
+    @Test
+    fun hasPersistedReviewSuggestions_andWarmPersistedSuggestionsIntoMemory_workCleanly() {
+        val engineId = com.amresalehin.emre.people.engine.YoloFaceConstants.ENGINE_ID
+        val base = FloatArray(128) { i -> if (i == 0) 1f else 0f }
+        val close = FloatArray(128) { i -> if (i == 0) 0.99f else if (i == 1) 0.14f else 0f }
+        val singleton = FloatArray(128) { i -> if (i == 0) 0.92f else if (i == 1) 0.39f else 0f }
+
+        store.replaceFacesForMedia(
+            "content://warm/a1",
+            listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.99f, emptyList(), base, 120f, false)),
+            engineId = engineId
+        )
+        store.replaceFacesForMedia(
+            "content://warm/a2",
+            listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.99f, emptyList(), base, 120f, false)),
+            engineId = engineId
+        )
+        store.replaceFacesForMedia(
+            "content://warm/b1",
+            listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.99f, emptyList(), close, 120f, false)),
+            engineId = engineId
+        )
+        store.replaceFacesForMedia(
+            "content://warm/s1",
+            listOf(RawFaceDetection(0.1f, 0.1f, 0.4f, 0.4f, 0.99f, emptyList(), singleton, 120f, false)),
+            engineId = engineId
+        )
+        store.runIncrementalClustering(distanceThreshold = 0.05, engineId = engineId)
+        val people = store.loadVisiblePeopleCached(engineId)
+        assertTrue(people.isNotEmpty())
+        assertFalse(store.hasPersistedReviewSuggestions(engineId))
+
+        store.precomputeAllSuggestions(engineId)
+        assertTrue(store.hasPersistedReviewSuggestions(engineId))
+
+        store.warmPersistedSuggestionsIntoMemory(engineId)
+        val warmedReview = store.getCachedReviewSuggestionsForPerson(people.first().id, engineId)
+        assertNotNull(warmedReview)
+    }
 }

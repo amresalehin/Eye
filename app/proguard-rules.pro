@@ -37,7 +37,7 @@
 -keep class com.amresalehin.emre.browser.downloader.GalleryDlEngine { *; }
 
 # VLM OCR Tier-2 llama.cpp JNI bridge
--keep class com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge {
+-keep class com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge {
     native <methods>;
     *;
 }
@@ -153,9 +153,9 @@
 
 
 # Keep JNI streaming callback interface for llama_ocr_jni.cpp
--keep interface com.amresalehin.emre.ai.ocr.vlm.LlamaTokenCallback {
+-keep interface com.amresalehin.emre.ai.ocr.aireader.LlamaTokenCallback {
     public boolean onToken(java.lang.String);
 }
--keep class * implements com.amresalehin.emre.ai.ocr.vlm.LlamaTokenCallback {
+-keep class * implements com.amresalehin.emre.ai.ocr.aireader.LlamaTokenCallback {
     public boolean onToken(java.lang.String);
 }

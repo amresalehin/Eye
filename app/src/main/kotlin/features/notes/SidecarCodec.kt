@@ -6,7 +6,7 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 /**
  * TagSpaces-interoperable `.ts/` sidecar metadata & filename-bracket tag codec.

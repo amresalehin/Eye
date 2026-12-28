@@ -9,9 +9,9 @@ import com.amresalehin.emre.ai.ocr.OcrSyncEvents
 import com.amresalehin.emre.ai.ocr.PpOcrV5ModelManager
 import com.amresalehin.emre.ai.ocr.TesseractModel
 import com.amresalehin.emre.ai.ocr.TesseractOcr
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge
 import com.amresalehin.emre.ai.embeddings.SemanticModelManager
 import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import kotlinx.coroutines.Dispatchers

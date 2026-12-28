@@ -5,7 +5,7 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 /**
  * Compact per-vector symmetric Int8 quantized embedding (4x smaller than Float32:

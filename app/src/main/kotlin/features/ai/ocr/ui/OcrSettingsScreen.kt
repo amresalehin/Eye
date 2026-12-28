@@ -32,10 +32,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
-import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -162,7 +162,7 @@ fun OcrSettingsScreen(
                         )
                         Text(
                             when {
-                                isVlmOcr -> "VLM OCR (${selectedVlmOcrModel.shortName})"
+                                isVlmOcr -> "AI Text Reader (${selectedVlmOcrModel.shortName})"
                                 isPpOcr -> "PP-OCRv5 Mobile (ONNX Runtime)"
                                 isMlKit -> "Google ML Kit (Multi-Language)"
                                 else -> "Tesseract Neural Engine"
@@ -254,7 +254,7 @@ fun OcrSettingsScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    "Choose between VLM OCR, PP-OCRv5 Mobile, Google ML Kit, or Tesseract LSTM.",
+                    "Choose between AI Text Reader, PP-OCRv5 Mobile, Google ML Kit, or Tesseract LSTM.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
@@ -276,7 +276,7 @@ fun OcrSettingsScreen(
                     selectedOption = selectedEngineOption,
                     labelFor = {
                         when (it) {
-                            VlmOcrEngine.ENGINE_ID -> "VLM OCR"
+                            VlmOcrEngine.ENGINE_ID -> "AI Text Reader"
                             PpOcrV5Engine.ENGINE_ID -> "PP-OCRv5"
                             "google_mlkit" -> "ML Kit"
                             else -> "Tesseract"
@@ -319,7 +319,7 @@ fun OcrSettingsScreen(
             }
 
             if (isVlmOcr) {
-                // Tier-2 VLM OCR model cards render directly below.
+                // Tier-2 AI Text Reader model cards render directly below.
             } else if (isPpOcr) {
                 item {
                     ElevatedCard(
@@ -1014,11 +1014,11 @@ fun OcrSettingsScreen(
                 }
             }
 
-            // Tier 2: Optional On-Device "VLM OCR" VLM Add-on
+            // Tier 2: Optional On-Device "AI Text Reader" VLM Add-on
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "Tier 2: VLM OCR (Optional On-Device VLM)",
+                        "Advanced AI Text Reader (On-Device)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -1084,7 +1084,7 @@ fun OcrSettingsScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete VLM OCR model")
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete AI Text Reader model")
                             }
                             else -> IconButton(
                                 enabled = downloadingVlmOcrModel == null,
@@ -1121,7 +1121,7 @@ fun OcrSettingsScreen(
                                     }
                                 }
                             ) {
-                                Icon(Icons.Default.Download, contentDescription = "Download VLM OCR model")
+                                Icon(Icons.Default.Download, contentDescription = "Download AI Text Reader model")
                             }
                         }
                     }

@@ -6,7 +6,7 @@ import android.net.Uri
 import android.provider.CalendarContract
 import org.json.JSONObject
 import java.io.File
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 import com.amresalehin.emre.notes.*
 
 enum class VaultActionType(val wire: String) {
@@ -61,7 +61,7 @@ object VaultAssistantActions {
             val payload = match.groupValues.getOrNull(2)?.trim().orEmpty()
             val action = when (kind) {
                 "SAVE_NOTE" -> {
-                    val title = payload.ifBlank { "Document Synthesis" }
+                    val title = payload.ifBlank { "Document Summary" }
                     VaultAssistantAction(
                         type = VaultActionType.SAVE_AS_NOTE,
                         label = "Save: ${title.take(28)}",
@@ -112,7 +112,7 @@ object VaultAssistantActions {
         val appCtx = context.applicationContext
         val cleanQuestion = question.trim()
         val noteTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() }
-            ?: cleanQuestion.take(64).ifBlank { "Document Synthesis" }
+            ?: cleanQuestion.take(64).ifBlank { "Document Summary" }
 
         val tags = buildList {
             add("ai-synthesis")

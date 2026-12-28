@@ -6,7 +6,7 @@ import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiPreferencesManager
 import com.amresalehin.emre.ai.client.AiChatMessage
 import com.amresalehin.emre.ai.client.AiClient
-import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
 import com.amresalehin.emre.notes.KnowledgeVaultManager
 import com.amresalehin.emre.ai.agent.VaultToolRegistry
 import kotlinx.coroutines.Dispatchers

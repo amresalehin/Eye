@@ -89,22 +89,22 @@ class ViewerDetailsState(
     var ocrEngine by mutableStateOf(defaultOcrEngine)
     var vlmOcrModelId by mutableStateOf(
         runCatching {
-            com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(
+            com.amresalehin.emre.ai.ocr.aireader.VlmModelManager.getSelectedModel(
                 context.applicationContext ?: context
             ).id
-        }.getOrDefault(com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.DEFAULT.id)
+        }.getOrDefault(com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel.DEFAULT.id)
     )
     val selectedOcrResults: List<OcrLanguageResult>
         get() {
-            val isVlmOcr = ocrEngine.equals(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
+            val isVlmOcr = ocrEngine.equals(com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
                 ocrEngine.equals("deep_read", ignoreCase = true) ||
                 ocrEngine.equals("deepread", ignoreCase = true)
             if (isVlmOcr) {
                 return com.amresalehin.emre.ai.ocr.filterOcrLanguageResults(
                     results = ocrResults,
-                    engineId = com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
+                    engineId = com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID,
                     modelId = vlmOcrModelId,
-                    languageCodes = setOf(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE)
+                    languageCodes = setOf(com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.LANGUAGE_CODE)
                 )
             }
             val isPpOcr = ocrEngine.equals("pp_ocrv5", ignoreCase = true) || ocrEngine.equals("ppocrv5", ignoreCase = true)
@@ -143,7 +143,7 @@ class ViewerDetailsState(
     var aiOcrError by mutableStateOf<String?>(null)
     val aiOcrResult: OcrLanguageResult?
         get() = ocrResults.lastOrNull {
-            it.engine.equals(com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher.ENGINE_ID, ignoreCase = true)
+            it.engine.equals(com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher.ENGINE_ID, ignoreCase = true)
         }
     var ocrModel by mutableStateOf(initialOcrModel)
     val ocrLanguages = mutableStateListOf<String>().apply {
@@ -164,7 +164,7 @@ class ViewerDetailsState(
             TesseractOcr.readCachedResults(context, Uri.parse(item.uri))
         }
         vlmOcrModelId = withContext(Dispatchers.IO) {
-            com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
+            com.amresalehin.emre.ai.ocr.aireader.VlmModelManager.getSelectedModel(context).id
         }
         ocrError = null
         vlmOcrError = null
@@ -172,11 +172,11 @@ class ViewerDetailsState(
     }
 
     suspend fun runOcr(engine: String = "tesseract") {
-        val isVlmOcr = engine.equals(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
+        val isVlmOcr = engine.equals(com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID, ignoreCase = true) ||
             engine.equals("deep_read", ignoreCase = true) ||
             engine.equals("deepread", ignoreCase = true)
         if (isVlmOcr) {
-            ocrEngine = com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID
+            ocrEngine = com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID
             runVlmOcr()
             return
         }
@@ -243,7 +243,7 @@ class ViewerDetailsState(
         vlmOcrBusy = true
         vlmOcrError = null
         try {
-            val selectedModel = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.fromId(vlmOcrModelId)
+            val selectedModel = com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel.fromId(vlmOcrModelId)
             val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
                 val result = if (item.isVideo) {
@@ -251,12 +251,12 @@ class ViewerDetailsState(
                         context = context,
                         uri = mediaUri,
                         durationMillis = item.durationMillis,
-                        engineId = com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.ENGINE_ID,
-                        languageCodes = listOf(com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.LANGUAGE_CODE),
+                        engineId = com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.ENGINE_ID,
+                        languageCodes = listOf(com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.LANGUAGE_CODE),
                         vlmOcrModel = selectedModel
                     ).first()
                 } else {
-                    com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine.recognizeDocument(
+                    com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine.recognizeDocument(
                         context = context,
                         uri = mediaUri,
                         model = selectedModel
@@ -269,11 +269,11 @@ class ViewerDetailsState(
             }
             ocrResults = cached
             if (result.status == OcrResultStatus.FAILED) {
-                vlmOcrError = result.errorMessage ?: "VLM OCR failed."
+                vlmOcrError = result.errorMessage ?: "AI Text Reader failed."
             }
         } catch (err: Exception) {
             if (err is kotlinx.coroutines.CancellationException) throw err
-            vlmOcrError = err.message ?: "VLM OCR failed."
+            vlmOcrError = err.message ?: "AI Text Reader failed."
         } finally {
             vlmOcrBusy = false
         }
@@ -286,11 +286,11 @@ class ViewerDetailsState(
         try {
             val (result, cached) = withContext(Dispatchers.IO) {
                 val mediaUri = Uri.parse(item.uri)
-                val enrichment = com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher.enrichTextWithConfiguredProvider(
+                val enrichment = com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher.enrichTextWithConfiguredProvider(
                     context = context,
                     rawOcrText = sourceText
                 )
-                val result = com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher.toOcrLanguageResult(enrichment)
+                val result = com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher.toOcrLanguageResult(enrichment)
                 if (result.status != OcrResultStatus.FAILED) {
                     TesseractOcr.saveCachedResults(context, mediaUri, listOf(result))
                 }
@@ -362,7 +362,7 @@ fun rememberViewerDetailsState(
         com.amresalehin.emre.ai.ocr.OcrSyncEvents.selectedVlmOcrModelId.collect { modelId ->
             if (modelId != null) {
                 state.vlmOcrModelId = withContext(Dispatchers.IO) {
-                    com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.getSelectedModel(context).id
+                    com.amresalehin.emre.ai.ocr.aireader.VlmModelManager.getSelectedModel(context).id
                 }
             }
         }

@@ -11,7 +11,7 @@ import java.util.Locale
 import java.util.UUID
 import com.amresalehin.emre.notes.KnowledgeVaultManager
 import com.amresalehin.emre.notes.SidecarTagCodec
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 
 internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract {
 

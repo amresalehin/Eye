@@ -12,7 +12,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 import com.amresalehin.emre.notes.*
 
 /**

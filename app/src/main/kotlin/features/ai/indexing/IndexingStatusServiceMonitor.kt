@@ -80,14 +80,14 @@ internal class IndexingStatusServiceMonitor(
                 com.amresalehin.emre.core.storage.StorageSyncEvents.modelInventoryVersion
             ) { providers, _, _ -> providers }.collect { providers ->
                 val (installedIds, localProfiles) = withContext(Dispatchers.IO) {
-                    val ids = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.GENERAL_VISION_PRIORITY
-                        .filter { com.amresalehin.emre.ai.ocr.vlm.VlmModelManager.isModelInstalled(context, it) }
+                    val ids = com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel.GENERAL_VISION_PRIORITY
+                        .filter { com.amresalehin.emre.ai.ocr.aireader.VlmModelManager.isModelInstalled(context, it) }
                         .mapTo(HashSet()) { it.id }
-                    val locals = com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
+                    val locals = com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.installedVisionProviderProfiles(context)
                     ids to locals
                 }
                 val remoteConfigured = providers.filter {
-                    it.isConfigured && !com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+                    it.isConfigured && !com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
                 }
                 val configured = (localProfiles + remoteConfigured).distinctBy { it.id }
                 runtime.uiState.update { state ->

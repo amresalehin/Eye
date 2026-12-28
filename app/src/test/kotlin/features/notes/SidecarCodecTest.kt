@@ -13,7 +13,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])

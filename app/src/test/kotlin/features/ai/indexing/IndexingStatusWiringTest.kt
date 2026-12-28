@@ -374,16 +374,16 @@ class IndexingStatusWiringTest {
             com.amresalehin.emre.notes.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderA.absolutePath))
 
             // Populate 15s count cache with folderA (2 files)
-            assertEquals(2, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            assertEquals(2, com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
 
             // Switching to folderB via replaceIndexedFolders must drop folderA and invalidate cache immediately
             com.amresalehin.emre.notes.KnowledgeVaultManager.replaceIndexedFolders(context, listOf(folderB.absolutePath))
             val activeFolders = com.amresalehin.emre.notes.KnowledgeVaultManager.getIndexedFolders(context)
             assertEquals(listOf(folderB.absolutePath), activeFolders.map { it.absolutePath })
-            assertEquals(1, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            assertEquals(1, com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
 
             // Narrowing extensions to .md must immediately invalidate count cache to 0
-            com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.saveIndexingTuning(
+            com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.saveIndexingTuning(
                 context = context,
                 maxFileSizeMb = 8,
                 maxChunksPerFile = 24,
@@ -391,13 +391,13 @@ class IndexingStatusWiringTest {
                 extraExcludedFoldersRaw = "",
                 extensionsRaw = "md"
             )
-            assertEquals(0, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            assertEquals(0, com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
 
             // Resetting tuning must immediately restore .txt count to 1
-            com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.resetIndexingTuning(context)
-            assertEquals(1, com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
+            com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.resetIndexingTuning(context)
+            assertEquals(1, com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context))
         } finally {
-            com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.resetIndexingTuning(context)
+            com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.resetIndexingTuning(context)
             com.amresalehin.emre.notes.KnowledgeVaultManager.setCustomVaultRoot(context, null)
             com.amresalehin.emre.notes.KnowledgeVaultManager.setFullStorageIndexingEnabled(context, true)
             baseDir.deleteRecursively()
@@ -432,7 +432,7 @@ class IndexingStatusWiringTest {
         val prefs = context.getSharedPreferences("indexing_service_state", Context.MODE_PRIVATE)
         prefs.edit().putInt("processed_${IndexingForegroundService.TASK_KNOWLEDGE}", 2).apply()
 
-        val cleared = com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.clearKnowledgeIndex(context, modelId)
+        val cleared = com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.clearKnowledgeIndex(context, modelId)
 
         assertEquals(3, cleared)
         val remainingIndexed = store.getIndexedHashes(modelId)

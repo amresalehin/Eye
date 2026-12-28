@@ -1,6 +1,6 @@
 package com.amresalehin.emre.ai.embeddings
 
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 enum class SemanticTokenizerType {
     CLIP_BPE,

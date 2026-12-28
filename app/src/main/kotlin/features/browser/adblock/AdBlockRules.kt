@@ -28,11 +28,11 @@ internal object AdBlockRuleCatalog {
         ShieldsFilterListDescriptor(
             id = "easyprivacy",
             title = "EasyPrivacy",
-            description = "Blocks web analytics, telemetry beacons, and cross-site trackers"
+            description = "Blocks web analytics, tracking beacons, and cross-site trackers"
         ),
         ShieldsFilterListDescriptor(
             id = "brave_specific",
-            title = "Emre Shields & Unbreak",
+            title = "Emre Ad Blocker & Site Fixes",
             description = "Emre mobile rules and anti-breakage exceptions"
         ),
         ShieldsFilterListDescriptor(

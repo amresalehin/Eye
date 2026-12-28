@@ -22,7 +22,7 @@ enum class EmreResearchPromptSlot(
     ),
     SYNTHESIS(
         storageKey = "synthesis",
-        label = "Synthesis",
+        label = "Summarize",
         defaultSystemPrompt = "Cite evidence inline as [1], [2], etc. matching the numbered sources provided. Never fabricate citations.",
         defaultUserInstructions = "Answer the research question using the retrieved evidence. If no local or web sources matched, note that clearly."
     ),

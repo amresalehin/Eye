@@ -45,7 +45,7 @@ internal object AiHttpSupport {
         require(
             config.apiKey.isNotBlank() ||
                 isOllamaEndpoint(config.baseUrl) ||
-                com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
+                com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)
         ) {
             "API key is required unless this is an Ollama or on-device endpoint."
         }

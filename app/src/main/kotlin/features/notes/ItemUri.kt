@@ -2,7 +2,7 @@ package com.amresalehin.emre.notes
 
 import java.io.File
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 /**
  * Canonical typed-URI layer bridging Emre's MediaStore items, local filesystem

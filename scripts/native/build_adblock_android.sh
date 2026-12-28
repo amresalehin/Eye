@@ -14,7 +14,7 @@ ANDROID_API="${ANDROID_API:-26}"
 TARGET_ABIS="${1:-${TARGET_ABIS:-arm64-v8a}}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-CRATE_DIR="$ROOT_DIR/native/emre-adblock-jni"
+CRATE_DIR="$ROOT_DIR/app/src/main/rust/emre-adblock-jni"
 OUT_BASE="$ROOT_DIR/third_party/brave-adblock-android"
 JNILIBS_BASE="$ROOT_DIR/app/src/main/jniLibs"
 

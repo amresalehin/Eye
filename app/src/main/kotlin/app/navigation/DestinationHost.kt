@@ -52,8 +52,8 @@ import com.amresalehin.emre.gallery.home.EmreViewModel
 import com.amresalehin.emre.gallery.home.HomeScreen
 import com.amresalehin.emre.gallery.home.VisibleMediaUiState
 import com.amresalehin.emre.gallery.map.PhotoMapScreen
-import com.amresalehin.emre.ai.graph.VisualGraphScreen
-import com.amresalehin.emre.ai.constellation.ConstellationScreen
+import com.amresalehin.emre.ai.connections.ConnectionsScreen
+import com.amresalehin.emre.ai.gallery3d.Gallery3DScreen
 import com.amresalehin.emre.people.ui.PeopleScreen
 import com.amresalehin.emre.notes.TagTreeScreen
 import com.amresalehin.emre.batchorganizer.BatchOrganizerScreen
@@ -500,18 +500,18 @@ fun EmreDestinationHost(
             )
         }
 
-        Destination.CONSTELLATION -> {
+        Destination.GALLERY_3D -> {
             val constellationMedia = visibleMediaState.homeVisibleMedia
-            ConstellationScreen(
+            Gallery3DScreen(
                 media = constellationMedia,
                 onBack = onBack,
                 onOpenMedia = { item, list -> onOpenInViewer(item, list) }
             )
         }
 
-        Destination.VISUAL_GRAPH -> {
+        Destination.CONNECTIONS -> {
             val visualMedia = visibleMediaState.homeVisibleMedia
-            VisualGraphScreen(
+            ConnectionsScreen(
                 media = visualMedia,
                 onBack = onBack,
                 onOpenMedia = { item, list -> onOpenInViewer(item, list) }
@@ -1204,8 +1204,8 @@ private val ALBUM_SHORTCUT_FILTERS = setOf(
     "Folders",
     "Albums",
     "Tag Tree",
-    "Constellation",
-    "Visual",
+    "3D Gallery",
+    "Connections",
     "Image Studio",
     "Video Editor",
     "Favourites",

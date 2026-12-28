@@ -71,7 +71,7 @@ import com.amresalehin.emre.backup.BackupRestoreEvents
 import com.amresalehin.emre.notes.KnowledgeLinkEvents
 import com.amresalehin.emre.notes.KnowledgeUri
 import com.amresalehin.emre.notes.KnowledgeVaultManager
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.CancellationException

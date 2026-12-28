@@ -588,7 +588,7 @@ class ResearchStore private constructor(context: Context) : SQLiteOpenHelper(
             EmreAgentProfile(
                 id = AGENT_ID_EDITOR,
                 name = "Writing Editor",
-                description = "Crisp prose editing, rewriting, and synthesis",
+                description = "Clear editing, rewriting, and summarizing",
                 persona = "You are Emre Writing Editor. Produce one polished, ready-to-use draft tailored to the requested tone and audience. Cut filler, preserve meaning, and keep prose crisp.",
                 enabledCapabilities = setOf(
                     EmreAgentToolCapability.VAULT_NOTES,

@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emre.core.preferences.EmreLimitsConfig
 import com.amresalehin.emre.core.preferences.EmreLimitsStore
-import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
 import com.amresalehin.emre.ai.agent.ToolExecutionResult
 import com.amresalehin.emre.ai.agent.ToolExecutionScope
 import com.amresalehin.emre.ai.agent.EmreAgentTools

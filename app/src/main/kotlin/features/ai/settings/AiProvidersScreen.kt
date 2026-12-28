@@ -71,7 +71,7 @@ import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiProviderProfile
 import com.amresalehin.emre.core.preferences.isOllamaEndpoint
-import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.launch
 import com.amresalehin.emre.core.ui.EmreTextField
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow

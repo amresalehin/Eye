@@ -716,7 +716,7 @@ fun StorageAndDataScreen(
             )
             StorageCleanupCategory.DOWNLOADED_MODELS -> Triple(
                 "Delete all downloaded models?",
-                "This removes downloaded Semantic, VLM OCR, PP-OCRv5, Tesseract, and Face recognition model files to free storage. Active indexing tasks are protected. You can re-download models anytime from Indexing Status or OCR Settings.",
+                "This removes downloaded Semantic, AI Text Reader, PP-OCRv5, Tesseract, and Face recognition model files to free storage. Active indexing tasks are protected. You can re-download models anytime from Indexing Status or OCR Settings.",
                 "Delete Models"
             )
             else -> Triple("Clear data?", "Clear selected cached data?", "Clear")

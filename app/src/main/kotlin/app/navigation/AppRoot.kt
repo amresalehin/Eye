@@ -104,7 +104,7 @@ fun EmreApp(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.stop()
+            com.amresalehin.emre.ai.documents.KnowledgeFileWatcher.stop()
         }
     }
     val knowledgeLinkVersion by com.amresalehin.emre.notes.KnowledgeLinkEvents.version.collectAsStateWithLifecycle()
@@ -140,17 +140,17 @@ fun EmreApp(
 
     LaunchedEffect(isAppReady, isLifecycleStarted) {
         if (isAppReady && isLifecycleStarted) {
-            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.start(context)
+            com.amresalehin.emre.ai.documents.KnowledgeFileWatcher.start(context)
             (context.applicationContext as? com.amresalehin.emre.EmreApplication)
                 ?.startDeferredWarmups()
         } else {
-            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.stop()
+            com.amresalehin.emre.ai.documents.KnowledgeFileWatcher.stop()
         }
     }
 
     LaunchedEffect(knowledgeLinkVersion) {
         if (knowledgeLinkVersion > 0L && isAppReady && isLifecycleStarted) {
-            com.amresalehin.emre.ai.rag.KnowledgeFileWatcher.refreshRoots(context)
+            com.amresalehin.emre.ai.documents.KnowledgeFileWatcher.refreshRoots(context)
         }
     }
 

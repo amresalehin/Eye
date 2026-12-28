@@ -8,7 +8,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import com.amresalehin.emre.notes.KnowledgeVaultManager
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 import com.amresalehin.emre.notes.VaultNoteMetadata
 
 internal object WebClipperStorageDao : WebClipperStorageContract {

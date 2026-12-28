@@ -2037,7 +2037,7 @@ private fun AgentEditorDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = { Text(if (initial == null) "New Agent" else "Edit Agent") },
+        title = { Text(if (initial == null) "New Assistant" else "Edit Assistant") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

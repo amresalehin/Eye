@@ -26,8 +26,8 @@ enum class OcrEngine(
     ),
     VLM_OCR(
         id = "deep_read_vlm",
-        title = "VLM OCR",
-        shortName = "VLM OCR",
+        title = "AI Text Reader",
+        shortName = "AI Text Reader",
         description = "On-device GGUF Vision-Language Model (LFM2.5-VL 450M / GLM-OCR 0.9B / PaddleOCR-VL 1.6) via llama.cpp for complex documents, tables, formulas, and handwriting."
     );
 

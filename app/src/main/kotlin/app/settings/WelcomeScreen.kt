@@ -71,9 +71,9 @@ import com.amresalehin.emre.ai.ocr.PpOcrV5Engine
 import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emre.ai.ocr.TesseractModel
 import com.amresalehin.emre.ai.ocr.TesseractOcr
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
 import kotlinx.coroutines.launch
 import com.amresalehin.emre.core.media.areAppNotificationsEnabled
 import com.amresalehin.emre.core.media.hasAllFilesAccess
@@ -824,7 +824,7 @@ private fun PersonalizeOcrCard(
                         rowModifier = Modifier.testTag("welcome_ocr_engine_row")
                     ) {
                         SegmentButton(
-                            text = "VLM OCR",
+                            text = "AI Text Reader",
                             isSelected = selectedEngine == VlmOcrEngine.ENGINE_ID,
                             onClick = { onSelectEngine(VlmOcrEngine.ENGINE_ID) },
                             modifier = Modifier.testTag("welcome_ocr_engine_deep_read")

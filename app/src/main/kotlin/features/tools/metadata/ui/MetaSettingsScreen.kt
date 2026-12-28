@@ -1031,7 +1031,7 @@ fun MetadataSettingsScreen(
                     pendingC2paPatch = null
                     applyEditorPatch(patch.copy(writeMode = MetadataWriteMode.SIDECAR_ONLY))
                 }) {
-                    Text("Use .xmp Sidecar")
+                    Text("Use .xmp File")
                 }
             },
             dismissButton = {

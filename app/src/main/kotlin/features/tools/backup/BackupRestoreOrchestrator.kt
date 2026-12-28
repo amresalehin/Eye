@@ -261,11 +261,11 @@ internal object BackupRestoreOrchestrator {
                     // so all mounted ViewModels, SearchEngine, and UI screens resync immediately.
                     BackupSummaryInspector.invalidateCachedLocalSummary()
                     runCatching { com.amresalehin.emre.ai.indexing.IndexingStatusCountsCache.clear(appCtx) }
-                    runCatching { com.amresalehin.emre.ai.constellation.ConstellationOverviewSnapshotCache.clear(appCtx) }
+                    runCatching { com.amresalehin.emre.ai.gallery3d.ConstellationOverviewSnapshotCache.clear(appCtx) }
                     if (BackupCategory.SEMANTIC in effectiveCategories) {
-                        runCatching { com.amresalehin.emre.ai.constellation.EmbeddingGraphCacheStore.getInstance(appCtx).clearAll() }
+                        runCatching { com.amresalehin.emre.ai.gallery3d.EmbeddingGraphCacheStore.getInstance(appCtx).clearAll() }
                     }
-                    runCatching { com.amresalehin.emre.ai.constellation.ConstellationViewModel.clearCachedState() }
+                    runCatching { com.amresalehin.emre.ai.gallery3d.Gallery3DViewModel.clearCachedState() }
                     runCatching { com.amresalehin.emre.search.SearchEngine.clearDiscoveryCache() }
                     runCatching { com.amresalehin.emre.gallery.map.PhotoMapBackgroundIndexer.resetForRestore() }
                     runCatching { com.amresalehin.emre.people.data.FaceThumbnailFetcher.clearAll(appCtx) }
@@ -276,7 +276,7 @@ internal object BackupRestoreOrchestrator {
                     runCatching { com.amresalehin.emre.core.catalog.MediaNoteEvents.notifyChanged() }
                     runCatching { com.amresalehin.emre.core.catalog.MediaColorEvents.notifyChanged() }
                     runCatching { com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged() }
-                    runCatching { com.amresalehin.emre.ai.graph.KnowledgeGraphEvents.notifyChanged() }
+                    runCatching { com.amresalehin.emre.ai.connections.KnowledgeGraphEvents.notifyChanged() }
                     runCatching { BackupRestoreEvents.notifyRestoreCompleted(effectiveCategories) }
                     restoredCollections
                 }

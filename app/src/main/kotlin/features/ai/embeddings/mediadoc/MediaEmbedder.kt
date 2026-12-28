@@ -8,7 +8,7 @@ import android.util.LruCache
 import java.nio.LongBuffer
 import java.util.Locale
 import java.util.concurrent.locks.ReentrantReadWriteLock
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 /**
  * On-device dense text embedding engine powered by ONNX Runtime.

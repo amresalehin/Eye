@@ -623,7 +623,7 @@ fun MetadataEditorBottomSheet(
                         executeSave(patch.copy(writeMode = MetadataWriteMode.SIDECAR_ONLY))
                     }
                 ) {
-                    Text("Save to .xmp Sidecar")
+                    Text("Save to .xmp File")
                 }
             },
             dismissButton = {

@@ -5,9 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocument
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
 import com.amresalehin.emre.notes.KnowledgeUri
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

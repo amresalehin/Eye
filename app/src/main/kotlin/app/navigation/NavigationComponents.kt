@@ -402,8 +402,8 @@ fun SideNavigationDrawer(
                         listOf(
                             Triple(Destination.PEOPLE, "People & pets", Icons.Outlined.Face),
                             Triple(Destination.MAP, "Map & Places", Icons.Default.Map),
-                            Triple(Destination.CONSTELLATION, "Constellation", Icons.Outlined.AutoAwesome),
-                            Triple(Destination.VISUAL_GRAPH, "Visual", Icons.Outlined.Layers),
+                            Triple(Destination.GALLERY_3D, "3D Gallery", Icons.Outlined.AutoAwesome),
+                            Triple(Destination.CONNECTIONS, "Connections", Icons.Outlined.Layers),
                             Triple(Destination.IMAGE_STUDIO, "Image Studio", Icons.Outlined.Tune),
                             Triple(Destination.VIDEO_EDITOR, "Video Editor", Icons.Default.VideoLibrary),
                             Triple(Destination.BATCH_ORGANIZER, "Batch Organizer", Icons.Outlined.DriveFileMove),
@@ -415,7 +415,7 @@ fun SideNavigationDrawer(
                             Triple(Destination.BIN, "Bin", Icons.Outlined.Delete)
                         ),
                         listOf(
-                            Triple(Destination.MEDIA_INBOX, "Inbox", Icons.Default.Inbox),
+                            Triple(Destination.MEDIA_INBOX, "Downloads", Icons.Default.Inbox),
                             Triple(null, "Browser", Icons.Default.Language),
                             Triple(Destination.SETTINGS, "Settings", Icons.Outlined.Settings),
                             Triple(Destination.INDEXING_STATUS, "Indexing Status", Icons.Default.Storage)

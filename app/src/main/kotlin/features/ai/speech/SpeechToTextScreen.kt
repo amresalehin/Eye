@@ -2264,7 +2264,7 @@ fun SpeechToTextScreen(
                                     onCheckedChange = { SpeechToTextSettings.setIncludeTimestamps(appCtx, it) }
                                 )
                                 SttSwitchRow(
-                                    title = "Diarization",
+                                    title = "Identify Speakers",
                                     checked = config.enableSpeakerDiarization,
                                     onCheckedChange = { SpeechToTextSettings.setEnableSpeakerDiarization(appCtx, it) }
                                 )

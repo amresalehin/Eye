@@ -178,12 +178,12 @@ internal class SemanticIndexingController(
                 runtime.semanticStore.clearForModel(profile.visionModelId)
                 runtime.knowledgeStore.clearForModel(profile.knowledgeModelId)
                 runCatching {
-                    com.amresalehin.emre.ai.constellation.EmbeddingGraphCacheStore
+                    com.amresalehin.emre.ai.gallery3d.EmbeddingGraphCacheStore
                         .getInstance(context)
                         .clearAll()
                 }
-                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.clearFastFingerprintCache()
-                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.invalidateCountCache()
+                com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.clearFastFingerprintCache()
+                com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.invalidateCountCache()
                 IndexingStatusCountsCache.clear(context)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_SEMANTIC)
                 IndexingForegroundService.clearIdleTaskSnapshot(context, IndexingForegroundService.TASK_KNOWLEDGE)

@@ -70,10 +70,10 @@ import com.amresalehin.emre.ai.ocr.OcrLanguageResult
 import com.amresalehin.emre.ai.ocr.PpOcrV5Engine
 import com.amresalehin.emre.ai.ocr.PpOcrV5ModelManager
 import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
-import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
 import com.amresalehin.emre.ai.ocr.PpOcrV5ModelFamily
 import com.amresalehin.emre.ai.ocr.TesseractOcr
 import com.amresalehin.emre.ai.ocr.TesseractModel
@@ -2011,7 +2011,7 @@ fun ActionsTabContent(
                         outlinedRow = false
                     ) {
                         SegmentOption(
-                            text = "VLM OCR",
+                            text = "AI Text Reader",
                             isSelected = isVlmOcr,
                             onClick = {
                                 if (!detailsState.ocrBusy && !detailsState.vlmOcrBusy && !isPreparingLanguage) {

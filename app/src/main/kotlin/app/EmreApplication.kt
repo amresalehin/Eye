@@ -225,7 +225,7 @@ class EmreApplication : Application() {
                         CoroutineScope(Dispatchers.IO).launch {
                             runCatching { com.amresalehin.emre.ai.embeddings.ClipOnnxEngine.closeAll() }
                             runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
-                            runCatching { com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge.release() }
+                            runCatching { com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.release() }
                             runCatching { com.amresalehin.emre.video.VideoOnnxCutoutEngine.close() }
                         }
                     }
@@ -248,7 +248,7 @@ class EmreApplication : Application() {
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { com.amresalehin.emre.ai.embeddings.ClipOnnxEngine.closeAll() }
                 runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
-                runCatching { com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge.release() }
+                runCatching { com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.release() }
                 runCatching { com.amresalehin.emre.video.VideoOnnxCutoutEngine.close() }
             }
         }

@@ -423,8 +423,8 @@ class EmreNavigationController {
                 "Hidden Folders" -> applyNavigation(s, Destination.HIDDEN_FOLDERS)
                 "Albums" -> applyNavigation(s, Destination.ALBUM_CATALOG)
                 "Tag Tree" -> applyNavigation(s, Destination.TAG_TREE)
-                "Constellation" -> applyNavigation(s, Destination.CONSTELLATION)
-                "Visual" -> applyNavigation(s, Destination.VISUAL_GRAPH)
+                "3D Gallery", "Constellation" -> applyNavigation(s, Destination.GALLERY_3D)
+                "Connections", "Knowledge Graph", "Visual" -> applyNavigation(s, Destination.CONNECTIONS)
                 "Bookmarks" -> applyNavigation(s.copy(albumFilter = null, isDeviceFolderCollection = false), Destination.BOOKMARKS)
                 "Image Studio" -> applyNavigation(s, Destination.IMAGE_STUDIO, newImageStudioRequest = ImageStudioRequest())
                 "Video Editor" -> applyNavigation(s, Destination.VIDEO_EDITOR, newVideoEditorRequest = VideoEditorRequest())
@@ -681,8 +681,8 @@ class EmreNavigationController {
             Destination.ARCHIVE,
             Destination.PEOPLE,
             Destination.MAP,
-            Destination.CONSTELLATION,
-            Destination.VISUAL_GRAPH,
+            Destination.GALLERY_3D,
+            Destination.CONNECTIONS,
             Destination.IMAGE_STUDIO,
             Destination.VIDEO_EDITOR,
             Destination.BATCH_ORGANIZER,

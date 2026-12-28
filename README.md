@@ -79,6 +79,7 @@ Emre/
 │       │   │       ├── search/          # Unified search bar, query parser & suggestions
 │       │   │       └── tools/           # Utilities: backup/, datefixer/, metadata/ & organizer/
 │       │   ├── cpp/                     # C/C++ JNI bridges (llama.cpp, ExifTool, Rclone)
+│       │   ├── rust/                    # Rust AdBlock JNI bridge (emre-adblock-jni)
 │       │   ├── python/                  # Embedded Python runners (yt-dlp, gallery-dl, trajectory)
 │       │   ├── res/                     # Android & Compose resources
 │       │   └── assets/                  # Bundled assets & tessdata
@@ -89,7 +90,6 @@ Emre/
 │           ├── python/                  # Python unit tests
 │           └── resources/               # Test fixtures
 ├── gander/                              # Local network inspection library module
-├── native/                              # Standalone Rust JNI crate (emre-adblock-jni)
 ├── scripts/                             # Asset & native build scripts
 ├── docs/                                # Documentation & screenshots
 └── .github/                             # GitHub Actions CI workflows

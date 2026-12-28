@@ -3,7 +3,7 @@ package com.amresalehin.emre.notes
 import java.util.Locale
 import java.util.UUID
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 /** YAML frontmatter serialization/parsing and HTML-to-Markdown-readable text conversion. */
 internal object VaultFrontmatterCodec {

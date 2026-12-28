@@ -38,9 +38,9 @@ import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiProviderProfile
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

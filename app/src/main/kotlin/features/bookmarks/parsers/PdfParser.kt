@@ -16,7 +16,7 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import com.amresalehin.emre.notes.KnowledgeVaultManager
-import com.amresalehin.emre.ai.rag.PdfOcrExtractor
+import com.amresalehin.emre.ai.documents.PdfOcrExtractor
 
 /**
  * Direct PDF download, text/OCR extraction, first-page thumbnail rendering,

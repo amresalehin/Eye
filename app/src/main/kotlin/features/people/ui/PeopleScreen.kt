@@ -482,21 +482,43 @@ fun PeopleScreen(
         )
     }
 
-    // Silently precompute & persist merge + review suggestions in the background if not yet persisted
+    // Immediately warm persisted merge + review suggestions from SQLite into memory on open,
+    // and silently precompute any missing merge or per-person review suggestions in the background.
     LaunchedEffect(isVisible, activeEngineId, restoreVersion, visiblePeople.size >= 2) {
-        if (!isVisible || visiblePeople.size < 2) return@LaunchedEffect
-        delay(350L)
-        val alreadyPersisted = withContext(Dispatchers.IO) {
-            runCatching { store.hasPersistedMergeSuggestions(activeEngineId) }.getOrDefault(false)
+        if (!isVisible || visiblePeople.isEmpty()) return@LaunchedEffect
+        val (mergeReady, reviewReady) = withContext(Dispatchers.IO) {
+            runCatching { store.warmPersistedSuggestionsIntoMemory(activeEngineId) }
+            val mReady = if (visiblePeople.size >= 2) {
+                runCatching { store.hasPersistedMergeSuggestions(activeEngineId) }.getOrDefault(false)
+            } else {
+                true
+            }
+            val rReady = runCatching { store.hasPersistedReviewSuggestions(activeEngineId) }.getOrDefault(false)
+            mReady to rReady
         }
-        if (!alreadyPersisted) {
+        store.getCachedMergeSuggestions(activeEngineId)?.let { warmed ->
+            mergeSuggestions = warmed
+            isLoadingMergeSuggestions = false
+        }
+        selectedPersonId?.let { pid ->
+            store.getCachedReviewSuggestionsForPerson(pid, activeEngineId)?.let { warmed ->
+                personReviewSuggestions = warmed
+                isLoadingPersonReviewSuggestions = false
+            }
+        }
+        if (!mergeReady || !reviewReady) {
             withContext(Dispatchers.Default) {
                 runCatching { store.precomputeAllSuggestions(activeEngineId) }
             }
-            val warmed = store.getCachedMergeSuggestions(activeEngineId)
-            if (warmed != null) {
+            store.getCachedMergeSuggestions(activeEngineId)?.let { warmed ->
                 mergeSuggestions = warmed
                 isLoadingMergeSuggestions = false
+            }
+            selectedPersonId?.let { pid ->
+                store.getCachedReviewSuggestionsForPerson(pid, activeEngineId)?.let { warmed ->
+                    personReviewSuggestions = warmed
+                    isLoadingPersonReviewSuggestions = false
+                }
             }
         }
     }

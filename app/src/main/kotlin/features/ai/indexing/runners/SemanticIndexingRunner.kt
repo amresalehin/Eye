@@ -17,7 +17,7 @@ import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
 import com.amresalehin.emre.ai.settings.AiMetadataStore
-import com.amresalehin.emre.ai.graph.KnowledgeGraphStore
+import com.amresalehin.emre.ai.connections.KnowledgeGraphStore
 import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
 import com.amresalehin.emre.ai.ocr.TesseractOcr
 import com.amresalehin.emre.ai.embeddings.ClipOnnxEngine

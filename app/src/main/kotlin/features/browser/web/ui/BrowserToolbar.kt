@@ -208,7 +208,7 @@ internal fun BrowserToolbar(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Shield,
-                            contentDescription = "Emre Shields",
+                            contentDescription = "Ad Blocker",
                             tint = if (shieldsUpForCurrent) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -624,7 +624,7 @@ private fun BrowserOverflowMenu(
         HorizontalDivider()
 
         DropdownMenuItem(
-            text = { Text("Emre Shields") },
+            text = { Text("Ad Blocker") },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Default.Shield,

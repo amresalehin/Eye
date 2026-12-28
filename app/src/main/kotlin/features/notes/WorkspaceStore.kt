@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 data class VaultWorkspace(
     val id: String,

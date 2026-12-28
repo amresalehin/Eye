@@ -5,7 +5,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.max
 import com.amresalehin.emre.notes.KnowledgeVaultManager
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 
 internal object WebClipperMetadataMutator : WebClipperMetadataContract {
 

@@ -1,7 +1,7 @@
 package com.amresalehin.emre.ai.embeddings
 
 import android.database.sqlite.SQLiteDatabase
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 /** FTS5 BM25 lexical chunk search with LIKE fallback for [MediaKnowledgeStore]. */
 internal class MediaKnowledgeLexicalSearchEngine(

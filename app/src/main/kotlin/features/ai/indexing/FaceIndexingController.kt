@@ -314,7 +314,7 @@ internal class FaceIndexingController(
                 operationId = "manual_clustering_$engineId",
                 type = FaceProcessingOperation.GROUPING,
                 engineId = engineId,
-                description = "Grouping facial embeddings"
+                description = "Grouping similar faces"
             )
             try {
                 data class ClusteringResult(
@@ -467,7 +467,7 @@ internal class FaceIndexingController(
                 operationId = "manual_reset_clusters_$engineId",
                 type = FaceProcessingOperation.FACE_DB_MUTATION,
                 engineId = engineId,
-                description = "Resetting face clusters"
+                description = "Resetting face groups"
             )
             try {
                 withContext(Dispatchers.IO) {

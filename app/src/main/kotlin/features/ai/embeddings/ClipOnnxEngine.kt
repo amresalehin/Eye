@@ -12,7 +12,7 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.math.min
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 /**
  * On-device visual-semantic inference engine powered by ONNX Runtime.

@@ -6,10 +6,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.amresalehin.emre.core.preferences.galleryDataStore
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiPreferencesManager
-import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emre.ai.rag.AskEmrePromptProfile
-import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
-import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher
+import com.amresalehin.emre.ai.documents.AskEmrePromptProfile
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.documents.VaultGroundedQaEngine
 import com.amresalehin.emre.bookmarks.WebClipperEngine
 import com.amresalehin.emre.bookmarks.WebClipperSettings
 import kotlinx.coroutines.flow.first

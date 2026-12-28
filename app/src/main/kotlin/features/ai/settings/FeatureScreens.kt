@@ -75,18 +75,18 @@ import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiProviderProfile
-import com.amresalehin.emre.ai.ocr.vlm.AiOcrEnricher
-import com.amresalehin.emre.ai.graph.GraphPromptSettings
-import com.amresalehin.emre.ai.graph.GraphPromptSlot
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher
+import com.amresalehin.emre.ai.connections.GraphPromptSettings
+import com.amresalehin.emre.ai.connections.GraphPromptSlot
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
 import com.amresalehin.emre.ai.research.EmreResearchPromptSettings
 import com.amresalehin.emre.ai.research.EmreResearchPromptSlot
-import com.amresalehin.emre.ai.rag.AskEmrePromptProfile
+import com.amresalehin.emre.ai.documents.AskEmrePromptProfile
 import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
 import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
-import com.amresalehin.emre.ai.rag.VaultGroundedQaEngine
-import com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
@@ -926,13 +926,13 @@ internal fun AiAskEmreScreen(
             prefs = prefs
         )
 
-        AiSectionLabel("Agent Engine")
+        AiSectionLabel("Assistant Behavior")
         AiGroupedCard(
             modifier = Modifier.testTag("ai_agent_engine_card")
         ) {
             AiSwitchRow(
                 icon = Icons.Outlined.AutoAwesome,
-                title = "Native Tool Calling",
+                title = "Direct App Actions",
                 checked = nativeToolsEnabled,
                 onCheckedChange = {
                     nativeToolsEnabled = it
@@ -942,7 +942,7 @@ internal fun AiAskEmreScreen(
             AiCardDivider()
             AiSwitchRow(
                 icon = Icons.Outlined.Tune,
-                title = "Parallel Read-Only Tools",
+                title = "Run Searches in Parallel",
                 checked = parallelReadOnlyTools,
                 onCheckedChange = {
                     parallelReadOnlyTools = it
@@ -952,7 +952,7 @@ internal fun AiAskEmreScreen(
             AiCardDivider()
             AiSwitchRow(
                 icon = Icons.Outlined.Layers,
-                title = "Rolling Memory Summary",
+                title = "Auto-Summarize Long Chats",
                 checked = rollingCompactionEnabled,
                 onCheckedChange = {
                     rollingCompactionEnabled = it
@@ -962,7 +962,7 @@ internal fun AiAskEmreScreen(
             AiCardDivider()
             AiSwitchRow(
                 icon = Icons.Outlined.Search,
-                title = "Smooth Stream Pacing",
+                title = "Smooth Typing Effect",
                 checked = streamingPacingEnabled,
                 onCheckedChange = {
                     streamingPacingEnabled = it
@@ -977,7 +977,7 @@ internal fun AiAskEmreScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Privacy Routing",
+                    text = "Local vs. Cloud Routing",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1544,7 +1544,7 @@ internal fun AiOcrScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val ocrModes = remember { listOf("Cloud OCR", "VLM OCR") }
+    val ocrModes = remember { listOf("Cloud OCR", "AI Text Reader") }
     var selectedMode by remember { mutableStateOf(ocrModes.first()) }
     var ocrPrompt by remember { mutableStateOf(AiOcrEnricher.resolveEnrichmentInstructions(context)) }
     var ocrSystemPrompt by remember { mutableStateOf(AiOcrEnricher.getCustomSystemPrompt(context)) }
@@ -1555,7 +1555,7 @@ internal fun AiOcrScreen(
     }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    AiScreenScaffold(title = "OCR & VLM", onBack = onBack, bottomBar = bottomBar) {
+    AiScreenScaffold(title = "Text Recognition (OCR)", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
             slot = AiFeatureSlot.OCR_VLM,
             configuredProviders = configuredProviders,
@@ -1629,7 +1629,7 @@ internal fun AiOcrScreen(
                     EmreTextField(
                         value = localVlmOcrPrompt,
                         onValueChange = { localVlmOcrPrompt = it; feedback = null },
-                        label = { Text("VLM OCR prompt") },
+                        label = { Text("AI text reading prompt") },
                         minLines = 3,
                         maxLines = 8,
                         modifier = Modifier
@@ -1820,7 +1820,7 @@ internal fun AiKnowledgeIndexingScreen(
         workspaces = loaded.second
     }
 
-    AiScreenScaffold(title = "Knowledge Indexing", onBack = onBack, bottomBar = bottomBar) {
+    AiScreenScaffold(title = "Document Indexing", onBack = onBack, bottomBar = bottomBar) {
         if (prefs != null) {
             AiFeatureProviderSelector(
                 slot = AiFeatureSlot.VISUAL_GRAPH,
@@ -1828,12 +1828,12 @@ internal fun AiKnowledgeIndexingScreen(
                 assignedProviderId = assignedProviderId,
                 defaultProvider = defaultProvider,
                 prefs = prefs,
-                sectionLabel = "Graph",
+                sectionLabel = "Connections",
                 defaultOptionPrefix = "Default"
             )
         }
         AiCollapsibleCard(
-            title = "Chunking & Limits",
+            title = "Document Splitting & Limits",
             icon = Icons.Outlined.Tune,
             summary = if (chunkWordLimit == 0) "Auto" else "${chunkWordLimit}w",
             initiallyExpanded = false,
@@ -2019,7 +2019,7 @@ internal fun AiKnowledgeIndexingScreen(
             }
         }
 
-        AiSectionLabel("Reranker")
+        AiSectionLabel("Search Ranking")
         AiGroupedCard(
             modifier = Modifier.testTag("ai_knowledge_reranker_card")
         ) {
@@ -2147,7 +2147,7 @@ internal fun AiKnowledgeIndexingScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     modifier = Modifier.testTag("ai_knowledge_prune_stale_button")
                 ) {
-                    Text("Prune", style = MaterialTheme.typography.labelMedium)
+                    Text("Remove Missing", style = MaterialTheme.typography.labelMedium)
                 }
             }
             if (indexedDocs.isNotEmpty()) {
@@ -2405,7 +2405,7 @@ internal fun AiResearchScreen(
                     }
                 )
                 AiLimitChoiceBlock(
-                    label = "Synthesis Max Tokens",
+                    label = "Summary Length Limit",
                     options = EmreLimitsConfig.DEEP_RESEARCH_TOKEN_PRESETS,
                     selectedOption = researchLimits.deepResearchMaxTokens,
                     testTag = "ai_limit_research_tokens_pills",
@@ -2419,7 +2419,7 @@ internal fun AiResearchScreen(
 }
 
 @Composable
-internal fun AiVisualGraphScreen(
+internal fun AiConnectionsScreen(
     configuredProviders: List<AiProviderProfile>,
     assignedProviderId: String?,
     defaultProvider: AiProviderProfile?,
@@ -2438,7 +2438,7 @@ internal fun AiVisualGraphScreen(
     }
     var feedback by remember { mutableStateOf<String?>(null) }
 
-    AiScreenScaffold(title = "Graph", onBack = onBack, bottomBar = bottomBar) {
+    AiScreenScaffold(title = "Connections", onBack = onBack, bottomBar = bottomBar) {
         AiFeatureProviderSelector(
             slot = AiFeatureSlot.VISUAL_GRAPH,
             configuredProviders = configuredProviders,
@@ -2562,7 +2562,7 @@ internal fun AiVisualGraphScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 AiLimitChoiceBlock(
-                    label = "Chunks per Document",
+                    label = "Sections per Document",
                     options = EmreLimitsConfig.KG_CHUNK_PRESETS,
                     selectedOption = graphLimits.kgMaxChunksPerDoc,
                     testTag = "ai_limit_kg_chunks_pills",
@@ -2580,7 +2580,7 @@ internal fun AiVisualGraphScreen(
                     }
                 )
                 AiLimitChoiceBlock(
-                    label = "Graph Traversal Depth",
+                    label = "Connection Depth",
                     options = EmreLimitsConfig.KG_DEPTH_PRESETS,
                     selectedOption = graphLimits.kgMaxTraversalDepth,
                     suffix = "hops",
@@ -2641,7 +2641,7 @@ internal fun AiSpeechScreen(
             AiCardDivider()
             AiSwitchRow(
                 icon = Icons.Outlined.AutoAwesome,
-                title = "Speaker Diarization",
+                title = "Identify Speakers",
                 checked = sttConfig.enableSpeakerDiarization,
                 onCheckedChange = { SpeechToTextSettings.setEnableSpeakerDiarization(appCtx, it) }
             )

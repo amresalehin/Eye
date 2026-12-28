@@ -98,7 +98,7 @@ fun AiIndexingCard(
     onRetryFailedAi: () -> Unit,
     onClearCache: () -> Unit,
     onSelectProvider: (String) -> Unit = {},
-    onDownloadLocalVlm: (com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel) -> Unit = {},
+    onDownloadLocalVlm: (com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel) -> Unit = {},
     onCancelLocalVlmDownload: () -> Unit = {},
     onDismissError: () -> Unit = {},
     onOpenAiSettings: (() -> Unit)? = null,
@@ -543,7 +543,7 @@ fun AiIndexingCard(
                         }
                     }
 
-                    val unconfiguredLocalVlms = com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel.GENERAL_VISION_PRIORITY
+                    val unconfiguredLocalVlms = com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel.GENERAL_VISION_PRIORITY
                         .filter { it.id !in aiState.installedLocalVlmIds }
                     if (!aiState.providersLoaded || aiState.configuredProviders.isNotEmpty() || unconfiguredLocalVlms.isNotEmpty()) {
                         val providerSelectionEnabled = !aiState.isRunning && !isDownloadingVlm

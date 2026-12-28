@@ -15,9 +15,9 @@ import com.amresalehin.emre.ai.ocr.PpOcrV5Engine
 import com.amresalehin.emre.ai.ocr.TesseractModel
 import com.amresalehin.emre.ai.ocr.TesseractOcr
 import com.amresalehin.emre.ai.ocr.VideoOcrRecognizer
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
-import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
 /**
- * Executes batch OCR indexing across Tesseract, ML Kit, PP-OCRv5, and on-device VLM OCR
+ * Executes batch OCR indexing across Tesseract, ML Kit, PP-OCRv5, and on-device AI Text Reader
  * for photos and optional video keyframes.
  */
 internal class OcrIndexingRunner(
@@ -57,7 +57,7 @@ internal class OcrIndexingRunner(
         val vlmOcrModel = VlmModelManager.getSelectedModel(appCtx)
         if (isVlmOcr) {
             if (vlmOcrModel.supportsGeneralVision) {
-                return "${vlmOcrModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for VLM OCR."
+                return "${vlmOcrModel.shortName} is a general LLM. Choose GLM-OCR or PaddleOCR-VL for AI Text Reader."
             }
             if (!VlmModelManager.isModelInstalled(appCtx, vlmOcrModel)) {
                 return "${vlmOcrModel.title} is not downloaded. Install it in OCR Settings first."

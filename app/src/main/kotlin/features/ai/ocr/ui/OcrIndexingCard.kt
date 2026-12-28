@@ -31,9 +31,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -618,7 +618,7 @@ fun OcrIndexingCard(
 
                 Spacer(Modifier.height(8.dp))
 
-                // Engine Segmented Buttons: VLM OCR | PP-OCRv5 | ML Kit | Tess-Best | Tess-Fast
+                // Engine Segmented Buttons: AI Text Reader | PP-OCRv5 | ML Kit | Tess-Best | Tess-Fast
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -637,7 +637,7 @@ fun OcrIndexingCard(
                     ) {
                         val engineSwitchEnabled = !ocrState.isRunning && downloadingLanguageCode == null
                         SegmentOption(
-                            text = "VLM OCR",
+                            text = "AI Text Reader",
                             isSelected = selectedEngineOption == VlmOcrEngine.ENGINE_ID,
                             enabled = engineSwitchEnabled,
                             onClick = {

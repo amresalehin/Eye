@@ -37,7 +37,7 @@ internal class AiChatStreaming(
         onDelta: suspend (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         suspendRunCatching {
-            require(!com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+            require(!com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
                 "On-device vision sentinel endpoint cannot be used for remote chat."
             }
             AiHttpSupport.validateCredentials(config)

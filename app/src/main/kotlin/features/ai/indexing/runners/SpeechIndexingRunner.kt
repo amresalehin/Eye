@@ -11,7 +11,7 @@ import com.amresalehin.emre.ai.speech.SpeechToTextSettings
 import com.amresalehin.emre.notes.KnowledgeLinkEvents
 import com.amresalehin.emre.notes.KnowledgeUri
 import com.amresalehin.emre.notes.KnowledgeVaultManager
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive

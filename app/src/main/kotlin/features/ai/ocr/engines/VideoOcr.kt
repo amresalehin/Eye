@@ -5,9 +5,9 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrModel
-import com.amresalehin.emre.ai.ocr.vlm.VlmModelManager
-import com.amresalehin.emre.ai.ocr.vlm.VlmOcrEngine
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrModel
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
+import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -136,7 +136,7 @@ object VideoOcrTextMerger {
  * - Google ML Kit (`google_mlkit`)
  * - PP-OCRv5 Mobile (`pp_ocrv5`)
  * - Tesseract (`tesseract` Fast/Best)
- * - VLM OCR (`deep_read_vlm`)
+ * - AI Text Reader (`deep_read_vlm`)
  *
  * Samples representative frames with [MediaMetadataRetriever], runs the selected engine's
  * bitmap recognizer on each frame while immediately recycling bitmaps to bound peak memory,
@@ -254,7 +254,7 @@ object VideoOcrRecognizer {
         OcrEngine.VLM_OCR -> listOf(
             OcrLanguageResult(
                 languageCode = VlmOcrEngine.LANGUAGE_CODE,
-                languageName = "VLM OCR (${vlmOcrModel.shortName})",
+                languageName = "AI Text Reader (${vlmOcrModel.shortName})",
                 engine = VlmOcrEngine.ENGINE_ID,
                 status = OcrResultStatus.EMPTY,
                 modelId = vlmOcrModel.id

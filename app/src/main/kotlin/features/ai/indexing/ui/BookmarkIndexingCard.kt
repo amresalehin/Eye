@@ -41,7 +41,7 @@ import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiProviderProfile
 import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
-import com.amresalehin.emre.ai.ocr.vlm.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
 import com.amresalehin.emre.people.ui.IndexingCardAction
 import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
 import com.amresalehin.emre.bookmarks.WebClipperEngine

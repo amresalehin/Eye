@@ -60,7 +60,7 @@ import com.amresalehin.emre.core.catalog.MediaColorPaletteStore
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.catalog.NamedColorFilter
 import com.amresalehin.emre.notes.KnowledgeUri
-import com.amresalehin.emre.ai.rag.UnifiedKnowledgeHit
+import com.amresalehin.emre.ai.documents.UnifiedKnowledgeHit
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar

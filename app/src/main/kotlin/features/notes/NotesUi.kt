@@ -76,7 +76,7 @@ import com.amresalehin.emre.files.explorer.FileViewerRequest
 import com.amresalehin.emre.files.explorer.FileViewerScreen
 import com.amresalehin.emre.files.duplicates.FolderPickerDialog
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 internal fun isInAppEditableTextFile(file: File): Boolean {
     val ext = SidecarTagCodec.extractFileExtension(file.name)
@@ -682,7 +682,7 @@ internal fun VaultWorkspaceEditorDialog(
                         )
                     }
                     val globalQaTemp = remember(context) {
-                        com.amresalehin.emre.ai.rag.KnowledgeIndexingSettings.load(context).qaTemperature
+                        com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings.load(context).qaTemperature
                     }
                     Text(
                         text = "Overrides global Ask Emre temperature (${String.format(Locale.US, "%.2f", globalQaTemp)}) for this workspace.",

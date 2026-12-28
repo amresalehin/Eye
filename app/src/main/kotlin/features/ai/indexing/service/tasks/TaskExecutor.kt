@@ -1,7 +1,7 @@
 package com.amresalehin.emre.ai.indexing.service
 
 import android.content.Intent
-import com.amresalehin.emre.ai.indexing.runners.AiVisionIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.PhotoAnalysisIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.BookmarkIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.FaceIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.KnowledgeIndexingRunner
@@ -9,7 +9,7 @@ import com.amresalehin.emre.ai.indexing.runners.LocationIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.OcrIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.SemanticIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.SpeechIndexingRunner
-import com.amresalehin.emre.ai.indexing.runners.VisualGraphIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.ConnectionsIndexingRunner
 import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
 import com.amresalehin.emre.ai.ocr.MlKitLanguage
 import com.amresalehin.emre.people.engine.YoloFaceConstants
@@ -24,9 +24,9 @@ internal class IndexingServiceTaskExecutor(
     private val faceRunner by lazy { FaceIndexingRunner(runnerContext) }
     private val locationRunner by lazy { LocationIndexingRunner(runnerContext) }
     private val bookmarkRunner by lazy { BookmarkIndexingRunner(runnerContext) }
-    private val aiVisionRunner by lazy { AiVisionIndexingRunner(runnerContext) }
+    private val aiVisionRunner by lazy { PhotoAnalysisIndexingRunner(runnerContext) }
     private val speechRunner by lazy { SpeechIndexingRunner(runnerContext) }
-    private val visualGraphRunner by lazy { VisualGraphIndexingRunner(runnerContext) }
+    private val visualGraphRunner by lazy { ConnectionsIndexingRunner(runnerContext) }
     private val knowledgeRunner by lazy { KnowledgeIndexingRunner(runnerContext) }
     private val semanticRunner by lazy { SemanticIndexingRunner(runnerContext) }
 

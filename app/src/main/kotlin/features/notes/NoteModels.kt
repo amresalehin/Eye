@@ -7,7 +7,7 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 data class VaultNoteMetadata(
     val id: String = UUID.randomUUID().toString().replace("-", ""),

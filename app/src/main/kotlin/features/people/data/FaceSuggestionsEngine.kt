@@ -43,6 +43,149 @@ internal class FaceSuggestionsEngine(
     }
 
     /**
+     * Returns true if precomputed per-person review suggestions are already persisted in SQLite
+     * for all visible human people in [engineId] (up to [MAX_BATCH_PRECOMPUTE_PEOPLE]).
+     */
+    fun hasPersistedReviewSuggestions(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ): Boolean {
+        return runCatching {
+            val visible = queryDao.loadVisiblePeopleCached(engineId)
+                .filter { it.entityType != "pet" }
+                .take(MAX_BATCH_PRECOMPUTE_PEOPLE)
+            if (visible.isEmpty()) return@runCatching true
+            val maxDistBits = defaultReviewMaxDistance(engineId).toBits().toString()
+            val readyIds = HashSet<String>()
+            readableDb().rawQuery(
+                "SELECT person_id FROM precomputed_review_meta WHERE engine_id = ? AND max_distance_bits = ?",
+                arrayOf(engineId, maxDistBits)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    c.getString(0)?.let { readyIds.add(it) }
+                }
+            }
+            visible.all { it.id in readyIds }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Warms persisted merge and per-person review suggestions from SQLite into memory in a single
+     * fast pass (zero embedding BLOB reads) so opening the Merge tab or any person's Review tab
+     * renders synchronously on the first frame.
+     */
+    fun warmPersistedSuggestionsIntoMemory(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ) {
+        val v = FaceStoreEvents.currentVersion()
+        runCatching {
+            val minFaces = FaceRecognitionSettings.minGroupFaces(appContext, engineId)
+            val mergeDistBits = defaultMergeMaxDistance(engineId).toBits()
+            val expectedMerge = "$minFaces|$mergeDistBits"
+            if (cache.mergeSuggestionsCacheByEngine[engineId]?.version != v &&
+                getFaceMeta(readableDb(), metaKey(engineId, META_MERGE_SUGGESTIONS)) == expectedMerge
+            ) {
+                val visible = queryDao.loadVisiblePeopleCached(engineId)
+                val byId = visible.associateBy { it.id }
+                val persistedMerges = readPersistedMergeSuggestions(engineId, minFaces, mergeDistBits, byId)
+                if (persistedMerges != null && FaceStoreEvents.currentVersion() == v) {
+                    cache.mergeSuggestionsCacheByEngine[engineId] =
+                        MergeSuggestionsCacheEntry(v, minFaces, mergeDistBits, persistedMerges)
+                }
+            }
+        }
+        runCatching {
+            val reviewDistBits = defaultReviewMaxDistance(engineId).toBits()
+            val db = readableDb()
+            val readyPeople = HashSet<String>()
+            db.rawQuery(
+                "SELECT person_id FROM precomputed_review_meta WHERE engine_id = ? AND max_distance_bits = ?",
+                arrayOf(engineId, reviewDistBits.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    c.getString(0)?.let { readyPeople.add(it) }
+                }
+            }
+            if (readyPeople.isEmpty()) return@runCatching
+            val grouped = HashMap<String, ArrayList<PersonReviewSuggestion>>(readyPeople.size)
+            for (pid in readyPeople) {
+                grouped[pid] = ArrayList()
+            }
+            val seenKeys = HashSet<String>()
+            db.rawQuery(
+                """
+                SELECT
+                    person_id,
+                    media_uri,
+                    face_index,
+                    cluster_id,
+                    source_person_id,
+                    source_person_name,
+                    source_person_face_count,
+                    box_left,
+                    box_top,
+                    box_right,
+                    box_bottom,
+                    score,
+                    blur,
+                    is_sideways,
+                    model_version,
+                    distance
+                FROM precomputed_review_suggestions
+                WHERE engine_id = ?
+                ORDER BY person_id ASC, distance ASC
+                """.trimIndent(),
+                arrayOf(engineId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val pid = c.getString(0) ?: continue
+                    val list = grouped[pid] ?: continue
+                    if (list.size >= MAX_REVIEW_SUGGESTIONS_PER_PERSON) continue
+                    val mediaUri = c.getString(1) ?: continue
+                    val faceIndex = c.getInt(2)
+                    if (!seenKeys.add("$pid|$mediaUri#$faceIndex")) continue
+                    val clusterId = c.getString(3).orEmpty()
+                    val sourcePid = if (c.isNull(4)) null else c.getString(4)
+                    val sourceName = c.getString(5).orEmpty()
+                    val sourceFaceCount = c.getInt(6).coerceAtLeast(1)
+                    val storedFace = StoredFace(
+                        mediaUri = mediaUri,
+                        faceIndex = faceIndex,
+                        clusterId = clusterId,
+                        embedding = EMPTY_EMBEDDING,
+                        personId = sourcePid,
+                        boxLeft = c.getFloat(7),
+                        boxTop = c.getFloat(8),
+                        boxRight = c.getFloat(9),
+                        boxBottom = c.getFloat(10),
+                        confidence = c.getFloat(11),
+                        blurValue = c.getFloat(12),
+                        isSideways = c.getInt(13) != 0,
+                        engineId = engineId,
+                        modelVersion = c.getString(14).orEmpty()
+                    )
+                    list.add(
+                        PersonReviewSuggestion(
+                            personId = pid,
+                            face = storedFace,
+                            sourcePersonId = sourcePid,
+                            sourcePersonName = sourceName,
+                            sourcePersonFaceCount = sourceFaceCount,
+                            distance = c.getFloat(15).coerceAtLeast(0f)
+                        )
+                    )
+                }
+            }
+            if (FaceStoreEvents.currentVersion() == v) {
+                for ((pid, items) in grouped) {
+                    val key = "$engineId|$pid"
+                    cache.reviewSuggestionsCacheByPerson[key] =
+                        ReviewSuggestionsCacheEntry(v, engineId, reviewDistBits, items)
+                }
+            }
+        }
+    }
+
+    /**
      * Precomputes and persists both Merge Suggestions and per-person Review Suggestions for
      * [engineId] so the Merge tab and individual person Review tabs open with ready data.
      */
@@ -948,7 +1091,7 @@ internal class FaceSuggestionsEngine(
         private const val META_MERGE_SUGGESTIONS = "merge_suggestions_meta"
         private const val MAX_PERSISTED_MERGE_SUGGESTIONS = 500
         private const val MAX_REVIEW_SUGGESTIONS_PER_PERSON = 120
-        private const val MAX_BATCH_PRECOMPUTE_PEOPLE = 150
+        private const val MAX_BATCH_PRECOMPUTE_PEOPLE = 500
         private const val SQL_CHUNK_SIZE = 100
         private const val UNSUMMARIZED_PAGE_SIZE = 500
         private const val MAX_UNSUMMARIZED_SCAN = 4_000

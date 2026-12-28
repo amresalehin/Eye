@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
-import com.amresalehin.emre.ai.constellation.EmbeddingCluster
+import com.amresalehin.emre.ai.gallery3d.EmbeddingCluster
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext

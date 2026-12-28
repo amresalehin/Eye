@@ -10,9 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.Locale
-import com.amresalehin.emre.ai.graph.KnowledgeGraphStore
+import com.amresalehin.emre.ai.connections.KnowledgeGraphStore
 import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.ai.rag.*
+import com.amresalehin.emre.ai.documents.*
 
 enum class KnowledgeLinkType(val wire: String) {
     WIKILINK("wikilink"),

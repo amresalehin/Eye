@@ -7,7 +7,7 @@ import com.amresalehin.emre.ai.indexing.service.IndexingNotificationController
 import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
 import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
 import com.amresalehin.emre.ai.indexing.service.IndexingWakeLockManager
-import com.amresalehin.emre.ai.ocr.vlm.LlamaCppBridge
+import com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope

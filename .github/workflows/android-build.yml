@@ -306,7 +306,7 @@ jobs:
             app/src/main/assets/adblock/brave_default_lists.txt.gz
             ~/.cargo/registry
             ~/.cargo/git
-          key: brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-${{ hashFiles('native/emre-adblock-jni/**', 'scripts/native/build_adblock_android.sh', 'scripts/assets/bundle_adblock_lists.sh') }}
+          key: brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-${{ hashFiles('app/src/main/rust/emre-adblock-jni/**', 'scripts/native/build_adblock_android.sh', 'scripts/assets/bundle_adblock_lists.sh') }}
           restore-keys: |
             brave-adblock-${{ runner.os }}-${{ env.TARGET_ABIS }}-${{ env.NDK_VERSION }}-${{ env.BRAVE_ADBLOCK_VERSION }}-
 

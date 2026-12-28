@@ -511,7 +511,7 @@ fun DownloaderSearchMainPage(
         if (showCleanConfirmDialog) {
             AlertDialog(
                 onDismissRequest = { if (!isCleaningInbox) showCleanConfirmDialog = false },
-                title = { Text("Clean Inbox") },
+                title = { Text("Clear Downloads") },
                 text = {
                     Text("Clear Inbox search history, finished download activity, and in-app browser cache? Your saved media files will not be deleted.")
                 },
@@ -533,7 +533,7 @@ fun DownloaderSearchMainPage(
                                 }
                                 isCleaningInbox = false
                                 showCleanConfirmDialog = false
-                                Toast.makeText(context, "Inbox cache and history cleared", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Downloads cache and history cleared", Toast.LENGTH_SHORT).show()
                             }
                         }
                     ) {

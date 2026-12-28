@@ -16,7 +16,7 @@ import java.nio.LongBuffer
 import java.util.Locale
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.math.exp
-import com.amresalehin.emre.ai.constellation.*
+import com.amresalehin.emre.ai.gallery3d.*
 
 /**
  * AnythingLLM-style on-device Cross-Encoder Reranker (`Xenova/ms-marco-MiniLM-L-6-v2` INT8 ONNX,

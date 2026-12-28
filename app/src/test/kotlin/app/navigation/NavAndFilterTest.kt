@@ -252,7 +252,7 @@ class EmreNavigationAndFilterTest {
         assertEquals(Destination.ALBUMS, controller.current.destination)
 
         controller.openAlbumsFilterShortcut("Constellation")
-        assertEquals(Destination.CONSTELLATION, controller.current.destination)
+        assertEquals(Destination.GALLERY_3D, controller.current.destination)
 
         controller.performBackNavigation()
         assertEquals(Destination.ALBUMS, controller.current.destination)

@@ -248,7 +248,7 @@ fun FileViewerScreen(
                                         com.amresalehin.emre.notes.KnowledgeLinkEvents.notifyChanged()
                                     }
                                 }
-                                com.amresalehin.emre.ai.rag.UnifiedKnowledgeIndexer.indexSingleFileAsync(
+                                com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.indexSingleFileAsync(
                                     context = context.applicationContext,
                                     file = File(entry.path)
                                 )

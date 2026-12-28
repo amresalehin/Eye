@@ -7,7 +7,9 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.amresalehin.emregallery.backup.BackupCollectionsSnapshot
 import com.amresalehin.emregallery.core.catalog.CustomAlbum
 import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -229,44 +231,58 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         return array.toString()
     }
 
-    val customAlbums: Flow<List<CustomAlbum>> = context.galleryDataStore.data.map { prefs ->
-        parseCustomAlbums(prefs[customAlbumsKey])
-    }.distinctUntilChanged()
+    val customAlbums: Flow<List<CustomAlbum>> = context.galleryDataStore.data
+        .map { prefs -> prefs[customAlbumsKey] }
+        .distinctUntilChanged()
+        .map { raw -> parseCustomAlbums(raw) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
-    val customTagsMap: Flow<Map<String, Set<String>>> = context.galleryDataStore.data.map { prefs ->
-        val raw = prefs[mediaTagsKey] ?: "{}"
-        try {
-            val obj = JSONObject(raw)
-            val map = mutableMapOf<String, Set<String>>()
-            for (key in obj.keys()) {
-                val arr = obj.getJSONArray(key)
-                val tags = (0 until arr.length()).map { arr.optString(it, "") }
-                map[key] = MetadataNameNormalizer.normalizeTags(tags).toSet()
-            }
-            map
-        } catch (e: Exception) {
-            emptyMap()
-        }
-    }.distinctUntilChanged()
-
-    val customPeopleMap: Flow<Map<String, Set<String>>> = context.galleryDataStore.data.map { prefs ->
-        val raw = prefs[mediaPeopleKey] ?: "{}"
-        try {
-            val obj = JSONObject(raw)
-            val map = mutableMapOf<String, Set<String>>()
-            for (key in obj.keys()) {
-                val arr = obj.getJSONArray(key)
-                val set = mutableSetOf<String>()
-                for (i in 0 until arr.length()) {
-                    set.add(arr.getString(i))
+    val customTagsMap: Flow<Map<String, Set<String>>> = context.galleryDataStore.data
+        .map { prefs -> prefs[mediaTagsKey] ?: "{}" }
+        .distinctUntilChanged()
+        .map { raw ->
+            try {
+                val obj = JSONObject(raw)
+                val map = HashMap<String, Set<String>>(obj.length())
+                for (key in obj.keys()) {
+                    val arr = obj.getJSONArray(key)
+                    val tags = ArrayList<String>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        tags.add(arr.optString(i, ""))
+                    }
+                    map[key] = MetadataNameNormalizer.normalizeTags(tags).toSet()
                 }
-                map[key] = set
+                map
+            } catch (e: Exception) {
+                emptyMap()
             }
-            map
-        } catch (e: Exception) {
-            emptyMap()
         }
-    }.distinctUntilChanged()
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    val customPeopleMap: Flow<Map<String, Set<String>>> = context.galleryDataStore.data
+        .map { prefs -> prefs[mediaPeopleKey] ?: "{}" }
+        .distinctUntilChanged()
+        .map { raw ->
+            try {
+                val obj = JSONObject(raw)
+                val map = HashMap<String, Set<String>>(obj.length())
+                for (key in obj.keys()) {
+                    val arr = obj.getJSONArray(key)
+                    val set = HashSet<String>(arr.length())
+                    for (i in 0 until arr.length()) {
+                        set.add(arr.getString(i))
+                    }
+                    map[key] = set
+                }
+                map
+            } catch (e: Exception) {
+                emptyMap()
+            }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
 
     suspend fun saveCustomAlbums(albums: List<CustomAlbum>) {
         val encoded = encodeCustomAlbums(albums)
@@ -598,7 +614,80 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         ensureAlbumsAndAddMedia(listOf(albumName), uri)
     }
 
-    suspend fun ensureAlbumsAndAddMedia(albumNames: Collection<String>, uri: String) {
+    /**
+     * Commits batched AI auto-tag and auto-album updates in a single DataStore transaction
+     * so background cloud/local AI indexing does not trigger per-photo DataStore write and
+     * whole-app recomposition storms.
+     */
+    suspend fun applyAiMetadataBatch(
+        tagsByUri: Map<String, Collection<String>>,
+        albumsByUri: Map<String, Collection<String>>
+    ) {
+        if (tagsByUri.isEmpty() && albumsByUri.isEmpty()) return
+        context.galleryDataStore.edit { prefs ->
+            if (tagsByUri.isNotEmpty()) {
+                val raw = prefs[mediaTagsKey] ?: "{}"
+                val obj = try { JSONObject(raw) } catch (e: Exception) { JSONObject() }
+                var tagsChanged = false
+                tagsByUri.forEach { (uri, tags) ->
+                    if (uri.isBlank()) return@forEach
+                    val cleaned = MetadataNameNormalizer.normalizeTags(tags)
+                    if (cleaned.isEmpty()) return@forEach
+                    val arr = obj.optJSONArray(uri) ?: JSONArray()
+                    val rawExisting = (0 until arr.length()).map { arr.optString(it, "") }
+                    val existing = LinkedHashSet(MetadataNameNormalizer.normalizeTags(rawExisting))
+                    existing.addAll(cleaned)
+                    val updated = existing.toList()
+                    if (updated != rawExisting) {
+                        obj.put(uri, JSONArray(updated))
+                        tagsChanged = true
+                    }
+                }
+                if (tagsChanged) {
+                    prefs[mediaTagsKey] = obj.toString()
+                }
+            }
+            if (albumsByUri.isNotEmpty()) {
+                val updated = parseCustomAlbums(prefs[customAlbumsKey]).toMutableList()
+                val indexByLowerName = HashMap<String, Int>(updated.size)
+                updated.forEachIndexed { idx, album ->
+                    indexByLowerName.putIfAbsent(album.name.lowercase(), idx)
+                }
+                var albumsChanged = false
+                albumsByUri.forEach { (uri, albumNames) ->
+                    if (uri.isBlank()) return@forEach
+                    val names = MetadataNameNormalizer.normalizeCollectionNames(albumNames)
+                    if (names.isEmpty()) return@forEach
+                    names.forEach { name ->
+                        val key = name.lowercase()
+                        val existingIndex = indexByLowerName[key]
+                        if (existingIndex != null) {
+                            val existing = updated[existingIndex]
+                            if (uri !in existing.mediaUris) {
+                                updated[existingIndex] = existing.copy(mediaUris = existing.mediaUris + uri)
+                                albumsChanged = true
+                            }
+                        } else {
+                            val newIndex = updated.size
+                            updated += CustomAlbum(
+                                id = UUID.randomUUID().toString(),
+                                name = name,
+                                parentPath = "",
+                                mediaUris = setOf(uri)
+                            )
+                            indexByLowerName[key] = newIndex
+                            albumsChanged = true
+                        }
+                    }
+                }
+                if (albumsChanged) {
+                    prefs[customAlbumsKey] = encodeCustomAlbums(updated)
+                }
+            }
+        }
+    }
+
+        suspend fun ensureAlbumsAndAddMedia(albumNames: Collection<String>, uri: String) {
         if (uri.isBlank()) return
         val names = MetadataNameNormalizer.normalizeCollectionNames(albumNames)
         if (names.isEmpty()) return

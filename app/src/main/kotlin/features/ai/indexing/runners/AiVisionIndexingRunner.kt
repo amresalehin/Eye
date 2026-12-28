@@ -1,6 +1,7 @@
 package com.amresalehin.emregallery.ai.indexing.runners
 
 import android.os.Process
+import android.os.SystemClock
 import android.util.Log
 import com.amresalehin.emregallery.ai.indexing.service.IndexingForegroundService.Companion.TASK_AI
 import com.amresalehin.emregallery.core.preferences.AiFeatureSlot
@@ -14,6 +15,7 @@ import com.amresalehin.emregallery.ai.indexing.service.IndexingRunnerContext
 import com.amresalehin.emregallery.ai.ocr.vlm.LocalVlmVisionAnalyzer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -84,78 +86,108 @@ internal class AiVisionIndexingRunner(
             )
             runnerContext.postProgress(TASK_AI, "AI Vision", "$alreadyDone / ${photos.size}", alreadyDone, photos.size, force = true)
 
-            var completed = alreadyDone
-            for (item in pending) {
-                runnerContext.awaitResume(TASK_AI)
-                currentCoroutineContext().ensureActive()
-                val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
-                runnerContext.updateState(
-                    task = TASK_AI,
-                    processed = completed,
-                    total = photos.size,
-                    failed = failedCount,
-                    currentItemName = itemName,
-                    error = if (failedCount > 0) lastError else null
-                )
-                runnerContext.postProgress(TASK_AI, "AI Vision", "$completed / ${photos.size}", completed, photos.size)
+            val pendingTagsBatch = LinkedHashMap<String, List<String>>()
+            val pendingAlbumsBatch = LinkedHashMap<String, List<String>>()
+            var lastPrefsFlushMs = SystemClock.elapsedRealtime()
+            suspend fun flushAutoMetadataBatch() {
+                if (pendingTagsBatch.isEmpty() && pendingAlbumsBatch.isEmpty()) return
+                val tagsCopy = LinkedHashMap(pendingTagsBatch)
+                val albumsCopy = LinkedHashMap(pendingAlbumsBatch)
+                pendingTagsBatch.clear()
+                pendingAlbumsBatch.clear()
+                lastPrefsFlushMs = SystemClock.elapsedRealtime()
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        prefsRepo.applyAiMetadataBatch(tagsCopy, albumsCopy)
+                    }
+                }.onFailure { Log.w(TAG, "Failed to flush AI auto-tags/albums batch", it) }
+            }
 
-                try {
-                    val result = if (isOnDeviceAiVlm) {
-                        UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+            try {
+                var completed = alreadyDone
+                for ((index, item) in pending.withIndex()) {
+                    if (runnerContext.isPaused(TASK_AI)) {
+                        flushAutoMetadataBatch()
+                    }
+                    runnerContext.awaitResume(TASK_AI)
+                    currentCoroutineContext().ensureActive()
+                    val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
+                    if (index == 0) {
+                        runnerContext.updateState(
+                            task = TASK_AI,
+                            processed = completed,
+                            total = photos.size,
+                            failed = failedCount,
+                            currentItemName = itemName,
+                            error = if (failedCount > 0) lastError else null
+                        )
+                    }
+
+                    try {
+                        val result = if (isOnDeviceAiVlm) {
+                            UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                aiClient.analyzeImage(context = appCtx, mediaUri = item.uri, config = config)
+                            }
+                        } else {
                             aiClient.analyzeImage(context = appCtx, mediaUri = item.uri, config = config)
                         }
-                    } else {
-                        aiClient.analyzeImage(context = appCtx, mediaUri = item.uri, config = config)
-                    }
-                    result.onSuccess { parsed ->
-                        withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
-                        if (config.autoApplyTags && parsed.tags.isNotEmpty()) {
-                            runCatching { prefsRepo.addTagsForMedia(item.uri, parsed.tags) }
-                                .onFailure { Log.w(TAG, "Failed to auto-apply AI tags for ${item.uri}", it) }
+                        result.onSuccess { parsed ->
+                            withContext(Dispatchers.IO) { aiStore.saveAnalysis(parsed) }
+                            if (config.autoApplyTags && parsed.tags.isNotEmpty()) {
+                                pendingTagsBatch[item.uri] = parsed.tags
+                            }
+                            if (config.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
+                                pendingAlbumsBatch[item.uri] = parsed.suggestedCollections
+                            }
+                            completed++
+                            if (failedCount == 0) {
+                                lastError = null
+                            }
+                            val nowMs = SystemClock.elapsedRealtime()
+                            val batchSize = maxOf(pendingTagsBatch.size, pendingAlbumsBatch.size)
+                            if (batchSize >= PREFS_BATCH_SIZE || (batchSize > 0 && nowMs - lastPrefsFlushMs >= PREFS_FLUSH_INTERVAL_MS)) {
+                                flushAutoMetadataBatch()
+                            }
+                        }.onFailure { err ->
+                            failedCount++
+                            val errMsg = err.message ?: "AI analysis failed"
+                            lastError = errMsg
+                            withContext(Dispatchers.IO) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
                         }
-                        if (config.autoOrganizeCollections && parsed.suggestedCollections.isNotEmpty()) {
-                            runCatching { prefsRepo.ensureAlbumsAndAddMedia(parsed.suggestedCollections, item.uri) }
-                                .onFailure { Log.w(TAG, "Failed to auto-organize AI albums for ${item.uri}", it) }
-                        }
-                        completed++
-                        if (failedCount == 0) {
-                            lastError = null
-                        }
-                    }.onFailure { err ->
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) {
                         failedCount++
-                        val errMsg = err.message ?: "AI analysis failed"
+                        val errMsg = e.message ?: "AI analysis failed"
                         lastError = errMsg
                         withContext(Dispatchers.IO) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    failedCount++
-                    val errMsg = e.message ?: "AI analysis failed"
-                    lastError = errMsg
-                    withContext(Dispatchers.IO) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
-                }
 
-                runnerContext.updateState(
-                    task = TASK_AI,
-                    processed = completed,
-                    total = photos.size,
-                    failed = failedCount,
-                    currentItemName = itemName,
-                    error = lastError
-                )
-                val failedSuffix = if (failedCount > 0) " · $failedCount failed" else ""
-                runnerContext.postProgress(
-                    TASK_AI,
-                    "AI Vision",
-                    "$completed / ${photos.size}$failedSuffix",
-                    completed,
-                    photos.size
-                )
-                if (!isOnDeviceAiVlm && config.batchDelayMs > 0L) {
-                    delay(config.batchDelayMs)
+                    runnerContext.updateState(
+                        task = TASK_AI,
+                        processed = completed,
+                        total = photos.size,
+                        failed = failedCount,
+                        currentItemName = itemName,
+                        error = lastError
+                    )
+                    val failedSuffix = if (failedCount > 0) " · $failedCount failed" else ""
+                    runnerContext.postProgress(
+                        TASK_AI,
+                        "AI Vision",
+                        "$completed / ${photos.size}$failedSuffix",
+                        completed,
+                        photos.size
+                    )
+                    if (!isOnDeviceAiVlm && config.batchDelayMs > 0L) {
+                        delay(config.batchDelayMs)
+                    }
+                    yield()
                 }
-                yield()
+            } finally {
+                withContext(NonCancellable) {
+                    flushAutoMetadataBatch()
+                }
             }
         } finally {
             if (isOnDeviceAiVlm) {
@@ -167,5 +199,7 @@ internal class AiVisionIndexingRunner(
 
     companion object {
         private const val TAG = "AiVisionIndexingRunner"
+        private const val PREFS_BATCH_SIZE = 10
+        private const val PREFS_FLUSH_INTERVAL_MS = 5_000L
     }
 }

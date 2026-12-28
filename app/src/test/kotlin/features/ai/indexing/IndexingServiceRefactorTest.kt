@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import kotlinx.coroutines.flow.first
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -128,5 +129,52 @@ class IndexingServiceRefactorTest {
             stage = "verifying"
         )
         assertEquals("Verifying", IndexingNotificationController.formatTaskSnapshotStatus(modelStageSnap))
+    }
+
+    @Test
+    fun stateStore_throttlesSharedPrefsWritesDuringRapidProgressAndFlushesOnCompletion() {
+        val task = IndexingForegroundService.TASK_AI
+        IndexingStateStore.updateState(
+            context = context,
+            task = task,
+            running = true,
+            paused = false,
+            processed = 0,
+            total = 10,
+            error = null
+        )
+        // Rapid mid-run progress updates update in-memory flow immediately without thrashing SharedPreferences
+        IndexingStateStore.updateState(context = context, task = task, processed = 1, total = 10, currentItemName = "p1.jpg")
+        IndexingStateStore.updateState(context = context, task = task, processed = 2, total = 10, currentItemName = "p2.jpg")
+        assertEquals(2, IndexingStateStore.taskStates.value[task]?.processed)
+
+        // Completion flushes immediately to SharedPreferences
+        IndexingStateStore.updateState(context = context, task = task, processed = 10, total = 10, currentItemName = "p10.jpg")
+        val sp = context.getSharedPreferences(IndexingForegroundService.STATE_PREFS, android.content.Context.MODE_PRIVATE)
+        assertEquals(10, sp.getInt("processed_$task", -1))
+
+        // Clean up running state
+        IndexingStateStore.updateState(context = context, task = task, running = false, paused = false, error = null)
+    }
+
+    @Test
+    fun applyAiMetadataBatch_commitsTagsAndAlbumsTogether() = kotlinx.coroutines.runBlocking {
+        val repo = com.amresalehin.emregallery.core.preferences.PreferencesRepository.getInstance(context)
+        repo.applyAiMetadataBatch(
+            tagsByUri = mapOf(
+                "content://batch/1" to listOf("Sunset", "Beach"),
+                "content://batch/2" to listOf("Mountain")
+            ),
+            albumsByUri = mapOf(
+                "content://batch/1" to listOf("Trips"),
+                "content://batch/2" to listOf("Trips", "Nature")
+            )
+        )
+        val tags = repo.customTagsMap.first()
+        val albums = repo.customAlbums.first()
+        assertTrue(tags["content://batch/1"]?.contains("Sunset") == true)
+        assertTrue(tags["content://batch/2"]?.contains("Mountain") == true)
+        val trips = albums.firstOrNull { it.name.equals("Trips", ignoreCase = true) }
+        assertTrue(trips != null && "content://batch/1" in trips.mediaUris && "content://batch/2" in trips.mediaUris)
     }
 }

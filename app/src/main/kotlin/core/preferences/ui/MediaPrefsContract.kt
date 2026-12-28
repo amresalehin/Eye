@@ -42,6 +42,7 @@ interface MediaCollectionsPreferencesContract {
     suspend fun deleteTagPath(path: String, includeDescendants: Boolean = true)
     suspend fun ensureAlbumAndAddMedia(albumName: String, uri: String)
     suspend fun ensureAlbumsAndAddMedia(albumNames: Collection<String>, uri: String)
+    suspend fun applyAiMetadataBatch(tagsByUri: Map<String, Collection<String>>, albumsByUri: Map<String, Collection<String>>)
     suspend fun addPersonForMedia(uri: String, person: String)
 }
 
@@ -85,5 +86,6 @@ internal class MediaCollectionsPreferencesAdapter(
     override suspend fun deleteTagPath(path: String, includeDescendants: Boolean) = mediaPrefs.deleteTagPath(path, includeDescendants)
     override suspend fun ensureAlbumAndAddMedia(albumName: String, uri: String) = mediaPrefs.ensureAlbumAndAddMedia(albumName, uri)
     override suspend fun ensureAlbumsAndAddMedia(albumNames: Collection<String>, uri: String) = mediaPrefs.ensureAlbumsAndAddMedia(albumNames, uri)
+    override suspend fun applyAiMetadataBatch(tagsByUri: Map<String, Collection<String>>, albumsByUri: Map<String, Collection<String>>) = mediaPrefs.applyAiMetadataBatch(tagsByUri, albumsByUri)
     override suspend fun addPersonForMedia(uri: String, person: String) = mediaPrefs.addPersonForMedia(uri, person)
 }

@@ -130,7 +130,22 @@ fun BookmarkIndexingCard(
     var counts by remember { mutableStateOf(BookmarkIndexingCounts()) }
     var isAiReady by remember { mutableStateOf(false) }
 
-    LaunchedEffect(context, clipsVersion, restoreVersion, refreshTrigger, bookmarkTask?.running, bookmarkTask?.processed) {
+    LaunchedEffect(context, restoreVersion, refreshTrigger, isTaskActive) {
+        counts = withContext(Dispatchers.IO) {
+            val clips = runCatching { WebClipperEngine.listClips(context) }
+                .getOrDefault(emptyList())
+                .filter { WebClipperEngine.isClipEligibleForAiEnrichment(it) }
+            val enriched = clips.count { WebClipperEngine.isClipAiEnriched(it) }
+            BookmarkIndexingCounts(
+                totalBookmarks = clips.size,
+                enrichedBookmarks = enriched
+            )
+        }
+    }
+    LaunchedEffect(context, clipsVersion, isTaskActive) {
+        // While cloud/local enrichment is actively running, liveTotal/liveProcessed come from bookmarkTask;
+        // avoid re-reading every bookmark file from disk on every single clip.
+        if (isTaskActive) return@LaunchedEffect
         counts = withContext(Dispatchers.IO) {
             val clips = runCatching { WebClipperEngine.listClips(context) }
                 .getOrDefault(emptyList())

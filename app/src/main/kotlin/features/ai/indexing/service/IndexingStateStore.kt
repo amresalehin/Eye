@@ -1,6 +1,8 @@
 package com.amresalehin.emregallery.ai.indexing.service
 
 import android.content.Context
+import android.os.SystemClock
+import java.util.concurrent.ConcurrentHashMap
 import com.amresalehin.emregallery.people.engine.FaceProcessingCoordinator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +51,8 @@ object IndexingStateStore {
     )
 
     private val taskPrefsLock = Any()
+    private const val PROGRESS_PREFS_PERSIST_INTERVAL_MS = 2_000L
+    private val lastPrefsPersistMsByTask = ConcurrentHashMap<String, Long>()
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(IndexingForegroundService.STATE_PREFS, Context.MODE_PRIVATE)
@@ -95,10 +99,14 @@ object IndexingStateStore {
         val sp = prefs(context)
         val keepError = error === KEEP_ERROR
         val effectiveTask = task ?: sp.getString(IndexingForegroundService.KEY_TASK, "") ?: ""
+        var prevSnapshot: IndexingTaskSnapshot? = null
+        var nextSnapshot: IndexingTaskSnapshot? = null
+        var stateChanged = false
         if (effectiveTask.isNotBlank()) {
             _taskStates.update { current ->
                 val prev = current[effectiveTask] ?: IndexingTaskSnapshot(task = effectiveTask)
-                current + (effectiveTask to prev.copy(
+                prevSnapshot = prev
+                val updated = prev.copy(
                     running = running ?: prev.running,
                     paused = paused ?: prev.paused,
                     processed = processed ?: prev.processed,
@@ -126,51 +134,85 @@ object IndexingStateStore {
                     clusteringProcessed = clusteringProcessed ?: prev.clusteringProcessed,
                     clusteringTotal = clusteringTotal ?: prev.clusteringTotal,
                     error = if (keepError) prev.error else error
-                ))
+                )
+                nextSnapshot = updated
+                if (updated == prev && current.containsKey(effectiveTask)) {
+                    current
+                } else {
+                    stateChanged = true
+                    current + (effectiveTask to updated)
+                }
             }
         }
         val activeSnapshots = _taskStates.value.values.filter { it.running }
         val aggregateRunning = activeSnapshots.isNotEmpty()
         val aggregatePaused = aggregateRunning && activeSnapshots.all { it.paused }
-        sp.edit().apply {
-            if (task != null) putString(IndexingForegroundService.KEY_TASK, task)
-            putBoolean(IndexingForegroundService.KEY_RUNNING, aggregateRunning)
-            putBoolean(IndexingForegroundService.KEY_PAUSED, aggregatePaused)
+
+        val lifecycleChanged = prevSnapshot == null || nextSnapshot == null ||
+            prevSnapshot!!.running != nextSnapshot!!.running ||
+            prevSnapshot!!.paused != nextSnapshot!!.paused ||
+            prevSnapshot!!.stage != nextSnapshot!!.stage ||
+            (!keepError && prevSnapshot!!.error != nextSnapshot!!.error)
+        val completedNow = nextSnapshot != null && nextSnapshot!!.total > 0 && nextSnapshot!!.processed >= nextSnapshot!!.total
+        val nowMs = SystemClock.elapsedRealtime()
+        val lastPersistMs = if (effectiveTask.isNotBlank()) lastPrefsPersistMsByTask[effectiveTask] ?: 0L else 0L
+        val shouldPersistPrefs = effectiveTask.isBlank() ||
+            lifecycleChanged ||
+            completedNow ||
+            lastPersistMs == 0L ||
+            (nowMs - lastPersistMs) >= PROGRESS_PREFS_PERSIST_INTERVAL_MS
+
+        if (shouldPersistPrefs) {
             if (effectiveTask.isNotBlank()) {
-                if (running != null) putBoolean("running_$effectiveTask", running)
-                if (paused != null) putBoolean("paused_$effectiveTask", paused)
-                if (processed != null) putInt("processed_$effectiveTask", processed)
-                if (total != null) putInt("total_$effectiveTask", total)
-                if (!keepError) putString("error_$effectiveTask", error)
+                lastPrefsPersistMsByTask[effectiveTask] = nowMs
             }
-            if (processed != null) putInt(IndexingForegroundService.KEY_PROCESSED, processed)
-            if (total != null) putInt(IndexingForegroundService.KEY_TOTAL, total)
-            if (faces != null) putInt(IndexingForegroundService.KEY_FACES, faces)
-            if (failed != null) putInt(IndexingForegroundService.KEY_FAILED, failed)
-            if (photosWithFaces != null) putInt(IndexingForegroundService.KEY_PHOTOS_WITH_FACES, photosWithFaces)
-            if (stage != null) putString(IndexingForegroundService.KEY_STAGE, stage)
-            if (bytes != null) putLong(IndexingForegroundService.KEY_BYTES, bytes)
-            if (bytesTotal != null) putLong(IndexingForegroundService.KEY_BYTES_TOTAL, bytesTotal)
-            if (speed != null) putLong(IndexingForegroundService.KEY_SPEED, speed)
-            if (eta != null) putLong(IndexingForegroundService.KEY_ETA, eta)
-            if (engineId != null) putString(IndexingForegroundService.KEY_ENGINE_ID, engineId)
-            if (currentItemName != null) putString(IndexingForegroundService.KEY_CURRENT_ITEM_NAME, currentItemName)
-            if (currentItemStatus != null) putString(IndexingForegroundService.KEY_CURRENT_ITEM_STATUS, currentItemStatus)
-            if (groupingStatus != null) putString(IndexingForegroundService.KEY_GROUPING_STATUS, groupingStatus)
-            if (detectionState != null) putString(IndexingForegroundService.KEY_DETECTION_STATE, detectionState)
-            if (detectionProcessed != null) putInt(IndexingForegroundService.KEY_DETECTION_PROCESSED, detectionProcessed)
-            if (detectionTotal != null) putInt(IndexingForegroundService.KEY_DETECTION_TOTAL, detectionTotal)
-            if (embeddingState != null) putString(IndexingForegroundService.KEY_EMBEDDING_STATE, embeddingState)
-            if (embeddingProcessed != null) putInt(IndexingForegroundService.KEY_EMBEDDING_PROCESSED, embeddingProcessed)
-            if (embeddingTotal != null) putInt(IndexingForegroundService.KEY_EMBEDDING_TOTAL, embeddingTotal)
-            if (clusteringState != null) putString(IndexingForegroundService.KEY_CLUSTERING_STATE, clusteringState)
-            if (clusteringProcessed != null) putInt(IndexingForegroundService.KEY_CLUSTERING_PROCESSED, clusteringProcessed)
-            if (clusteringTotal != null) putInt(IndexingForegroundService.KEY_CLUSTERING_TOTAL, clusteringTotal)
-            if (!keepError) putString(IndexingForegroundService.KEY_ERROR, error)
-            apply()
+            sp.edit().apply {
+                if (task != null) putString(IndexingForegroundService.KEY_TASK, task)
+                putBoolean(IndexingForegroundService.KEY_RUNNING, aggregateRunning)
+                putBoolean(IndexingForegroundService.KEY_PAUSED, aggregatePaused)
+                if (effectiveTask.isNotBlank()) {
+                    if (running != null) putBoolean("running_$effectiveTask", running)
+                    if (paused != null) putBoolean("paused_$effectiveTask", paused)
+                    if (processed != null) putInt("processed_$effectiveTask", processed)
+                    if (total != null) putInt("total_$effectiveTask", total)
+                    if (!keepError) putString("error_$effectiveTask", error)
+                }
+                if (processed != null) putInt(IndexingForegroundService.KEY_PROCESSED, processed)
+                if (total != null) putInt(IndexingForegroundService.KEY_TOTAL, total)
+                if (faces != null) putInt(IndexingForegroundService.KEY_FACES, faces)
+                if (failed != null) putInt(IndexingForegroundService.KEY_FAILED, failed)
+                if (photosWithFaces != null) putInt(IndexingForegroundService.KEY_PHOTOS_WITH_FACES, photosWithFaces)
+                if (stage != null) putString(IndexingForegroundService.KEY_STAGE, stage)
+                if (bytes != null) putLong(IndexingForegroundService.KEY_BYTES, bytes)
+                if (bytesTotal != null) putLong(IndexingForegroundService.KEY_BYTES_TOTAL, bytesTotal)
+                if (speed != null) putLong(IndexingForegroundService.KEY_SPEED, speed)
+                if (eta != null) putLong(IndexingForegroundService.KEY_ETA, eta)
+                if (engineId != null) putString(IndexingForegroundService.KEY_ENGINE_ID, engineId)
+                if (currentItemName != null) putString(IndexingForegroundService.KEY_CURRENT_ITEM_NAME, currentItemName)
+                if (currentItemStatus != null) putString(IndexingForegroundService.KEY_CURRENT_ITEM_STATUS, currentItemStatus)
+                if (groupingStatus != null) putString(IndexingForegroundService.KEY_GROUPING_STATUS, groupingStatus)
+                if (detectionState != null) putString(IndexingForegroundService.KEY_DETECTION_STATE, detectionState)
+                if (detectionProcessed != null) putInt(IndexingForegroundService.KEY_DETECTION_PROCESSED, detectionProcessed)
+                if (detectionTotal != null) putInt(IndexingForegroundService.KEY_DETECTION_TOTAL, detectionTotal)
+                if (embeddingState != null) putString(IndexingForegroundService.KEY_EMBEDDING_STATE, embeddingState)
+                if (embeddingProcessed != null) putInt(IndexingForegroundService.KEY_EMBEDDING_PROCESSED, embeddingProcessed)
+                if (embeddingTotal != null) putInt(IndexingForegroundService.KEY_EMBEDDING_TOTAL, embeddingTotal)
+                if (clusteringState != null) putString(IndexingForegroundService.KEY_CLUSTERING_STATE, clusteringState)
+                if (clusteringProcessed != null) putInt(IndexingForegroundService.KEY_CLUSTERING_PROCESSED, clusteringProcessed)
+                if (clusteringTotal != null) putInt(IndexingForegroundService.KEY_CLUSTERING_TOTAL, clusteringTotal)
+                if (!keepError) putString(IndexingForegroundService.KEY_ERROR, error)
+                apply()
+            }
         }
-        _stateVersion.update { it + 1L }
-        FaceProcessingCoordinator.refreshState()
+        if (stateChanged || lifecycleChanged) {
+            _stateVersion.update { it + 1L }
+        }
+        if (effectiveTask == IndexingForegroundService.TASK_FACE ||
+            effectiveTask == IndexingForegroundService.TASK_MODEL ||
+            lifecycleChanged
+        ) {
+            FaceProcessingCoordinator.refreshState()
+        }
         return aggregateRunning && !aggregatePaused
     }
 

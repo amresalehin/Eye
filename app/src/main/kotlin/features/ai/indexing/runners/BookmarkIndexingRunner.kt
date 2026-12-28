@@ -59,20 +59,22 @@ internal class BookmarkIndexingRunner(
         )
         runnerContext.postProgress(TASK_BOOKMARKS, "Bookmarks", "$processed / $totalClips", processed, totalClips, force = true)
 
-        for (clip in targets) {
+        for ((index, clip) in targets.withIndex()) {
             runnerContext.awaitResume(TASK_BOOKMARKS)
             currentCoroutineContext().ensureActive()
-            runnerContext.updateState(
-                task = TASK_BOOKMARKS,
-                running = true,
-                paused = runnerContext.isPaused(TASK_BOOKMARKS),
-                processed = processed,
-                total = totalClips,
-                failed = failed,
-                currentItemName = clip.title,
-                currentItemStatus = "Enriching…",
-                error = null
-            )
+            if (index == 0) {
+                runnerContext.updateState(
+                    task = TASK_BOOKMARKS,
+                    running = true,
+                    paused = runnerContext.isPaused(TASK_BOOKMARKS),
+                    processed = processed,
+                    total = totalClips,
+                    failed = failed,
+                    currentItemName = clip.title,
+                    currentItemStatus = "Enriching…",
+                    error = null
+                )
+            }
             val outcome = WebClipperEngine.enrichClipWithAiDetailed(appCtx, clip)
             if (outcome is WebClipperEngine.AiEnrichmentOutcome.Failure) {
                 failed++

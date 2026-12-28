@@ -111,16 +111,7 @@ fun AiIndexingCard(
     val progress = if (aiTotalPhotos > 0) (aiState.processed.toFloat() / aiTotalPhotos).coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(targetValue = progress, label = "ai_progress")
     val percent = (progress * 100f).roundToInt()
-    val skeletonAlpha by rememberInfiniteTransition(label = "ai_model_skeleton")
-        .animateFloat(
-            initialValue = 0.35f,
-            targetValue = 0.75f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "ai_model_skeleton_alpha"
-        )
+
 
     var expanded by rememberSaveable { mutableStateOf(false) }
     val isRunning = aiState.isRunning && !aiState.isPaused
@@ -577,27 +568,7 @@ fun AiIndexingCard(
                                     .height(44.dp)
                             ) {
                                 if (!aiState.providersLoaded) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(3.dp)
-                                            .testTag("ai_vision_model_selector_skeleton"),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        listOf(76.dp, 94.dp, 68.dp).forEachIndexed { index, width ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(width)
-                                                    .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(20.dp))
-                                                    .background(
-                                                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = skeletonAlpha)
-                                                    )
-                                                    .testTag("ai_vision_model_skeleton_$index")
-                                            )
-                                        }
-                                    }
+                                    AiModelSelectorSkeleton()
                                 } else {
                                     CenteredScrollablePillRow(
                                         modifier = Modifier
@@ -827,6 +798,41 @@ private fun AiFolderChip(
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AiModelSelectorSkeleton() {
+    val skeletonAlpha by rememberInfiniteTransition(label = "ai_model_skeleton")
+        .animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ai_model_skeleton_alpha"
+        )
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(3.dp)
+            .testTag("ai_vision_model_selector_skeleton"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf(76.dp, 94.dp, 68.dp).forEachIndexed { index, width ->
+            Box(
+                modifier = Modifier
+                    .width(width)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = skeletonAlpha)
+                    )
+                    .testTag("ai_vision_model_skeleton_$index")
             )
         }
     }

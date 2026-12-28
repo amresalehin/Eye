@@ -464,13 +464,22 @@ fun HomeScreen(
         if (!isCollectionMediaView) return@LaunchedEffect
         coroutineScope {
             launch {
-                com.amresalehin.emregallery.ai.settings.AiStoreEvents.updates.collect { collectionIndexTick++ }
+                com.amresalehin.emregallery.ai.settings.AiStoreEvents.updates.conflate().collect {
+                    collectionIndexTick++
+                    kotlinx.coroutines.delay(600L)
+                }
             }
             launch {
-                com.amresalehin.emregallery.people.data.FaceStoreEvents.peopleUpdates.collect { collectionIndexTick++ }
+                com.amresalehin.emregallery.people.data.FaceStoreEvents.peopleUpdates.conflate().collect {
+                    collectionIndexTick++
+                    kotlinx.coroutines.delay(600L)
+                }
             }
             launch {
-                com.amresalehin.emregallery.people.data.FaceStoreEvents.mediaUpdates.collect { collectionIndexTick++ }
+                com.amresalehin.emregallery.people.data.FaceStoreEvents.mediaUpdates.conflate().collect {
+                    collectionIndexTick++
+                    kotlinx.coroutines.delay(600L)
+                }
             }
             launch {
                 var first = true
@@ -479,6 +488,7 @@ fun HomeScreen(
                         first = false
                     } else {
                         collectionIndexTick++
+                        kotlinx.coroutines.delay(600L)
                     }
                 }
             }

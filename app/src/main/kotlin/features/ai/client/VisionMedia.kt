@@ -8,10 +8,12 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.MediaStore
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import com.amresalehin.emregallery.core.preferences.AiConfig
+import com.amresalehin.emregallery.core.ui.UiResponsivenessCoordinator
 import com.amresalehin.emregallery.core.preferences.isLocalEndpoint
 import com.amresalehin.emregallery.gallery.map.PhotoMapLocationCache
 import com.amresalehin.emregallery.people.data.FaceClusterStore
@@ -79,12 +81,16 @@ internal object CustomAiVisionMediaSupport {
             if (config.strictLocalOnly && !isLocalEndpoint(config.normalizedBaseUrl)) {
                 error("Strict local-only mode is enabled.")
             }
-            val jpegBase64 = encodeImageToJpegBase64(
-                context = context,
-                uriString = mediaUri,
-                maxDimension = config.analysisImageMaxDimension,
-                jpegQuality = config.analysisImageJpegQuality
-            )
+            UiResponsivenessCoordinator.awaitUiIdle()
+            val jpegBase64 = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+                encodeImageToJpegBase64(
+                    context = context,
+                    uriString = mediaUri,
+                    maxDimension = config.analysisImageMaxDimension,
+                    jpegQuality = config.analysisImageJpegQuality
+                )
+            }
                 ?: error("Could not decode image for AI analysis.")
             val adapter = CustomAiProtocolAdapters.selectAdapter(config.normalizedBaseUrl, config.protocolOverride)
             val rawResponse = CustomAiProtocolAdapters.executePrompt(
@@ -379,7 +385,7 @@ internal object CustomAiVisionMediaSupport {
             ?: relativePath?.takeIf { it.isNotBlank() }?.trimEnd('/')?.let { "$it/$fileName" }
             ?: "Not available"
 
-        val exifDateTime = readExifDateTime(context, uri)
+        val exifDateTime = if (dateTakenMillis > 0L) null else readExifDateTime(context, uri)
         val fileModifiedMillis = localFile?.lastModified()?.takeIf { it > 0L } ?: 0L
         val (timestamp, timestampSource) = when {
             dateTakenMillis > 0L -> dateTakenMillis to "capture time"

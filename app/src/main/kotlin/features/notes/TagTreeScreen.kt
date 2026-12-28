@@ -61,6 +61,7 @@ import com.amresalehin.emregallery.core.catalog.MediaItem
 import com.amresalehin.emregallery.core.catalog.MetadataNameNormalizer
 import com.amresalehin.emregallery.core.catalog.RandomSortOrder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -335,8 +336,9 @@ fun TagTreeScreen(
     }
 
     LaunchedEffect(Unit) {
-        AiStoreEvents.updates.collect {
+        AiStoreEvents.updates.conflate().collect {
             aiReloadNonce += 1
+            kotlinx.coroutines.delay(600L)
         }
     }
 

@@ -68,6 +68,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -2774,14 +2775,26 @@ private fun PersonDetailView(
     }
 
     if (showWithPeopleDialog) {
+        var withQuery by remember(person.id) { mutableStateOf("") }
         val coCountById = remember(coAppearances) {
             coAppearances.associate { it.person.id to it.sharedPhotoCount }
         }
         val orderedOtherPeople = remember(allPeople, coAppearances, person.id) {
-            val coIds = coAppearances.mapTo(LinkedHashSet()) { it.person.id }
-            val topCo = coAppearances.map { it.person }
+            val topCo = coAppearances.map { it.person }.filter { it.id != person.id }
+            val coIds = topCo.mapTo(LinkedHashSet()) { it.id }
             val rest = allPeople.filter { it.id != person.id && it.id !in coIds }
-            topCo + rest
+            (topCo + rest).distinctBy { it.id }
+        }
+        val filteredOtherPeople = remember(orderedOtherPeople, withQuery) {
+            val q = withQuery.trim()
+            if (q.isEmpty()) {
+                orderedOtherPeople
+            } else {
+                orderedOtherPeople.filter { other ->
+                    val name = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
+                    name.contains(q, ignoreCase = true)
+                }
+            }
         }
         AlertDialog(
             onDismissRequest = { showWithPeopleDialog = false },
@@ -2789,9 +2802,16 @@ private fun PersonDetailView(
             title = { Text("With", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (orderedOtherPeople.size > 6) {
+                        PeopleSheetSearchField(
+                            value = withQuery,
+                            onValueChange = { withQuery = it },
+                            placeholder = "Filter people"
+                        )
+                    }
                     if (selectedCoPersonIds.isNotEmpty()) {
                         PeopleMinimalPill(
                             label = "Just us",
@@ -2799,59 +2819,82 @@ private fun PersonDetailView(
                             onClick = { exactComboOnly = !exactComboOnly }
                         )
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        orderedOtherPeople.forEach { other ->
-                            val isSelected = other.id in selectedCoPersonIds
-                            val baseName = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
-                            val sharedCount = coCountById[other.id]
-                            val label = if (sharedCount != null) "$baseName ($sharedCount)" else baseName
-                            val pillBg = if (isSelected) {
-                                MaterialTheme.colorScheme.inverseSurface
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            }
-                            val pillFg = if (isSelected) {
-                                MaterialTheme.colorScheme.inverseOnSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = pillBg,
-                                contentColor = pillFg,
-                                modifier = Modifier.clickable {
-                                    selectedCoPersonIds = if (isSelected) {
-                                        selectedCoPersonIds - other.id
-                                    } else {
-                                        selectedCoPersonIds + other.id
-                                    }
-                                    if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
+                    if (filteredOtherPeople.isEmpty()) {
+                        Text(
+                            text = "No matching people",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(filteredOtherPeople, key = { it.id }) { other ->
+                                val isSelected = other.id in selectedCoPersonIds
+                                val baseName = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
+                                val sharedCount = coCountById[other.id]
+                                val label = if (sharedCount != null) "$baseName ($sharedCount)" else baseName
+                                val pillBg = if (isSelected) {
+                                    MaterialTheme.colorScheme.inverseSurface
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
                                 }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                val pillFg = if (isSelected) {
+                                    MaterialTheme.colorScheme.inverseOnSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = pillBg,
+                                    contentColor = pillFg,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedCoPersonIds = if (isSelected) {
+                                                selectedCoPersonIds - other.id
+                                            } else {
+                                                selectedCoPersonIds + other.id
+                                            }
+                                            if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
+                                        }
                                 ) {
-                                    PeopleFaceThumbnail(
-                                        mediaUri = other.portraitUri,
-                                        faceIndex = other.portraitFaceIndex,
-                                        engineId = other.engineId,
-                                        bounds = other.portraitBounds,
-                                        fallbackText = baseName,
+                                    Row(
                                         modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                            .fillMaxWidth()
+                                            .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        PeopleFaceThumbnail(
+                                            mediaUri = other.portraitUri,
+                                            faceIndex = other.portraitFaceIndex,
+                                            engineId = other.engineId,
+                                            bounds = other.portraitBounds,
+                                            fallbackText = baseName,
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                        )
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = "Selected",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

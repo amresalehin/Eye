@@ -38,7 +38,7 @@ internal object WebClipperMediaBookmarkService {
         var autoArchive = false
         for (rule in settings.rules) {
             if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
-            if (WebClipperSettingsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "note")) {
+            if (WebClipperRulesAndListsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "note")) {
                 rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
                 rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
                 if (rule.autoPin) autoPin = true
@@ -136,7 +136,7 @@ internal object WebClipperMediaBookmarkService {
 
         for (rule in settings.rules) {
             if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
-            if (WebClipperSettingsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "image")) {
+            if (WebClipperRulesAndListsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "image")) {
                 rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
                 rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
                 if (rule.autoPin) autoPin = true
@@ -234,7 +234,7 @@ internal object WebClipperMediaBookmarkService {
 
         for (rule in settings.rules) {
             if (rule.trigger != WebClipRuleTrigger.ON_SAVE) continue
-            if (WebClipperSettingsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "pdf")) {
+            if (WebClipperRulesAndListsStore.ruleMatchesValues(rule, null, effectiveTitle, mergedTags, "pdf")) {
                 rule.addTags.mapNotNull { TagSpacesSidecarCodec.sanitizeTagTitle(it) }.forEach { mergedTags.add(it) }
                 rule.addToListId?.takeIf { it.isNotBlank() }?.let { mergedLists.add(it) }
                 if (rule.autoPin) autoPin = true

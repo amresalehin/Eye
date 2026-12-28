@@ -9,23 +9,12 @@ import java.io.File
 import java.net.InetAddress
 
 /**
- * Public facade for Emre's Web Clipper & Read-It-Later engine.
- *
- * Delegates to focused internal collaborators in this package:
- * - [WebClipperModels.kt] — public enums, records, settings, and result types
- * - [WebClipperNetworkGuard] — SSRF-safe DNS/HTTP clients, URL canonicalization, and text utilities
- * - [WebClipperDomExtractor] — DOM-to-Markdown JS extractor, HTML parsing, and preview fallbacks
- * - [WebClipperSettingsStore] — preferences, vault config sync, rules, lists, and smart lists
- * - [WebClipperStorageDao] — clip file storage, in-memory cache, metadata mutations, highlights, and trash
- * - [WebClipperIngestionService] — durable URL clipping, screenshot capture, and extracted clip persistence
- * - [WebClipperMediaBookmarkService] — quick-note, image (OCR), and PDF bookmark saving
- * - [WebClipperImportExportService] — Netscape HTML import/export, highlights export, tag tidying, Wayback & GitHub enrichment
- * - [WebClipperSearchService] — full-text and hybrid semantic clip search
- * - [WebClipperAiEnricher] — AI bookmark enrichment prompt building, JSON repair/parsing, and cloud/local execution
+ * Thin public facade for Emre's Web Clipper & Read-It-Later engine.
+ * Preserves 100% API compatibility while delegating to focused internal modules in this package.
  */
 object WebClipperEngine {
 
-    const val DOM_MARKDOWN_EXTRACTOR_JS: String = WebClipperDomExtractor.DOM_MARKDOWN_EXTRACTOR_JS
+    const val DOM_MARKDOWN_EXTRACTOR_JS: String = WebClipperDomScript.DOM_MARKDOWN_EXTRACTOR_JS
 
     val settingsFlow: StateFlow<WebClipperSettings>
         get() = WebClipperSettingsStore.settingsFlow
@@ -140,7 +129,7 @@ object WebClipperEngine {
         autoArchive: Boolean = false,
         saveOfflineArchive: Boolean = false
     ) =
-        WebClipperSettingsStore.addRule(context, urlContains, tags, autoPin, trigger, titleContains, hasTag, clipTypeFilter, addToListId, autoArchive, saveOfflineArchive)
+        WebClipperRulesAndListsStore.addRule(context, urlContains, tags, autoPin, trigger, titleContains, hasTag, clipTypeFilter, addToListId, autoArchive, saveOfflineArchive)
 
     fun updateRule(
         context: Context,
@@ -156,25 +145,25 @@ object WebClipperEngine {
         autoArchive: Boolean = false,
         saveOfflineArchive: Boolean = false
     ) =
-        WebClipperSettingsStore.updateRule(context, ruleId, urlContains, tags, autoPin, trigger, titleContains, hasTag, clipTypeFilter, addToListId, autoArchive, saveOfflineArchive)
+        WebClipperRulesAndListsStore.updateRule(context, ruleId, urlContains, tags, autoPin, trigger, titleContains, hasTag, clipTypeFilter, addToListId, autoArchive, saveOfflineArchive)
 
     fun deleteRule(context: Context, ruleId: String) =
-        WebClipperSettingsStore.deleteRule(context, ruleId)
+        WebClipperRulesAndListsStore.deleteRule(context, ruleId)
 
     fun addList(context: Context, name: String, parentId: String? = null): BookmarkList? =
-        WebClipperSettingsStore.addList(context, name, parentId)
+        WebClipperRulesAndListsStore.addList(context, name, parentId)
 
     fun updateList(context: Context, listId: String, newName: String, newParentId: String? = null): BookmarkList? =
-        WebClipperSettingsStore.updateList(context, listId, newName, newParentId)
+        WebClipperRulesAndListsStore.updateList(context, listId, newName, newParentId)
 
     fun deleteList(context: Context, listId: String) =
-        WebClipperSettingsStore.deleteList(context, listId)
+        WebClipperRulesAndListsStore.deleteList(context, listId)
 
     fun collectListAndDescendantIds(lists: List<BookmarkList>, rootId: String): Set<String> =
-        WebClipperSettingsStore.collectListAndDescendantIds(lists, rootId)
+        WebClipperRulesAndListsStore.collectListAndDescendantIds(lists, rootId)
 
     fun formatListDisplayPath(lists: List<BookmarkList>, listId: String): String =
-        WebClipperSettingsStore.formatListDisplayPath(lists, listId)
+        WebClipperRulesAndListsStore.formatListDisplayPath(lists, listId)
 
     fun addSmartList(
         context: Context,
@@ -186,7 +175,7 @@ object WebClipperEngine {
         pinnedOnly: Boolean = false,
         maxReadingMinutes: Int? = null
     ): SmartBookmarkList? =
-        WebClipperSettingsStore.addSmartList(context, name, query, tag, clipType, unreadOnly, pinnedOnly, maxReadingMinutes)
+        WebClipperRulesAndListsStore.addSmartList(context, name, query, tag, clipType, unreadOnly, pinnedOnly, maxReadingMinutes)
 
     fun updateSmartList(
         context: Context,
@@ -199,49 +188,49 @@ object WebClipperEngine {
         pinnedOnly: Boolean = false,
         maxReadingMinutes: Int? = null
     ): SmartBookmarkList? =
-        WebClipperSettingsStore.updateSmartList(context, smartListId, name, query, tag, clipType, unreadOnly, pinnedOnly, maxReadingMinutes)
+        WebClipperRulesAndListsStore.updateSmartList(context, smartListId, name, query, tag, clipType, unreadOnly, pinnedOnly, maxReadingMinutes)
 
     fun deleteSmartList(context: Context, smartListId: String) =
-        WebClipperSettingsStore.deleteSmartList(context, smartListId)
+        WebClipperRulesAndListsStore.deleteSmartList(context, smartListId)
 
     fun matchesSmartList(clip: WebClipRecord, smart: SmartBookmarkList): Boolean =
-        WebClipperSettingsStore.matchesSmartList(clip, smart)
+        WebClipperRulesAndListsStore.matchesSmartList(clip, smart)
 
     fun setClipLists(context: Context, file: File, listIds: List<String>): WebClipRecord? =
-        WebClipperStorageDao.setClipLists(context, file, listIds)
+        WebClipperMetadataMutator.setClipLists(context, file, listIds)
 
     fun findClipByCanonicalUrlCached(context: Context, canonicalUrl: String): File? =
         WebClipperStorageDao.findClipByCanonicalUrlCached(context, canonicalUrl)
 
     fun togglePin(context: Context, file: File): WebClipRecord? =
-        WebClipperStorageDao.togglePin(context, file)
+        WebClipperMetadataMutator.togglePin(context, file)
 
     fun toggleArchive(context: Context, file: File): WebClipRecord? =
-        WebClipperStorageDao.toggleArchive(context, file)
+        WebClipperMetadataMutator.toggleArchive(context, file)
 
     fun toggleRead(context: Context, file: File): WebClipRecord? =
-        WebClipperStorageDao.toggleRead(context, file)
+        WebClipperMetadataMutator.toggleRead(context, file)
 
     fun markRead(context: Context, file: File, isRead: Boolean): WebClipRecord? =
-        WebClipperStorageDao.markRead(context, file, isRead)
+        WebClipperMetadataMutator.markRead(context, file, isRead)
 
     fun updateReadingProgress(context: Context, file: File, progress: Float): WebClipRecord? =
-        WebClipperStorageDao.updateReadingProgress(context, file, progress)
+        WebClipperMetadataMutator.updateReadingProgress(context, file, progress)
 
     fun bulkMarkRead(context: Context, files: List<File>, isRead: Boolean) =
-        WebClipperStorageDao.bulkMarkRead(context, files, isRead)
+        WebClipperMetadataMutator.bulkMarkRead(context, files, isRead)
 
     fun renameTag(context: Context, oldTag: String, newTag: String): Int =
-        WebClipperStorageDao.renameTag(context, oldTag, newTag)
+        WebClipperMetadataMutator.renameTag(context, oldTag, newTag)
 
     fun deleteTag(context: Context, tagPath: String, includeChildren: Boolean = true): Int =
-        WebClipperStorageDao.deleteTag(context, tagPath, includeChildren)
+        WebClipperMetadataMutator.deleteTag(context, tagPath, includeChildren)
 
     fun bulkAddTags(context: Context, files: List<File>, tagsToAdd: List<String>) =
-        WebClipperStorageDao.bulkAddTags(context, files, tagsToAdd)
+        WebClipperMetadataMutator.bulkAddTags(context, files, tagsToAdd)
 
     fun updateTags(context: Context, file: File, tags: List<String>): WebClipRecord? =
-        WebClipperStorageDao.updateTags(context, file, tags)
+        WebClipperMetadataMutator.updateTags(context, file, tags)
 
     fun addHighlight(
         context: Context,
@@ -250,13 +239,13 @@ object WebClipperEngine {
         note: String? = null,
         color: String = "yellow"
     ): WebClipRecord? =
-        WebClipperStorageDao.addHighlight(context, file, highlightText, note, color)
+        WebClipperMetadataMutator.addHighlight(context, file, highlightText, note, color)
 
     fun updatePersonalNote(context: Context, file: File, note: String): WebClipRecord? =
-        WebClipperStorageDao.updatePersonalNote(context, file, note)
+        WebClipperMetadataMutator.updatePersonalNote(context, file, note)
 
     fun listAllHighlights(context: Context): List<ClipHighlight> =
-        WebClipperStorageDao.listAllHighlights(context)
+        WebClipperMetadataMutator.listAllHighlights(context)
 
     fun readClipBody(file: File): String =
         WebClipperStorageDao.readClipBody(file)
@@ -271,22 +260,22 @@ object WebClipperEngine {
         WebClipperStorageDao.listClips(context)
 
     fun moveToTrash(context: Context, record: WebClipRecord): File? =
-        WebClipperStorageDao.moveToTrash(context, record)
+        WebClipperTrashManager.moveToTrash(context, record)
 
     fun restoreFromTrash(context: Context, trashedFile: File): WebClipRecord? =
-        WebClipperStorageDao.restoreFromTrash(context, trashedFile)
+        WebClipperTrashManager.restoreFromTrash(context, trashedFile)
 
     fun listTrashedClips(context: Context): List<WebClipRecord> =
-        WebClipperStorageDao.listTrashedClips(context)
+        WebClipperTrashManager.listTrashedClips(context)
 
     fun purgeExpiredTrash(context: Context): Int =
-        WebClipperStorageDao.purgeExpiredTrash(context)
+        WebClipperTrashManager.purgeExpiredTrash(context)
 
     fun emptyTrash(context: Context): Int =
-        WebClipperStorageDao.emptyTrash(context)
+        WebClipperTrashManager.emptyTrash(context)
 
     fun deleteClip(context: Context, record: WebClipRecord) =
-        WebClipperStorageDao.deleteClip(context, record)
+        WebClipperTrashManager.deleteClip(context, record)
 
     fun parseClipFile(file: File): WebClipRecord? =
         WebClipperStorageDao.parseClipFile(file)
@@ -298,7 +287,7 @@ object WebClipperEngine {
         baseTags: List<String> = emptyList(),
         initialHighlight: String? = null
     ): WebClipResult =
-        WebClipperIngestionService.enqueueDurableUrlClip(context, url, fallbackTitle, baseTags, initialHighlight)
+        WebClipperUrlClipper.enqueueDurableUrlClip(context, url, fallbackTitle, baseTags, initialHighlight)
 
     suspend fun clipUrl(
         context: Context,
@@ -311,19 +300,19 @@ object WebClipperEngine {
         forceRefresh: Boolean = false,
         clipTypeOverride: String? = null
     ): WebClipResult =
-        WebClipperIngestionService.clipUrl(context, url, fallbackTitle, baseTags, archivePath, createdIsoOverride, existingFileOverride, forceRefresh, clipTypeOverride)
+        WebClipperUrlClipper.clipUrl(context, url, fallbackTitle, baseTags, archivePath, createdIsoOverride, existingFileOverride, forceRefresh, clipTypeOverride)
 
     suspend fun captureManualScreenshot(
         context: Context,
         clip: WebClipRecord
     ): WebClipResult =
-        WebClipperIngestionService.captureManualScreenshot(context, clip)
+        WebClipperUrlClipper.captureManualScreenshot(context, clip)
 
     fun markClipFailed(context: Context, file: File, reason: String) =
-        WebClipperIngestionService.markClipFailed(context, file, reason)
+        WebClipperUrlClipper.markClipFailed(context, file, reason)
 
     fun retryFailedClips(context: Context): Int =
-        WebClipperIngestionService.retryFailedClips(context)
+        WebClipperUrlClipper.retryFailedClips(context)
 
     suspend fun saveExtractedClip(
         context: Context,
@@ -339,7 +328,7 @@ object WebClipperEngine {
         screenshotFallbackPath: String? = null,
         screenshotAlreadyAttempted: Boolean = false
     ): WebClipResult =
-        WebClipperIngestionService.saveExtractedClip(context, url, extracted, baseTags, archivePath, createdIsoOverride, existingFileOverride, forceRefresh, clipTypeOverride, clipStatusOverride, screenshotFallbackPath, screenshotAlreadyAttempted)
+        WebClipperClipSaver.saveExtractedClip(context, url, extracted, baseTags, archivePath, createdIsoOverride, existingFileOverride, forceRefresh, clipTypeOverride, clipStatusOverride, screenshotFallbackPath, screenshotAlreadyAttempted)
 
     suspend fun saveQuickNoteBookmark(
         context: Context,
@@ -396,13 +385,13 @@ object WebClipperEngine {
         WebClipperImportExportService.undoTidyUpTags(context, previousTagsByPath)
 
     suspend fun lookupWaybackSnapshot(url: String): WaybackLookupResult =
-        WebClipperImportExportService.lookupWaybackSnapshot(url)
+        WebClipperExternalEnricher.lookupWaybackSnapshot(url)
 
     fun extractGitHubRepoSlug(url: String?): Pair<String, String>? =
-        WebClipperImportExportService.extractGitHubRepoSlug(url)
+        WebClipperExternalEnricher.extractGitHubRepoSlug(url)
 
     suspend fun enrichGitHubRepoClip(context: Context, record: WebClipRecord): GitHubRepoMetadata? =
-        WebClipperImportExportService.enrichGitHubRepoClip(context, record)
+        WebClipperExternalEnricher.enrichGitHubRepoClip(context, record)
 
     suspend fun searchClips(
         context: Context,
@@ -425,7 +414,7 @@ object WebClipperEngine {
         sampleExistingTags: List<String> = listOf("research", "android", "reading-list"),
         finalPromptOverride: String = settings.aiEnrichmentFinalPromptOverride
     ): Pair<String, String> =
-        WebClipperAiEnricher.previewAiEnrichmentRequest(settings, systemPromptOverride, userPromptOverride, sampleExistingTags, finalPromptOverride)
+        WebClipperAiPromptParser.previewAiEnrichmentRequest(settings, systemPromptOverride, userPromptOverride, sampleExistingTags, finalPromptOverride)
 
     internal fun resolveBookmarkFinalPrompt(
         override: String,
@@ -433,10 +422,10 @@ object WebClipperEngine {
         excerpt: String,
         existingTags: List<String> = emptyList()
     ): String =
-        WebClipperAiEnricher.resolveBookmarkFinalPrompt(override, title, excerpt, existingTags)
+        WebClipperAiPromptParser.resolveBookmarkFinalPrompt(override, title, excerpt, existingTags)
 
     fun collectExistingTagVocabulary(context: Context, limit: Int = 500): List<String> =
-        WebClipperAiEnricher.collectExistingTagVocabulary(context, limit)
+        WebClipperAiPromptParser.collectExistingTagVocabulary(context, limit)
 
     internal fun buildAiEnrichmentPrompt(
         title: String,
@@ -444,16 +433,16 @@ object WebClipperEngine {
         template: String = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT,
         existingTags: List<String> = emptyList()
     ): String =
-        WebClipperAiEnricher.buildAiEnrichmentPrompt(title, excerpt, template, existingTags)
+        WebClipperAiPromptParser.buildAiEnrichmentPrompt(title, excerpt, template, existingTags)
 
     internal fun prepareAiExcerpt(markdown: String, maxChars: Int = 0): String =
-        WebClipperAiEnricher.prepareAiExcerpt(markdown, maxChars)
+        WebClipperAiPromptParser.prepareAiExcerpt(markdown, maxChars)
 
     internal fun parseAiEnrichmentJson(
         rawOutput: String,
         maxTags: Int = DEFAULT_BOOKMARK_AI_ENRICHMENT_MAX_TAGS
     ): AiClipEnrichment? =
-        WebClipperAiEnricher.parseAiEnrichmentJson(rawOutput, maxTags)
+        WebClipperAiPromptParser.parseAiEnrichmentJson(rawOutput, maxTags)
 
     fun isClipAiEnriched(clip: WebClipRecord): Boolean =
         WebClipperAiEnricher.isClipAiEnriched(clip)

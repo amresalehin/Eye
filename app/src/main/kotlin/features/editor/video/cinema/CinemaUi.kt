@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +46,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.imagestudio.StudioAdaptivePillRow
 import com.amresalehin.emre.imagestudio.StudioPillChip
@@ -951,7 +957,40 @@ fun EmreFilmAudioDspControls(
         }
 
         CinemaCard {
-            Text("EQ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+            val eqModified = audioDsp.highPassHz > 0 ||
+                abs(audioDsp.eqLowDb) >= 0.1f ||
+                abs(audioDsp.eqMidDb) >= 0.1f ||
+                abs(audioDsp.eqHighDb) >= 0.1f ||
+                audioDsp.voiceClarity >= 0.5f
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("EQ", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                if (eqModified) {
+                    StudioPillChip(
+                        label = "Flat",
+                        selected = false,
+                        onClick = {
+                            onChange(
+                                audioDsp.copy(
+                                    highPassHz = 0,
+                                    eqLowDb = 0f,
+                                    eqMidDb = 0f,
+                                    eqHighDb = 0f,
+                                    voiceClarity = 0f,
+                                )
+                            )
+                        },
+                        modifier = Modifier.testTag("cinema_eq_flat_button"),
+                    )
+                }
+            }
+            ParametricEqResponseCanvas(
+                audioDsp = audioDsp,
+                onChange = onChange,
+            )
             StudioAdaptivePillRow(
                 items = hpOptions,
                 label = { if (it == 0) "HPF Off" else "${it}Hz" },
@@ -1020,6 +1059,253 @@ fun EmreFilmAudioDspControls(
                     valueRange = 0f..1.5f,
                     valueText = "${(audioDsp.bgmVolume * 100f).toInt()}%",
                     onValueChange = { onChange(audioDsp.copy(bgmVolume = it)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParametricEqResponseCanvas(
+    audioDsp: FilmAudioDspSpec,
+    onChange: (FilmAudioDspSpec) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val latestSpec by rememberUpdatedState(audioDsp)
+    val latestOnChange by rememberUpdatedState(onChange)
+
+    val curvePoints = remember(
+        audioDsp.highPassHz,
+        audioDsp.eqLowDb,
+        audioDsp.eqMidDb,
+        audioDsp.eqHighDb,
+        audioDsp.voiceClarity,
+    ) {
+        EmreFilmAudioDsp.computeEqFrequencyResponse(audioDsp, sampleCount = 96)
+    }
+
+    val lowXNorm = remember { EmreFilmAudioDsp.freqToNormalizedLogX(EmreFilmAudioDsp.EQ_LOW_FREQ_HZ) }
+    val midXNorm = remember { EmreFilmAudioDsp.freqToNormalizedLogX(EmreFilmAudioDsp.EQ_MID_FREQ_HZ) }
+    val voiceXNorm = remember { EmreFilmAudioDsp.freqToNormalizedLogX(EmreFilmAudioDsp.EQ_VOICE_FREQ_HZ) }
+    val highXNorm = remember { EmreFilmAudioDsp.freqToNormalizedLogX(EmreFilmAudioDsp.EQ_HIGH_FREQ_HZ) }
+    val gridFreqsNorm = remember {
+        listOf(50.0, 100.0, 500.0, 1_000.0, 4_000.0, 10_000.0).map {
+            EmreFilmAudioDsp.freqToNormalizedLogX(it)
+        }
+    }
+
+    var activeBand by remember { mutableStateOf<Int?>(null) } // 0 = Low, 1 = Mid, 2 = High
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(132.dp)
+                .testTag("cinema_eq_curve_canvas"),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                val strokeColor = colors.onSurface
+                val fillColor = colors.onSurface.copy(alpha = 0.10f)
+                val gridColor = colors.outlineVariant.copy(alpha = 0.45f)
+                val zeroLineColor = colors.onSurfaceVariant.copy(alpha = 0.55f)
+                val surfaceBg = colors.surface
+                val activeHpHz = maxOf(audioDsp.highPassHz, if (audioDsp.voiceClarity >= 10f) 80 else 0)
+                val hpXNorm = if (activeHpHz > 0) {
+                    EmreFilmAudioDsp.freqToNormalizedLogX(activeHpHz.toDouble())
+                } else null
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { start ->
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val nx = (start.x / w).coerceIn(0f, 1f)
+                                    val dLow = abs(nx - lowXNorm)
+                                    val dMid = abs(nx - midXNorm)
+                                    val dHigh = abs(nx - highXNorm)
+                                    activeBand = when {
+                                        dLow <= dMid && dLow <= dHigh -> 0
+                                        dMid <= dHigh -> 1
+                                        else -> 2
+                                    }
+                                },
+                                onDragEnd = { activeBand = null },
+                                onDragCancel = { activeBand = null },
+                                onDrag = { change, _ ->
+                                    val band = activeBand ?: return@detectDragGestures
+                                    change.consume()
+                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                    val normY = (change.position.y / h).coerceIn(0f, 1f)
+                                    val db = ((0.5f - normY) * 2f * EmreFilmAudioDsp.EQ_CURVE_MAX_DB)
+                                        .coerceIn(-12f, 12f)
+                                    val roundedDb = (db * 2f).toInt() / 2f
+                                    val cur = latestSpec
+                                    latestOnChange(
+                                        when (band) {
+                                            0 -> cur.copy(eqLowDb = roundedDb)
+                                            1 -> cur.copy(eqMidDb = roundedDb)
+                                            else -> cur.copy(eqHighDb = roundedDb)
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val maxDb = EmreFilmAudioDsp.EQ_CURVE_MAX_DB
+
+                    fun dbToY(db: Float): Float =
+                        ((0.5f - (db / (2f * maxDb))) * h).coerceIn(0f, h)
+
+                    val zeroY = dbToY(0f)
+
+                    // Logarithmic vertical frequency gridlines
+                    for (gx in gridFreqsNorm) {
+                        val x = gx * w
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, h),
+                            strokeWidth = 1f,
+                        )
+                    }
+
+                    // Horizontal dB gridlines (+12, 0, -12)
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, dbToY(12f)),
+                        end = Offset(w, dbToY(12f)),
+                        strokeWidth = 1f,
+                    )
+                    drawLine(
+                        color = zeroLineColor,
+                        start = Offset(0f, zeroY),
+                        end = Offset(w, zeroY),
+                        strokeWidth = 1.4f,
+                    )
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, dbToY(-12f)),
+                        end = Offset(w, dbToY(-12f)),
+                        strokeWidth = 1f,
+                    )
+
+                    // Dashed high-pass cutoff marker when HPF is active
+                    if (hpXNorm != null) {
+                        val hx = hpXNorm * w
+                        drawLine(
+                            color = strokeColor.copy(alpha = 0.45f),
+                            start = Offset(hx, 0f),
+                            end = Offset(hx, h),
+                            strokeWidth = 1.5f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f),
+                        )
+                    }
+
+                    // Frequency response curve + fill to 0 dB line
+                    if (curvePoints.size >= 2) {
+                        val strokePath = Path()
+                        val fillPath = Path()
+                        curvePoints.forEachIndexed { idx, pt ->
+                            val x = pt.normalizedX * w
+                            val y = dbToY(pt.magnitudeDb)
+                            if (idx == 0) {
+                                strokePath.moveTo(x, y)
+                                fillPath.moveTo(x, zeroY)
+                                fillPath.lineTo(x, y)
+                            } else {
+                                strokePath.lineTo(x, y)
+                                fillPath.lineTo(x, y)
+                            }
+                        }
+                        fillPath.lineTo(curvePoints.last().normalizedX * w, zeroY)
+                        fillPath.close()
+
+                        drawPath(path = fillPath, color = fillColor)
+                        drawPath(
+                            path = strokePath,
+                            color = strokeColor,
+                            style = Stroke(
+                                width = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                    }
+
+                    // Interactive band nodes (Low 100Hz, Mid 1kHz, High 8kHz)
+                    val bandNodes = listOf(
+                        Triple(0, lowXNorm, audioDsp.eqLowDb),
+                        Triple(1, midXNorm, audioDsp.eqMidDb),
+                        Triple(2, highXNorm, audioDsp.eqHighDb),
+                    )
+                    for ((idx, nx, db) in bandNodes) {
+                        val cx = nx * w
+                        val cy = dbToY(db)
+                        val isSelected = activeBand == idx
+                        val radius = if (isSelected) 6.dp.toPx() else 4.5.dp.toPx()
+                        drawCircle(color = surfaceBg, radius = radius + 1.5.dp.toPx(), center = Offset(cx, cy))
+                        drawCircle(
+                            color = strokeColor,
+                            radius = radius,
+                            center = Offset(cx, cy),
+                            style = if (isSelected || abs(db) >= 0.1f) {
+                                androidx.compose.ui.graphics.drawscope.Fill
+                            } else {
+                                Stroke(width = 1.8.dp.toPx())
+                            },
+                        )
+                    }
+
+                    // Subtle presence indicator at 3.2kHz when Voice Clarity is active
+                    if (audioDsp.voiceClarity >= 0.5f) {
+                        val boostDb = (audioDsp.voiceClarity / 100f) * 5.5f
+                        val vx = voiceXNorm * w
+                        val vy = dbToY(boostDb)
+                        drawCircle(
+                            color = strokeColor.copy(alpha = 0.7f),
+                            radius = 3.2.dp.toPx(),
+                            center = Offset(vx, vy),
+                            style = Stroke(width = 1.4.dp.toPx()),
+                        )
+                    }
+                }
+
+                // Compact right-edge dB labels
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp, top = 4.dp, bottom = 4.dp)
+                        .fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text("+12", fontSize = 9.sp, color = colors.onSurfaceVariant.copy(alpha = 0.75f))
+                    Text("0dB", fontSize = 9.sp, color = colors.onSurfaceVariant.copy(alpha = 0.85f))
+                    Text("-12", fontSize = 9.sp, color = colors.onSurfaceVariant.copy(alpha = 0.75f))
+                }
+            }
+        }
+
+        // Frequency axis labels
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            listOf("20Hz", "100Hz", "1kHz", "8kHz", "20kHz").forEach { label ->
+                Text(
+                    text = label,
+                    fontSize = 9.sp,
+                    color = colors.onSurfaceVariant.copy(alpha = 0.75f),
                 )
             }
         }

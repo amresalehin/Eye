@@ -169,6 +169,90 @@ object EmreFilmAudioDsp {
         }
     }
 
+    const val EQ_MIN_FREQ_HZ = 20.0
+    const val EQ_MAX_FREQ_HZ = 20_000.0
+    const val EQ_CURVE_MAX_DB = 18f
+    const val EQ_LOW_FREQ_HZ = 100.0
+    const val EQ_MID_FREQ_HZ = 1_000.0
+    const val EQ_VOICE_FREQ_HZ = 3_200.0
+    const val EQ_HIGH_FREQ_HZ = 8_000.0
+
+    data class EqResponsePoint(
+        val freqHz: Double,
+        val normalizedX: Float,
+        val magnitudeDb: Float,
+    )
+
+    /** Maps a frequency in Hz to [0f, 1f] on a logarithmic 20 Hz..20 kHz axis. */
+    fun freqToNormalizedLogX(
+        freqHz: Double,
+        minFreqHz: Double = EQ_MIN_FREQ_HZ,
+        maxFreqHz: Double = EQ_MAX_FREQ_HZ,
+    ): Float {
+        val clamped = freqHz.coerceIn(minFreqHz, maxFreqHz)
+        val denom = ln(maxFreqHz / minFreqHz)
+        if (denom <= 0.0) return 0f
+        return (ln(clamped / minFreqHz) / denom).toFloat().coerceIn(0f, 1f)
+    }
+
+    /**
+     * Builds the exact cascaded biquad EQ chain corresponding to [spec]
+     * (matching [EmreFilmAudioProcessor] playback/export DSP).
+     */
+    fun buildEqBiquadChain(
+        spec: FilmAudioDspSpec,
+        sampleRate: Double = 48_000.0,
+    ): List<BiquadCoeffs> {
+        val chain = ArrayList<BiquadCoeffs>(5)
+        val hpHz = max(spec.highPassHz, if (spec.voiceClarity >= 10f) 80 else 0)
+        if (hpHz > 0) {
+            chain.add(BiquadCoeffs.design(FilterType.HIGH_PASS, sampleRate, hpHz.toDouble(), 0.7071))
+        }
+        if (abs(spec.eqLowDb) >= 0.1f) {
+            chain.add(BiquadCoeffs.design(FilterType.LOW_SHELF, sampleRate, EQ_LOW_FREQ_HZ, 0.7071, spec.eqLowDb.toDouble()))
+        }
+        if (abs(spec.eqMidDb) >= 0.1f) {
+            chain.add(BiquadCoeffs.design(FilterType.PEAKING, sampleRate, EQ_MID_FREQ_HZ, 1.0, spec.eqMidDb.toDouble()))
+        }
+        if (abs(spec.eqHighDb) >= 0.1f) {
+            chain.add(BiquadCoeffs.design(FilterType.HIGH_SHELF, sampleRate, EQ_HIGH_FREQ_HZ, 0.7071, spec.eqHighDb.toDouble()))
+        }
+        if (spec.voiceClarity >= 0.5f) {
+            val boostDb = (spec.voiceClarity / 100.0) * 5.5
+            chain.add(BiquadCoeffs.design(FilterType.PEAKING, sampleRate, EQ_VOICE_FREQ_HZ, 1.2, boostDb))
+        }
+        return chain
+    }
+
+    /**
+     * Evaluates the summed parametric EQ frequency response in dB across logarithmically
+     * spaced frequencies from [minFreqHz] to [maxFreqHz].
+     */
+    fun computeEqFrequencyResponse(
+        spec: FilmAudioDspSpec,
+        sampleCount: Int = 96,
+        minFreqHz: Double = EQ_MIN_FREQ_HZ,
+        maxFreqHz: Double = EQ_MAX_FREQ_HZ,
+        sampleRate: Double = 48_000.0,
+    ): List<EqResponsePoint> {
+        val count = sampleCount.coerceIn(16, 256)
+        val chain = buildEqBiquadChain(spec, sampleRate)
+        val ratio = maxFreqHz / minFreqHz
+        return List(count) { i ->
+            val t = i.toDouble() / (count - 1).toDouble()
+            val freq = minFreqHz * ratio.pow(t)
+            var totalDb = 0.0
+            for (coeffs in chain) {
+                totalDb += coeffs.magnitudeDb(freq, sampleRate)
+            }
+            EqResponsePoint(
+                freqHz = freq,
+                normalizedX = t.toFloat(),
+                magnitudeDb = totalDb.toFloat().coerceIn(-EQ_CURVE_MAX_DB, EQ_CURVE_MAX_DB),
+            )
+        }
+    }
+
     /** Transposed Direct Form II Biquad filter (f64 state for zero drift). */
     class BiquadFilter(var coeffs: BiquadCoeffs = BiquadCoeffs.IDENTITY) {
         private var s1 = 0.0
@@ -452,23 +536,23 @@ object EmreFilmAudioDsp {
             } else emptyArray()
 
             lowFilters = if (abs(spec.eqLowDb) >= 0.1f) {
-                val c = BiquadCoeffs.design(FilterType.LOW_SHELF, sampleRate, 100.0, 0.7071, spec.eqLowDb.toDouble())
+                val c = BiquadCoeffs.design(FilterType.LOW_SHELF, sampleRate, EQ_LOW_FREQ_HZ, 0.7071, spec.eqLowDb.toDouble())
                 Array(channels) { BiquadFilter(c) }
             } else emptyArray()
 
             midFilters = if (abs(spec.eqMidDb) >= 0.1f) {
-                val c = BiquadCoeffs.design(FilterType.PEAKING, sampleRate, 1000.0, 1.0, spec.eqMidDb.toDouble())
+                val c = BiquadCoeffs.design(FilterType.PEAKING, sampleRate, EQ_MID_FREQ_HZ, 1.0, spec.eqMidDb.toDouble())
                 Array(channels) { BiquadFilter(c) }
             } else emptyArray()
 
             highFilters = if (abs(spec.eqHighDb) >= 0.1f) {
-                val c = BiquadCoeffs.design(FilterType.HIGH_SHELF, sampleRate, 8000.0, 0.7071, spec.eqHighDb.toDouble())
+                val c = BiquadCoeffs.design(FilterType.HIGH_SHELF, sampleRate, EQ_HIGH_FREQ_HZ, 0.7071, spec.eqHighDb.toDouble())
                 Array(channels) { BiquadFilter(c) }
             } else emptyArray()
 
             voiceFilters = if (spec.voiceClarity >= 0.5f) {
                 val boostDb = (spec.voiceClarity / 100.0) * 5.5
-                val c = BiquadCoeffs.design(FilterType.PEAKING, sampleRate, 3200.0, 1.2, boostDb)
+                val c = BiquadCoeffs.design(FilterType.PEAKING, sampleRate, EQ_VOICE_FREQ_HZ, 1.2, boostDb)
                 Array(channels) { BiquadFilter(c) }
             } else emptyArray()
 

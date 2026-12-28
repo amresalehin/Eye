@@ -5,31 +5,46 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
-import com.amresalehin.emre.core.preferences.EmreLimitsConfig
-import com.amresalehin.emre.core.preferences.EmreLimitsStore
-import android.os.ParcelFileDescriptor
 import android.net.Uri
-import com.amresalehin.emre.core.preferences.AiConfig
-import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
-import java.io.FileOutputStream
+import android.os.ParcelFileDescriptor
+import com.amresalehin.emre.ai.agent.*
 import com.amresalehin.emre.ai.ocr.MlKitLanguage
 import com.amresalehin.emre.ai.ocr.MlKitOcr
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsConfig
+import com.amresalehin.emre.core.preferences.EmreLimitsStore
+import com.amresalehin.emre.files.explorer.FileContentSearchEngine
+import com.amresalehin.emre.notes.*
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import com.amresalehin.emre.ai.agent.*
-import com.amresalehin.emre.notes.*
+
+/**
+ * Outcome of one-tap PDF text extraction (embedded text layer or on-device ML Kit OCR fallback).
+ */
+data class PdfTextExtractionResult(
+    val text: String,
+    val usedOcr: Boolean,
+    val pageCount: Int,
+    val language: MlKitLanguage = MlKitLanguage.LATIN
+) {
+    val characterCount: Int get() = text.length
+    val wordCount: Int get() = PdfOcrExtractor.countWords(text)
+}
 
 /**
  * On-device scanned-PDF OCR fallback using Android's built-in [PdfRenderer] and [MlKitOcr].
  *
- * Triggered only when [com.amresalehin.emre.files.FileContentSearchEngine.extractPdfText]
+ * Triggered only when [FileContentSearchEngine.extractPdfText]
  * yields near-empty text (< [MIN_EMBEDDED_TEXT_CHARS] chars), keeping text-based PDFs fast
- * while making scanned PDFs searchable in the unified knowledge index.
+ * while making scanned PDFs searchable in the unified knowledge index and directly extractable
+ * from the PDF viewer.
  */
 object PdfOcrExtractor {
 
@@ -39,6 +54,130 @@ object PdfOcrExtractor {
     private const val OCR_TIMEOUT_SECONDS = 15L
 
     /**
+     * Returns true when the embedded PDF text layer is too sparse to be useful and
+     * on-device ML Kit OCR should run instead.
+     */
+    fun shouldFallbackToPdfOcr(embeddedText: String): Boolean =
+        embeddedText.trim().length < MIN_EMBEDDED_TEXT_CHARS
+
+    /**
+     * Builds a clean default `.txt` filename for exporting extracted PDF text.
+     */
+    fun suggestedTxtFileName(pdfFileName: String): String {
+        val trimmed = pdfFileName.trim()
+        if (trimmed.isEmpty()) return "extracted_text.txt"
+        val base = if (trimmed.lowercase().endsWith(".pdf")) {
+            trimmed.dropLast(4).trimEnd('.', ' ')
+        } else {
+            trimmed.substringBeforeLast('.', trimmed).trimEnd('.', ' ')
+        }
+        return if (base.isEmpty()) "extracted_text.txt" else "${base}_extracted.txt"
+    }
+
+    /**
+     * Counts whitespace-delimited words in extracted text.
+     */
+    fun countWords(text: String): Int {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return 0
+        var count = 0
+        var inWord = false
+        for (ch in trimmed) {
+            if (ch.isWhitespace()) {
+                inWord = false
+            } else if (!inWord) {
+                inWord = true
+                count++
+            }
+        }
+        return count
+    }
+
+    /**
+     * Formats a concise monochrome metadata line for the PDF OCR bottom sheet.
+     */
+    fun formatExtractionSummary(result: PdfTextExtractionResult): String {
+        val parts = mutableListOf<String>()
+        parts += if (result.usedOcr) "OCR (${result.language.title})" else "Embedded text"
+        if (result.pageCount > 0) {
+            parts += if (result.pageCount == 1) "1 page" else "${result.pageCount} pages"
+        }
+        val words = result.wordCount
+        if (words > 0) {
+            parts += if (words == 1) "1 word" else "$words words"
+        }
+        return parts.joinToString(" · ")
+    }
+
+    /**
+     * Extracts text from [pdfFile] for one-tap PDF OCR: checks the embedded PDF text layer
+     * first (unless [forceOcr] is true), then falls back to [extractTextFromScannedPdf] via
+     * on-device ML Kit OCR with per-page progress updates.
+     */
+    fun extractPdfTextWithOcrFallback(
+        context: Context,
+        pdfFile: File,
+        forceOcr: Boolean = false,
+        maxPages: Int = DEFAULT_MAX_PAGES,
+        language: MlKitLanguage = MlKitLanguage.LATIN,
+        onPageProgress: ((currentPage: Int, totalPages: Int) -> Unit)? = null
+    ): PdfTextExtractionResult {
+        if (!pdfFile.exists() || !pdfFile.isFile || !pdfFile.canRead() || maxPages <= 0) {
+            return PdfTextExtractionResult(
+                text = "",
+                usedOcr = forceOcr,
+                pageCount = 0,
+                language = language
+            )
+        }
+
+        val pageCount = runCatching {
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { it.pageCount }
+            }
+        }.getOrDefault(0)
+
+        val embedded = if (!forceOcr) {
+            runCatching { FileContentSearchEngine.extractPdfText(pdfFile).trim() }.getOrDefault("")
+        } else {
+            ""
+        }
+
+        if (!forceOcr && !shouldFallbackToPdfOcr(embedded)) {
+            return PdfTextExtractionResult(
+                text = embedded,
+                usedOcr = false,
+                pageCount = pageCount,
+                language = language
+            )
+        }
+
+        val ocrText = extractTextFromScannedPdf(
+            context = context,
+            pdfFile = pdfFile,
+            maxPages = maxPages,
+            language = language,
+            onPageProgress = onPageProgress
+        )
+
+        return if (ocrText.isNotBlank() || forceOcr || embedded.isBlank()) {
+            PdfTextExtractionResult(
+                text = ocrText,
+                usedOcr = true,
+                pageCount = pageCount,
+                language = language
+            )
+        } else {
+            PdfTextExtractionResult(
+                text = embedded,
+                usedOcr = false,
+                pageCount = pageCount,
+                language = language
+            )
+        }
+    }
+
+    /**
      * Renders up to [maxPages] pages of [pdfFile] and runs on-device ML Kit OCR.
      * Emits `[Page N]` markers so chunked RAG citations can point to exact pages.
      */
@@ -46,7 +185,8 @@ object PdfOcrExtractor {
         context: Context,
         pdfFile: File,
         maxPages: Int = DEFAULT_MAX_PAGES,
-        language: MlKitLanguage = MlKitLanguage.LATIN
+        language: MlKitLanguage = MlKitLanguage.LATIN,
+        onPageProgress: ((currentPage: Int, totalPages: Int) -> Unit)? = null
     ): String {
         if (!pdfFile.exists() || !pdfFile.isFile || !pdfFile.canRead() || maxPages <= 0) {
             return ""
@@ -62,6 +202,8 @@ object PdfOcrExtractor {
                     val recognizer = MlKitOcr.getRecognizer(language)
 
                     for (pageIndex in 0 until pagesToScan) {
+                        if (Thread.currentThread().isInterrupted) break
+                        onPageProgress?.invoke(pageIndex + 1, pagesToScan)
                         renderer.openPage(pageIndex).use { page ->
                             val rawW = max(1, page.width)
                             val rawH = max(1, page.height)

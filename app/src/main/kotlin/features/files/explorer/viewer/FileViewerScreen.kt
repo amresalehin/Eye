@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -138,7 +140,8 @@ fun FileViewerScreen(
             onBack = onBack,
             onShare = shareFile,
             onOpenInDocumentViewer = openInDocumentView,
-            onOpenExternal = openExternal
+            onOpenExternal = openExternal,
+            onShowMessage = onShowMessage
         )
 
         FileViewerMode.DOCUMENT -> {
@@ -563,7 +566,8 @@ private fun PdfViewerContent(
     onBack: () -> Unit,
     onShare: () -> Unit,
     onOpenInDocumentViewer: () -> Unit,
-    onOpenExternal: () -> Unit
+    onOpenExternal: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
     var pageCount by remember(entry.path) { mutableIntStateOf(0) }
     var currentPage by remember(entry.path) { mutableIntStateOf(0) }
@@ -572,6 +576,7 @@ private fun PdfViewerContent(
     var loadingPage by remember(entry.path) { mutableStateOf(false) }
     var errorMessage by remember(entry.path) { mutableStateOf<String?>(null) }
     var showControls by remember(entry.path) { mutableStateOf(true) }
+    var showOcrSheet by remember(entry.path) { mutableStateOf(false) }
 
     var zoom by remember(entry.path, currentPage) { mutableFloatStateOf(1f) }
     var panX by remember(entry.path, currentPage) { mutableFloatStateOf(0f) }
@@ -648,6 +653,12 @@ private fun PdfViewerContent(
         backgroundColor = if (LocalEmreDarkTheme.current) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerLow,
         showChrome = showControls,
         topActions = {
+            IconButton(
+                onClick = { showOcrSheet = true },
+                modifier = Modifier.size(40.dp).testTag("pdf_viewer_extract_text_button")
+            ) {
+                Icon(Icons.Outlined.Description, contentDescription = "Extract text (OCR)", modifier = Modifier.size(20.dp))
+            }
             IconButton(onClick = onOpenInDocumentViewer, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Outlined.Visibility, contentDescription = "Document View", modifier = Modifier.size(20.dp))
             }
@@ -784,6 +795,14 @@ private fun PdfViewerContent(
                 }
             }
         }
+    }
+
+    if (showOcrSheet) {
+        PdfOcrExtractBottomSheet(
+            entry = entry,
+            onDismiss = { showOcrSheet = false },
+            onShowMessage = onShowMessage
+        )
     }
 }
 

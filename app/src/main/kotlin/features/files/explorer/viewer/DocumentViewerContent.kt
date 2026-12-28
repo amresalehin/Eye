@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -57,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -123,12 +125,16 @@ internal fun DocumentViewerContent(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showContentsSheet by remember { mutableStateOf(false) }
     var showGoToPageDialog by remember { mutableStateOf(false) }
+    var showOcrSheet by remember(entry.path) { mutableStateOf(false) }
 
     val resolvedUri = remember(entry.path, directUri) { directUri ?: DocumentViewerBridge.resolveDocumentUri(context, entry) }
     val ext = remember(entry.name, entry.extension) {
         entry.extension
             .ifBlank { if (entry.name.contains('.')) entry.name.substringAfterLast('.') else "" }
             .lowercase(Locale.ROOT)
+    }
+    val isPdf = remember(ext, entry.mimeType) {
+        ext == "pdf" || entry.mimeType.equals("application/pdf", ignoreCase = true)
     }
 
     val controller = remember(entry.path, reloadNonce) {
@@ -202,8 +208,9 @@ internal fun DocumentViewerContent(
         }
     }
 
-    BackHandler(enabled = showSearchBar || showContentsSheet || pageCovered) {
+    BackHandler(enabled = showSearchBar || showContentsSheet || showOcrSheet || pageCovered) {
         when {
+            showOcrSheet -> showOcrSheet = false
             showContentsSheet -> showContentsSheet = false
             showSearchBar -> {
                 showSearchBar = false
@@ -247,6 +254,18 @@ internal fun DocumentViewerContent(
         },
         backgroundColor = viewerBackdropColor,
         topActions = {
+            if (isPdf && renderError == null) {
+                IconButton(
+                    onClick = { showOcrSheet = true },
+                    modifier = Modifier.size(38.dp).testTag("document_viewer_extract_text_button")
+                ) {
+                    Icon(
+                        Icons.Outlined.Description,
+                        contentDescription = "Extract text (OCR)",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             if (onOpenRawText != null) {
                 IconButton(
                     onClick = onOpenRawText,
@@ -304,6 +323,16 @@ internal fun DocumentViewerContent(
                     expanded = showOverflowMenu,
                     onDismissRequest = { showOverflowMenu = false }
                 ) {
+                    if (isPdf) {
+                        DropdownMenuItem(
+                            text = { Text("Extract text (OCR)") },
+                            leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                showOcrSheet = true
+                            }
+                        )
+                    }
                     if (!isBook && totalPages > 1 && renderError == null) {
                         DropdownMenuItem(
                             text = { Text("Go to page…") },
@@ -573,6 +602,14 @@ internal fun DocumentViewerContent(
                 }
             }
         }
+    }
+
+    if (showOcrSheet) {
+        PdfOcrExtractBottomSheet(
+            entry = entry,
+            onDismiss = { showOcrSheet = false },
+            onShowMessage = onShowMessage
+        )
     }
 
     if (showGoToPageDialog && totalPages > 1) {

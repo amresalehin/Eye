@@ -9,7 +9,8 @@ interface FaceClusterSuggestionsContract : FaceClusterStoreContext {
     ) : List<MergeSuggestion>?
     fun findMergeSuggestions(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        maxDistance: Double = suggestionsEngine.defaultMergeMaxDistance(engineId),
+        maxDistance: Double =
+            FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.18,
         limit: Int = Int.MAX_VALUE
     ) : List<MergeSuggestion>
     fun dismissMergeSuggestion(
@@ -24,7 +25,9 @@ interface FaceClusterSuggestionsContract : FaceClusterStoreContext {
     fun findReviewSuggestionsForPerson(
         personId: String,
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        maxDistance: Double = suggestionsEngine.defaultReviewMaxDistance(engineId),
+        maxDistance: Double =
+            (FaceRecognitionSettings.recognitionDistance(appContext, engineId).toDouble() * 1.32)
+                .coerceAtMost(0.78),
         limit: Int = Int.MAX_VALUE
     ) : List<PersonReviewSuggestion>
     fun confirmReviewSuggestion(

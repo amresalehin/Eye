@@ -17,7 +17,7 @@ internal object ExifToolCliExecutor {
         rawCommand: String,
         writeMode: MetadataWriteMode = MetadataWriteMode.AUTO,
         onProgress: ((Int, Int) -> Unit)? = null
-    ): CliExecutionOutcome = withContext(Dispatchers.IO) {
+    ): ExifToolEngine.CliExecutionOutcome = withContext(Dispatchers.IO) {
         val tokens = ExifToolDateAndArgParser.tokenizeArgs(rawCommand.trim()).let {
             if (it.firstOrNull()?.equals("exiftool", ignoreCase = true) == true) it.drop(1) else it
         }
@@ -97,7 +97,7 @@ internal object ExifToolCliExecutor {
         startMillis: Long,
         stepSeconds: Long,
         timezoneOffset: String = "",
-        sortOrder: IncrementalSortOrder = ExifToolEngine.IncrementalSortOrder.NAME_ASC,
+        sortOrder: ExifToolEngine.IncrementalSortOrder = ExifToolEngine.IncrementalSortOrder.NAME_ASC,
         writeMode: MetadataWriteMode = MetadataWriteMode.AUTO,
         onProgress: ((Int, Int) -> Unit)? = null
     ): BulkMetadataEditor.BulkEditResult = withContext(Dispatchers.IO) {

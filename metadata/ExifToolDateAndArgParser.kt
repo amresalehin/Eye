@@ -2,6 +2,7 @@ package com.amresalehin.emregallery.studio.metadata
 
 import java.text.SimpleDateFormat
 import java.time.Instant
+import java.time.format.DateTimeFormatter
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Date
@@ -42,6 +43,16 @@ internal object ExifToolDateAndArgParser {
             if (parsed != null) return parsed
         }
         return runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()
+    }
+
+    /** Parses ISO-8601 timestamps, preserving explicit UTC offsets from XMP sidecars. */
+    fun parseIsoTimestamp(iso: String): Long? {
+        val value = iso.trim()
+        if (value.isEmpty()) return null
+        return runCatching { Instant.parse(value).toEpochMilli() }.getOrNull()
+            ?: runCatching {
+                DateTimeFormatter.ISO_OFFSET_DATE_TIME.parse(value, Instant::from).toEpochMilli()
+            }.getOrNull()
     }
 
     fun formatExifDate(millis: Long, offsetTime: String = ""): String {

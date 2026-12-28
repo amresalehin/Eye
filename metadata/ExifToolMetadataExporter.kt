@@ -91,7 +91,7 @@ internal object ExifToolMetadataExporter {
                 if (meta.model.isNotBlank()) obj.put(if (includeGroupNames) "EXIF:Model" else "Model", meta.model)
                 if (meta.lens.isNotBlank()) obj.put(if (includeGroupNames) "EXIF:LensModel" else "LensModel", meta.lens)
                 meta.captureDateMillis?.let {
-                    obj.put(if (includeGroupNames) "EXIF:DateTimeOriginal" else "DateTimeOriginal", formatExifDate(it, meta.offsetTimeOriginal))
+                    obj.put(if (includeGroupNames) "EXIF:DateTimeOriginal" else "DateTimeOriginal", ExifToolEngine.formatExifDate(it, meta.offsetTimeOriginal))
                 }
                 meta.latitude?.let { obj.put(if (includeGroupNames) "GPS:GPSLatitude" else "GPSLatitude", it) }
                 meta.longitude?.let { obj.put(if (includeGroupNames) "GPS:GPSLongitude" else "GPSLongitude", it) }
@@ -134,7 +134,7 @@ internal object ExifToolMetadataExporter {
                 m.aperture?.let { String.format(Locale.US, "%.2f", it) }.orEmpty(),
                 m.shutterSeconds?.let { String.format(Locale.US, "%.6f", it) }.orEmpty(),
                 m.focalLengthMm?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
-                m.captureDateMillis?.let { formatExifDate(it, m.offsetTimeOriginal) }.orEmpty(),
+                m.captureDateMillis?.let { ExifToolEngine.formatExifDate(it, m.offsetTimeOriginal) }.orEmpty(),
                 m.offsetTimeOriginal,
                 m.latitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty(),
                 m.longitude?.let { String.format(Locale.US, "%.6f", it) }.orEmpty(),
@@ -255,7 +255,7 @@ internal object ExifToolMetadataExporter {
             if (sidecar != null && sidecar.present) {
                 val parsedDate = listOf(sidecar.dateCreatedIso, sidecar.createDateIso)
                     .firstOrNull { it.isNotBlank() }
-                    ?.let { parseIsoTimestamp(it) ?: parseDateInput(it) }
+                    ?.let { ExifToolDateAndArgParser.parseIsoTimestamp(it) ?: ExifToolEngine.parseDateInput(it) }
                 val lat = sidecar.rawProperties.entries
                     .firstOrNull { it.key.equals("exif:GPSLatitude", ignoreCase = true) }
                     ?.value?.let { UnifiedMetadataExtractor.parseXmpDms(it) }

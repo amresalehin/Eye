@@ -202,6 +202,7 @@ android {
     // Google-hosted Maven Central mirror instead of repo1.maven.org, which
     // is intermittently unreachable from hosted CI runners.
     testOptions {
+        unitTests.isIncludeAndroidResources = true
         unitTests.all {
             it.systemProperty(
                 "robolectric.dependency.repo.url",

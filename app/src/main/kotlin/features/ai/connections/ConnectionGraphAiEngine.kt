@@ -3,10 +3,6 @@ package com.amresalehin.emre.ai.connections
 import android.content.Context
 import com.amresalehin.emre.ai.client.AiChatMessage
 import com.amresalehin.emre.ai.client.AiClient
-import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
-import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
-import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
-import com.amresalehin.emre.ai.embeddings.SemanticModelManager
 import com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge
 import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
 import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
@@ -271,15 +267,14 @@ object ConnectionGraphAiEngine {
     }
 
     /**
-     * Hybrid Lexical + Dense Semantic Vector graph search.
-     * Exact/token lexical hits rank first; conceptual vector hits from E5-Base / MiniLM
-     * append behind them so natural-language queries match related photos, notes, and files.
+     * Pure LLM Semantic Graph Search (Cloud LLM or On-Device GGUF, zero ONNX embeddings).
+     * Exact/token lexical hits rank first; conceptual LLM matches append behind them.
      */
     suspend fun hybridSemanticSearchNodes(
         context: Context,
         nodes: List<VisualGraphNode>,
         query: String,
-        maxSemanticHits: Int = 24
+        maxSemanticHits: Int = 16
     ): HybridGraphSearchResult = withContext(Dispatchers.Default) {
         val trimmed = query.trim()
         if (trimmed.isEmpty() || nodes.isEmpty()) {
@@ -288,47 +283,42 @@ object ConnectionGraphAiEngine {
 
         val lexicalMatches = VisualKnowledgeGraphEngine.searchNodes(nodes, trimmed)
         val appCtx = context.applicationContext
-        if (!GraphAiBehaviorSettings.load(appCtx).semanticVectorSearch) {
-            return@withContext HybridGraphSearchResult(lexicalMatches, emptySet())
-        }
-        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        if (trimmed.length < 3 || !SemanticModelManager.isKnowledgeModelInstalled(appCtx, profile)) {
+        if (trimmed.length < 3 || !GraphAiBehaviorSettings.load(appCtx).semanticVectorSearch || !isAnyAiAvailable(appCtx)) {
             return@withContext HybridGraphSearchResult(lexicalMatches, emptySet())
         }
 
-        val queryVec = runCatching {
-            MediaKnowledgeEmbedder.embedQuery(appCtx, trimmed, profile)
-        }.getOrNull() ?: return@withContext HybridGraphSearchResult(lexicalMatches, emptySet())
-
-        val hits = runCatching {
-            MediaKnowledgeStore.getInstance(appCtx).searchSimilar(
-                queryEmbedding = queryVec,
-                minSimilarity = KnowledgeGraphExtractor.defaultDocumentSimilarityThreshold(profile) * 0.88f,
-                limit = maxSemanticHits,
-                modelId = profile.knowledgeModelId
-            )
-        }.getOrDefault(emptyList())
-
-        if (hits.isEmpty()) {
-            return@withContext HybridGraphSearchResult(lexicalMatches, emptySet())
-        }
-
-        val nodeByUri = HashMap<String, MutableList<String>>(nodes.size * 2)
-        for (node in nodes) {
-            if (node.sourceUri.isNotBlank()) {
-                nodeByUri.getOrPut(node.sourceUri) { ArrayList(2) }.add(node.id)
-            }
-            nodeByUri.getOrPut(node.id) { ArrayList(2) }.add(node.id)
-        }
-
-        val semanticIds = ArrayList<String>(hits.size)
-        for (hit in hits) {
-            val matched = nodeByUri[hit.mediaUri].orEmpty()
-            for (nodeId in matched) {
-                semanticIds.add(nodeId)
+        val catalog = nodes.sortedByDescending { it.degree }.take(120)
+        val prompt = buildString {
+            appendLine("Query: \"$trimmed\"")
+            appendLine("Return ONLY a JSON array of up to $maxSemanticHits integer indices from the catalog below that are genuinely conceptually relevant to the query. Return [] if none.")
+            catalog.forEachIndexed { idx, n ->
+                val desc = n.description.take(64).replace('\n', ' ')
+                append("[$idx] ${n.label} (${VisualKnowledgeGraphEngine.formatKindSingular(n.kind)})")
+                if (desc.isNotBlank()) append(" — $desc")
+                appendLine()
             }
         }
+        val completion = completePrompt(
+            context = appCtx,
+            systemPrompt = "You are a semantic knowledge-graph search ranker. Return ONLY a JSON array of matching integer indices.",
+            userPrompt = prompt,
+            maxTokens = 200,
+            temperature = 0.05,
+            expectJson = true
+        ) ?: return@withContext HybridGraphSearchResult(lexicalMatches, emptySet())
 
+        val raw = completion.text
+        val st = raw.indexOf('[')
+        val en = raw.lastIndexOf(']')
+        if (st < 0 || en <= st) return@withContext HybridGraphSearchResult(lexicalMatches, emptySet())
+        val arr = runCatching { JSONArray(raw.substring(st, en + 1)) }.getOrNull()
+            ?: return@withContext HybridGraphSearchResult(lexicalMatches, emptySet())
+
+        val semanticIds = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val idx = arr.optInt(i, -1)
+            if (idx in catalog.indices) semanticIds.add(catalog[idx].id)
+        }
         mergeHybridSearchResults(lexicalMatches, semanticIds)
     }
 
@@ -363,7 +353,7 @@ object ConnectionGraphAiEngine {
                 .mapNotNull { e ->
                     val a = nodeById[e.sourceId]?.label ?: return@mapNotNull null
                     val b = nodeById[e.targetId]?.label ?: return@mapNotNull null
-                    "$a -[${VisualKnowledgeGraphEngine.formatRelationLabel(e.relationType)}]-> $b"
+                    "$a -[${VisualKnowledgeGraphEngine.formatEdgeLabel(e)}]-> $b"
                 }
                 .joinToString("; ")
             appendLine("Community id=${c.id} (${c.nodeCount} nodes): $topMembers")
@@ -444,7 +434,7 @@ object ConnectionGraphAiEngine {
                     (it.sourceId == node.id && it.targetId == next.id) ||
                         (it.sourceId == next.id && it.targetId == node.id)
                 }
-                val rel = edge?.let { VisualKnowledgeGraphEngine.formatRelationLabel(it.relationType) } ?: "connected to"
+                val rel = edge?.let { VisualKnowledgeGraphEngine.formatEdgeLabel(it) } ?: "connected to"
                 val desc = edge?.description?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                 appendLine("   --[$rel$desc]-->")
             }
@@ -466,7 +456,7 @@ object ConnectionGraphAiEngine {
             appendLine("\nDirect connections:")
             for (nb in neighbors.take(10)) {
                 val dir = if (nb.isOutgoing) "→" else "←"
-                appendLine("- $dir [${VisualKnowledgeGraphEngine.formatRelationLabel(nb.relationType)}] ${nb.node.label} (${VisualKnowledgeGraphEngine.formatKindSingular(nb.node.kind)})")
+                appendLine("- $dir [${VisualKnowledgeGraphEngine.formatPredicateOrType(nb.predicateLabel, nb.relationType)}] ${nb.node.label} (${VisualKnowledgeGraphEngine.formatKindSingular(nb.node.kind)})")
             }
         }
         if (recalls.isNotEmpty()) {

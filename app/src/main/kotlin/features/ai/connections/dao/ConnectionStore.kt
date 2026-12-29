@@ -56,11 +56,13 @@ class KnowledgeGraphStore private constructor(context: Context) :
         super.onOpen(db)
         KnowledgeGraphSchema.ensurePinnedPositionsTable(db)
         KnowledgeGraphSchema.ensureIntelligentLinkTables(db)
+        KnowledgeGraphSchema.ensureOpenOntologyColumns(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         KnowledgeGraphSchema.ensurePinnedPositionsTable(db)
         KnowledgeGraphSchema.ensureIntelligentLinkTables(db)
+        KnowledgeGraphSchema.ensureOpenOntologyColumns(db)
     }
 
     // Ingestion & pruning
@@ -120,6 +122,11 @@ class KnowledgeGraphStore private constructor(context: Context) :
         sourceUri: String,
         triples: Collection<ExtractedTriple>
     ): Int = relationDao.upsertExtractedTriples(sourceUri = sourceUri, triples = triples)
+
+    fun upsertSecondBrainSynthesis(
+        sourceUri: String,
+        synthesis: SecondBrainSynthesis
+    ): Int = relationDao.upsertSecondBrainSynthesis(sourceUri = sourceUri, synthesis = synthesis)
 
     fun mergeEntities(aliasToCanonicalId: Map<String, String>): Int = relationDao.mergeEntities(aliasToCanonicalId = aliasToCanonicalId)
 

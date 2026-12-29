@@ -62,7 +62,8 @@ data class VisualGraphEdge(
     val targetId: String,
     val relationType: GraphRelationType,
     val weight: Float,
-    val description: String
+    val description: String,
+    val predicateLabel: String = ""
 )
 
 data class VisualGraphBounds(
@@ -122,6 +123,12 @@ object VisualKnowledgeGraphEngine {
         GraphRelationType.WIKILINK,
         GraphRelationType.MEDIA_EMBED
     )
+
+    fun formatEdgeLabel(edge: VisualGraphEdge): String =
+        formatPredicateOrType(edge.predicateLabel, edge.relationType)
+
+    fun formatPredicateOrType(predicateLabel: String, type: GraphRelationType): String =
+        predicateLabel.trim().takeIf { it.isNotBlank() } ?: formatRelationLabel(type)
 
     fun formatRelationLabel(type: GraphRelationType): String = when (type) {
         GraphRelationType.TAKEN_ON -> "taken on"
@@ -274,7 +281,7 @@ object VisualKnowledgeGraphEngine {
             for (e in crossEdges) {
                 val a = nodeById[e.sourceId] ?: continue
                 val b = nodeById[e.targetId] ?: continue
-                appendLine("- ${a.label} —[${formatRelationLabel(e.relationType)}]→ ${b.label}")
+                appendLine("- ${a.label} —[${formatEdgeLabel(e)}]→ ${b.label}")
             }
         }
         appendLine()
@@ -443,7 +450,8 @@ object VisualKnowledgeGraphEngine {
                         targetId = rel.targetId,
                         relationType = rel.relationType,
                         weight = rel.weight,
-                        description = rel.description
+                        description = rel.description,
+                        predicateLabel = rel.predicateLabel
                     )
                 )
             }

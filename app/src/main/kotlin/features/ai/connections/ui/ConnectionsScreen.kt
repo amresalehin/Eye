@@ -2005,7 +2005,7 @@ private fun VisualSuggestedLinksSheet(
                                                 modifier = Modifier.clickable { onFocusNode(item.sourceId) }.basicMarquee(iterations = Int.MAX_VALUE)
                                             )
                                             Text(
-                                                text = "${VisualKnowledgeGraphEngine.formatRelationLabel(chosenType)} · $pct%",
+                                                text = "${VisualKnowledgeGraphEngine.formatPredicateOrType(if (chosenType == item.relationType) item.predicateLabel else "", chosenType)} · $pct%",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.clickable { editingType = !editingType }
@@ -2587,7 +2587,7 @@ private fun VisualGraphCanvas(
 
     // Cached truncated label + text width to avoid repeated measureText() calls per frame
     val labelWidthCache = remember(nodes, densityPx) { HashMap<String, Pair<String, Float>>(128) }
-    val edgeLabelWidthCache = remember(densityPx) { HashMap<GraphRelationType, Pair<String, Float>>(24) }
+    val edgeLabelWidthCache = remember(densityPx) { HashMap<String, Pair<String, Float>>(64) }
 
     fun hitTestNode(screenPos: Offset): VisualGraphNode? {
         val w = viewportSize.width.toFloat()
@@ -2961,8 +2961,9 @@ private fun VisualGraphCanvas(
                     if (displayOptions.showEdgeLabels && !isInteracting && dist > 60f * densityPx) {
                         val mx = 0.25f * x1 + 0.5f * ctrlX + 0.25f * endX
                         val my = 0.25f * y1 + 0.5f * ctrlY + 0.25f * endY
-                        val (relText, tw) = edgeLabelWidthCache.getOrPut(edge.relationType) {
-                            val t = VisualKnowledgeGraphEngine.formatRelationLabel(edge.relationType)
+                        val rawLabel = VisualKnowledgeGraphEngine.formatEdgeLabel(edge)
+                        val (relText, tw) = edgeLabelWidthCache.getOrPut(rawLabel) {
+                            val t = if (rawLabel.length > 26) rawLabel.take(25) + "…" else rawLabel
                             t to edgeLabelPaint.measureText(t)
                         }
                         val padH = 5f * densityPx

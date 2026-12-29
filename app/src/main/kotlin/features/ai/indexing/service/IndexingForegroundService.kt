@@ -125,8 +125,6 @@ class IndexingForegroundService : Service() {
         const val VISUAL_GRAPH_MODE_REBUILD = "rebuild"
         const val VISUAL_GRAPH_MODE_ENRICH = "enrich"
         const val VISUAL_GRAPH_MODE_DEDUPE = "dedupe"
-        const val VISUAL_GRAPH_MODE_GLINER_DOWNLOAD = "gliner_download"
-        const val VISUAL_GRAPH_MODE_GLINER_REMOVE = "gliner_remove"
 
         internal const val ACTION_PAUSE = IndexingServiceCommandDispatcher.ACTION_PAUSE
         internal const val ACTION_RESUME = IndexingServiceCommandDispatcher.ACTION_RESUME

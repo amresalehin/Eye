@@ -132,7 +132,8 @@ internal object KnowledgeGraphSqlSupport {
         type: GraphRelationType,
         weight: Float,
         description: String,
-        now: Long
+        now: Long,
+        predicateLabel: String = ""
     ) {
         if (sourceId.isBlank() || targetId.isBlank() || sourceId == targetId) return
         val cv = ContentValues().apply {
@@ -142,14 +143,29 @@ internal object KnowledgeGraphSqlSupport {
             put("weight", weight)
             put("description", description)
             put("updated_at", now)
+            put("predicate_label", predicateLabel.trim().take(64))
         }
         db.insertWithOnConflict(KnowledgeGraphSchema.TABLE_RELATIONS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun findExistingEntityByLabelTx(db: SQLiteDatabase, rawLabel: String): GraphEntity? {
+        val clean = rawLabel.trim()
+        if (clean.length < 2) return null
+        val norm = KnowledgeGraphSchema.normalizeForMatching(clean.removeSuffix(".md"))
+        if (norm.isBlank()) return null
+        db.rawQuery(
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key = ? OR LOWER(label) = ? ORDER BY CASE kind WHEN 'note' THEN 0 WHEN 'concept' THEN 1 WHEN 'event' THEN 2 WHEN 'person' THEN 3 ELSE 4 END LIMIT 1",
+            arrayOf(norm, clean.lowercase(java.util.Locale.ROOT))
+        ).use { c ->
+            if (c.moveToFirst()) return readEntity(c)
+        }
+        return null
     }
 
     fun queryIncidentRelations(db: SQLiteDatabase, nodeId: String): List<GraphRelation> {
         val out = ArrayList<GraphRelation>()
         db.rawQuery(
-            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} WHERE source_id = ? OR target_id = ? ORDER BY weight DESC, updated_at DESC LIMIT 64",
+            "SELECT source_id, target_id, relation_type, weight, description, updated_at, predicate_label FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} WHERE source_id = ? OR target_id = ? ORDER BY weight DESC, updated_at DESC LIMIT 64",
             arrayOf(nodeId, nodeId)
         ).use { c ->
             while (c.moveToNext()) out.add(readRelation(c))
@@ -183,6 +199,7 @@ internal object KnowledgeGraphSqlSupport {
         relationType = GraphRelationType.fromWire(c.getString(2)),
         weight = c.getFloat(3),
         description = c.getString(4),
-        updatedAt = c.getLong(5)
+        updatedAt = c.getLong(5),
+        predicateLabel = if (c.columnCount > 6) (c.getString(6) ?: "") else ""
     )
 }

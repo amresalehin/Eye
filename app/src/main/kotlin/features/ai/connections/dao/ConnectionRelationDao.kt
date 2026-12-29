@@ -30,7 +30,7 @@ internal class KnowledgeGraphRelationDao(
                     val objId = KnowledgeGraphSqlSupport.resolveTypedTripleNodeTx(db, t.obj, t.objectKind, now) ?: continue
                     if (subjId == objId) continue
 
-                    // Preserve the exact extracted typed relation between subject and object
+                    // Preserve the exact extracted relation and free-form open-ontology predicate
                     KnowledgeGraphSqlSupport.upsertRelationTx(
                         db = db,
                         sourceId = subjId,
@@ -38,7 +38,8 @@ internal class KnowledgeGraphRelationDao(
                         type = t.relation,
                         weight = 0.9f,
                         description = t.description,
-                        now = now
+                        now = now,
+                        predicateLabel = t.predicateLabel
                     )
                     // Link both entities back to the source photo/note hub for provenance
                     KnowledgeGraphSqlSupport.upsertRelationTx(db, subjId, cleanSource, GraphRelationType.APPEARS_IN, 0.8f, "", now)
@@ -70,8 +71,8 @@ internal class KnowledgeGraphRelationDao(
                     // Re-point outgoing relations (ignore PK collisions)
                     db.execSQL(
                         """
-                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at)
-                        SELECT ?, target_id, relation_type, weight, description, updated_at
+                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at, predicate_label)
+                        SELECT ?, target_id, relation_type, weight, description, updated_at, predicate_label
                         FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}
                         WHERE source_id = ? AND target_id != ?
                         """.trimIndent(),
@@ -80,8 +81,8 @@ internal class KnowledgeGraphRelationDao(
                     // Re-point incoming relations (ignore PK collisions)
                     db.execSQL(
                         """
-                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at)
-                        SELECT source_id, ?, relation_type, weight, description, updated_at
+                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at, predicate_label)
+                        SELECT source_id, ?, relation_type, weight, description, updated_at, predicate_label
                         FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}
                         WHERE target_id = ? AND source_id != ?
                         """.trimIndent(),
@@ -128,7 +129,8 @@ internal class KnowledgeGraphRelationDao(
                                 type = rel.relationType,
                                 weight = rel.weight,
                                 description = rel.description,
-                                now = rel.updatedAt
+                                now = rel.updatedAt,
+                                predicateLabel = rel.predicateLabel
                             )
                         }
                     }
@@ -262,13 +264,140 @@ internal class KnowledgeGraphRelationDao(
     }
 
     /**
+     * Persists vault-aware Second Brain synthesis:
+     * 1. Distilled atomic evergreen memories (rich CONCEPT/EVENT nodes linked back to [sourceUri]).
+     * 2. Open-ontology free-form connections linking new memories/sources to existing vault nodes.
+     * 3. Living memory evolutions that update existing memory summaries and record how thinking shifted.
+     */
+    fun upsertSecondBrainSynthesis(
+        sourceUri: String,
+        synthesis: SecondBrainSynthesis
+    ): Int {
+        val cleanSource = sourceUri.trim()
+        if (cleanSource.isBlank() || synthesis.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        var changes = 0
+
+        runCatching {
+            val db = writableDb()
+            db.beginTransaction()
+            try {
+                val createdMemoryIds = LinkedHashMap<String, String>()
+
+                // 1. Atomic evergreen memories distilled from this source
+                for (mem in synthesis.memories) {
+                    val title = mem.title.trim().take(90)
+                    if (title.length < 2) continue
+                    val memId = KnowledgeGraphSqlSupport.resolveOrCreateEntityTx(
+                        db = db,
+                        kind = mem.kind,
+                        rawLabel = title,
+                        timestampMillis = now,
+                        now = now
+                    )
+                    val existing = KnowledgeGraphSqlSupport.getEntityByIdTx(db, memId)
+                    if (existing != null && mem.summary.isNotBlank()) {
+                        val mergedDesc = if (existing.description.isBlank() || existing.description.length < mem.summary.length) {
+                            mem.summary.trim().take(500)
+                        } else {
+                            existing.description
+                        }
+                        KnowledgeGraphSqlSupport.upsertEntityTx(
+                            db,
+                            existing.copy(description = mergedDesc, updatedAt = now)
+                        )
+                    }
+                    createdMemoryIds[KnowledgeGraphSchema.normalizeForMatching(title)] = memId
+                    KnowledgeGraphSqlSupport.upsertRelationTx(
+                        db = db,
+                        sourceId = memId,
+                        targetId = cleanSource,
+                        type = GraphRelationType.RELATES_TO,
+                        weight = 0.92f,
+                        description = mem.summary.trim().take(200),
+                        now = now,
+                        predicateLabel = "distilled from"
+                    )
+                    changes++
+                }
+
+                // 2. Open-ontology free-form connections (resolve against existing vault entities first!)
+                for (conn in synthesis.connections) {
+                    val cleanPred = conn.predicate.trim().take(64)
+                    if (cleanPred.isBlank()) continue
+                    val srcNorm = KnowledgeGraphSchema.normalizeForMatching(conn.source)
+                    val dstNorm = KnowledgeGraphSchema.normalizeForMatching(conn.target)
+                    val srcId = createdMemoryIds[srcNorm]
+                        ?: KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, conn.source)?.id
+                        ?: KnowledgeGraphSqlSupport.resolveTypedTripleNodeTx(db, conn.source, conn.sourceKind, now)
+                        ?: continue
+                    val dstId = createdMemoryIds[dstNorm]
+                        ?: KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, conn.target)?.id
+                        ?: KnowledgeGraphSqlSupport.resolveTypedTripleNodeTx(db, conn.target, conn.targetKind, now)
+                        ?: continue
+                    if (srcId == dstId) continue
+
+                    val wireType = KnowledgeGraphExtractor.inferStructuralRelationType(cleanPred)
+                    KnowledgeGraphSqlSupport.upsertRelationTx(
+                        db = db,
+                        sourceId = srcId,
+                        targetId = dstId,
+                        type = wireType,
+                        weight = 0.95f,
+                        description = conn.reason.trim().take(240),
+                        now = now,
+                        predicateLabel = cleanPred
+                    )
+                    // Anchor newly discovered non-vault concepts back to source provenance
+                    if (srcId != cleanSource && dstId != cleanSource && srcId !in createdMemoryIds.values) {
+                        KnowledgeGraphSqlSupport.upsertRelationTx(db, srcId, cleanSource, GraphRelationType.APPEARS_IN, 0.75f, "", now)
+                    }
+                    changes++
+                }
+
+                // 3. Living memory evolutions (update existing vault memory + record evolution edge)
+                for (evo in synthesis.evolutions) {
+                    val existing = KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, evo.existingTitle) ?: continue
+                    if (existing.id == cleanSource) continue
+                    val pred = evo.predicate.trim().ifBlank { "evolves" }.take(64)
+                    if (evo.updatedSummary.isNotBlank() && existing.kind in setOf(GraphNodeKind.CONCEPT, GraphNodeKind.EVENT)) {
+                        val nextDesc = evo.updatedSummary.trim().take(500)
+                        KnowledgeGraphSqlSupport.upsertEntityTx(
+                            db,
+                            existing.copy(description = nextDesc, updatedAt = now)
+                        )
+                    }
+                    KnowledgeGraphSqlSupport.upsertRelationTx(
+                        db = db,
+                        sourceId = cleanSource,
+                        targetId = existing.id,
+                        type = GraphRelationType.SUPERSEDES,
+                        weight = 0.98f,
+                        description = evo.reason.trim().ifBlank { evo.updatedSummary.trim() }.take(240),
+                        now = now,
+                        predicateLabel = pred
+                    )
+                    changes++
+                }
+
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (changes > 0) KnowledgeGraphEvents.notifyChanged()
+        return changes
+    }
+
+    /**
      * Persists a manually authored edge between two existing entities in the graph.
      */
     fun upsertManualRelation(
         sourceId: String,
         targetId: String,
         relationType: GraphRelationType = GraphRelationType.RELATES_TO,
-        description: String = "Manual link"
+        description: String = "Manual link",
+        predicateLabel: String = ""
     ): Boolean {
         val cleanSrc = sourceId.trim()
         val cleanDst = targetId.trim()
@@ -280,7 +409,7 @@ internal class KnowledgeGraphRelationDao(
             db.beginTransaction()
             try {
                 if (KnowledgeGraphSqlSupport.getEntityByIdTx(db, cleanSrc) != null && KnowledgeGraphSqlSupport.getEntityByIdTx(db, cleanDst) != null) {
-                    KnowledgeGraphSqlSupport.upsertRelationTx(db, cleanSrc, cleanDst, relationType, 1.0f, description, now)
+                    KnowledgeGraphSqlSupport.upsertRelationTx(db, cleanSrc, cleanDst, relationType, 1.0f, description, now, predicateLabel)
                     ok = true
                 }
                 db.setTransactionSuccessful()

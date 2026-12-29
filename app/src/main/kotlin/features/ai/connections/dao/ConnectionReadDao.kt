@@ -181,9 +181,9 @@ internal class KnowledgeGraphQueryDao(
     fun getAllRelations(limit: Int = 0): List<GraphRelation> = runCatching {
         val out = ArrayList<GraphRelation>()
         val sql = if (limit > 0) {
-            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} LIMIT ?"
+            "SELECT source_id, target_id, relation_type, weight, description, updated_at, predicate_label FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} LIMIT ?"
         } else {
-            "SELECT source_id, target_id, relation_type, weight, description, updated_at FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}"
+            "SELECT source_id, target_id, relation_type, weight, description, updated_at, predicate_label FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}"
         }
         val args = if (limit > 0) arrayOf(limit.toString()) else emptyArray()
         readableDb().rawQuery(sql, args).use { c ->

@@ -2576,7 +2576,7 @@ internal fun AiConnectionsScreen(
                 )
                 AiCardDivider()
                 AiSwitchRow(
-                    title = "Semantic Vector Search",
+                    title = "AI Semantic Search",
                     checked = graphAiBehavior.semanticVectorSearch,
                     onCheckedChange = { enabled ->
                         graphAiBehavior = GraphAiBehaviorSettings.update(context) { it.copy(semanticVectorSearch = enabled) }

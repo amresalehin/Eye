@@ -680,7 +680,7 @@ internal fun EpisodicAndSuggestionsSheet(
                                             modifier = Modifier.clickable { showRelationPicker = !showRelationPicker }
                                         ) {
                                             Text(
-                                                text = VisualKnowledgeGraphEngine.formatRelationLabel(chosenType),
+                                                text = VisualKnowledgeGraphEngine.formatPredicateOrType(if (chosenType == item.relationType) item.predicateLabel else "", chosenType),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface,

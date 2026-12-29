@@ -29,7 +29,8 @@ data class SuggestedGraphLink(
     val confidence: Float,
     val reason: String,
     val method: String,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val predicateLabel: String = ""
 )
 
 data class AssociativeRecallHit(
@@ -768,18 +769,30 @@ object IntelligentLinkEngine {
             existingPairs.add(KnowledgeGraphStore.canonicalPairKey(r.sourceId, r.targetId))
         }
 
-        // 1. Cross-modal embedding neighbor search (photos + notes + files + web clips)
-        val rawPairs = withContext(Dispatchers.IO) {
-            runCatching {
-                knowledgeStore.findTopSimilarDocumentPairs(
-                    modelId = profile.knowledgeModelId,
-                    onlyFilesAndNotes = false,
-                    includeCrossModalPhotos = true,
-                    topK = 5,
-                    minSimilarity = (baseThreshold - 0.04f).coerceAtLeast(0.52f),
-                    maxDocs = 4_000
-                )
-            }.getOrDefault(emptyList())
+        // 1. Pure token/temporal candidate pairing (zero ONNX embeddings; verified by LLM below)
+        val rawPairs: List<Triple<String, String, Float>> = buildList {
+            val contentNodes = entities.filter {
+                it.kind in setOf(GraphNodeKind.NOTE, GraphNodeKind.PHOTO, GraphNodeKind.FILE, GraphNodeKind.WEB_CLIP)
+            }.sortedByDescending { it.timestampMillis }.take(120)
+            val tokenSets = contentNodes.map { e ->
+                val raw = "${e.label} ${e.description}".lowercase(Locale.ROOT)
+                raw.split(Regex("[^a-z0-9]+")).filter { it.length >= 4 }.toHashSet()
+            }
+            for (i in contentNodes.indices) {
+                val a = contentNodes[i]
+                val ta = tokenSets[i]
+                for (j in (i + 1) until contentNodes.size) {
+                    val b = contentNodes[j]
+                    val tb = tokenSets[j]
+                    val overlap = ta.count { it in tb }
+                    val sameDay = a.timestampMillis > 0L && b.timestampMillis > 0L &&
+                        kotlin.math.abs(a.timestampMillis - b.timestampMillis) <= 12L * 3_600_000L
+                    if (overlap >= 2 || (sameDay && a.kind != b.kind)) {
+                        val score = (0.55f + overlap * 0.08f + if (sameDay) 0.12f else 0f).coerceAtMost(0.95f)
+                        add(Triple(a.id, b.id, score))
+                    }
+                }
+            }
         }
         coroutineContext.ensureActive()
 
@@ -964,10 +977,10 @@ object IntelligentLinkEngine {
                         val obj = arr.optJSONObject(k) ?: continue
                         val idx = obj.optInt("i", -1)
                         if (idx !in llmBatch.indices) continue
-                        val relRaw = obj.optString("r").trim().lowercase(Locale.ROOT)
-                        if (relRaw == "none" || relRaw.isBlank()) continue
+                        val cleanPred = KnowledgeGraphExtractor.normalizeFreeformPredicate(obj.optString("r"))
+                        if (cleanPred.isBlank()) continue
                         val cand = llmBatch[idx]
-                        var relType = parseSuggestedRelation(relRaw)
+                        var relType = KnowledgeGraphExtractor.inferStructuralRelationType(cleanPred)
                         if (relType == GraphRelationType.SUPERSEDES &&
                             (cand.src.timestampMillis <= 0L || cand.dst.timestampMillis <= 0L || cand.src.timestampMillis <= cand.dst.timestampMillis)
                         ) {
@@ -988,7 +1001,8 @@ object IntelligentLinkEngine {
                                 relationType = relType,
                                 confidence = conf,
                                 reason = reason,
-                                method = methodTag
+                                method = methodTag,
+                                predicateLabel = cleanPred
                             )
                         )
                     }

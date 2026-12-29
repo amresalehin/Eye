@@ -8,17 +8,15 @@ import com.amresalehin.emre.core.preferences.AiPreferencesManager
 import com.amresalehin.emre.core.preferences.EmreLimitsConfig
 import com.amresalehin.emre.core.preferences.EmreLimitsStore
 import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
-import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
-import com.amresalehin.emre.ai.embeddings.SemanticModelManager
-import com.amresalehin.emre.ai.embeddings.SemanticVectorMath
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import com.amresalehin.emre.notes.KnowledgeUri
@@ -29,8 +27,39 @@ data class ExtractedTriple(
     val relation: GraphRelationType,
     val obj: String,
     val objectKind: GraphNodeKind,
-    val description: String = ""
+    val description: String = "",
+    val predicateLabel: String = ""
 )
+
+data class AtomicMemory(
+    val title: String,
+    val summary: String,
+    val kind: GraphNodeKind = GraphNodeKind.CONCEPT
+)
+
+data class OpenConnection(
+    val source: String,
+    val sourceKind: GraphNodeKind = GraphNodeKind.CONCEPT,
+    val predicate: String,
+    val target: String,
+    val targetKind: GraphNodeKind = GraphNodeKind.CONCEPT,
+    val reason: String = ""
+)
+
+data class MemoryEvolution(
+    val existingTitle: String,
+    val predicate: String = "evolves",
+    val updatedSummary: String,
+    val reason: String = ""
+)
+
+data class SecondBrainSynthesis(
+    val memories: List<AtomicMemory> = emptyList(),
+    val connections: List<OpenConnection> = emptyList(),
+    val evolutions: List<MemoryEvolution> = emptyList()
+) {
+    fun isEmpty(): Boolean = memories.isEmpty() && connections.isEmpty() && evolutions.isEmpty()
+}
 
 data class GraphEnrichResult(
     val triplesAdded: Int,
@@ -42,7 +71,6 @@ data class GraphEnrichResult(
 
 /**
  * Hybrid entity-and-relation extractor combining:
- * 1. Optional on-device GLiNER ONNX zero-shot NER (`GlinerOnnxNerEngine`) when installed.
  * 2. Zero-latency deterministic structural extraction (headings, recurring phrases, ISO dates).
  * 3. Multi-chunk LLM semantic triple extraction with rich typed relations (`part_of`, `causes`,
  *    `relates_to`, `authored_by`, `contradicts`, `depends_on`, `supports`).
@@ -69,16 +97,102 @@ object KnowledgeGraphExtractor {
         GraphNodeKind.EVENT
     )
 
-    fun buildExtractionPrompt(sourceText: String, maxTriples: Int = 12): String = buildString {
-        appendLine("Extract up to $maxTriples factual entities and semantic relationships from the text below.")
-        appendLine("Return ONLY a compact JSON array of objects with keys:")
-        appendLine("  s (subject), sk (person|location|event|concept|date),")
-        appendLine("  r (part_of|causes|relates_to|authored_by|contradicts|supersedes|depends_on|supports|features_person|taken_at|taken_on|appears_in|mentions_date),")
-        appendLine("  o (object), ok (person|location|event|concept|date), d (short note).")
-        appendLine("Prefer canonical entity names and specific semantic relations over co_occurs. Do not invent facts. If nothing concrete exists, return [].")
+    fun buildExtractionPrompt(sourceText: String, maxTriples: Int = 12): String =
+        buildSecondBrainPrompt(
+            sourceText = sourceText,
+            brainMap = "",
+            instructions = GraphPromptSlot.TRIPLE_EXTRACTION.defaultUserInstructions
+        )
+
+    fun buildSecondBrainPrompt(
+        sourceText: String,
+        brainMap: String,
+        instructions: String = GraphPromptSlot.TRIPLE_EXTRACTION.defaultUserInstructions
+    ): String = buildString {
+        appendLine(instructions.trim())
+        if (brainMap.isNotBlank()) {
+            appendLine()
+            appendLine("ACTIVE BRAIN MAP (existing memories, notes, people, and events already in the user's vault — link to exact titles whenever a real connection exists):")
+            appendLine(brainMap.trim())
+        }
         appendLine()
-        appendLine("TEXT:")
+        appendLine("NEW SOURCE:")
         append(sourceText)
+    }
+
+    /**
+     * Builds a compact vault-aware Brain Map of existing memories, notes, people, and events
+     * ranked by lexical relevance to [sourceText] plus recency so the LLM links new items
+     * directly into the user's living Second Brain.
+     */
+    fun buildActiveBrainMap(
+        context: Context,
+        sourceUri: String,
+        sourceText: String,
+        maxEntries: Int = 36
+    ): String {
+        val store = KnowledgeGraphStore.getInstance(context.applicationContext)
+        val entities = store.getAllEntities(limit = 4000)
+        if (entities.isEmpty()) return ""
+
+        val queryTokens = DEDUP_WHITESPACE_REGEX.split(
+            DEDUP_NON_ALNUM_REGEX.replace(sourceText.lowercase(Locale.ROOT), " ")
+        ).asSequence().filter { it.length >= 4 }.take(120).toHashSet()
+
+        val eligible = entities.asSequence()
+            .filter {
+                it.id != sourceUri &&
+                    it.label.length in 2..90 &&
+                    it.kind in setOf(
+                        GraphNodeKind.CONCEPT,
+                        GraphNodeKind.NOTE,
+                        GraphNodeKind.EVENT,
+                        GraphNodeKind.PERSON,
+                        GraphNodeKind.LOCATION,
+                        GraphNodeKind.WEB_CLIP
+                    )
+            }
+            .map { entity ->
+                val text = "${entity.label} ${entity.description}".lowercase(Locale.ROOT)
+                var overlap = 0
+                for (tok in queryTokens) {
+                    if (text.contains(tok)) overlap++
+                }
+                val kindBoost = when (entity.kind) {
+                    GraphNodeKind.CONCEPT -> 2
+                    GraphNodeKind.NOTE -> 2
+                    GraphNodeKind.EVENT -> 2
+                    GraphNodeKind.PERSON -> 1
+                    else -> 0
+                }
+                val score = overlap * 10 + kindBoost
+                entity to score
+            }
+            .sortedWith(
+                compareByDescending<Pair<GraphEntity, Int>> { it.second }
+                    .thenByDescending { it.first.updatedAt }
+            )
+            .take(maxEntries)
+            .toList()
+
+        if (eligible.isEmpty()) return ""
+        return buildString {
+            for ((e, _) in eligible) {
+                val kindTag = when (e.kind) {
+                    GraphNodeKind.CONCEPT -> "Idea"
+                    GraphNodeKind.NOTE -> "Note"
+                    GraphNodeKind.EVENT -> "Event"
+                    GraphNodeKind.PERSON -> "Person"
+                    GraphNodeKind.LOCATION -> "Place"
+                    GraphNodeKind.WEB_CLIP -> "Clip"
+                    else -> e.kind.wire
+                }
+                val snippet = e.description.replace('\n', ' ').trim().take(90)
+                append("- [").append(kindTag).append("] ").append(e.label)
+                if (snippet.isNotBlank()) append(" — ").append(snippet)
+                appendLine()
+            }
+        }.trim()
     }
 
     /**
@@ -117,21 +231,156 @@ object KnowledgeGraphExtractor {
         val out = ArrayList<ExtractedTriple>(arr.length())
         for (i in 0 until arr.length()) {
             val item = arr.optJSONObject(i) ?: continue
-            val s = item.optString("s").trim()
-            val o = item.optString("o").trim()
+            val s = item.optString("s").ifBlank { item.optString("subject").ifBlank { item.optString("from") } }.trim()
+            val o = item.optString("o").ifBlank { item.optString("object").ifBlank { item.optString("to") } }.trim()
             if (s.length < 2 || o.length < 2 || s.equals(o, ignoreCase = true)) continue
+            val rawPred = item.optString("r").ifBlank { item.optString("relation") }.trim()
+            val cleanPred = normalizeFreeformPredicate(rawPred)
             out.add(
                 ExtractedTriple(
                     subject = s,
-                    subjectKind = parseKind(item.optString("sk")),
-                    relation = parseRelation(item.optString("r")),
+                    subjectKind = parseKind(item.optString("sk").ifBlank { item.optString("subject_kind").ifBlank { item.optString("from_kind") } }),
+                    relation = parseRelation(rawPred),
                     obj = o,
-                    objectKind = parseKind(item.optString("ok")),
-                    description = item.optString("d").trim().take(160)
+                    objectKind = parseKind(item.optString("ok").ifBlank { item.optString("object_kind").ifBlank { item.optString("to_kind") } }),
+                    description = item.optString("d").ifBlank { item.optString("reason") }.trim().take(200),
+                    predicateLabel = cleanPred
                 )
             )
         }
         return out
+    }
+
+    /**
+     * Parses open-ontology Second Brain JSON:
+     * `{ "memories": [...], "connections": [...], "evolutions": [...] }`
+     * Falls back seamlessly to flat `[ { s, r, o } ]` arrays if a custom prompt returns a list.
+     */
+    fun parseSecondBrainJson(rawResponse: String): SecondBrainSynthesis {
+        val cleaned = rawResponse.trim()
+            .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
+            .removeSuffix("```").trim()
+        val objStart = cleaned.indexOf('{')
+        val objEnd = cleaned.lastIndexOf('}')
+        val arrStart = cleaned.indexOf('[')
+
+        if (objStart >= 0 && objEnd > objStart && (arrStart < 0 || objStart < arrStart)) {
+            val root = runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+            if (root != null && (root.has("memories") || root.has("connections") || root.has("evolutions"))) {
+                val memories = ArrayList<AtomicMemory>()
+                val memArr = root.optJSONArray("memories")
+                if (memArr != null) {
+                    for (i in 0 until memArr.length()) {
+                        val m = memArr.optJSONObject(i) ?: continue
+                        val title = m.optString("title").trim().take(90)
+                        if (title.length < 2) continue
+                        val summary = m.optString("summary").ifBlank { m.optString("description") }.trim().take(500)
+                        val kind = when (m.optString("kind").trim().lowercase(Locale.ROOT)) {
+                            "event" -> GraphNodeKind.EVENT
+                            else -> GraphNodeKind.CONCEPT
+                        }
+                        memories.add(AtomicMemory(title = title, summary = summary, kind = kind))
+                    }
+                }
+
+                val connections = ArrayList<OpenConnection>()
+                val connArr = root.optJSONArray("connections")
+                if (connArr != null) {
+                    for (i in 0 until connArr.length()) {
+                        val c = connArr.optJSONObject(i) ?: continue
+                        val from = c.optString("from").ifBlank { c.optString("s").ifBlank { c.optString("source") } }.trim()
+                        val to = c.optString("to").ifBlank { c.optString("o").ifBlank { c.optString("target") } }.trim()
+                        val pred = normalizeFreeformPredicate(c.optString("relation").ifBlank { c.optString("r").ifBlank { c.optString("predicate") } })
+                        if (from.length < 2 || to.length < 2 || pred.isBlank() || from.equals(to, ignoreCase = true)) continue
+                        connections.add(
+                            OpenConnection(
+                                source = from,
+                                sourceKind = parseKind(c.optString("from_kind").ifBlank { c.optString("sk") }),
+                                predicate = pred,
+                                target = to,
+                                targetKind = parseKind(c.optString("to_kind").ifBlank { c.optString("ok") }),
+                                reason = c.optString("reason").ifBlank { c.optString("d") }.trim().take(240)
+                            )
+                        )
+                    }
+                }
+
+                val evolutions = ArrayList<MemoryEvolution>()
+                val evoArr = root.optJSONArray("evolutions")
+                if (evoArr != null) {
+                    for (i in 0 until evoArr.length()) {
+                        val e = evoArr.optJSONObject(i) ?: continue
+                        val existing = e.optString("existing_title").ifBlank { e.optString("title") }.trim()
+                        if (existing.length < 2) continue
+                        val pred = normalizeFreeformPredicate(e.optString("relation").ifBlank { "evolves" }).ifBlank { "evolves" }
+                        val updated = e.optString("updated_summary").ifBlank { e.optString("summary") }.trim().take(500)
+                        val reason = e.optString("reason").trim().take(240)
+                        if (updated.isBlank() && reason.isBlank()) continue
+                        evolutions.add(
+                            MemoryEvolution(
+                                existingTitle = existing,
+                                predicate = pred,
+                                updatedSummary = updated,
+                                reason = reason
+                            )
+                        )
+                    }
+                }
+
+                return SecondBrainSynthesis(
+                    memories = memories,
+                    connections = connections,
+                    evolutions = evolutions
+                )
+            }
+        }
+
+        // Legacy / custom flat JSON array fallback
+        val legacy = parseLlmJson(rawResponse)
+        if (legacy.isEmpty()) return SecondBrainSynthesis()
+        return SecondBrainSynthesis(
+            connections = legacy.map { t ->
+                OpenConnection(
+                    source = t.subject,
+                    sourceKind = t.subjectKind,
+                    predicate = t.predicateLabel.ifBlank { t.relation.wire.replace('_', ' ') },
+                    target = t.obj,
+                    targetKind = t.objectKind,
+                    reason = t.description
+                )
+            }
+        )
+    }
+
+    fun normalizeFreeformPredicate(raw: String?): String {
+        val clean = (raw ?: "")
+            .replace('_', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .lowercase(Locale.ROOT)
+        if (clean.length < 2 || clean == "none" || clean == "null") return ""
+        return clean.take(64)
+    }
+
+    fun inferStructuralRelationType(rawPredicate: String?): GraphRelationType {
+        val p = normalizeFreeformPredicate(rawPredicate)
+        return when {
+            p.isBlank() -> GraphRelationType.RELATES_TO
+            p.contains("contradict") || p.contains("conflict") || p.contains("oppos") || p.contains("challeng") || p.contains("counterexample") || p.contains("disagree") -> GraphRelationType.CONTRADICTS
+            p.contains("supersed") || p.contains("replac") || p.contains("outdat") || p.contains("evolv") || p.contains("refram") || p.contains("updat") -> GraphRelationType.SUPERSEDES
+            p.contains("support") || p.contains("confirm") || p.contains("prov") || p.contains("validat") || p.contains("reinforc") -> GraphRelationType.SUPPORTS
+            p.contains("caus") || p.contains("trigger") || p.contains("lead") || p.contains("result") -> GraphRelationType.CAUSES
+            p.contains("part of") || p.contains("belong") || p.contains("subtopic") || p.contains("within") -> GraphRelationType.PART_OF
+            p.contains("depend") || p.contains("requir") || p.contains("prerequisit") || p.contains("built on") -> GraphRelationType.DEPENDS_ON
+            p.contains("author") || p.contains("written by") || p.contains("created by") -> GraphRelationType.AUTHORED_BY
+            p == "features person" -> GraphRelationType.FEATURES_PERSON
+            p == "taken at" -> GraphRelationType.TAKEN_AT
+            p == "taken on" -> GraphRelationType.TAKEN_ON
+            p == "mentions date" -> GraphRelationType.MENTIONS_DATE
+            p == "co occurs" -> GraphRelationType.CO_OCCURS
+            p == "similar to" -> GraphRelationType.SIMILAR_TO
+            else -> GraphRelationType.RELATES_TO
+        }
     }
 
     /**
@@ -163,7 +412,7 @@ object KnowledgeGraphExtractor {
             }
         }
 
-        // 2. Recurring multi-word proper noun phrases (skipped when GLiNER neural NER is active)
+        // 2. Recurring multi-word proper noun phrases
         if (includeTitlePhrases) {
             val phraseCounts = HashMap<String, Int>()
             for (m in TITLE_PHRASE_REGEX.findAll(sample)) {
@@ -223,8 +472,7 @@ object KnowledgeGraphExtractor {
 
     /**
      * Offline extraction pass used during vault indexing and local rebuilds.
-     * Automatically upgrades to on-device GLiNER ONNX zero-shot NER whenever installed,
-     * blended with structural Markdown headings and ISO dates.
+         * blended with structural Markdown headings and ISO dates.
      */
     fun ingestHeuristicTriples(
         context: Context,
@@ -235,54 +483,12 @@ object KnowledgeGraphExtractor {
         val cleanTitle = docTitle.substringBeforeLast('.').trim()
         val combined = ArrayList<ExtractedTriple>()
 
-        val hasGliner = GlinerOnnxNerEngine.isInstalled(context)
-        // 1. On-device GLiNER ONNX zero-shot NER if installed
-        if (cleanTitle.length >= 2 && hasGliner) {
-            val nerEntities = GlinerOnnxNerEngine.extractEntities(
-                context = context,
-                text = sourceText,
-                maxEntities = 14
-            )
-            for (ent in nerEntities) {
-                if (ent.text.equals(cleanTitle, ignoreCase = true)) continue
-                val rel = when (ent.kind) {
-                    GraphNodeKind.PERSON -> GraphRelationType.FEATURES_PERSON
-                    GraphNodeKind.LOCATION -> GraphRelationType.TAKEN_AT
-                    else -> GraphRelationType.RELATES_TO
-                }
-                combined.add(
-                    ExtractedTriple(
-                        subject = cleanTitle,
-                        subjectKind = GraphNodeKind.CONCEPT,
-                        relation = rel,
-                        obj = ent.text,
-                        objectKind = ent.kind
-                    )
-                )
-            }
-            val coCap = nerEntities.size
-            for (i in 0 until coCap) {
-                for (j in i + 1 until coCap) {
-                    if (nerEntities[i].text.equals(nerEntities[j].text, ignoreCase = true)) continue
-                    combined.add(
-                        ExtractedTriple(
-                            subject = nerEntities[i].text,
-                            subjectKind = nerEntities[i].kind,
-                            relation = GraphRelationType.CO_OCCURS,
-                            obj = nerEntities[j].text,
-                            objectKind = nerEntities[j].kind
-                        )
-                    )
-                }
-            }
-        }
-
-        // 2. Structural Markdown headings + ISO dates (only use regex phrase fallback when GLiNER isn't installed)
+        // Structural Markdown headings + ISO dates fallback when LLM is unavailable
         combined.addAll(
             extractHeuristicTriples(
                 docTitle = docTitle,
                 sourceText = sourceText,
-                includeTitlePhrases = !hasGliner
+                includeTitlePhrases = true
             )
         )
 
@@ -309,7 +515,7 @@ object KnowledgeGraphExtractor {
 
     /**
      * Enriches a specific source URI in [KnowledgeGraphStore] using multi-chunk structured LLM
-     * extraction (`AiFeatureSlot.VISUAL_GRAPH`, falling back to `ASK_EMRE`), and on-device GLiNER NER /
+     * extraction (`AiFeatureSlot.VISUAL_GRAPH`, falling back to `ASK_EMRE`), and structural fallback
      * heuristic extraction if no remote LLM is configured or reachable.
      */
     suspend fun enrichSource(
@@ -336,7 +542,10 @@ object KnowledgeGraphExtractor {
         if (aiReady) {
             val kgLimits = EmreLimitsStore.load(context)
             val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc))
-            val allExtracted = ArrayList<ExtractedTriple>()
+            val brainMap = buildActiveBrainMap(appCtx, sourceUri, text, maxEntries = 36)
+            val allMemories = LinkedHashMap<String, AtomicMemory>()
+            val allConnections = ArrayList<OpenConnection>()
+            val allEvolutions = ArrayList<MemoryEvolution>()
             val carryoverEntities = LinkedHashSet<String>()
             val cleanTitle = docTitle.trim().take(80)
             var successfulChunks = 0
@@ -345,51 +554,57 @@ object KnowledgeGraphExtractor {
                 currentCoroutineContext().ensureActive()
                 beforeEachChunk()
                 val chunk = chunks[idx]
-                // Cross-chunk context carryover so pronouns in chunks 2..N resolve cleanly
+                // Cross-chunk context carryover so pronouns and distilled ideas connect across chunks
                 val contextualChunk = if (idx == 0) {
-                    if (cleanTitle.isNotBlank()) "Document: $cleanTitle\n\n$chunk" else chunk
+                    if (cleanTitle.isNotBlank()) "Source: $cleanTitle\n\n$chunk" else chunk
                 } else {
-                    val known = carryoverEntities.take(8).joinToString(", ")
+                    val known = carryoverEntities.take(10).joinToString(", ")
                     buildString {
-                        if (cleanTitle.isNotBlank()) append("Document: ").append(cleanTitle)
+                        if (cleanTitle.isNotBlank()) append("Source: ").append(cleanTitle)
                         if (known.isNotBlank()) {
                             if (isNotEmpty()) append(" | ")
-                            append("Known entities from earlier sections: ").append(known)
+                            append("Memories distilled from earlier sections: ").append(known)
                         }
                         if (isNotEmpty()) append("\n\n")
                         append(chunk)
                     }
                 }
-                val customInstructions = GraphPromptSettings.getUserInstructions(
+                val userInstructions = GraphPromptSettings.getUserInstructions(
                     context,
                     GraphPromptSlot.TRIPLE_EXTRACTION
                 )
-                val tripleSystem = GraphPromptSettings.getSystemPrompt(
+                val brainSystem = GraphPromptSettings.getSystemPrompt(
                     context,
                     GraphPromptSlot.TRIPLE_EXTRACTION
                 )
-                val prompt = if (customInstructions == GraphPromptSlot.TRIPLE_EXTRACTION.defaultUserInstructions) {
-                    buildExtractionPrompt(contextualChunk, maxTriples = 12)
-                } else {
-                    "$customInstructions\n\nText:\n$contextualChunk"
-                }
+                val prompt = buildSecondBrainPrompt(
+                    sourceText = contextualChunk,
+                    brainMap = brainMap,
+                    instructions = userInstructions
+                )
                 val completion = ConnectionGraphAiEngine.completePrompt(
                     context = appCtx,
-                    systemPrompt = tripleSystem,
+                    systemPrompt = brainSystem,
                     userPrompt = prompt,
                     maxTokens = kgLimits.kgExtractionMaxTokens,
-                    temperature = 0.1,
+                    temperature = 0.15,
                     expectJson = true
                 )
 
                 if (completion != null) {
                     successfulChunks++
                     lastEngineTag = completion.engineTag
-                    val parsed = parseLlmJson(completion.text)
-                    allExtracted.addAll(parsed)
-                    for (t in parsed) {
-                        if (t.subject.length in 2..40) carryoverEntities.add(t.subject)
-                        if (t.obj.length in 2..40) carryoverEntities.add(t.obj)
+                    val parsed = parseSecondBrainJson(completion.text)
+                    for (m in parsed.memories) {
+                        val key = m.title.lowercase(Locale.ROOT)
+                        allMemories.putIfAbsent(key, m)
+                        carryoverEntities.add(m.title)
+                    }
+                    allConnections.addAll(parsed.connections)
+                    allEvolutions.addAll(parsed.evolutions)
+                    for (c in parsed.connections) {
+                        if (c.source.length in 2..50) carryoverEntities.add(c.source)
+                        if (c.target.length in 2..50) carryoverEntities.add(c.target)
                     }
                 }
             }
@@ -398,18 +613,32 @@ object KnowledgeGraphExtractor {
                 cloudAttemptedAndFailed = true
             }
 
-            val deduped = deduplicateTriples(allExtracted)
-            if (deduped.isNotEmpty()) {
-                val count = KnowledgeGraphStore.getInstance(appCtx).upsertExtractedTriples(
+            val dedupedConnections = allConnections.distinctBy {
+                "${it.source.lowercase(Locale.ROOT)}|${it.predicate.lowercase(Locale.ROOT)}|${it.target.lowercase(Locale.ROOT)}"
+            }
+            val dedupedEvolutions = allEvolutions.distinctBy { it.existingTitle.lowercase(Locale.ROOT) }
+            val synthesis = SecondBrainSynthesis(
+                memories = allMemories.values.toList(),
+                connections = dedupedConnections,
+                evolutions = dedupedEvolutions
+            )
+            if (!synthesis.isEmpty()) {
+                val count = KnowledgeGraphStore.getInstance(appCtx).upsertSecondBrainSynthesis(
                     sourceUri = sourceUri,
-                    triples = deduped
+                    synthesis = synthesis
                 )
                 if (count > 0) {
                     val modeTag = if (lastEngineTag == "local_llm") "Local AI" else "AI"
+                    val summaryMsg = buildString {
+                        append("Synthesized ")
+                        if (synthesis.memories.isNotEmpty()) append("${synthesis.memories.size} ideas · ")
+                        append("$count $modeTag links")
+                        if (synthesis.evolutions.isNotEmpty()) append(" · ${synthesis.evolutions.size} evolved")
+                    }
                     return@withContext GraphEnrichResult(
                         triplesAdded = count,
                         usedLlm = true,
-                        message = "Added $count $modeTag links (${chunks.size} chunks)",
+                        message = summaryMsg,
                         shouldMarkEnriched = true,
                         llmFailed = false
                     )
@@ -420,7 +649,7 @@ object KnowledgeGraphExtractor {
         currentCoroutineContext().ensureActive()
         beforeEachChunk()
         val localCount = ingestHeuristicTriples(appCtx, sourceUri, docTitle, text)
-        val engineLabel = if (GlinerOnnxNerEngine.isInstalled(appCtx)) "GLiNER" else "local"
+        val engineLabel = "local"
         val fallbackMessage = if (cloudAttemptedAndFailed) {
             if (localCount > 0) "AI failed · added $localCount $engineLabel links" else "AI enrichment failed"
         } else {
@@ -458,9 +687,6 @@ object KnowledgeGraphExtractor {
             degreeById[rel.targetId] = (degreeById[rel.targetId] ?: 0) + 1
         }
 
-        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        val canEmbed = SemanticModelManager.isKnowledgeModelInstalled(appCtx, profile)
-
         val aliasToCanonical = LinkedHashMap<String, String>()
         val byKind = allEntities
             .filter { it.kind in DEDUPLICABLE_KINDS && it.label.trim().length >= 3 }
@@ -469,13 +695,11 @@ object KnowledgeGraphExtractor {
             .filter { it.size >= 2 }
             .sumOf { minOf(it.size, maxEntitiesPerKind) }
             .coerceAtLeast(1)
-        val totalSteps = if (canEmbed) totalEntities * 2 else totalEntities
         var completedSteps = 0
 
         for ((_, group) in byKind) {
             if (group.size < 2) continue
             currentCoroutineContext().ensureActive()
-            // Sort canonical candidates first: higher degree, then cleaner/longer label
             val sorted = group
                 .sortedWith(
                     compareByDescending<GraphEntity> { degreeById[it.id] ?: 0 }
@@ -502,66 +726,49 @@ object KnowledgeGraphExtractor {
                     }
                 }
                 completedSteps++
-                if (completedSteps % 4 == 0 || completedSteps >= totalSteps) {
-                    onProgress(completedSteps.coerceAtMost(totalSteps), totalSteps)
+                if (completedSteps % 4 == 0 || completedSteps >= totalEntities) {
+                    onProgress(completedSteps.coerceAtMost(totalEntities), totalEntities)
                 }
             }
 
-            // Pass 2: Dense E5-Base / MiniLM cosine similarity deduplication
-            if (canEmbed) {
-                val lexicalSkipped = (sorted.size - survivors.size).coerceAtLeast(0)
-                if (survivors.size >= 2) {
-                    val vectors = arrayOfNulls<FloatArray>(survivors.size)
-                    val embedChunkSize = 32
-                    var offset = 0
-                    while (offset < survivors.size) {
-                        currentCoroutineContext().ensureActive()
-                        beforeEachBatch()
-                        val end = minOf(offset + embedChunkSize, survivors.size)
-                        val chunkLabels = survivors.subList(offset, end).map { it.label }
-                        val chunkVectors = MediaKnowledgeEmbedder.embedBatch(
-                            context = appCtx,
-                            texts = chunkLabels,
-                            profile = profile,
-                            batchSize = 8
-                        )
-                        for (k in chunkVectors.indices) {
-                            vectors[offset + k] = chunkVectors[k]
-                        }
-                        offset = end
-                        val stepNow = (completedSteps + lexicalSkipped + (offset / 2)).coerceAtMost(totalSteps)
-                        onProgress(stepNow, totalSteps)
-                    }
-                    val mergedIndices = BooleanArray(survivors.size)
-                    for (i in survivors.indices) {
-                        if (i % 16 == 0) {
-                            currentCoroutineContext().ensureActive()
-                            beforeEachBatch()
-                        }
-                        if (mergedIndices[i]) continue
-                        val vecI = vectors[i] ?: continue
-                        val canonical = survivors[i]
-                        for (j in (i + 1) until survivors.size) {
-                            if (mergedIndices[j]) continue
-                            val vecJ = vectors[j] ?: continue
-                            val sim = SemanticVectorMath.dotProduct(vecI, vecJ)
-                            if (sim >= similarityThreshold) {
-                                mergedIndices[j] = true
-                                aliasToCanonical[survivors[j].id] = canonical.id
+            // Pass 2: Pure LLM semantic alias deduplication (Cloud LLM or On-Device GGUF)
+            if (survivors.size >= 2 && ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)) {
+                val sample = survivors.take(40)
+                val prompt = buildString {
+                    appendLine("Identify duplicate or synonymous entities in the list below that refer to the exact same concept/person/place.")
+                    appendLine("Return ONLY a JSON array of [aliasIndex, canonicalIndex] integer pairs (prefer the lower index as canonical). Return [] if none.")
+                    sample.forEachIndexed { idx, ent -> appendLine("[$idx] ${ent.label}") }
+                }
+                val completion = ConnectionGraphAiEngine.completePrompt(
+                    context = appCtx,
+                    systemPrompt = "You are a strict entity deduplicator. Output ONLY a JSON array of [aliasIndex, canonicalIndex] pairs.",
+                    userPrompt = prompt,
+                    maxTokens = 400,
+                    temperature = 0.05,
+                    expectJson = true
+                )
+                if (completion != null) {
+                    val raw = completion.text
+                    val st = raw.indexOf('[')
+                    val en = raw.lastIndexOf(']')
+                    if (st >= 0 && en > st) {
+                        val arr = runCatching { JSONArray(raw.substring(st, en + 1)) }.getOrNull()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val pair = arr.optJSONArray(i) ?: continue
+                                if (pair.length() < 2) continue
+                                val aliasIdx = pair.optInt(0, -1)
+                                val canonIdx = pair.optInt(1, -1)
+                                if (aliasIdx in sample.indices && canonIdx in sample.indices && aliasIdx != canonIdx) {
+                                    aliasToCanonical[sample[aliasIdx].id] = sample[canonIdx].id
+                                }
                             }
-                        }
-                        if (i % 16 == 0) {
-                            val stepNow = (completedSteps + lexicalSkipped + (survivors.size / 2) + ((i + 1) / 2))
-                                .coerceAtMost(totalSteps)
-                            onProgress(stepNow, totalSteps)
                         }
                     }
                 }
-                completedSteps = (completedSteps + sorted.size).coerceAtMost(totalSteps)
-                onProgress(completedSteps, totalSteps)
             }
         }
-        onProgress(totalSteps, totalSteps)
+        onProgress(totalEntities, totalEntities)
 
         if (aliasToCanonical.isEmpty()) return@withContext 0
         withContext(Dispatchers.IO) {
@@ -588,24 +795,7 @@ object KnowledgeGraphExtractor {
         sourceUri: String,
         topK: Int = 3,
         minSimilarity: Float? = null
-    ): Int = withContext(Dispatchers.Default) {
-        val appCtx = context.applicationContext
-        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        val threshold = minSimilarity ?: defaultDocumentSimilarityThreshold(profile)
-        val matches = MediaKnowledgeStore.getInstance(appCtx).findSimilarDocumentsForUri(
-            sourceUri = sourceUri,
-            modelId = profile.knowledgeModelId,
-            onlyFilesAndNotes = true,
-            topK = topK,
-            minSimilarity = threshold
-        )
-        withContext(Dispatchers.IO) {
-            KnowledgeGraphStore.getInstance(appCtx).replaceDocumentSimilarityLinks(
-                sourceUri = sourceUri,
-                targets = matches
-            )
-        }
-    }
+    ): Int = 0
 
     /**
      * Batch-links semantically related notes, files, and web clips across the entire vault
@@ -634,22 +824,7 @@ object KnowledgeGraphExtractor {
         topK: Int = 3,
         minSimilarity: Float? = null,
         maxDocs: Int = 5_000
-    ): Int = withContext(Dispatchers.Default) {
-        currentCoroutineContext().ensureActive()
-        val appCtx = context.applicationContext
-        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        val threshold = minSimilarity ?: defaultDocumentSimilarityThreshold(profile)
-        val pairs = MediaKnowledgeStore.getInstance(appCtx).findTopSimilarDocumentPairs(
-            modelId = profile.knowledgeModelId,
-            onlyFilesAndNotes = true,
-            topK = topK,
-            minSimilarity = threshold,
-            maxDocs = maxDocs
-        )
-        withContext(Dispatchers.IO) {
-            KnowledgeGraphStore.getInstance(appCtx).replaceAllDocumentSimilarityLinks(pairs)
-        }
-    }
+    ): Int = 0
 
     private fun normalizeForDedup(raw: String): String {
         val cleaned = DEDUP_WHITESPACE_REGEX.replace(
@@ -702,24 +877,9 @@ object KnowledgeGraphExtractor {
         "location", "place" -> GraphNodeKind.LOCATION
         "event" -> GraphNodeKind.EVENT
         "date" -> GraphNodeKind.DATE
+        "note" -> GraphNodeKind.NOTE
         else -> GraphNodeKind.CONCEPT
     }
 
-    private fun parseRelation(raw: String?): GraphRelationType = when (raw?.trim()?.lowercase()) {
-        "part_of", "part of", "belongs_to" -> GraphRelationType.PART_OF
-        "causes", "leads_to", "triggers" -> GraphRelationType.CAUSES
-        "relates_to", "related_to", "associated_with" -> GraphRelationType.RELATES_TO
-        "authored_by", "created_by", "written_by" -> GraphRelationType.AUTHORED_BY
-        "contradicts", "opposes", "conflicts_with" -> GraphRelationType.CONTRADICTS
-        "depends_on", "requires" -> GraphRelationType.DEPENDS_ON
-        "supports", "proves", "confirms" -> GraphRelationType.SUPPORTS
-        "supersedes", "replaces", "updates", "outdates" -> GraphRelationType.SUPERSEDES
-        "features_person" -> GraphRelationType.FEATURES_PERSON
-        "taken_at" -> GraphRelationType.TAKEN_AT
-        "taken_on" -> GraphRelationType.TAKEN_ON
-        "mentions_date" -> GraphRelationType.MENTIONS_DATE
-        "co_occurs" -> GraphRelationType.CO_OCCURS
-        "similar_to", "similar to" -> GraphRelationType.SIMILAR_TO
-        else -> GraphRelationType.APPEARS_IN
-    }
+    private fun parseRelation(raw: String?): GraphRelationType = inferStructuralRelationType(raw)
 }

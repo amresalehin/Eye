@@ -140,7 +140,6 @@ fun KnowledgeGraphIndexingCard(
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var lastError by remember { mutableStateOf<String?>(null) }
-    var glinerInstalled by remember { mutableStateOf(false) }
     var isClearing by remember { mutableStateOf(false) }
 
     val isTaskActive = graphTask?.running == true
@@ -150,16 +149,12 @@ fun KnowledgeGraphIndexingCard(
     val progressTotal = graphTask?.total ?: 0
     val runModeLabel = graphTask?.stage.orEmpty()
     val failedCount = graphTask?.failed ?: 0
-    val isDownloadingGliner = isTaskActive && runModeLabel == "Downloading GLiNER"
 
     LaunchedEffect(kgVersion, restoreVersion, refreshTrigger, graphTask?.running, graphTask?.stage) {
-        val (loadedStats, hasGliner) = withContext(Dispatchers.IO) {
-            runCatching {
-                kgStore.getGraphStats() to GlinerOnnxNerEngine.isInstalled(context.applicationContext)
-            }.getOrDefault(stats to glinerInstalled)
+        val loadedStats = withContext(Dispatchers.IO) {
+            runCatching { kgStore.getGraphStats() }.getOrDefault(stats)
         }
         stats = loadedStats
-        glinerInstalled = hasGliner
     }
 
     LaunchedEffect(graphTask?.running, graphTask?.error, graphTask?.stage, graphTask?.currentItemStatus) {
@@ -178,9 +173,7 @@ fun KnowledgeGraphIndexingCard(
                 statusMessage = graphTask?.currentItemStatus?.takeIf { it.isNotBlank() }
                     ?: graphTask?.stage?.takeIf { it.isNotBlank() }
             }
-            graphTask?.stage?.endsWith("complete", ignoreCase = true) == true ||
-                graphTask?.stage == "GLiNER ready" ||
-                graphTask?.stage == "GLiNER removed" -> {
+            graphTask?.stage?.endsWith("complete", ignoreCase = true) == true -> {
                 lastError = null
                 statusMessage = graphTask?.currentItemStatus?.takeIf { it.isNotBlank() }
                     ?: graphTask?.stage.orEmpty()
@@ -196,7 +189,6 @@ fun KnowledgeGraphIndexingCard(
         0f
     }
     val progressPercent = when {
-        isDownloadingGliner -> (rawProgress * 100f).roundToInt().coerceIn(0, 100)
         progressTotal <= 0 -> 0
         progressCurrent >= progressTotal -> 100
         else -> (rawProgress * 100f).toInt().coerceIn(0, 99)
@@ -221,16 +213,6 @@ fun KnowledgeGraphIndexingCard(
 
     fun startDeduplicate() {
         startOperation(IndexingForegroundService.VISUAL_GRAPH_MODE_DEDUPE)
-    }
-
-    fun toggleGlinerModel() {
-        startOperation(
-            if (glinerInstalled) {
-                IndexingForegroundService.VISUAL_GRAPH_MODE_GLINER_REMOVE
-            } else {
-                IndexingForegroundService.VISUAL_GRAPH_MODE_GLINER_DOWNLOAD
-            }
-        )
     }
 
     fun togglePause() {
@@ -276,8 +258,6 @@ fun KnowledgeGraphIndexingCard(
     ) {
         val failedSuffix = if (failedCount > 0) " · ${numberFormat.format(failedCount)} failed" else ""
         val graphSubtitle = when {
-            isPaused && isDownloadingGliner -> "Paused · $progressPercent%"
-            isDownloadingGliner -> "Downloading GLiNER · $progressPercent%"
             isPaused -> if (progressTotal > 0) {
                 "Paused · ${numberFormat.format(progressCurrent)} / ${numberFormat.format(progressTotal)}$failedSuffix"
             } else {
@@ -360,7 +340,6 @@ fun KnowledgeGraphIndexingCard(
                 Surface(
                     onClick = {
                         when {
-                            isDownloadingGliner -> stopOperation()
                             isTaskActive -> togglePause()
                             else -> startRebuildFromVault()
                         }
@@ -391,21 +370,6 @@ fun KnowledgeGraphIndexingCard(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         when {
-                            isDownloadingGliner -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(13.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "$progressPercent% · Saving",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                )
-                            }
                             isRunning -> {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(13.dp),
@@ -664,8 +628,8 @@ fun KnowledgeGraphIndexingCard(
                             if (isTaskActive) {
                                 add(
                                     IndexingCardAction(
-                                        label = if (isDownloadingGliner) "Cancel" else "Stop",
-                                        leadingIcon = if (isDownloadingGliner) Icons.Outlined.Close else Icons.Default.Stop,
+                                        label = "Stop",
+                                        leadingIcon = Icons.Default.Stop,
                                         isDestructive = true,
                                         onClick = { stopOperation() },
                                         testTag = "knowledge_graph_action_stop"
@@ -697,16 +661,6 @@ fun KnowledgeGraphIndexingCard(
                                     enabled = !isTaskActive && !isClearing && stats.totalEntities > 0,
                                     onClick = { startDeduplicate() },
                                     testTag = "knowledge_graph_action_dedupe"
-                                )
-                            )
-                            add(
-                                IndexingCardAction(
-                                    label = if (glinerInstalled) "Delete GLiNER" else "Download GLiNER",
-                                    leadingIcon = if (glinerInstalled) Icons.Outlined.DeleteForever else Icons.Default.Download,
-                                    enabled = !isTaskActive && !isClearing,
-                                    isDestructive = glinerInstalled,
-                                    onClick = { toggleGlinerModel() },
-                                    testTag = "knowledge_graph_action_gliner"
                                 )
                             )
                             add(

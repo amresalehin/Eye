@@ -34,6 +34,7 @@ internal class KnowledgeGraphLinksAndLayoutDao(
                         put("reason", link.reason.trim().take(200))
                         put("method", link.method)
                         put("created_at", link.createdAt)
+                        put("predicate_label", link.predicateLabel.trim().take(64))
                     }
                     db.insertWithOnConflict(KnowledgeGraphSchema.TABLE_SUGGESTED_LINKS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
                     saved++
@@ -52,7 +53,7 @@ internal class KnowledgeGraphLinksAndLayoutDao(
         val out = ArrayList<SuggestedGraphLink>()
         db.rawQuery(
             """
-            SELECT s.source_id, s.target_id, s.relation_type, s.confidence, s.reason, s.method, s.created_at
+            SELECT s.source_id, s.target_id, s.relation_type, s.confidence, s.reason, s.method, s.created_at, s.predicate_label
             FROM ${KnowledgeGraphSchema.TABLE_SUGGESTED_LINKS} s
             INNER JOIN ${KnowledgeGraphSchema.TABLE_ENTITIES} e1 ON e1.id = s.source_id
             INNER JOIN ${KnowledgeGraphSchema.TABLE_ENTITIES} e2 ON e2.id = s.target_id
@@ -69,8 +70,9 @@ internal class KnowledgeGraphLinksAndLayoutDao(
                         relationType = GraphRelationType.fromWire(c.getString(2)),
                         confidence = c.getFloat(3),
                         reason = c.getString(4) ?: "",
-                        method = c.getString(5) ?: "embedding_bridge",
-                        createdAt = c.getLong(6)
+                        method = c.getString(5) ?: "ai_bridge",
+                        createdAt = c.getLong(6),
+                        predicateLabel = if (c.columnCount > 7) (c.getString(7) ?: "") else ""
                     )
                 )
             }
@@ -112,17 +114,19 @@ internal class KnowledgeGraphLinksAndLayoutDao(
             try {
                 var relType = overrideType ?: GraphRelationType.RELATES_TO
                 var reason = overrideReason?.trim().orEmpty()
+                var predicateLabel = ""
                 db.rawQuery(
-                    "SELECT relation_type, reason FROM ${KnowledgeGraphSchema.TABLE_SUGGESTED_LINKS} WHERE source_id = ? AND target_id = ? LIMIT 1",
+                    "SELECT relation_type, reason, predicate_label FROM ${KnowledgeGraphSchema.TABLE_SUGGESTED_LINKS} WHERE source_id = ? AND target_id = ? LIMIT 1",
                     arrayOf(cleanSrc, cleanDst)
                 ).use { c ->
                     if (c.moveToFirst()) {
                         if (overrideType == null) relType = GraphRelationType.fromWire(c.getString(0))
                         if (reason.isBlank()) reason = c.getString(1) ?: ""
+                        if (c.columnCount > 2) predicateLabel = c.getString(2) ?: ""
                     }
                 }
                 if (KnowledgeGraphSqlSupport.getEntityByIdTx(db, cleanSrc) != null && KnowledgeGraphSqlSupport.getEntityByIdTx(db, cleanDst) != null) {
-                    KnowledgeGraphSqlSupport.upsertRelationTx(db, cleanSrc, cleanDst, relType, 1.0f, reason, now)
+                    KnowledgeGraphSqlSupport.upsertRelationTx(db, cleanSrc, cleanDst, relType, 1.0f, reason, now, predicateLabel)
                     db.delete(
                         KnowledgeGraphSchema.TABLE_SUGGESTED_LINKS,
                         "(source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?)",

@@ -45,10 +45,8 @@ object IndexingStateStore {
     private val VALID_VISUAL_GRAPH_MODES = setOf(
         IndexingForegroundService.VISUAL_GRAPH_MODE_REBUILD,
         IndexingForegroundService.VISUAL_GRAPH_MODE_ENRICH,
-        IndexingForegroundService.VISUAL_GRAPH_MODE_DEDUPE,
-        IndexingForegroundService.VISUAL_GRAPH_MODE_GLINER_DOWNLOAD,
-        IndexingForegroundService.VISUAL_GRAPH_MODE_GLINER_REMOVE
-    )
+        IndexingForegroundService.VISUAL_GRAPH_MODE_DEDUPE
+        )
 
     private val taskPrefsLock = Any()
     private const val PROGRESS_PREFS_PERSIST_INTERVAL_MS = 2_000L

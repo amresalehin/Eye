@@ -1,14 +1,10 @@
 package com.amresalehin.emre.ai.indexing.runners
 
 import android.util.Log
-import com.amresalehin.emre.AppNotifications
 import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.TASK_VISUAL_GRAPH
 import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.VISUAL_GRAPH_MODE_DEDUPE
 import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.VISUAL_GRAPH_MODE_ENRICH
-import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.VISUAL_GRAPH_MODE_GLINER_DOWNLOAD
-import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.VISUAL_GRAPH_MODE_GLINER_REMOVE
 import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.VISUAL_GRAPH_MODE_REBUILD
-import com.amresalehin.emre.ai.connections.GlinerOnnxNerEngine
 import com.amresalehin.emre.ai.connections.KnowledgeGraphEvents
 import com.amresalehin.emre.ai.connections.ConnectionGraphAiEngine
 import com.amresalehin.emre.ai.connections.IntelligentLinkEngine
@@ -37,8 +33,6 @@ internal class ConnectionsIndexingRunner(
                 VISUAL_GRAPH_MODE_REBUILD -> runRebuild()
                 VISUAL_GRAPH_MODE_ENRICH -> runEnrich()
                 VISUAL_GRAPH_MODE_DEDUPE -> runDedupe()
-                VISUAL_GRAPH_MODE_GLINER_REMOVE -> runGlinerRemove()
-                VISUAL_GRAPH_MODE_GLINER_DOWNLOAD -> runGlinerDownload()
                 else -> "Unknown Visual Graph operation: $mode"
             }
         } catch (cancelled: CancellationException) {
@@ -155,12 +149,11 @@ internal class ConnectionsIndexingRunner(
             paused = runnerContext.isPaused(TASK_VISUAL_GRAPH),
             processed = 0,
             total = 0,
-            stage = "Linking similar documents",
+            stage = "Consolidating with AI",
             currentItemName = ""
         )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Linking similar documents…", -1, 0, force = true)
+        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Synthesizing AI episodes & links…", -1, 0, force = true)
         runnerContext.awaitResume(TASK_VISUAL_GRAPH)
-        val similarLinks = KnowledgeGraphExtractor.linkSemanticallySimilarDocuments(appCtx)
         val consolidation = runCatching { IntelligentLinkEngine.runConsolidationPass(appCtx) }.getOrNull()
         KnowledgeGraphEvents.notifyChanged()
 
@@ -168,7 +161,6 @@ internal class ConnectionsIndexingRunner(
         val sugCount = consolidation?.suggestionsAdded ?: 0
         val summary = buildString {
             append(if (aiDocCount > 0) "$addedTotal AI links ($aiDocCount docs)" else "$addedTotal extracted")
-            append(" · $similarLinks similar")
             if (epCount > 0) append(" · $epCount episodes")
             if (sugCount > 0) append(" · $sugCount suggested")
         }
@@ -340,100 +332,6 @@ internal class ConnectionsIndexingRunner(
             currentItemStatus = "Merged $merged duplicates"
         )
         runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Merged $merged duplicates", 1, 1, force = true)
-        return null
-    }
-
-    private suspend fun runGlinerRemove(): String? {
-        val appCtx = runnerContext.appContext
-        runnerContext.updateState(
-            task = TASK_VISUAL_GRAPH,
-            running = true,
-            paused = false,
-            processed = 0,
-            total = 1,
-            failed = 0,
-            bytes = 0L,
-            bytesTotal = 0L,
-            stage = "Removing GLiNER",
-            currentItemName = "",
-            currentItemStatus = "",
-            error = null
-        )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Removing GLiNER model…", 0, 1, force = true)
-        runnerContext.awaitResume(TASK_VISUAL_GRAPH)
-        val removed = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { GlinerOnnxNerEngine.deleteModel(appCtx) }
-        if (!removed) return "Could not remove GLiNER model"
-
-        KnowledgeGraphEvents.notifyChanged()
-        runnerContext.updateState(
-            task = TASK_VISUAL_GRAPH,
-            running = true,
-            processed = 1,
-            total = 1,
-            bytes = 0L,
-            bytesTotal = 0L,
-            stage = "GLiNER removed",
-            currentItemName = "",
-            currentItemStatus = "GLiNER model removed"
-        )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "GLiNER model removed", 1, 1, force = true)
-        return null
-    }
-
-    private suspend fun runGlinerDownload(): String? {
-        val appCtx = runnerContext.appContext
-        runnerContext.updateState(
-            task = TASK_VISUAL_GRAPH,
-            running = true,
-            paused = false,
-            processed = 0,
-            total = 100,
-            failed = 0,
-            bytes = 0L,
-            bytesTotal = 0L,
-            stage = "Downloading GLiNER",
-            currentItemName = "",
-            currentItemStatus = "",
-            error = null
-        )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Downloading GLiNER…", 0, 100, force = true)
-        val result = GlinerOnnxNerEngine.downloadModel(
-            context = appCtx,
-            awaitIfResumed = { runnerContext.awaitResume(TASK_VISUAL_GRAPH, waitForUiIdle = false) },
-            onProgress = { downloaded, totalBytes ->
-                val pct = if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
-                runnerContext.updateState(
-                    task = TASK_VISUAL_GRAPH,
-                    running = true,
-                    paused = runnerContext.isPaused(TASK_VISUAL_GRAPH),
-                    processed = pct,
-                    total = 100,
-                    stage = "Downloading GLiNER",
-                    bytes = downloaded,
-                    bytesTotal = totalBytes
-                )
-                val sizeText = if (totalBytes > 0L) {
-                    "${AppNotifications.formatCompactBytes(downloaded)} / ${AppNotifications.formatCompactBytes(totalBytes)}"
-                } else {
-                    AppNotifications.formatCompactBytes(downloaded)
-                }
-                runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", sizeText, pct, 100)
-            }
-        )
-        val error = result.exceptionOrNull()
-        if (error != null) throw error
-
-        KnowledgeGraphEvents.notifyChanged()
-        runnerContext.updateState(
-            task = TASK_VISUAL_GRAPH,
-            running = true,
-            processed = 100,
-            total = 100,
-            stage = "GLiNER ready",
-            currentItemName = "",
-            currentItemStatus = "GLiNER NER ready for offline indexing"
-        )
-        runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "GLiNER ready", 100, 100, force = true)
         return null
     }
 

@@ -10,23 +10,31 @@ enum class GraphPromptSlot(
 ) {
     TRIPLE_EXTRACTION(
         storageKey = "triple_extraction",
-        label = "Triples",
-        defaultSystemPrompt = "You are a precise knowledge graph triple extractor. Output only valid JSON.",
-        defaultUserInstructions = "Extract concise factual knowledge-graph triples from the text. Return ONLY a JSON array of objects with keys: subject, subject_kind, relation, object, object_kind."
+        label = "Second Brain",
+        defaultSystemPrompt = "You are Emre's personal Second Brain architect. You distill notes and media into atomic evergreen memories, discover open-ontology natural-language connections to the user's existing vault, and evolve outdated memories when thinking shifts. Output ONLY valid JSON.",
+        defaultUserInstructions = """Synthesize this source into the user's living Second Brain using the Active Brain Map below.
+Return ONLY a JSON object with three arrays:
+1. "memories": up to 5 atomic evergreen ideas, insights, decisions, or moments worth remembering:
+   [{"title": "concise 3-7 word title", "summary": "1-2 sentence distilled evergreen takeaway", "kind": "concept|event"}]
+2. "connections": up to 10 open-ontology links connecting new memories, people, places, or this source to EXISTING items in the Brain Map (or to each other):
+   [{"from": "exact existing or new title", "from_kind": "concept|person|location|event|note", "relation": "natural 1-4 word verb phrase", "to": "exact existing or new title", "to_kind": "concept|person|location|event|note", "reason": "1 concise sentence explaining the real link"}]
+   NEVER use generic filler like "relates to" when a specific natural relationship fits (e.g., "inspired by", "counterexample to", "learned from", "applied in", "met during", "challenges", "prerequisite for", "reminds me of", "built on").
+3. "evolutions": any EXISTING Brain Map memory whose understanding is updated, refined, or superseded by this source:
+   [{"existing_title": "exact title from Brain Map", "relation": "evolves|reframes|supersedes|refines", "updated_summary": "updated 1-2 sentence evergreen takeaway", "reason": "how thinking shifted"}]
+Do not invent facts. Omit empty or trivial items."""
     ),
     LINK_VERIFICATION(
         storageKey = "link_verification",
         label = "Links",
-        defaultSystemPrompt = "Output only valid JSON.",
-        defaultUserInstructions = """You are a strict human-memory knowledge graph curator.
-Evaluate each candidate pair below and decide if a genuine, meaningful relationship exists.
+        defaultSystemPrompt = "You are Emre's personal Second Brain link curator. Output ONLY valid JSON.",
+        defaultUserInstructions = """Evaluate each candidate pair below and decide if a genuine, meaningful personal-memory connection exists.
 Return ONLY a compact JSON array of objects with keys:
-  i (pair index), r (supports|contradicts|supersedes|causes|part_of|depends_on|authored_by|relates_to|none),
+  i (pair index), r (concise natural 1-4 word relationship phrase like "inspired by", "updates plan in", "counterexample to", "same trip as", "depends on", or "none"),
   c (confidence 0.0-1.0), d (one crisp sentence explaining WHY they connect).
 Rules:
-- Use 'none' for superficial or coincidental similarity.
-- Use 'supersedes' ONLY if A is a newer update that replaces or outdates B.
-- Use 'contradicts' ONLY if A and B make genuinely conflicting claims."""
+- Use 'none' for superficial or coincidental word overlap.
+- Prefer vivid, natural human relationship labels over generic 'relates to'.
+- Use phrases like 'supersedes' / 'updates' ONLY if A is a newer update replacing B, and 'contradicts' / 'challenges' ONLY if A and B genuinely conflict."""
     ),
     EPISODIC_SYNTHESIS(
         storageKey = "episodic_synthesis",

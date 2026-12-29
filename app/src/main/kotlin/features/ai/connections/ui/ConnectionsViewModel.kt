@@ -60,7 +60,8 @@ data class VisualGraphNeighbor(
     val relationType: GraphRelationType,
     val isOutgoing: Boolean,
     val description: String = "",
-    val weight: Float = 1f
+    val weight: Float = 1f,
+    val predicateLabel: String = ""
 )
 
 data class VisualGraphCameraFocus(

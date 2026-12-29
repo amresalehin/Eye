@@ -133,7 +133,7 @@ class ConnectionGraphAiEngineTest {
     @Test
     fun `all six GraphPromptSlot entries exist and persist custom overrides cleanly`() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val expected = listOf("Triples", "Links", "Episodes", "Clusters", "Paths", "Insights")
+        val expected = listOf("Second Brain", "Links", "Episodes", "Clusters", "Paths", "Insights")
         assertEquals(expected, GraphPromptSlot.entries.map { it.label })
         for (slot in GraphPromptSlot.entries) {
             assertTrue(slot.defaultSystemPrompt.isNotBlank())
@@ -167,8 +167,115 @@ class ConnectionGraphAiEngineTest {
         assertEquals(updated, GraphAiBehaviorSettings.load(ctx))
 
         val cachePrefs = ctx.getSharedPreferences("kg_ai_cluster_labels_v1", Context.MODE_PRIVATE)
-        cachePrefs.edit().putString("fp1", "{"title":"Test"}").putString("fp2", "{"title":"Test 2"}").apply()
+        cachePrefs.edit().putString("fp1", """{"title":"Test"}""").putString("fp2", """{"title":"Test 2"}""").apply()
         assertEquals(2, ConnectionGraphAiEngine.clearClusterLabelCache(ctx))
         assertEquals(0, ConnectionGraphAiEngine.clearClusterLabelCache(ctx))
+    }
+
+    @Test
+    fun `parseSecondBrainJson extracts atomic memories, open-ontology predicates, and evolutions`() {
+        val raw = """
+            ```json
+            {
+              "memories": [
+                {"title": "Spaced Retrieval Beats Rereading", "summary": "Active recall strengthens long-term retention far better than passive highlighting.", "kind": "concept"}
+              ],
+              "connections": [
+                {"from": "Spaced Retrieval Beats Rereading", "from_kind": "concept", "relation": "inspired by", "to": "Medical Pharmacology Notes", "to_kind": "note", "reason": "Applied directly while revising beta-blockers."}
+              ],
+              "evolutions": [
+                {"existing_title": "Study Routine", "relation": "reframes", "updated_summary": "Replaced passive rereading blocks with 20-minute spaced retrieval drills.", "reason": "Shifted after seeing better mock exam scores."}
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = KnowledgeGraphExtractor.parseSecondBrainJson(raw)
+        assertEquals(1, parsed.memories.size)
+        assertEquals("Spaced Retrieval Beats Rereading", parsed.memories[0].title)
+        assertEquals(1, parsed.connections.size)
+        assertEquals("inspired by", parsed.connections[0].predicate)
+        assertEquals(1, parsed.evolutions.size)
+        assertEquals("reframes", parsed.evolutions[0].predicate)
+        assertEquals("Study Routine", parsed.evolutions[0].existingTitle)
+    }
+
+    @Test
+    fun `upsertSecondBrainSynthesis persists free-form predicates and evolves existing memories`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = KnowledgeGraphStore.getInstance(ctx)
+        store.clearAll()
+
+        store.upsertDocumentGraph(
+            documentUri = "note://study_routine.md",
+            title = "Study Routine",
+            bodyText = "Reread chapters twice before exams.",
+            parsedLinks = emptyList()
+        )
+        store.upsertDocumentGraph(
+            documentUri = "note://new_study_log.md",
+            title = "New Study Log",
+            bodyText = "Switched to spaced retrieval drills.",
+            parsedLinks = emptyList()
+        )
+
+        val synthesis = SecondBrainSynthesis(
+            memories = listOf(
+                AtomicMemory(
+                    title = "Active Recall Drills",
+                    summary = "Short daily recall drills outperform passive rereading.",
+                    kind = GraphNodeKind.CONCEPT
+                )
+            ),
+            connections = listOf(
+                OpenConnection(
+                    source = "Active Recall Drills",
+                    sourceKind = GraphNodeKind.CONCEPT,
+                    predicate = "inspired by",
+                    target = "Study Routine",
+                    targetKind = GraphNodeKind.NOTE,
+                    reason = "Emerged while fixing weak retention in Study Routine."
+                )
+            ),
+            evolutions = listOf(
+                MemoryEvolution(
+                    existingTitle = "Study Routine",
+                    predicate = "reframes",
+                    updatedSummary = "Use spaced retrieval instead of passive rereading.",
+                    reason = "Higher recall on practice tests."
+                )
+            )
+        )
+
+        val count = store.upsertSecondBrainSynthesis("note://new_study_log.md", synthesis)
+        assertEquals(3, count)
+
+        val relations = store.getAllRelations()
+        assertTrue(relations.any { it.predicateLabel == "distilled from" })
+        assertTrue(relations.any { it.predicateLabel == "inspired by" })
+        assertTrue(relations.any { it.predicateLabel == "reframes" && it.relationType == GraphRelationType.SUPERSEDES })
+
+        val edge = VisualGraphEdge("a", "b", GraphRelationType.RELATES_TO, 1f, "", predicateLabel = "inspired by")
+        assertEquals("inspired by", VisualKnowledgeGraphEngine.formatEdgeLabel(edge))
+
+        // Also verify open-ontology predicate survives SuggestedGraphLink -> acceptSuggestedLink
+        store.upsertSuggestedLinks(
+            listOf(
+                SuggestedGraphLink(
+                    sourceId = "note://new_study_log.md",
+                    targetId = "note://study_routine.md",
+                    relationType = GraphRelationType.RELATES_TO,
+                    confidence = 0.91f,
+                    reason = "Direct follow-up experiment",
+                    method = "cloud_llm",
+                    predicateLabel = "builds directly on"
+                )
+            )
+        )
+        val pending = store.getPendingSuggestedLinks()
+        assertEquals(1, pending.size)
+        assertEquals("builds directly on", pending[0].predicateLabel)
+        assertTrue(store.acceptSuggestedLink("note://new_study_log.md", "note://study_routine.md"))
+        assertTrue(store.getAllRelations().any { it.predicateLabel == "builds directly on" })
     }
 }

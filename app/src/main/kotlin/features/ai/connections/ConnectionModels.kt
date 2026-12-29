@@ -72,7 +72,8 @@ data class GraphRelation(
     val relationType: GraphRelationType,
     val weight: Float = 1f,
     val description: String = "",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val predicateLabel: String = ""
 )
 
 data class GraphNeighborHit(
@@ -98,7 +99,7 @@ object KnowledgeGraphEvents {
 
 internal object KnowledgeGraphSchema {
     const val DB_NAME = "emre_knowledge_graph.db"
-    const val DB_VERSION = 1
+    const val DB_VERSION = 2
     const val TABLE_ENTITIES = "kg_entities"
     const val TABLE_RELATIONS = "kg_relations"
     const val TABLE_PINNED_POSITIONS = "kg_pinned_positions"
@@ -183,6 +184,7 @@ internal object KnowledgeGraphSchema {
                 weight REAL NOT NULL DEFAULT 1.0,
                 description TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL,
+                predicate_label TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (source_id, target_id, relation_type)
             )
             """.trimIndent()
@@ -195,6 +197,7 @@ internal object KnowledgeGraphSchema {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_type ON $TABLE_RELATIONS(relation_type)")
         ensurePinnedPositionsTable(db)
         ensureIntelligentLinkTables(db)
+        ensureOpenOntologyColumns(db)
     }
 
     fun ensurePinnedPositionsTable(db: SQLiteDatabase) {
@@ -221,8 +224,9 @@ internal object KnowledgeGraphSchema {
                 relation_type TEXT NOT NULL,
                 confidence REAL NOT NULL DEFAULT 0.8,
                 reason TEXT NOT NULL DEFAULT '',
-                method TEXT NOT NULL DEFAULT 'embedding_bridge',
+                method TEXT NOT NULL DEFAULT 'ai_bridge',
                 created_at INTEGER NOT NULL,
+                predicate_label TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (source_id, target_id)
             )
             """.trimIndent()
@@ -236,5 +240,27 @@ internal object KnowledgeGraphSchema {
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_sugg_conf ON $TABLE_SUGGESTED_LINKS(confidence DESC)")
+    }
+
+    fun ensureOpenOntologyColumns(db: SQLiteDatabase) {
+        addColumnIfMissing(db, TABLE_RELATIONS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, TABLE_SUGGESTED_LINKS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
+    }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, spec: String) {
+        var exists = false
+        runCatching {
+            db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+                while (c.moveToNext()) {
+                    if (c.getString(1).equals(column, ignoreCase = true)) {
+                        exists = true
+                        break
+                    }
+                }
+            }
+            if (!exists) {
+                db.execSQL("ALTER TABLE $table ADD COLUMN $column $spec")
+            }
+        }
     }
 }

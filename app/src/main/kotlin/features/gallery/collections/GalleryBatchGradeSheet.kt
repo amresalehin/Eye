@@ -375,7 +375,7 @@ fun GalleryBatchGradeBottomSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = if (p != null && p.total > 0) {
-                            "Grading ${p.completed} of ${p.total}…"
+                            "Grading ${p.current} of ${p.total}…"
                         } else {
                             "Applying Develop look…"
                         },
@@ -384,7 +384,7 @@ fun GalleryBatchGradeBottomSheet(
                     )
                     if (p != null && p.total > 0) {
                         LinearProgressIndicator(
-                            progress = { (p.completed.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) },
+                            progress = { (p.current.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.onSurface
                         )

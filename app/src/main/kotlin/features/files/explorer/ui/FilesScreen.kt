@@ -3065,7 +3065,7 @@ private fun FilesRootDashboard(
                                         .basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
+                                    imageVector = Icons.Default.Close,
                                     contentDescription = "Remove $folderLabel from recent",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier

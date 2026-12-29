@@ -226,7 +226,7 @@ fun ViewerScreen(
     val viewerUnstackedStackIds by viewerPrefsRepo.unstackedStackIds.collectAsState(initial = emptySet())
     val viewerStackTopPicks by viewerPrefsRepo.stackTopPicks.collectAsState(initial = emptyMap())
     val viewerFavourites by viewerPrefsRepo.favourites.collectAsState(initial = emptySet())
-    val viewerInBin by viewerPrefsRepo.inBin.collectAsState(initial = emptySet())
+    val viewerInBin by viewerPrefsRepo.bin.collectAsState(initial = emptySet())
     var showPhotoStackSheet by remember { mutableStateOf(false) }
     var viewerStackVisualSignals by remember {
         mutableStateOf(com.amresalehin.emre.gallery.collections.PhotoStackSignalStore.peekCachedSignals())

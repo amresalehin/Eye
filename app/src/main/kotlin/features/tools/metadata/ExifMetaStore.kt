@@ -655,9 +655,9 @@ class UnifiedMetadataStore(context: Context) :
          * Strips punctuation, filters FTS4 boolean operator keywords, and applies prefix matching.
          */
         fun buildFtsMatchQuery(query: String): String? {
-            val clean = query.trim().replace(Regex("[^\p{L}\p{N}\s]"), " ").trim()
+            val clean = query.trim().replace(Regex("[^\\p{L}\\p{N}\\s]"), " ").trim()
             if (clean.isBlank()) return null
-            val tokens = clean.split(Regex("\s+"))
+            val tokens = clean.split(Regex("\\s+"))
                 .asSequence()
                 .map { it.trim().lowercase(Locale.ROOT) }
                 .filter { tok ->
@@ -716,9 +716,9 @@ class UnifiedMetadataStore(context: Context) :
          */
         fun buildMetadataMatchSnippet(meta: UnifiedMediaMetadata, query: String): String? {
             val tokens = query.trim()
-                .replace(Regex("[^\p{L}\p{N}\s]"), " ")
+                .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
                 .trim()
-                .split(Regex("\s+"))
+                .split(Regex("\\s+"))
                 .map { it.lowercase(Locale.ROOT) }
                 .filter { it.isNotEmpty() && it !in FTS_RESERVED_OPERATORS && (it.length >= 2 || it.all(Char::isDigit)) }
                 .distinct()

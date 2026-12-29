@@ -317,7 +317,7 @@ internal fun PdfPageExtractBottomSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = if (p != null && p.total > 0) {
-                            "Extracting page ${p.completed} of ${p.total}…"
+                            "Extracting page ${p.current} of ${p.total}…"
                         } else {
                             "Extracting pages…"
                         },
@@ -326,7 +326,7 @@ internal fun PdfPageExtractBottomSheet(
                     )
                     if (p != null && p.total > 0) {
                         LinearProgressIndicator(
-                            progress = { (p.completed.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) },
+                            progress = { (p.current.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.onSurface
                         )

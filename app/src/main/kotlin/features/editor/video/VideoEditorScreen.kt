@@ -125,6 +125,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.amresalehin.emre.video.cinema.EmreFilmAudioDsp
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import com.amresalehin.emre.core.media.formatDuration
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
@@ -592,7 +597,7 @@ private fun VideoEditorStudio(
         if (destUri != null) {
             val gradeSnapshot = spec.film.grade
             val lutSnapshot = parsedCustomLut
-            val title = metadata.displayName.substringBeforeLast('.').ifBlank { "Emre Grade" }
+            val title = (resolveDisplayName(context, uris.first()) ?: "Emre Video").substringBeforeLast('.').ifBlank { "Emre Grade" }
             scope.launch {
                 val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                     runCatching {
@@ -1737,7 +1742,7 @@ private fun VideoEditorStudio(
                                     currentPositionMs = target
                                 },
                                 onExportSubtitleFile = {
-                                    val base = metadata.displayName.substringBeforeLast('.').ifBlank { "captions" }
+                                    val base = (resolveDisplayName(context, uris.first()) ?: "Emre Video").substringBeforeLast('.').ifBlank { "captions" }
                                     subtitleExporter.launch("$base.srt")
                                 },
                             )
@@ -1861,8 +1866,8 @@ private fun VideoEditorStudio(
                                             val reading = EmreFilmAudioDsp.measureMediaLoudness(
                                                 context = context,
                                                 uri = uris.first(),
-                                                trimStartMs = spec.trimStartMs,
-                                                trimEndMs = spec.trimEndMs,
+                                                trimStartMs = spec.startMs,
+                                                trimEndMs = spec.endMs,
                                             )
                                             loudnessReading = reading
                                             isMeasuringLoudness = false
@@ -1910,7 +1915,7 @@ private fun VideoEditorStudio(
                                     }
                                 },
                                 onExportCubeLut = {
-                                    val base = metadata.displayName.substringBeforeLast('.').ifBlank { "emre_grade" }
+                                    val base = (resolveDisplayName(context, uris.first()) ?: "Emre Video").substringBeforeLast('.').ifBlank { "emre_grade" }
                                     cubeLutExporter.launch("${base}_grade.cube")
                                 },
                             )

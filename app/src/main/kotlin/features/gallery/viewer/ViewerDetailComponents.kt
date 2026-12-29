@@ -872,16 +872,6 @@ fun OverviewTabContent(
         }
     }
 
-    val showMetadataActions = onOpenMetadataExplorer != null ||
-        onOpenMetadataEditor != null ||
-        onOpenMetadataUndoHistory != null ||
-        onPrivacyShare != null
-    val unifiedMetadata = if (showMetadataActions) {
-        rememberUnifiedMediaMetadata(item)
-    } else {
-        null
-    }
-
     LazyColumn(
         flingBehavior = rememberGalleryFlingBehavior(),
         state = listState,
@@ -1810,6 +1800,16 @@ fun ActionsTabContent(
         hasSavedNote = withContext(Dispatchers.IO) {
             noteStore.getNote(item.uri).isNotBlank()
         }
+    }
+
+    val showMetadataActions = onOpenMetadataExplorer != null ||
+        onOpenMetadataEditor != null ||
+        onOpenMetadataUndoHistory != null ||
+        onPrivacyShare != null
+    val unifiedMetadata = if (showMetadataActions) {
+        rememberUnifiedMediaMetadata(item)
+    } else {
+        null
     }
 
     LazyColumn(

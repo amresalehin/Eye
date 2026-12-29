@@ -227,8 +227,8 @@ internal fun ReverseImageSearchResultsContent(
                                 model = ThumbnailUtils.buildThumbnailRequest(
                                     context = context,
                                     uri = match.item.uri,
-                                    width = 320,
-                                    height = 320,
+                                    widthPx = 320,
+                                    heightPx = 320,
                                     cacheVersion = ThumbnailUtils.thumbnailVersionToken(match.item)
                                 ),
                                 contentDescription = match.item.name,

@@ -452,7 +452,7 @@ private fun SearchSourceTilesGrid(
         ),
         SearchSourceOption(
             label = "EXIF & Gear",
-            icon = Icons.Outlined.CameraAlt,
+            icon = Icons.Default.CameraAlt,
             selected = settings.includeExifMetadata,
             testTag = "search_source_exif",
             onClick = { onUpdate { it.copy(includeExifMetadata = !it.includeExifMetadata) } }

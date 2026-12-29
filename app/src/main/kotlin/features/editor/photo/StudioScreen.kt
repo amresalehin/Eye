@@ -348,46 +348,6 @@ fun ImageStudioScreen(
     var pdfPageCount by remember { mutableIntStateOf(0) }
     var developLutRevision by remember { mutableIntStateOf(0) }
 
-    val openDevelopLutLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { lutUri ->
-        if (lutUri != null) {
-            scope.launch {
-                val displayName = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.query(
-                            lutUri,
-                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                            null,
-                            null,
-                            null
-                        )?.use { c ->
-                            if (c.moveToFirst()) c.getString(0) else null
-                        }
-                    }.getOrNull() ?: lutUri.lastPathSegment?.substringAfterLast('/') ?: "Custom LUT"
-                }
-                val parsed = withContext(Dispatchers.IO) {
-                    DevelopLutRegistry.loadAndRegister(context, lutUri, displayName)
-                }
-                if (parsed != null) {
-                    val nextDevelop = snapshot.develop.copy(
-                        lut = DevelopLutSettings(
-                            uri = lutUri.toString(),
-                            name = displayName,
-                            intensity = 100f
-                        ),
-                        disabledSections = snapshot.develop.disabledSections - "lut"
-                    )
-                    pushSnapshot(snapshot.copy(develop = nextDevelop))
-                    developLutRevision++
-                    onShowMessage("Loaded LUT: $displayName")
-                } else {
-                    onShowMessage("Unsupported or invalid .cube / .3dl LUT file")
-                }
-            }
-        }
-    }
-
     LaunchedEffect(snapshot.develop.lut.uri) {
         val uriStr = snapshot.develop.lut.uri ?: return@LaunchedEffect
         if (DevelopLutRegistry.resolve(uriStr) == null) {
@@ -474,6 +434,47 @@ fun ImageStudioScreen(
         snapshot = next
         allowHistoryCoalescing = true
     }
+
+    val openDevelopLutLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { lutUri ->
+        if (lutUri != null) {
+            scope.launch {
+                val displayName = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.query(
+                            lutUri,
+                            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null,
+                            null,
+                            null
+                        )?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                    }.getOrNull() ?: lutUri.lastPathSegment?.substringAfterLast('/') ?: "Custom LUT"
+                }
+                val parsed = withContext(Dispatchers.IO) {
+                    DevelopLutRegistry.loadAndRegister(context, lutUri, displayName)
+                }
+                if (parsed != null) {
+                    val nextDevelop = snapshot.develop.copy(
+                        lut = DevelopLutSettings(
+                            uri = lutUri.toString(),
+                            name = displayName,
+                            intensity = 100f
+                        ),
+                        disabledSections = snapshot.develop.disabledSections - "lut"
+                    )
+                    pushSnapshot(snapshot.copy(develop = nextDevelop))
+                    developLutRevision++
+                    onShowMessage("Loaded LUT: $displayName")
+                } else {
+                    onShowMessage("Unsupported or invalid .cube / .3dl LUT file")
+                }
+            }
+        }
+    }
+
 
     fun performUndo() {
         if (undoStack.isNotEmpty()) {

@@ -131,7 +131,7 @@ class PhotoStackActionsTest {
         assertEquals(setOf(a.uri, c.uri, d.uri), plan.urisToBin)
 
         prefs.setInBinBatch(plan.urisToBin, true)
-        val inBinAfter = prefs.inBin.first()
+        val inBinAfter = prefs.bin.first()
         assertTrue(plan.urisToBin.all { it in inBinAfter })
         assertFalse(b.uri in inBinAfter)
 
@@ -144,7 +144,7 @@ class PhotoStackActionsTest {
 
         // Simulate Undo: restore all 3 binned photos at once
         prefs.setInBinBatch(plan.urisToBin, false)
-        val inBinAfterUndo = prefs.inBin.first()
+        val inBinAfterUndo = prefs.bin.first()
         assertTrue(plan.urisToBin.none { it in inBinAfterUndo })
 
         val restoredProjection = PhotoStackEngine.project(

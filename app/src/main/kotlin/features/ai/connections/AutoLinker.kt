@@ -5,7 +5,9 @@ import com.amresalehin.emre.ai.client.AiChatMessage
 import com.amresalehin.emre.ai.client.AiClient
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiPreferencesManager
+import com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge
 import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import kotlinx.coroutines.Dispatchers
@@ -261,12 +263,100 @@ object IntelligentLinkEngine {
         return base * semanticBoost
     }
 
+    internal data class SynthesizedEpisodeNarrative(
+        val title: String,
+        val summary: String,
+        val aiGenerated: Boolean
+    )
+
+    private data class EpisodeDraft(
+        val eventId: String,
+        val dayKey: String,
+        val dayPretty: String,
+        val firstTs: Long,
+        val anchorId: String?,
+        val anchorLabel: String?,
+        val members: List<GraphEntity>,
+        val people: List<GraphEntity>,
+        val excerpts: List<String>,
+        val fallback: SynthesizedEpisodeNarrative
+    )
+
+    /**
+     * Hybrid AI text completion: prefers configured Cloud LLM for [AiFeatureSlot.VISUAL_GRAPH],
+     * and automatically falls back to an installed on-device GGUF model via [LlamaCppBridge]
+     * when offline or unconfigured.
+     */
+    private suspend fun completeWithConfiguredAi(
+        context: Context,
+        systemPrompt: String,
+        userPrompt: String,
+        maxTokens: Int = 1000
+    ): Pair<String, String>? {
+        val appCtx = context.applicationContext
+        val remoteConfig = runCatching {
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.VISUAL_GRAPH)
+        }.getOrNull()
+        val cloudReady = remoteConfig != null &&
+            remoteConfig.enabled &&
+            remoteConfig.isConfigured &&
+            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remoteConfig.baseUrl)
+
+        if (cloudReady && remoteConfig != null) {
+            val sb = StringBuilder()
+            val llmResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    AiClient().streamChat(
+                        config = remoteConfig,
+                        messages = listOf(AiChatMessage(role = "user", content = userPrompt)),
+                        systemPrompt = systemPrompt,
+                        temperature = 0.15,
+                        maxTokens = maxTokens,
+                        onDelta = { delta -> sb.append(delta) }
+                    )
+                }.getOrNull()
+            }
+            val raw = llmResult?.getOrNull().orEmpty().ifBlank { sb.toString() }.trim()
+            if (raw.isNotBlank()) return raw to "llm_verified"
+        }
+
+        // On-device GGUF fallback via LlamaCppBridge
+        val localRaw = withContext(Dispatchers.IO) {
+            if (!LlamaCppBridge.isAvailable()) return@withContext null
+            val model = runCatching { VlmModelManager.getSelectedModel(appCtx) }.getOrNull()
+                ?: return@withContext null
+            val gguf = VlmModelManager.ggufFile(appCtx, model)
+            if (!VlmModelManager.isValidGgufFile(gguf)) return@withContext null
+            val combinedPrompt = buildString {
+                appendLine(systemPrompt.trim())
+                appendLine()
+                appendLine(userPrompt.trim())
+                appendLine()
+                append("JSON:")
+            }
+            runCatching {
+                LlamaCppBridge.generateText(
+                    modelPath = gguf.absolutePath,
+                    prompt = combinedPrompt,
+                    grammar = null,
+                    maxTokens = maxTokens.coerceAtMost(768),
+                    threads = 4
+                )
+            }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
+        }
+        return localRaw?.let { it to "local_llm_verified" }
+    }
+
     /**
      * Synthesizes episodic `EVENT` nodes by grouping photos, notes, files, and web clips
-     * captured on the same day + location/person (or multi-modal same-day episodes).
+     * captured on the same day + location/person (or multi-modal same-day episodes),
+     * hydrating member text/OCR excerpts, and generating AI-authored titles & narrative
+     * summaries via Cloud LLM or On-Device GGUF (with topic-anchored offline fallback).
      */
     suspend fun synthesizeEpisodicEvents(context: Context): Int = withContext(Dispatchers.Default) {
-        val store = KnowledgeGraphStore.getInstance(context.applicationContext)
+        val appCtx = context.applicationContext
+        val store = KnowledgeGraphStore.getInstance(appCtx)
+        val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
         val (entities, relations) = withContext(Dispatchers.IO) {
             store.getAllEntities(limit = 0) to store.getAllRelations(limit = 0)
         }
@@ -276,7 +366,6 @@ object IntelligentLinkEngine {
         val entityById = HashMap<String, GraphEntity>(entities.size * 2)
         for (e in entities) entityById[e.id] = e
 
-        // Map each content entity to its linked location & people labels
         val locationByItem = HashMap<String, GraphEntity>()
         val peopleByItem = HashMap<String, MutableList<GraphEntity>>()
         for (rel in relations) {
@@ -319,11 +408,10 @@ object IntelligentLinkEngine {
             buckets.getOrPut(key) { ArrayList() }.add(e)
         }
 
-        var synthesized = 0
+        val drafts = ArrayList<EpisodeDraft>()
         for ((key, members) in buckets) {
             coroutineContext.ensureActive()
             val distinctKinds = members.map { it.kind }.toSet()
-            // Qualify as a real episode if cross-modal (2+ kinds) OR location-anchored (>=3 items) OR photo burst (>=5)
             val qualifies = distinctKinds.size >= 2 ||
                 (key.anchorLabel != null && members.size >= 3) ||
                 members.size >= 5
@@ -334,37 +422,41 @@ object IntelligentLinkEngine {
                 Instant.ofEpochMilli(firstTs).atZone(zone).toLocalDate().format(DAY_LABEL_FORMATTER)
             }.getOrDefault(key.dayKey)
 
-            val photoCnt = members.count { it.kind == GraphNodeKind.PHOTO }
-            val noteCnt = members.count { it.kind == GraphNodeKind.NOTE }
-            val fileCnt = members.count { it.kind == GraphNodeKind.FILE }
-            val webCnt = members.count { it.kind == GraphNodeKind.WEB_CLIP }
+            val uniquePeople = members
+                .flatMap { peopleByItem[it.id].orEmpty() }
+                .distinctBy { it.id }
+                .take(6)
 
-            val summaryParts = ArrayList<String>(4)
-            if (photoCnt > 0) summaryParts.add("$photoCnt ${if (photoCnt == 1) "photo" else "photos"}")
-            if (noteCnt > 0) summaryParts.add("$noteCnt ${if (noteCnt == 1) "note" else "notes"}")
-            if (fileCnt > 0) summaryParts.add("$fileCnt ${if (fileCnt == 1) "file" else "files"}")
-            if (webCnt > 0) summaryParts.add("$webCnt ${if (webCnt == 1) "web clip" else "web clips"}")
-            val summary = buildString {
-                append(summaryParts.joinToString(" · "))
-                if (!key.anchorLabel.isNullOrBlank()) {
-                    append(" · ")
-                    append(key.anchorLabel)
+            // Prioritize textual modalities first so AI has rich grounding context
+            val prioritizedMembers = members.sortedBy { m ->
+                when (m.kind) {
+                    GraphNodeKind.NOTE -> 0
+                    GraphNodeKind.WEB_CLIP -> 1
+                    GraphNodeKind.FILE -> 2
+                    else -> 3
+                }
+            }.take(6)
+
+            val excerpts = withContext(Dispatchers.IO) {
+                prioritizedMembers.mapNotNull { m ->
+                    val raw = runCatching {
+                        knowledgeStore.getDocumentFullText(m.sourceUri.ifBlank { m.id })
+                    }.getOrNull().orEmpty().ifBlank { m.description }
+                    val clean = raw.replace(Regex("\\s+"), " ").trim().take(180)
+                    if (clean.isNotBlank()) "${m.kind.wire}:${m.label} — $clean"
+                    else if (m.label.isNotBlank()) "${m.kind.wire}:${m.label}"
+                    else null
                 }
             }
 
-            val topPerson = members
-                .flatMap { peopleByItem[it.id].orEmpty() }
-                .groupingBy { it.id }
-                .eachCount()
-                .maxByOrNull { it.value }
-                ?.key
-                ?.let { entityById[it] }
-
-            val label = when {
-                !key.anchorLabel.isNullOrBlank() -> "$dayPretty · ${key.anchorLabel.take(28)}"
-                topPerson != null -> "$dayPretty · ${topPerson.label.take(24)}"
-                else -> "$dayPretty · ${summaryParts.take(2).joinToString(" & ")}"
-            }
+            val topPerson = uniquePeople.firstOrNull()
+            val fallback = buildSmartFallbackEpisode(
+                dayPretty = dayPretty,
+                anchorLabel = key.anchorLabel,
+                topPersonLabel = topPerson?.label,
+                members = members,
+                excerpts = excerpts
+            )
 
             val slug = (key.anchorLabel ?: topPerson?.label ?: "day")
                 .lowercase(Locale.ROOT)
@@ -373,21 +465,50 @@ object IntelligentLinkEngine {
                 .take(24)
             val eventId = "event:${key.dayKey}:$slug"
 
-            val uniquePeopleIds = members
-                .flatMap { peopleByItem[it.id].orEmpty() }
-                .map { it.id }
-                .distinct()
-                .take(6)
+            drafts.add(
+                EpisodeDraft(
+                    eventId = eventId,
+                    dayKey = key.dayKey,
+                    dayPretty = dayPretty,
+                    firstTs = firstTs,
+                    anchorId = key.anchorId,
+                    anchorLabel = key.anchorLabel,
+                    members = members,
+                    people = uniquePeople,
+                    excerpts = excerpts,
+                    fallback = fallback
+                )
+            )
+        }
 
+        if (drafts.isEmpty()) return@withContext 0
+
+        // Batch AI narrative synthesis for the 12 newest/richest episodes
+        val newestDrafts = drafts.sortedByDescending { it.firstTs }.take(12)
+        val aiNarrativesByIndex = synthesizeEpisodeNarrativesWithAi(appCtx, newestDrafts)
+        val aiByEventId = HashMap<String, SynthesizedEpisodeNarrative>(aiNarrativesByIndex.size * 2)
+        aiNarrativesByIndex.forEach { (idx, narrative) ->
+            newestDrafts.getOrNull(idx)?.let { aiByEventId[it.eventId] = narrative }
+        }
+
+        var synthesized = 0
+        for (draft in drafts) {
+            coroutineContext.ensureActive()
+            val narrative = aiByEventId[draft.eventId] ?: draft.fallback
+            val taggedDescription = if (narrative.aiGenerated && !narrative.summary.startsWith("AI · ")) {
+                "AI · ${narrative.summary}"
+            } else {
+                narrative.summary
+            }
             val ok = withContext(Dispatchers.IO) {
                 store.upsertEventEntityWithMembers(
-                    eventId = eventId,
-                    label = label,
-                    description = summary,
-                    timestampMillis = firstTs,
-                    memberIds = members.map { it.id },
-                    locationId = key.anchorId,
-                    personIds = uniquePeopleIds
+                    eventId = draft.eventId,
+                    label = narrative.title,
+                    description = taggedDescription,
+                    timestampMillis = draft.firstTs,
+                    memberIds = draft.members.map { it.id },
+                    locationId = draft.anchorId,
+                    personIds = draft.people.map { it.id }
                 )
             }
             if (ok) synthesized++
@@ -396,10 +517,231 @@ object IntelligentLinkEngine {
     }
 
     /**
-     * Discovers high-signal cross-modal & cross-topic bridge suggestions using stored embeddings
-     * (`MediaKnowledgeStore`), filters out already-linked and user-dismissed pairs, extracts
-     * shared evidence terms offline, and upgrades top candidates via a single batched LLM
-     * verification pass (with Graphiti temporal `supersedes` guards) when an LLM is configured.
+     * Re-synthesizes a single episodic `EVENT` node with the active Cloud or On-Device AI model,
+     * refreshing its human-readable title and narrative summary in [KnowledgeGraphStore].
+     */
+    suspend fun reSynthesizeSingleEpisode(context: Context, eventId: String): Boolean = withContext(Dispatchers.Default) {
+        val appCtx = context.applicationContext
+        val store = KnowledgeGraphStore.getInstance(appCtx)
+        val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
+        val (entities, relations) = withContext(Dispatchers.IO) {
+            store.getAllEntities(limit = 0) to store.getAllRelations(limit = 0)
+        }
+        val entityById = entities.associateBy { it.id }
+        val eventEntity = entityById[eventId] ?: return@withContext false
+
+        val memberIds = relations
+            .filter { it.targetId == eventId || it.sourceId == eventId }
+            .map { if (it.sourceId == eventId) it.targetId else it.sourceId }
+            .distinct()
+        val connected = memberIds.mapNotNull { entityById[it] }
+        val members = connected.filter {
+            it.kind in setOf(GraphNodeKind.PHOTO, GraphNodeKind.NOTE, GraphNodeKind.FILE, GraphNodeKind.WEB_CLIP)
+        }
+        val location = connected.firstOrNull { it.kind == GraphNodeKind.LOCATION }
+        val people = connected.filter { it.kind == GraphNodeKind.PERSON }.take(6)
+
+        val dayPretty = if (eventEntity.timestampMillis > 0L) {
+            runCatching {
+                Instant.ofEpochMilli(eventEntity.timestampMillis)
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDate()
+                    .format(DAY_LABEL_FORMATTER)
+            }.getOrDefault("")
+        } else ""
+
+        val excerpts = withContext(Dispatchers.IO) {
+            members.take(8).mapNotNull { m ->
+                val raw = runCatching {
+                    knowledgeStore.getDocumentFullText(m.sourceUri.ifBlank { m.id })
+                }.getOrNull().orEmpty().ifBlank { m.description }
+                val clean = raw.replace(Regex("\\s+"), " ").trim().take(200)
+                if (clean.isNotBlank()) "${m.kind.wire}:${m.label} — $clean"
+                else if (m.label.isNotBlank()) "${m.kind.wire}:${m.label}"
+                else null
+            }
+        }
+
+        val draft = EpisodeDraft(
+            eventId = eventId,
+            dayKey = "",
+            dayPretty = dayPretty,
+            firstTs = eventEntity.timestampMillis,
+            anchorId = location?.id,
+            anchorLabel = location?.label,
+            members = members,
+            people = people,
+            excerpts = excerpts,
+            fallback = buildSmartFallbackEpisode(
+                dayPretty = dayPretty.ifBlank { eventEntity.label },
+                anchorLabel = location?.label,
+                topPersonLabel = people.firstOrNull()?.label,
+                members = members,
+                excerpts = excerpts
+            )
+        )
+
+        val aiMap = synthesizeEpisodeNarrativesWithAi(appCtx, listOf(draft))
+        val narrative = aiMap[0] ?: draft.fallback
+        val taggedDesc = if (narrative.aiGenerated && !narrative.summary.startsWith("AI · ")) {
+            "AI · ${narrative.summary}"
+        } else {
+            narrative.summary
+        }
+
+        withContext(Dispatchers.IO) {
+            store.upsertEventEntityWithMembers(
+                eventId = eventId,
+                label = narrative.title,
+                description = taggedDesc,
+                timestampMillis = eventEntity.timestampMillis,
+                memberIds = members.map { it.id },
+                locationId = location?.id,
+                personIds = people.map { it.id }
+            )
+        }
+    }
+
+    private suspend fun synthesizeEpisodeNarrativesWithAi(
+        context: Context,
+        drafts: List<EpisodeDraft>
+    ): Map<Int, SynthesizedEpisodeNarrative> {
+        if (drafts.isEmpty()) return emptyMap()
+        val systemPrompt = """
+            You are Emre's personal episodic memory synthesizer.
+            Given clusters of photos, notes, files, web clips, locations, and people from a user's day, write a concise, specific, human-sounding title (3-7 words) and a 1-2 sentence narrative summary grounded strictly in the provided evidence.
+            Never invent facts not present in the snippets. Avoid generic titles like "Daily Summary" or "3 Photos & 2 Notes".
+            Return ONLY a valid JSON array of objects: [{"i":0,"title":"...","summary":"..."}].
+        """.trimIndent()
+
+        val userPrompt = buildString {
+            appendLine("Synthesize titles and short narratives for each episode below:")
+            drafts.forEachIndexed { idx, d ->
+                appendLine("[$idx] Date: ${d.dayPretty}")
+                if (!d.anchorLabel.isNullOrBlank()) appendLine("  Location: ${d.anchorLabel}")
+                if (d.people.isNotEmpty()) appendLine("  People: ${d.people.joinToString(", ") { it.label }}")
+                appendLine("  Items: ${d.members.size} (${d.members.groupingBy { it.kind.wire }.eachCount().entries.joinToString(", ") { "${it.value} ${it.key}" }})")
+                d.excerpts.take(5).forEach { ex ->
+                    appendLine("  - $ex")
+                }
+            }
+        }
+
+        val completion = completeWithConfiguredAi(
+            context = context,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            maxTokens = 1100
+        ) ?: return emptyMap()
+
+        return parseEpisodeSynthesisJson(completion.first, drafts.size)
+    }
+
+    internal fun parseEpisodeSynthesisJson(
+        raw: String,
+        maxCount: Int
+    ): Map<Int, SynthesizedEpisodeNarrative> {
+        val start = raw.indexOf('[')
+        val end = raw.lastIndexOf(']')
+        if (start < 0 || end <= start) return emptyMap()
+        val arr = runCatching { JSONArray(raw.substring(start, end + 1)) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<Int, SynthesizedEpisodeNarrative>()
+        for (k in 0 until arr.length()) {
+            val obj = arr.optJSONObject(k) ?: continue
+            val idx = obj.optInt("i", -1)
+            if (idx !in 0 until maxCount) continue
+            val title = obj.optString("title").trim().take(64)
+            val summary = obj.optString("summary").trim().take(240)
+            if (title.isNotBlank() && summary.isNotBlank()) {
+                out[idx] = SynthesizedEpisodeNarrative(
+                    title = title,
+                    summary = summary,
+                    aiGenerated = true
+                )
+            }
+        }
+        return out
+    }
+
+    internal fun extractEpisodeTopics(excerpts: List<String>, maxTopics: Int = 3): List<String> {
+        if (excerpts.isEmpty()) return emptyList()
+        val counts = LinkedHashMap<String, Int>()
+        for (text in excerpts) {
+            val seenInExcerpt = HashSet<String>()
+            for (tok in WORD_SPLIT_REGEX.split(text.lowercase(Locale.ROOT))) {
+                if (tok.length < 4 || tok in EVIDENCE_STOPWORDS || tok.all(Char::isDigit)) continue
+                if (seenInExcerpt.add(tok)) {
+                    counts[tok] = (counts[tok] ?: 0) + 1
+                }
+            }
+        }
+        return counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenByDescending { it.key.length })
+            .take(maxTopics)
+            .map { it.key.replaceFirstChar { ch -> ch.titlecase(Locale.getDefault()) } }
+    }
+
+    internal fun buildSmartFallbackEpisode(
+        dayPretty: String,
+        anchorLabel: String?,
+        topPersonLabel: String?,
+        members: List<GraphEntity>,
+        excerpts: List<String>
+    ): SynthesizedEpisodeNarrative {
+        val topics = extractEpisodeTopics(excerpts, maxTopics = 3)
+        val photoCnt = members.count { it.kind == GraphNodeKind.PHOTO }
+        val noteCnt = members.count { it.kind == GraphNodeKind.NOTE }
+        val fileCnt = members.count { it.kind == GraphNodeKind.FILE }
+        val webCnt = members.count { it.kind == GraphNodeKind.WEB_CLIP }
+
+        val modalityParts = buildList {
+            if (photoCnt > 0) add("$photoCnt ${if (photoCnt == 1) "photo" else "photos"}")
+            if (noteCnt > 0) add("$noteCnt ${if (noteCnt == 1) "note" else "notes"}")
+            if (fileCnt > 0) add("$fileCnt ${if (fileCnt == 1) "file" else "files"}")
+            if (webCnt > 0) add("$webCnt ${if (webCnt == 1) "web clip" else "web clips"}")
+        }
+
+        val title = when {
+            topics.isNotEmpty() && !anchorLabel.isNullOrBlank() ->
+                "${topics.take(2).joinToString(" & ")} · ${anchorLabel.take(24)}"
+            topics.isNotEmpty() && !topPersonLabel.isNullOrBlank() ->
+                "${topics.first()} with ${topPersonLabel.take(20)}"
+            topics.isNotEmpty() ->
+                "$dayPretty · ${topics.take(2).joinToString(" & ")}"
+            !anchorLabel.isNullOrBlank() ->
+                "$dayPretty · ${anchorLabel.take(28)}"
+            !topPersonLabel.isNullOrBlank() ->
+                "$dayPretty · ${topPersonLabel.take(24)}"
+            else ->
+                "$dayPretty · ${modalityParts.take(2).joinToString(" & ").ifBlank { "Episode" }}"
+        }
+
+        val summary = buildString {
+            if (topics.isNotEmpty()) {
+                append("Themes: ")
+                append(topics.joinToString(", "))
+                append(" · ")
+            }
+            append(modalityParts.joinToString(" · "))
+            if (!anchorLabel.isNullOrBlank()) {
+                append(" · ")
+                append(anchorLabel)
+            }
+        }
+
+        return SynthesizedEpisodeNarrative(
+            title = title,
+            summary = summary,
+            aiGenerated = false
+        )
+    }
+
+    /**
+     * Discovers high-signal cross-modal & cross-topic bridge suggestions using:
+     * 1. Stored cross-modal embeddings (`MediaKnowledgeStore`),
+     * 2. **HippoRAG 2 Spreading Activation** (2-hop associative recall bridges),
+     * 3. **Hybrid AI Verification** (Cloud LLM or On-Device GGUF via `LlamaCppBridge`)
+     *    with Graphiti temporal `supersedes` guards and negative-pair dismissal suppression.
      */
     suspend fun discoverIntelligentSuggestions(
         context: Context,
@@ -429,7 +771,7 @@ object IntelligentLinkEngine {
             existingPairs.add(KnowledgeGraphStore.canonicalPairKey(r.sourceId, r.targetId))
         }
 
-        // Cross-modal embedding neighbor search (photos + notes + files + web clips)
+        // 1. Cross-modal embedding neighbor search (photos + notes + files + web clips)
         val rawPairs = withContext(Dispatchers.IO) {
             runCatching {
                 knowledgeStore.findTopSimilarDocumentPairs(
@@ -451,7 +793,8 @@ object IntelligentLinkEngine {
             val noveltyScore: Float,
             val srcExcerpt: String,
             val dstExcerpt: String,
-            val sharedTerms: List<String>
+            val sharedTerms: List<String>,
+            val viaBridgeLabel: String? = null
         )
 
         val candidates = ArrayList<BridgeCandidate>()
@@ -469,7 +812,6 @@ object IntelligentLinkEngine {
             val crossFolderBonus = if (folderA != null && folderB != null && !folderA.equals(folderB, ignoreCase = true)) 0.06f else 0f
             val novelty = sim + crossModalBonus + crossFolderBonus
 
-            // Order newer entity first so temporal `supersedes` direction is natural
             val (src, dst) = if (a.timestampMillis >= b.timestampMillis) a to b else b to a
             candidates.add(
                 BridgeCandidate(
@@ -484,9 +826,83 @@ object IntelligentLinkEngine {
             )
         }
 
+        // 2. HippoRAG 2-Hop Spreading Activation discovery across recent/anchor content nodes
+        if (entities.size >= 4 && relations.size >= 3) {
+            val graphNodes = entities.map { e ->
+                VisualGraphNode(
+                    id = e.id,
+                    kind = e.kind,
+                    label = e.label,
+                    description = e.description,
+                    sourceUri = e.sourceUri,
+                    folderScope = null,
+                    timestampMillis = e.timestampMillis,
+                    x = 0f,
+                    y = 0f,
+                    radius = 12f,
+                    degree = 1,
+                    level = 0,
+                    isHub = false,
+                    communityId = 0
+                )
+            }
+            val graphEdges = relations.map { r ->
+                VisualGraphEdge(
+                    sourceId = r.sourceId,
+                    targetId = r.targetId,
+                    relationType = r.relationType,
+                    weight = r.weight,
+                    description = r.description
+                )
+            }
+            val contentKinds = setOf(
+                GraphNodeKind.NOTE,
+                GraphNodeKind.FILE,
+                GraphNodeKind.WEB_CLIP,
+                GraphNodeKind.PHOTO,
+                GraphNodeKind.EVENT
+            )
+            val seeds = entities
+                .filter { it.kind in contentKinds }
+                .sortedByDescending { it.timestampMillis }
+                .take(14)
+
+            for (seed in seeds) {
+                coroutineContext.ensureActive()
+                val hits = computeSpreadingActivation(
+                    seedNodeId = seed.id,
+                    nodes = graphNodes,
+                    edges = graphEdges,
+                    maxResults = 3
+                )
+                for (hit in hits) {
+                    if (hit.hops != 2 || hit.score < 0.035f) continue
+                    val target = entityById[hit.nodeId] ?: continue
+                    if (target.kind !in contentKinds) continue
+                    val pairKey = KnowledgeGraphStore.canonicalPairKey(seed.id, target.id)
+                    if (pairKey in existingPairs || pairKey in dismissedPairs || !seenPairs.add(pairKey)) continue
+                    val normSim = (0.58f + hit.score * 2.2f).coerceIn(0.60f, 0.92f)
+                    val crossModalBonus = if (seed.kind != target.kind) 0.08f else 0f
+                    val (src, dst) = if (seed.timestampMillis >= target.timestampMillis) seed to target else target to seed
+                    candidates.add(
+                        BridgeCandidate(
+                            src = src,
+                            dst = dst,
+                            similarity = normSim,
+                            noveltyScore = normSim + crossModalBonus,
+                            srcExcerpt = "",
+                            dstExcerpt = "",
+                            sharedTerms = emptyList(),
+                            viaBridgeLabel = hit.viaLabel
+                        )
+                    )
+                }
+            }
+        }
+
         if (candidates.isEmpty()) return@withContext (0 to false)
 
-        val topRaw = candidates.sortedByDescending { it.noveltyScore }.take(maxSuggestions)
+        val topRaw = candidates.sortedByDescending { it.noveltyScore }.take(maxSuggestions.coerceAtMost(40))
 
         // Hydrate short excerpts & shared informative terms off main thread
         val hydrated = withContext(Dispatchers.IO) {
@@ -507,51 +923,40 @@ object IntelligentLinkEngine {
         }
         coroutineContext.ensureActive()
 
-        // Try LLM recognition-memory verification on top 12 candidates if configured
-        val remoteConfig = runCatching {
-            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.VISUAL_GRAPH)
-        }.getOrNull()
-        val cloudReady = remoteConfig != null &&
-            remoteConfig.enabled &&
-            remoteConfig.isConfigured &&
-            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remoteConfig.baseUrl)
-
         val finalSuggestions = ArrayList<SuggestedGraphLink>(hydrated.size)
         var usedLlm = false
 
-        if (cloudReady && remoteConfig != null) {
-            val llmBatch = hydrated
-            val linkInstructions = GraphPromptSettings.getUserInstructions(
-                context,
-                GraphPromptSlot.LINK_VERIFICATION
-            )
-            val linkSystem = GraphPromptSettings.getSystemPrompt(
-                context,
-                GraphPromptSlot.LINK_VERIFICATION
-            )
-            val prompt = buildString {
-                appendLine(linkInstructions)
-                appendLine()
-                llmBatch.forEachIndexed { idx, c ->
-                    appendLine("[$idx]")
-                    appendLine("  A (${c.src.kind.wire}): ${c.src.label} | ${c.srcExcerpt}")
-                    appendLine("  B (${c.dst.kind.wire}): ${c.dst.label} | ${c.dstExcerpt}")
+        val llmBatch = hydrated.take(16)
+        val linkInstructions = GraphPromptSettings.getUserInstructions(
+            context,
+            GraphPromptSlot.LINK_VERIFICATION
+        )
+        val linkSystem = GraphPromptSettings.getSystemPrompt(
+            context,
+            GraphPromptSlot.LINK_VERIFICATION
+        )
+        val prompt = buildString {
+            appendLine(linkInstructions)
+            appendLine()
+            llmBatch.forEachIndexed { idx, c ->
+                appendLine("[$idx]")
+                appendLine("  A (${c.src.kind.wire}): ${c.src.label} | ${c.srcExcerpt}")
+                appendLine("  B (${c.dst.kind.wire}): ${c.dst.label} | ${c.dstExcerpt}")
+                if (!c.viaBridgeLabel.isNullOrBlank()) {
+                    appendLine("  2-Hop Bridge: ${c.viaBridgeLabel}")
                 }
             }
-            val sb = StringBuilder()
-            val llmResult = withContext(Dispatchers.IO) {
-                runCatching {
-                    AiClient().streamChat(
-                        config = remoteConfig,
-                        messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                        systemPrompt = linkSystem,
-                        temperature = 0.1,
-                        maxTokens = 1000,
-                        onDelta = { delta -> sb.append(delta) }
-                    )
-                }.getOrNull()
-            }
-            val raw = llmResult?.getOrNull().orEmpty().ifBlank { sb.toString() }
+        }
+
+        val completion = completeWithConfiguredAi(
+            context = appCtx,
+            systemPrompt = linkSystem,
+            userPrompt = prompt,
+            maxTokens = 1100
+        )
+
+        if (completion != null) {
+            val (raw, methodTag) = completion
             val start = raw.indexOf('[')
             val end = raw.lastIndexOf(']')
             if (start >= 0 && end > start) {
@@ -566,15 +971,18 @@ object IntelligentLinkEngine {
                         if (relRaw == "none" || relRaw.isBlank()) continue
                         val cand = llmBatch[idx]
                         var relType = parseSuggestedRelation(relRaw)
-                        // Graphiti scoped temporal guard: never emit `supersedes` unless A is strictly newer than B
                         if (relType == GraphRelationType.SUPERSEDES &&
                             (cand.src.timestampMillis <= 0L || cand.dst.timestampMillis <= 0L || cand.src.timestampMillis <= cand.dst.timestampMillis)
                         ) {
                             relType = GraphRelationType.RELATES_TO
                         }
-                        val conf = obj.optDouble("c", cand.similarity.toDouble()).toFloat().coerceIn(0.4f, 0.99f)
-                        val reason = obj.optString("d").trim().take(160).ifBlank {
-                            buildOfflineEvidence(cand.similarity, cand.sharedTerms)
+                        val conf = obj.optDouble("c", cand.similarity.toDouble()).toFloat().coerceIn(0.45f, 0.99f)
+                        val reason = obj.optString("d").trim().take(180).ifBlank {
+                            if (!cand.viaBridgeLabel.isNullOrBlank()) {
+                                "2-hop bridge via ${cand.viaBridgeLabel}"
+                            } else {
+                                buildOfflineEvidence(cand.similarity, cand.sharedTerms)
+                            }
                         }
                         finalSuggestions.add(
                             SuggestedGraphLink(
@@ -583,7 +991,7 @@ object IntelligentLinkEngine {
                                 relationType = relType,
                                 confidence = conf,
                                 reason = reason,
-                                method = "llm_verified"
+                                method = methodTag
                             )
                         )
                     }
@@ -591,14 +999,21 @@ object IntelligentLinkEngine {
             }
         }
 
-        // Offline high-confidence semantic fallback when LLM is not configured or returned nothing
+        // Offline high-confidence semantic + HippoRAG fallback when LLM is not configured or returned nothing
         if (!usedLlm) {
             for (cand in hydrated) {
-                if (cand.similarity < baseThreshold && cand.sharedTerms.size < 2) continue
-                val relType = if (cand.src.kind != cand.dst.kind) {
+                val isHippo = !cand.viaBridgeLabel.isNullOrBlank()
+                if (!isHippo && cand.similarity < baseThreshold && cand.sharedTerms.size < 2) continue
+                val relType = if (cand.src.kind != cand.dst.kind || isHippo) {
                     GraphRelationType.RELATES_TO
                 } else {
                     GraphRelationType.SIMILAR_TO
+                }
+                val reason = if (isHippo) {
+                    val extra = if (cand.sharedTerms.isNotEmpty()) " · shared: ${cand.sharedTerms.joinToString(", ")}" else ""
+                    "2-hop recall via ${cand.viaBridgeLabel}$extra"
+                } else {
+                    buildOfflineEvidence(cand.similarity, cand.sharedTerms)
                 }
                 finalSuggestions.add(
                     SuggestedGraphLink(
@@ -606,8 +1021,8 @@ object IntelligentLinkEngine {
                         targetId = cand.dst.id,
                         relationType = relType,
                         confidence = cand.similarity.coerceIn(0.5f, 0.98f),
-                        reason = buildOfflineEvidence(cand.similarity, cand.sharedTerms),
-                        method = "embedding_bridge"
+                        reason = reason,
+                        method = if (isHippo) "hipporag_bridge" else "embedding_bridge"
                     )
                 )
             }

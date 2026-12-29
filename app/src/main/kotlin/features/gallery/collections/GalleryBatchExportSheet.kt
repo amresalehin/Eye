@@ -475,7 +475,7 @@ fun GalleryBatchExportBottomSheet(
                     val p = progress
                     Text(
                         text = if (p != null && p.total > 0) {
-                            "Processing ${p.completed} of ${p.total}…"
+                            "Processing ${p.current} of ${p.total}…"
                         } else if (mode == BatchExportMode.COLLAGE) {
                             "Rendering high-res collage…"
                         } else {
@@ -486,7 +486,7 @@ fun GalleryBatchExportBottomSheet(
                     )
                     if (p != null && p.total > 0) {
                         LinearProgressIndicator(
-                            progress = { (p.completed.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) },
+                            progress = { (p.current.toFloat() / p.total.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.onSurface
                         )

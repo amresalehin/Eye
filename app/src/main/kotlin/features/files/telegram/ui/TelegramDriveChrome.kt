@@ -591,14 +591,23 @@ internal fun TelegramViewOptionsBottomSheet(
 internal fun TelegramFileThumbnail(
     item: TelegramDriveItem.File,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit,
+    liveThumbnailPaths: Map<Int, String> = emptyMap(),
     decodeSizePx: Int = 256,
     iconSize: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val existingThumb = remember(item.thumbnailPath) {
-        item.thumbnailPath?.takeIf { it.isNotEmpty() && File(it).exists() }
+    val liveHit = remember(liveThumbnailPaths, item.thumbnailFileId, item.telegramFileId) {
+        (item.thumbnailFileId?.let { liveThumbnailPaths[it] }
+            ?: liveThumbnailPaths[item.telegramFileId])
+            ?.takeIf { it.isNotEmpty() && File(it).exists() }
+    }
+    val existingThumb = remember(liveHit, item.thumbnailPath) {
+        liveHit ?: item.thumbnailPath?.takeIf { it.isNotEmpty() && File(it).exists() }
+    }
+    val isMiniThumb = remember(existingThumb) {
+        existingThumb != null && File(existingThumb).name.startsWith("mini_")
     }
     val existingLocal = remember(item.localPath) {
         item.localPath?.takeIf { it.isNotEmpty() && File(it).exists() }
@@ -607,8 +616,8 @@ internal fun TelegramFileThumbnail(
         item.name.substringAfterLast('.', "").lowercase()
     }
 
-    LaunchedEffect(item.id, existingThumb, existingLocal, item.thumbnailFileId) {
-        if (existingThumb == null && existingLocal == null) {
+    LaunchedEffect(item.id, existingThumb, isMiniThumb, existingLocal, item.thumbnailFileId) {
+        if ((existingThumb == null || isMiniThumb) && existingLocal == null) {
             onRequestThumbnail(item)
         }
     }
@@ -694,6 +703,7 @@ internal fun TelegramDriveGridCard(
     item: TelegramDriveItem,
     isSelected: Boolean,
     folderStats: TelegramFolderStats? = null,
+    liveThumbnailPaths: Map<Int, String> = emptyMap(),
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -743,6 +753,7 @@ internal fun TelegramDriveGridCard(
                         TelegramFileThumbnail(
                             item = item,
                             onRequestThumbnail = onRequestThumbnail,
+                            liveThumbnailPaths = liveThumbnailPaths,
                             decodeSizePx = 320,
                             iconSize = 32.dp,
                             modifier = Modifier.fillMaxSize()

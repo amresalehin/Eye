@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -70,7 +71,22 @@ class TelegramDriveRepository(
         return null
     }
 
-    private fun enqueueThumbnailDownload(fileId: Int, priority: Int = 16) {
+    private val _liveThumbnailPaths = MutableStateFlow<Map<Int, String>>(emptyMap())
+    val liveThumbnailPaths: StateFlow<Map<Int, String>> = _liveThumbnailPaths.asStateFlow()
+
+    private fun persistMiniThumbnail(key: String, data: ByteArray?): String? {
+        if (data == null || data.isEmpty()) return null
+        return runCatching {
+            val dir = TelegramDriveFileUtils.scopedPreviewDir(context)
+            val file = File(dir, "mini_${key.replace(Regex("[^A-Za-z0-9_-]"), "_")}.jpg")
+            if (!file.exists() || file.length() == 0L) {
+                file.writeBytes(data)
+            }
+            file.absolutePath
+        }.getOrNull()
+    }
+
+    private fun enqueueThumbnailDownload(fileId: Int, priority: Int = 30) {
         if (fileId <= 0 || !gateway.isAvailable) return
         if (requestedThumbIds.size >= MAX_INFLIGHT_THUMBNAILS) return
         if (!requestedThumbIds.add(fileId)) return
@@ -83,20 +99,24 @@ class TelegramDriveRepository(
 
     /**
      * On-demand thumbnail loader called for visible items in List/Compact/Grid/Media views.
-     * Downloads TDLib thumbnails at priority 16, and for uncompressed image documents lacking
-     * a separate TDLib thumbnail (<= 4 MB), fetches the image file itself so image thumbnails always appear.
+     * Downloads TDLib thumbnails at priority 30 (just under user-tapped media at 32), upgrades
+     * instant inline mini-thumbnails to full crisp thumbnails, and fetches small image documents (<= 4 MB).
      */
     fun requestThumbnail(item: TelegramDriveItem.File) {
         if (!gateway.isAvailable || !_thumbnailAutoDownload.value) return
-        val existingThumb = item.thumbnailPath?.takeIf { File(it).exists() }
+        val thumbId = item.thumbnailFileId
+        val liveHit = (thumbId?.let { _liveThumbnailPaths.value[it] }
+            ?: _liveThumbnailPaths.value[item.telegramFileId])
+            ?.takeIf { File(it).exists() }
+        if (liveHit != null) return
+        val existingThumb = item.thumbnailPath?.takeIf { File(it).exists() && !File(it).name.startsWith("mini_") }
         if (existingThumb != null) return
         val existingLocal = item.localPath?.takeIf { File(it).exists() }
         if (existingLocal != null) return
-        val thumbId = item.thumbnailFileId
         if (thumbId != null && thumbId > 0) {
-            enqueueThumbnailDownload(thumbId, priority = 16)
+            enqueueThumbnailDownload(thumbId, priority = 30)
         } else if (item.isImage && item.telegramFileId > 0 && item.size in 1L..4_000_000L && !item.isEncrypted) {
-            enqueueThumbnailDownload(item.telegramFileId, priority = 12)
+            enqueueThumbnailDownload(item.telegramFileId, priority = 26)
         }
     }
 
@@ -199,6 +219,17 @@ class TelegramDriveRepository(
                                 requestedThumbIds.remove(file.id)
                             }
                             if (file.local.isDownloadingCompleted && file.local.path.isNotEmpty()) {
+                                val currentLive = _liveThumbnailPaths.value
+                                if (currentLive[file.id] != file.local.path) {
+                                    val next = LinkedHashMap<Int, String>(currentLive.size + 1)
+                                    next.putAll(currentLive)
+                                    next[file.id] = file.local.path
+                                    if (next.size > 400) {
+                                        val firstKey = next.keys.firstOrNull()
+                                        if (firstKey != null) next.remove(firstKey)
+                                    }
+                                    _liveThumbnailPaths.value = next
+                                }
                                 if (file.remote.uniqueId.isNotEmpty()) {
                                     database.updateLocalPathByUniqueId(file.remote.uniqueId, file.local.path)
                                     database.updateThumbnailPathByUniqueId(file.remote.uniqueId, file.local.path)
@@ -407,8 +438,8 @@ class TelegramDriveRepository(
             else -> flowOf(emptyList())
         }
         return source
+            .conflate()
             .map { entities -> entities.map { it.toDomain() } }
-            .debounce(150)
     }
 
     fun observeAllFiles(): Flow<List<TelegramDriveItem.File>> =
@@ -1110,7 +1141,7 @@ class TelegramDriveRepository(
                     telegramFileId = content.document.document.id,
                     parentChatId = chatId,
                     isFolder = false,
-                    thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() },
+                    thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.document.minithumbnail?.data),
                     localPath = content.document.document.local.path.takeIf { it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.file?.id,
@@ -1142,7 +1173,7 @@ class TelegramDriveRepository(
                     telegramFileId = full?.id ?: 0,
                     parentChatId = chatId,
                     isFolder = false,
-                    thumbnailPath = thumb?.photo?.local?.path?.takeIf { it.isNotEmpty() },
+                    thumbnailPath = thumb?.photo?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.photo.minithumbnail?.data),
                     localPath = full?.local?.path?.takeIf { it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.photo?.id,
@@ -1176,7 +1207,7 @@ class TelegramDriveRepository(
                     telegramFileId = content.video.video.id,
                     parentChatId = chatId,
                     isFolder = false,
-                    thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() },
+                    thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.video.minithumbnail?.data),
                     localPath = content.video.video.local.path.takeIf { it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.file?.id,
@@ -1213,7 +1244,7 @@ class TelegramDriveRepository(
                     telegramFileId = content.audio.audio.id,
                     parentChatId = chatId,
                     isFolder = false,
-                    thumbnailPath = audioThumb?.file?.local?.path?.takeIf { it.isNotEmpty() },
+                    thumbnailPath = audioThumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.audio.albumCoverMinithumbnail?.data),
                     localPath = content.audio.audio.local.path.takeIf { it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = audioThumb?.file?.id,
@@ -1242,7 +1273,7 @@ class TelegramDriveRepository(
                     telegramFileId = content.animation.animation.id,
                     parentChatId = chatId,
                     isFolder = false,
-                    thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() },
+                    thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.animation.minithumbnail?.data),
                     localPath = content.animation.animation.local.path.takeIf { it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.file?.id,
@@ -1921,6 +1952,19 @@ class TelegramDriveRepository(
             onError("Encrypted or multi-part files must be downloaded before playback.")
             return
         }
+        val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
+        val prefetchLimit = if (file.isImage) 0L else 1024L * 1024L
+        if (file.telegramFileId > 0 && file.size > 0L) {
+            val streamUrl = streamServer.registerTdlibStream(
+                fileId = file.telegramFileId,
+                totalSize = file.size,
+                mimeType = effectiveMime,
+                fileName = file.name
+            )
+            gateway.send(TdApi.DownloadFile(file.telegramFileId, 32, 0L, prefetchLimit, false))
+            onReady(streamUrl)
+            return
+        }
         gateway.send(TdApi.GetMessage(file.parentChatId, file.id)) { result ->
             if (result !is TdApi.Message) {
                 onError("Failed to fetch stream metadata from Telegram.")
@@ -1937,10 +1981,10 @@ class TelegramDriveRepository(
             val streamUrl = streamServer.registerTdlibStream(
                 fileId = tdFile.id,
                 totalSize = totalSize,
-                mimeType = file.mimeType,
+                mimeType = effectiveMime,
                 fileName = file.name
             )
-            gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, 1024L * 1024L, false))
+            gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, prefetchLimit, false))
             onReady(streamUrl)
         }
     }
@@ -2985,7 +3029,7 @@ class TelegramDriveRepository(
 
     companion object {
         private const val TAG = "TelegramDriveRepo"
-        private const val MAX_INFLIGHT_THUMBNAILS = 48
+        private const val MAX_INFLIGHT_THUMBNAILS = 64
         private const val STORAGE_SWEEP_INTERVAL_MS = 5L * 60L * 1000L
         const val MANIFEST_PREFIX = "#TELEDRIVE_MANIFEST"
         const val MANIFEST_BACKUP_PREFIX = "#TELEDRIVE_MANIFEST_BACKUP_"

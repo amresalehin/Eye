@@ -120,6 +120,7 @@ internal enum class TelegramStorageSection(val label: String) {
 internal fun TelegramMediaTimelineView(
     allFiles: List<TelegramDriveItem.File>,
     gridColumns: Int,
+    liveThumbnailPaths: Map<Int, String> = emptyMap(),
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onOpenFile: (TelegramDriveItem.File) -> Unit,
     onLongPressFile: (TelegramDriveItem.File) -> Unit
@@ -245,6 +246,7 @@ internal fun TelegramMediaTimelineView(
                             TelegramFileThumbnail(
                                 item = file,
                                 onRequestThumbnail = onRequestThumbnail,
+                                liveThumbnailPaths = liveThumbnailPaths,
                                 decodeSizePx = 320,
                                 iconSize = 26.dp,
                                 modifier = Modifier.fillMaxSize()

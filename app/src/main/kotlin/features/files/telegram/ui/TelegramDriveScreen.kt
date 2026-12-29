@@ -165,6 +165,7 @@ internal fun TelegramDriveScreen(
     val cloudClipboard by TelegramCloudClipboard.payload.collectAsState()
     val folderStatsMap by remember { repository.observeFolderStats() }.collectAsState(initial = emptyMap())
     val telegramChats by repository.telegramChats.collectAsState()
+    val liveThumbnailPaths by repository.liveThumbnailPaths.collectAsState()
 
     LaunchedEffect(authStep) {
         if (authStep == TelegramAuthStep.READY && telegramChats.isEmpty()) {
@@ -435,11 +436,23 @@ internal fun TelegramDriveScreen(
             onMessage("Unlock Private Vault to open encrypted files")
             return
         }
-        val hasLocalCache = !file.localPath.isNullOrEmpty() && File(file.localPath).exists()
-        val canStream = !hasLocalCache && !file.isEncrypted && !file.isSplit &&
-            (file.isVideo || (file.isAudio && file.size > 5L * 1024L * 1024L))
+        val cachedLocalFile = file.localPath?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+        if (cachedLocalFile != null && !file.isEncrypted && !file.isSplit) {
+            openLocalFileInEmreViewer(
+                context = context,
+                localFile = cachedLocalFile,
+                displayName = file.name,
+                mimeType = file.mimeType,
+                onOpenMediaInViewer = onOpenMediaInViewer,
+                onOpenFileInViewer = onOpenFileInViewer,
+                onMessage = onMessage
+            )
+            return
+        }
+
+        val canStream = !file.isEncrypted && !file.isSplit &&
+            (file.isImage || file.isVideo || (file.isAudio && file.size > 5L * 1024L * 1024L))
         if (canStream) {
-            onMessage("Streaming ${file.name}…")
             repository.prepareStreamUrl(
                 file = file,
                 onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } },
@@ -848,6 +861,7 @@ internal fun TelegramDriveScreen(
                                                 item = item,
                                                 isSelected = item.id in selectedIds,
                                                 folderStats = stats,
+                                                liveThumbnailPaths = liveThumbnailPaths,
                                                 onRequestThumbnail = { repository.requestThumbnail(it) },
                                                 onClick = {
                                                 if (selectedIds.isNotEmpty()) {
@@ -898,6 +912,7 @@ internal fun TelegramDriveScreen(
                                                 folderStats = stats,
                                                 compact = viewMode == TelegramViewMode.COMPACT,
                                                 selected = item.id in selectedIds,
+                                                liveThumbnailPaths = liveThumbnailPaths,
                                                 onRequestThumbnail = { repository.requestThumbnail(it) },
                                             onClick = {
                                                 if (selectedIds.isNotEmpty()) {
@@ -997,7 +1012,8 @@ internal fun TelegramDriveScreen(
                         TelegramMediaTimelineView(
                             allFiles = allFiles,
                             gridColumns = gridColumns,
-                            onRequestThumbnail = { repository.requestThumbnail(it) },
+                            liveThumbnailPaths = liveThumbnailPaths,
+                                                onRequestThumbnail = { repository.requestThumbnail(it) },
                             onOpenFile = { openCloudFileInEmre(it) },
                             onLongPressFile = { propertiesTarget = it }
                         )
@@ -1022,7 +1038,8 @@ internal fun TelegramDriveScreen(
                                         DriveItemRow(
                                             item = item,
                                             selected = false,
-                                            onRequestThumbnail = { repository.requestThumbnail(it) },
+                                            liveThumbnailPaths = liveThumbnailPaths,
+                                                onRequestThumbnail = { repository.requestThumbnail(it) },
                                         onClick = {
                                             if (item is TelegramDriveItem.File) {
                                                 openCloudFileInEmre(item)
@@ -1847,6 +1864,7 @@ private fun DriveItemRow(
     folderStats: TelegramFolderStats? = null,
     selected: Boolean,
     compact: Boolean = false,
+    liveThumbnailPaths: Map<Int, String> = emptyMap(),
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -1904,6 +1922,7 @@ private fun DriveItemRow(
                     TelegramFileThumbnail(
                         item = item,
                         onRequestThumbnail = onRequestThumbnail,
+                        liveThumbnailPaths = liveThumbnailPaths,
                         decodeSizePx = 160,
                         iconSize = 22.dp,
                         modifier = Modifier.fillMaxSize()

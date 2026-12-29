@@ -206,17 +206,29 @@ class ConnectionGraphAiEngineTest {
         val store = KnowledgeGraphStore.getInstance(ctx)
         store.clearAll()
 
-        store.upsertDocumentGraph(
-            documentUri = "note://study_routine.md",
-            title = "Study Routine",
-            bodyText = "Reread chapters twice before exams.",
-            parsedLinks = emptyList()
+        store.upsertEmergentGraph(
+            sourceUri = "note://study_routine.md",
+            ops = EmergentGraphOps(
+                nodes = listOf(
+                    EmergentNode(
+                        label = "Study Routine",
+                        type = "note",
+                        summary = "Reread chapters twice before exams."
+                    )
+                )
+            )
         )
-        store.upsertDocumentGraph(
-            documentUri = "note://new_study_log.md",
-            title = "New Study Log",
-            bodyText = "Switched to spaced retrieval drills.",
-            parsedLinks = emptyList()
+        store.upsertEmergentGraph(
+            sourceUri = "note://new_study_log.md",
+            ops = EmergentGraphOps(
+                nodes = listOf(
+                    EmergentNode(
+                        label = "New Study Log",
+                        type = "note",
+                        summary = "Switched to spaced retrieval drills."
+                    )
+                )
+            )
         )
 
         val synthesis = SecondBrainSynthesis(
@@ -259,11 +271,14 @@ class ConnectionGraphAiEngineTest {
         assertEquals("inspired by", VisualKnowledgeGraphEngine.formatEdgeLabel(edge))
 
         // Also verify open-ontology predicate survives SuggestedGraphLink -> acceptSuggestedLink
+        val entitiesAfter = store.getAllEntities()
+        val newStudyId = entitiesAfter.first { it.label == "New Study Log" }.id
+        val studyRoutineId = entitiesAfter.first { it.label == "Study Routine" }.id
         store.upsertSuggestedLinks(
             listOf(
                 SuggestedGraphLink(
-                    sourceId = "note://new_study_log.md",
-                    targetId = "note://study_routine.md",
+                    sourceId = newStudyId,
+                    targetId = studyRoutineId,
                     relationType = GraphRelationType.RELATES_TO,
                     confidence = 0.91f,
                     reason = "Direct follow-up experiment",
@@ -275,7 +290,7 @@ class ConnectionGraphAiEngineTest {
         val pending = store.getPendingSuggestedLinks()
         assertEquals(1, pending.size)
         assertEquals("builds directly on", pending[0].predicateLabel)
-        assertTrue(store.acceptSuggestedLink("note://new_study_log.md", "note://study_routine.md"))
+        assertTrue(store.acceptSuggestedLink(newStudyId, studyRoutineId))
         assertTrue(store.getAllRelations().any { it.predicateLabel == "builds directly on" })
     }
 
@@ -285,11 +300,17 @@ class ConnectionGraphAiEngineTest {
         val store = KnowledgeGraphStore.getInstance(ctx)
         store.clearAll()
 
-        store.upsertDocumentGraph(
-            documentUri = "note://morning.md",
-            title = "Morning Walk",
-            bodyText = "Realized walking without podcasts clears mental fog.",
-            parsedLinks = emptyList()
+        store.upsertEmergentGraph(
+            sourceUri = "note://morning.md",
+            ops = EmergentGraphOps(
+                nodes = listOf(
+                    EmergentNode(
+                        label = "Morning Walk",
+                        type = "note",
+                        summary = "Realized walking without podcasts clears mental fog."
+                    )
+                )
+            )
         )
 
         val raw = """
@@ -320,7 +341,7 @@ class ConnectionGraphAiEngineTest {
         val entities = store.getAllEntities()
         val habitNode = entities.first { it.label == "Silent Morning Walks" }
         assertEquals("habit", habitNode.kindLabel)
-        val updatedNote = entities.first { it.id == "note://morning.md" }
+        val updatedNote = entities.first { it.label == "Morning Walk" }
         assertEquals("reflection", updatedNote.kindLabel)
 
         val relations = store.getAllRelations()

@@ -7,6 +7,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 /**
@@ -112,22 +114,22 @@ class TelegramDriveDatabase(
     // ---- Drive Items ----
 
     fun observeItems(chatId: Long, virtualParentId: String = "0"): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getItemsSync(chatId, virtualParentId) }
+        itemsRevision.map { getItemsSync(chatId, virtualParentId) }.flowOn(Dispatchers.IO)
 
     fun observeSearchGlobal(query: String): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { searchGlobalSync(query) }
+        itemsRevision.map { searchGlobalSync(query) }.flowOn(Dispatchers.IO)
 
     fun observeAllFiles(): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getAllFilesSync() }
+        itemsRevision.map { getAllFilesSync() }.flowOn(Dispatchers.IO)
 
     fun observeAllFolders(): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getAllFoldersSync() }
+        itemsRevision.map { getAllFoldersSync() }.flowOn(Dispatchers.IO)
 
     fun observeStarredItems(): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getStarredItemsSync() }
+        itemsRevision.map { getStarredItemsSync() }.flowOn(Dispatchers.IO)
 
     fun observeCloudFileTypeStats(): Flow<List<CloudFileTypeStat>> =
-        itemsRevision.map { getCloudFileTypeStatsSync() }
+        itemsRevision.map { getCloudFileTypeStatsSync() }.flowOn(Dispatchers.IO)
 
     @Synchronized
     fun getItemsSync(chatId: Long, virtualParentId: String = "0"): List<TelegramDriveEntity> {
@@ -485,7 +487,7 @@ class TelegramDriveDatabase(
     // ---- Transfers ----
 
     fun observeTransfers(): Flow<List<TelegramTransferInfo>> =
-        transfersRevision.map { getAllTransfersSync() }
+        transfersRevision.map { getAllTransfersSync() }.flowOn(Dispatchers.IO)
 
     @Synchronized
     fun getAllTransfersSync(): List<TelegramTransferInfo> {
@@ -745,6 +747,40 @@ class TelegramDriveDatabase(
     @Synchronized
     fun clearBackupLedger() {
         writableDatabase.delete("backed_up_files", null, null)
+    }
+
+    
+    /**
+     * Keeps transfer history bounded so completed/failed rows do not accumulate indefinitely.
+     */
+    fun pruneOldTransfers(keepLatest: Int = 100) {
+        val safeKeep = keepLatest.coerceAtLeast(10)
+        runCatching {
+            writableDatabase.execSQL(
+                """
+                DELETE FROM telegram_transfers
+                WHERE status NOT IN ('Downloading', 'Uploading', 'Queued', 'Preparing', 'Encrypting', 'Splitting', 'Merging', 'Paused')
+                  AND remote_unique_id NOT IN (
+                      SELECT remote_unique_id FROM telegram_transfers
+                      ORDER BY updated_at DESC
+                      LIMIT ?
+                  )
+                """.trimIndent(),
+                arrayOf(safeKeep)
+            )
+            notifyTransfersChanged()
+        }
+    }
+
+    /**
+     * Truncates SQLite WAL journal and reclaims free pages after cache cleanup.
+     */
+    fun compactStorage() {
+        runCatching {
+            pruneOldTransfers(100)
+            writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { }
+            writableDatabase.execSQL("VACUUM")
+        }
     }
 
     companion object {

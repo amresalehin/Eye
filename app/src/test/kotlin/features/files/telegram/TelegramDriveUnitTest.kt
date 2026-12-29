@@ -525,4 +525,45 @@ class TelegramDriveUnitTest {
             db.close()
         }
     }
+
+    @Test
+    fun pruneDirectoryByLru_evictsExpiredAndOldestRespectingProtectedPaths() {
+        val dir = Files.createTempDirectory("tg_lru_test").toFile()
+        try {
+            val now = 1_000_000_000L
+            val expired = File(dir, "expired.bin").apply {
+                writeBytes(ByteArray(100))
+                setLastModified(now - 200_000L)
+            }
+            val oldest = File(dir, "oldest.bin").apply {
+                writeBytes(ByteArray(300))
+                setLastModified(now - 50_000L)
+            }
+            val protectedFile = File(dir, "protected.bin").apply {
+                writeBytes(ByteArray(300))
+                setLastModified(now - 40_000L)
+            }
+            val newest = File(dir, "newest.bin").apply {
+                writeBytes(ByteArray(200))
+                setLastModified(now - 10_000L)
+            }
+
+            val reclaimed = TelegramDriveFileUtils.pruneDirectoryByLru(
+                dir = dir,
+                maxBytes = 250L,
+                maxAgeMs = 100_000L,
+                protectedPaths = setOf(protectedFile.absolutePath),
+                nowMs = now
+            )
+
+            assertFalse("Expired file should be deleted", expired.exists())
+            assertFalse("Oldest unprotected file should be evicted for LRU budget", oldest.exists())
+            assertTrue("Protected active file must never be evicted", protectedFile.exists())
+            assertTrue("Newest file within cap should remain", newest.exists())
+            assertEquals(400L, reclaimed)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
 }

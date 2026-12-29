@@ -60,6 +60,7 @@ Return ONLY a valid JSON array of objects: [{"i":0,"title":"...","summary":"..."
 }
 
 data class GraphAiBehaviorConfig(
+    val autoIndexEnabled: Boolean = false,
     val aiClusterNaming: Boolean = true,
     val aiPathExplanation: Boolean = true,
     val semanticVectorSearch: Boolean = true,
@@ -68,6 +69,7 @@ data class GraphAiBehaviorConfig(
 
 object GraphAiBehaviorSettings {
     private const val PREFS_NAME = "emre_graph_prompt_prefs"
+    private const val KEY_AUTO_INDEX_ENABLED = "graph_ai_auto_index_enabled"
     private const val KEY_AI_CLUSTER_NAMING = "graph_ai_cluster_naming"
     private const val KEY_AI_PATH_EXPLANATION = "graph_ai_path_explanation"
     private const val KEY_SEMANTIC_VECTOR_SEARCH = "graph_ai_semantic_search"
@@ -79,6 +81,7 @@ object GraphAiBehaviorSettings {
     fun load(context: Context): GraphAiBehaviorConfig {
         val p = prefs(context)
         return GraphAiBehaviorConfig(
+            autoIndexEnabled = p.getBoolean(KEY_AUTO_INDEX_ENABLED, false),
             aiClusterNaming = p.getBoolean(KEY_AI_CLUSTER_NAMING, true),
             aiPathExplanation = p.getBoolean(KEY_AI_PATH_EXPLANATION, true),
             semanticVectorSearch = p.getBoolean(KEY_SEMANTIC_VECTOR_SEARCH, true),
@@ -92,6 +95,7 @@ object GraphAiBehaviorSettings {
     ): GraphAiBehaviorConfig {
         val next = transform(load(context))
         prefs(context).edit()
+            .putBoolean(KEY_AUTO_INDEX_ENABLED, next.autoIndexEnabled)
             .putBoolean(KEY_AI_CLUSTER_NAMING, next.aiClusterNaming)
             .putBoolean(KEY_AI_PATH_EXPLANATION, next.aiPathExplanation)
             .putBoolean(KEY_SEMANTIC_VECTOR_SEARCH, next.semanticVectorSearch)

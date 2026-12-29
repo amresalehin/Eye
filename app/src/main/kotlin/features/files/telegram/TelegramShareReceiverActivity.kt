@@ -50,7 +50,8 @@ class TelegramShareReceiverActivity : ComponentActivity() {
                     repo.uploadFile(
                         filePath = file.absolutePath,
                         originalFileName = displayName,
-                        chatId = destChatId
+                        chatId = destChatId,
+                        deleteSourceAfter = true
                     )
                     queued++
                 }
@@ -103,7 +104,7 @@ class TelegramShareReceiverActivity : ComponentActivity() {
             }
             val safeName = displayName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
             val dest = File(
-                TelegramDriveFileUtils.scopedCacheDir(applicationContext),
+                TelegramDriveFileUtils.scopedStagingDir(applicationContext),
                 "share_${System.nanoTime()}_$safeName"
             )
             contentResolver.openInputStream(uri)?.use { input ->

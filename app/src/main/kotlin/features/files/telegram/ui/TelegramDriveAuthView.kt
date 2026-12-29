@@ -50,6 +50,7 @@ internal fun TelegramDriveAuthView(
     onSubmitCode: (String) -> Unit,
     onSubmitPassword: (String) -> Unit,
     onResetApi: () -> Unit,
+    showResetApi: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var apiIdText by remember { mutableStateOf("") }
@@ -182,8 +183,10 @@ internal fun TelegramDriveAuthView(
                             onClick = { onSubmitPhone(phoneText) },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        TextButton(onClick = onResetApi) {
-                            Text("Change API credentials")
+                        if (showResetApi) {
+                            TextButton(onClick = onResetApi) {
+                                Text("Change API credentials")
+                            }
                         }
                     }
 

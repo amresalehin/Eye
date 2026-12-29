@@ -34,17 +34,151 @@ object TelegramDriveFileUtils {
         val originalName: String
     )
 
+    const val PREVIEW_CACHE_MAX_BYTES = 150L * 1024L * 1024L // 150 MiB LRU cap for decrypted/merged previews
+    const val PREVIEW_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L // 24 hours
+    const val ORPHAN_TEMP_MAX_AGE_MS = 30L * 60L * 1000L // 30 minutes
+
     fun scopedTdlibDir(context: Context): File =
         File(context.applicationContext.filesDir, "tdlib").apply { mkdirs() }
 
+    fun scopedTdlibFilesDir(context: Context): File =
+        File(scopedTdlibDir(context), "files").apply { mkdirs() }
+
     fun scopedCacheDir(context: Context): File =
         File(context.applicationContext.cacheDir, "telegram_drive").apply { mkdirs() }
+
+    fun scopedStagingDir(context: Context): File =
+        File(scopedCacheDir(context), "staging").apply { mkdirs() }
 
     fun scopedUploadPartsDir(context: Context): File =
         File(scopedCacheDir(context), "upload_parts").apply { mkdirs() }
 
     fun scopedPreviewDir(context: Context): File =
         File(scopedCacheDir(context), "preview").apply { mkdirs() }
+
+    /**
+     * Enforces an LRU + TTL cap on a scoped cache directory so decrypted previews and
+     * merged split files can never accumulate unboundedly.
+     */
+    fun pruneDirectoryByLru(
+        dir: File,
+        maxBytes: Long,
+        maxAgeMs: Long,
+        protectedPaths: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Long {
+        if (!dir.exists() || !dir.isDirectory) return 0L
+        val canonicalProtected = protectedPaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        val files = dir.walkTopDown()
+            .filter { it.isFile }
+            .filter { f ->
+                val canon = runCatching { f.canonicalPath }.getOrNull()
+                canon == null || canon !in canonicalProtected
+            }
+            .toMutableList()
+        var reclaimed = 0L
+
+        // Pass 1: Evict expired files older than maxAgeMs
+        if (maxAgeMs > 0L) {
+            val iter = files.iterator()
+            while (iter.hasNext()) {
+                val f = iter.next()
+                if (nowMs - f.lastModified() > maxAgeMs) {
+                    val len = f.length()
+                    if (runCatching { f.delete() }.getOrDefault(false)) {
+                        reclaimed += len
+                        iter.remove()
+                    }
+                }
+            }
+        }
+
+        // Pass 2: Evict oldest files until total size <= maxBytes
+        var total = files.sumOf { it.length() }
+        if (maxBytes >= 0L && total > maxBytes) {
+            files.sortBy { it.lastModified() }
+            for (f in files) {
+                if (total <= maxBytes) break
+                val len = f.length()
+                if (runCatching { f.delete() }.getOrDefault(false)) {
+                    total -= len
+                    reclaimed += len
+                }
+            }
+        }
+        return reclaimed
+    }
+
+    /**
+     * Sweeps orphaned upload staging files (`stage_*`, `share_*`), temporary encrypted
+     * upload files (`enc_*`), and abandoned `.tdpart` chunks that are not part of any
+     * currently active transfer.
+     */
+    fun sweepOrphanTempFiles(
+        context: Context,
+        activePaths: Set<String> = emptySet(),
+        maxAgeMs: Long = ORPHAN_TEMP_MAX_AGE_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long {
+        val canonicalActive = activePaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        var reclaimed = 0L
+
+        fun cleanDir(dir: File, onlyTempPrefixes: Boolean) {
+            if (!dir.exists() || !dir.isDirectory) return
+            dir.listFiles()?.forEach { f ->
+                if (!f.isFile) return@forEach
+                if (onlyTempPrefixes &&
+                    !f.name.startsWith("stage_") &&
+                    !f.name.startsWith("share_") &&
+                    !f.name.startsWith("enc_") &&
+                    !f.name.endsWith(".tdpart")
+                ) return@forEach
+                val canon = runCatching { f.canonicalPath }.getOrNull()
+                if (canon != null && canon in canonicalActive) return@forEach
+                if (maxAgeMs <= 0L || nowMs - f.lastModified() >= maxAgeMs) {
+                    val len = f.length()
+                    if (runCatching { f.delete() }.getOrDefault(false)) {
+                        reclaimed += len
+                    }
+                }
+            }
+        }
+
+        cleanDir(scopedStagingDir(context), onlyTempPrefixes = false)
+        cleanDir(scopedUploadPartsDir(context), onlyTempPrefixes = false)
+        cleanDir(scopedCacheDir(context), onlyTempPrefixes = true)
+        return reclaimed
+    }
+
+    /**
+     * Clears scoped temporary caches cleanly, including root `stage_*`/`share_*`/`enc_*`
+     * files that previous cache-clear passes could leave behind.
+     */
+    fun clearScopedTempCache(
+        context: Context,
+        clearPreview: Boolean,
+        clearStagingAndParts: Boolean,
+        activePaths: Set<String> = emptySet()
+    ): Long {
+        val canonicalActive = activePaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        var reclaimed = 0L
+        if (clearPreview) {
+            reclaimed += pruneDirectoryByLru(
+                dir = scopedPreviewDir(context),
+                maxBytes = 0L,
+                maxAgeMs = 0L,
+                protectedPaths = canonicalActive
+            )
+        }
+        if (clearStagingAndParts) {
+            reclaimed += sweepOrphanTempFiles(
+                context = context,
+                activePaths = canonicalActive,
+                maxAgeMs = 0L
+            )
+        }
+        return reclaimed
+    }
 
     fun isPreviewCachePath(context: Context, path: String): Boolean {
         if (path.isBlank()) return false

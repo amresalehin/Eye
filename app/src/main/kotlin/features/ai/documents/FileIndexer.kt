@@ -428,20 +428,6 @@ internal object UnifiedKnowledgeFileIndexer {
                 text = extractedText
             )
         }
-        runCatching {
-            KnowledgeGraphExtractor.ingestHeuristicTriples(
-                context = appCtx,
-                sourceUri = canonicalUri,
-                docTitle = file.name,
-                sourceText = extractedText
-            )
-        }
-        runCatching {
-            KnowledgeGraphExtractor.linkSimilarDocumentsForUri(
-                context = appCtx,
-                sourceUri = canonicalUri
-            )
-        }
         UnifiedKnowledgePolicy.fastFingerprintCache[fpKey] = currentFp
         return UnifiedKnowledgeIndexer.FileIndexOutcome.INDEXED
     }

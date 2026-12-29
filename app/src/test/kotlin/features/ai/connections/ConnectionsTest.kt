@@ -101,7 +101,7 @@ class VisualKnowledgeGraphEngineTest {
                 The Sarkaria Commission recommended an Inter State Council for cooperative federalism.
             """.trimIndent()
         )
-        assertTrue(triples.any { it.obj.equals("Sarkaria Commission", ignoreCase = true) })
-        assertTrue(triples.any { it.relation == GraphRelationType.MENTIONS_DATE && it.obj == "1988-01-15" })
+        // Graph extraction is strictly LLM-only; heuristic/date regex extraction must emit nothing.
+        assertTrue(triples.isEmpty())
     }
 }

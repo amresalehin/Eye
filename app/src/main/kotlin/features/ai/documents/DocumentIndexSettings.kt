@@ -26,6 +26,7 @@ enum class AskEmrePromptProfile(
 }
 
 data class KnowledgeIndexingConfig(
+    val autoIndexEnabled: Boolean = KnowledgeIndexingSettings.DEFAULT_AUTO_INDEX_ENABLED,
     val maxFileSizeMb: Int = KnowledgeIndexingSettings.DEFAULT_MAX_FILE_SIZE_MB,
     val maxChunksPerFile: Int = KnowledgeIndexingSettings.DEFAULT_MAX_CHUNKS_PER_FILE,
     val maxFilesPerPass: Int = KnowledgeIndexingSettings.DEFAULT_MAX_FILES_PER_PASS,
@@ -83,6 +84,7 @@ object KnowledgeIndexingSettings {
 
     private const val PREFS_NAME = "emre_pkm_prefs"
 
+    private const val KEY_AUTO_INDEX_ENABLED = "kb_auto_index_enabled"
     private const val KEY_MAX_FILE_SIZE_MB = "kb_max_file_size_mb"
     private const val KEY_MAX_CHUNKS_PER_FILE = "kb_max_chunks_per_file"
     private const val KEY_MAX_FILES_PER_PASS = "kb_max_files_per_pass"
@@ -104,6 +106,7 @@ object KnowledgeIndexingSettings {
     private const val KEY_QA_PRIVACY_POLICY_MODE = "qa_privacy_policy_mode"
     private const val KEY_QA_MAX_AGENT_ITERATIONS = "qa_max_agent_iterations"
 
+    const val DEFAULT_AUTO_INDEX_ENABLED = false
     const val DEFAULT_QA_NATIVE_TOOLS_ENABLED = true
     const val DEFAULT_QA_PARALLEL_READ_ONLY_TOOLS = true
     const val DEFAULT_QA_ROLLING_COMPACTION_ENABLED = true
@@ -195,6 +198,7 @@ object KnowledgeIndexingSettings {
             .orEmpty()
 
         return KnowledgeIndexingConfig(
+            autoIndexEnabled = prefs.getBoolean(KEY_AUTO_INDEX_ENABLED, DEFAULT_AUTO_INDEX_ENABLED),
             maxFileSizeMb = maxSizeMb,
             maxChunksPerFile = maxChunks,
             maxFilesPerPass = maxFiles,
@@ -220,6 +224,11 @@ object KnowledgeIndexingSettings {
             qaMaxAgentIterations = prefs.getInt(KEY_QA_MAX_AGENT_ITERATIONS, DEFAULT_QA_MAX_AGENT_ITERATIONS)
                 .coerceIn(MIN_QA_MAX_AGENT_ITERATIONS, MAX_QA_MAX_AGENT_ITERATIONS)
         )
+    }
+
+    fun saveAutoIndexEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_AUTO_INDEX_ENABLED, enabled).apply()
     }
 
     fun saveIndexingTuning(

@@ -87,7 +87,9 @@ import com.amresalehin.emre.ai.documents.AskEmrePromptProfile
 import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
 import com.amresalehin.emre.bookmarks.DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
 import com.amresalehin.emre.ai.documents.VaultGroundedQaEngine
+import com.amresalehin.emre.ai.documents.KnowledgeFileWatcher
 import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
+import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService
 import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
@@ -1780,6 +1782,7 @@ internal fun AiKnowledgeIndexingScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val initial = remember { KnowledgeIndexingSettings.load(context) }
 
+    var autoIndexEnabled by remember { mutableStateOf(initial.autoIndexEnabled) }
     var maxFileSizeMb by remember { mutableIntStateOf(initial.maxFileSizeMb) }
     var maxChunks by remember { mutableIntStateOf(initial.maxChunksPerFile) }
     var maxFilesPerPass by remember { mutableIntStateOf(initial.maxFilesPerPass) }
@@ -1832,6 +1835,22 @@ internal fun AiKnowledgeIndexingScreen(
                 prefs = prefs,
                 sectionLabel = "Connections",
                 defaultOptionPrefix = "Default"
+            )
+        }
+        AiGroupedCard {
+            AiSwitchRow(
+                title = "Auto-Index Documents",
+                checked = autoIndexEnabled,
+                onCheckedChange = { enabled ->
+                    autoIndexEnabled = enabled
+                    KnowledgeIndexingSettings.saveAutoIndexEnabled(context, enabled)
+                    IndexingForegroundService.markAutoTask(context, IndexingForegroundService.TASK_KNOWLEDGE, enabled)
+                    if (enabled) {
+                        KnowledgeFileWatcher.start(context)
+                    } else {
+                        KnowledgeFileWatcher.stop()
+                    }
+                }
             )
         }
         AiCollapsibleCard(
@@ -2559,6 +2578,15 @@ internal fun AiConnectionsScreen(
         AiSectionLabel("AI Graph")
         AiGroupedCard {
             Column(modifier = Modifier.fillMaxWidth()) {
+                AiSwitchRow(
+                    title = "Auto-Index Graph",
+                    checked = graphAiBehavior.autoIndexEnabled,
+                    onCheckedChange = { enabled ->
+                        graphAiBehavior = GraphAiBehaviorSettings.update(context) { it.copy(autoIndexEnabled = enabled) }
+                        IndexingForegroundService.markAutoTask(context, IndexingForegroundService.TASK_VISUAL_GRAPH, enabled)
+                    }
+                )
+                AiCardDivider()
                 AiSwitchRow(
                     title = "AI Cluster Naming",
                     checked = graphAiBehavior.aiClusterNaming,

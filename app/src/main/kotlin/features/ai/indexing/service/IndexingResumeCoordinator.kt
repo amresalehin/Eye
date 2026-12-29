@@ -6,6 +6,9 @@ import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiPreferencesManager
 import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.connections.ConnectionGraphAiEngine
+import com.amresalehin.emre.ai.connections.GraphAiBehaviorSettings
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
 import com.amresalehin.emre.ai.embeddings.SemanticModelManager
 import com.amresalehin.emre.ai.speech.AndroidLiveSpeechEngine
 import com.amresalehin.emre.ai.speech.SpeechEngineMode
@@ -35,7 +38,11 @@ object IndexingResumeCoordinator {
                 IndexingForegroundService.TASK_SEMANTIC ->
                     SemanticModelManager.isInstalled(appCtx)
                 IndexingForegroundService.TASK_KNOWLEDGE ->
-                    SemanticModelManager.isKnowledgeModelInstalled(appCtx)
+                    KnowledgeIndexingSettings.load(appCtx).autoIndexEnabled &&
+                        SemanticModelManager.isKnowledgeModelInstalled(appCtx)
+                IndexingForegroundService.TASK_VISUAL_GRAPH ->
+                    GraphAiBehaviorSettings.load(appCtx).autoIndexEnabled &&
+                        ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
                 IndexingForegroundService.TASK_BOOKMARKS ->
                     WebClipperEngine.isAiEnrichmentReady(appCtx)
                 IndexingForegroundService.TASK_FACE ->

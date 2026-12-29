@@ -175,7 +175,7 @@ class KnowledgeLinkStore private constructor(context: Context) :
         sourceUri: String,
         text: String,
         extraLinks: List<ParsedLink> = emptyList(),
-        mirrorToKnowledgeGraph: Boolean = true
+        mirrorToKnowledgeGraph: Boolean = false
     ) {
         if (sourceUri.isBlank()) return
         val parsed = buildList {
@@ -203,17 +203,6 @@ class KnowledgeLinkStore private constructor(context: Context) :
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
-            }
-        }
-        if (mirrorToKnowledgeGraph) {
-            runCatching {
-                KnowledgeGraphStore.getInstance(appContext).upsertDocumentGraph(
-                    documentUri = sourceUri,
-                    title = KnowledgeUri.displayLabel(sourceUri),
-                    bodyText = text,
-                    parsedLinks = parsed,
-                    lastModifiedMillis = now
-                )
             }
         }
         KnowledgeLinkEvents.notifyChanged()

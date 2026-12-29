@@ -1,3 +1,4 @@
+import java.util.Properties
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -67,6 +68,24 @@ if (enableChaquopy) {
 val localLlamaCppDir = rootProject.file("third_party/llama.cpp")
 
 
+
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val telegramApiId: Int = (
+    providers.gradleProperty("TELEGRAM_API_ID").orNull
+        ?: System.getenv("TELEGRAM_API_ID")
+        ?: localProps.getProperty("TELEGRAM_API_ID")
+        ?: "38160651"
+).trim().toIntOrNull() ?: 38160651
+val telegramApiHash: String = (
+    providers.gradleProperty("TELEGRAM_API_HASH").orNull
+        ?: System.getenv("TELEGRAM_API_HASH")
+        ?: localProps.getProperty("TELEGRAM_API_HASH")
+        ?: "59723ccc242a28a2cbf63440bfc12473"
+).trim()
+
 android {
     namespace = "com.amresalehin.emre"
     // LibVLC 3.7.8 requires Android SDK 36 at compile time.
@@ -74,6 +93,8 @@ android {
     // AGP uses the NDK LLVM tools to compile libemre_llama_ocr.so and package/strip native libraries.
     ndkVersion = "27.2.12479018"
     defaultConfig {
+        buildConfigField("int", "TELEGRAM_API_ID", telegramApiId.toString())
+        buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
         applicationId = "com.amresalehin.emre"
         minSdk = 26
         targetSdk = 35
@@ -188,6 +209,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
+        buildConfig = true
         compose = true
         aidl = true
     }

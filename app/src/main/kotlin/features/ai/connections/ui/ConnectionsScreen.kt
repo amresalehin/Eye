@@ -3062,37 +3062,11 @@ private fun VisualGraphCanvas(
                 val strokeAlphaInt = if (dimmed) 64 else 235
 
                 val kindAccentArgb = kindAccentPalette[kindIdx]
-                val fillBaseArgb = when {
-                    isSelected || isOnPath || isSearchHit -> kindAccentArgb
-                    node.isHub -> kindHubFillPalette[kindIdx]
-                    else -> kindFillPalette[kindIdx]
-                }
                 val strokeBaseArgb = when {
                     isSelected -> selectedRingArgb
                     else -> kindAccentArgb
                 }
                 val strokeW = (if (isSelected || isOnPath) 2.4f else if (node.isHub) 2.0f else 1.5f) * densityPx
-
-                // Subtle outer halo for selected / hub / event / bridge nodes (skipped during active pan for max FPS)
-                if (!dimmed && !isInteracting) {
-                    if (isSelected || isOnPath || isSearchHit) {
-                        nodeFillPaint.color = withArgbAlpha(kindAccentArgb, if (isDarkTheme) 56 else 44)
-                        nc.drawCircle(sx, sy, sr + 5.5f * densityPx, nodeFillPaint)
-                    } else if (node.isHub) {
-                        nodeFillPaint.color = withArgbAlpha(kindAccentArgb, if (isDarkTheme) 34 else 24)
-                        nc.drawCircle(sx, sy, sr + 4.5f * densityPx, nodeFillPaint)
-                    } else if (node.kind == GraphNodeKind.EVENT) {
-                        nodeStrokePaint.color = strokeBaseArgb
-                        nodeStrokePaint.alpha = 145
-                        nodeStrokePaint.strokeWidth = 1.4f * densityPx
-                        nc.drawCircle(sx, sy, sr + 4.0f * densityPx, nodeStrokePaint)
-                    } else if (node.isBridge) {
-                        nodeStrokePaint.color = strokeBaseArgb
-                        nodeStrokePaint.alpha = 96
-                        nodeStrokePaint.strokeWidth = 1.1f * densityPx
-                        nc.drawCircle(sx, sy, sr + 4.2f * densityPx, nodeStrokePaint)
-                    }
-                }
 
                 val rawPhotoBmp = if (showThumbs && node.kind == GraphNodeKind.PHOTO && !node.isHub && sr >= 7.5f * densityPx) {
                     photoThumbs[node.id]
@@ -3101,7 +3075,13 @@ private fun VisualGraphCanvas(
                 }
                 val photoBmp = if (rawPhotoBmp != null && !rawPhotoBmp.isRecycled) rawPhotoBmp else null
 
+                val visualRadius: Float
                 if (photoBmp != null) {
+                    visualRadius = sr
+                    if (!dimmed && !isInteracting && (isSelected || isOnPath || isSearchHit)) {
+                        nodeFillPaint.color = withArgbAlpha(kindAccentArgb, if (isDarkTheme) 56 else 44)
+                        nc.drawCircle(sx, sy, sr + 5.0f * densityPx, nodeFillPaint)
+                    }
                     dstRect.set(sx - sr, sy - sr, sx + sr, sy + sr)
                     bitmapPaint.alpha = alphaInt
                     nc.drawBitmap(photoBmp, null, dstRect, bitmapPaint)
@@ -3109,51 +3089,25 @@ private fun VisualGraphCanvas(
                     nodeStrokePaint.alpha = strokeAlphaInt
                     nodeStrokePaint.strokeWidth = strokeW
                     nc.drawCircle(sx, sy, sr, nodeStrokePaint)
-                } else if (node.isHub) {
-                    hexPath.rewind()
-                    for (k in 0 until 6) {
-                        val px = sx + HEX_UNIT_COS[k] * sr
-                        val py = sy + HEX_UNIT_SIN[k] * sr
-                        if (k == 0) hexPath.moveTo(px, py) else hexPath.lineTo(px, py)
-                    }
-                    hexPath.close()
-                    nodeFillPaint.color = fillBaseArgb
-                    nodeFillPaint.alpha = alphaInt
-                    nc.drawPath(hexPath, nodeFillPaint)
-                    nodeStrokePaint.color = strokeBaseArgb
-                    nodeStrokePaint.alpha = strokeAlphaInt
-                    nodeStrokePaint.strokeWidth = strokeW
-                    nc.drawPath(hexPath, nodeStrokePaint)
                 } else {
-                    nodeFillPaint.color = fillBaseArgb
-                    nodeFillPaint.alpha = alphaInt
-                    nc.drawCircle(sx, sy, sr, nodeFillPaint)
-                    nodeStrokePaint.color = strokeBaseArgb
-                    nodeStrokePaint.alpha = strokeAlphaInt
-                    nodeStrokePaint.strokeWidth = strokeW
-                    nc.drawCircle(sx, sy, sr, nodeStrokePaint)
-                }
-
-                if (photoBmp == null && !dimmed) {
-                    if (!isInteracting && sr >= 10.5f * densityPx) {
-                        nodeGlyphPaint.color = if (isSelected || isOnPath || isSearchHit) selectedGlyphArgb else kindAccentArgb
-                        nodeGlyphPaint.alpha = 235
-                        nodeGlyphPaint.textSize = (sr * 0.82f).coerceIn(8.5f * densityPx, 16f * densityPx)
-                        nc.drawText(
-                            visualKindGlyph(node.kind),
-                            sx,
-                            sy + nodeGlyphPaint.textSize * 0.35f,
-                            nodeGlyphPaint
-                        )
-                    } else if (isSelected || isOnPath || isSearchHit || sr >= 5.5f * densityPx) {
-                        nodeFillPaint.color = if (isSelected || isOnPath || isSearchHit) selectedGlyphArgb else kindAccentArgb
-                        nodeFillPaint.alpha = if (isSelected || isOnPath || isSearchHit) 255 else 210
-                        nc.drawCircle(sx, sy, (sr * 0.32f).coerceIn(2f * densityPx, 5.5f * densityPx), nodeFillPaint)
+                    // Nodes without a real thumbnail render as a clean solid point (no icon, no outer circle/shell)
+                    val dotR = (when {
+                        isSelected || isOnPath || isSearchHit -> 5.5f
+                        node.isHub -> 4.4f
+                        else -> 3.2f
+                    }) * densityPx
+                    visualRadius = dotR
+                    if (!dimmed && !isInteracting && (isSelected || isOnPath || isSearchHit)) {
+                        nodeFillPaint.color = withArgbAlpha(selectedRingArgb, if (isDarkTheme) 56 else 44)
+                        nc.drawCircle(sx, sy, dotR + 4.5f * densityPx, nodeFillPaint)
                     }
+                    nodeFillPaint.color = if (isSelected || isOnPath || isSearchHit) selectedRingArgb else kindAccentArgb
+                    nodeFillPaint.alpha = if (dimmed) 54 else if (isSelected || isOnPath || isSearchHit || node.isHub) 255 else 225
+                    nc.drawCircle(sx, sy, dotR, nodeFillPaint)
                 }
 
                 if (node.isPinned && !dimmed) {
-                    val pinOff = sr * 0.72f
+                    val pinOff = if (photoBmp != null) visualRadius * 0.72f else visualRadius + 2.6f * densityPx
                     nodeFillPaint.color = colorSurfaceArgb
                     nodeFillPaint.alpha = 255
                     nc.drawCircle(sx + pinOff, sy - pinOff, 3.2f * densityPx, nodeFillPaint)

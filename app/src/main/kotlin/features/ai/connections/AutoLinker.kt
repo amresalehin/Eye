@@ -357,6 +357,7 @@ object IntelligentLinkEngine {
      */
     suspend fun synthesizeEpisodicEvents(context: Context): Int = withContext(Dispatchers.Default) {
         val appCtx = context.applicationContext
+        if (!ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)) return@withContext 0
         val store = KnowledgeGraphStore.getInstance(appCtx)
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
         val (entities, relations) = withContext(Dispatchers.IO) {
@@ -496,7 +497,7 @@ object IntelligentLinkEngine {
         var synthesized = 0
         for (draft in drafts) {
             coroutineContext.ensureActive()
-            val narrative = aiByEventId[draft.eventId] ?: draft.fallback
+            val narrative = aiByEventId[draft.eventId] ?: continue
             val taggedDescription = if (narrative.aiGenerated && !narrative.summary.startsWith("AI · ")) {
                 "AI · ${narrative.summary}"
             } else {
@@ -583,8 +584,9 @@ object IntelligentLinkEngine {
             )
         )
 
+        if (!ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)) return@withContext false
         val aiMap = synthesizeEpisodeNarrativesWithAi(appCtx, listOf(draft))
-        val narrative = aiMap[0] ?: draft.fallback
+        val narrative = aiMap[0] ?: return@withContext false
         val taggedDesc = if (narrative.aiGenerated && !narrative.summary.startsWith("AI · ")) {
             "AI · ${narrative.summary}"
         } else {
@@ -1016,34 +1018,8 @@ object IntelligentLinkEngine {
             }
         }
 
-        // Offline high-confidence semantic + HippoRAG fallback when LLM is not configured or returned nothing
-        if (!usedLlm) {
-            for (cand in hydrated) {
-                val isHippo = !cand.viaBridgeLabel.isNullOrBlank()
-                if (!isHippo && cand.similarity < baseThreshold && cand.sharedTerms.size < 2) continue
-                val relType = if (cand.src.kind != cand.dst.kind || isHippo) {
-                    GraphRelationType.RELATES_TO
-                } else {
-                    GraphRelationType.SIMILAR_TO
-                }
-                val reason = if (isHippo) {
-                    val extra = if (cand.sharedTerms.isNotEmpty()) " · shared: ${cand.sharedTerms.joinToString(", ")}" else ""
-                    "2-hop recall via ${cand.viaBridgeLabel}$extra"
-                } else {
-                    buildOfflineEvidence(cand.similarity, cand.sharedTerms)
-                }
-                finalSuggestions.add(
-                    SuggestedGraphLink(
-                        sourceId = cand.src.id,
-                        targetId = cand.dst.id,
-                        relationType = relType,
-                        confidence = cand.similarity.coerceIn(0.5f, 0.98f),
-                        reason = reason,
-                        method = if (isHippo) "hipporag_bridge" else "embedding_bridge"
-                    )
-                )
-            }
-        }
+        // Strictly LLM-only: never generate offline heuristic/embedding fallback suggestions
+        if (!usedLlm) return@withContext (0 to false)
 
         if (finalSuggestions.isEmpty()) return@withContext (0 to usedLlm)
         val saved = withContext(Dispatchers.IO) {

@@ -3,6 +3,8 @@ package com.amresalehin.emre.ai.indexing.service
 import android.app.Service
 import android.content.Intent
 import android.util.Log
+import com.amresalehin.emre.ai.connections.GraphAiBehaviorSettings
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
 import com.amresalehin.emre.ai.indexing.service.IndexingNotificationController
 import com.amresalehin.emre.ai.indexing.service.IndexingStateStore
 import kotlinx.coroutines.CancellationException
@@ -53,7 +55,15 @@ internal class IndexingServiceTaskLauncher(
         runtime.pauseSignalFor(taskKey).value = false
         runtime.updateState(task = taskKey, running = true, paused = false, error = null)
         if (taskKey in IndexingStateStore.RESUMABLE_TASKS) {
-            if (taskKey != IndexingForegroundService.TASK_SPEECH && taskKey != IndexingForegroundService.TASK_VISUAL_GRAPH) {
+            val allowAutoEnroll = when (taskKey) {
+                IndexingForegroundService.TASK_SPEECH -> false
+                IndexingForegroundService.TASK_VISUAL_GRAPH ->
+                    GraphAiBehaviorSettings.load(runtime.appContext).autoIndexEnabled
+                IndexingForegroundService.TASK_KNOWLEDGE ->
+                    KnowledgeIndexingSettings.load(runtime.appContext).autoIndexEnabled
+                else -> true
+            }
+            if (allowAutoEnroll) {
                 IndexingForegroundService.markAutoTask(runtime.appContext, taskKey, true)
             }
             IndexingForegroundService.markTaskUnfinished(runtime.appContext, taskKey, true)

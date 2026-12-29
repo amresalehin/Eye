@@ -403,7 +403,7 @@ internal class SemanticIndexingRunner(
                                 chunkEmbeddings = chunkVecs,
                                 modelId = profile.knowledgeModelId
                             )
-                            upsertKnowledgeGraphForPhoto(appCtx, item, effectivePlace, people, metadata)
+                            // Knowledge Graph is strictly LLM-driven; skip hardcoded EXIF/tag graph injection.
                         }
                     }
 
@@ -518,43 +518,6 @@ internal class SemanticIndexingRunner(
             faceCounts = faceCounts,
             namedPeopleByUri = namedPeopleByUri
         )
-    }
-
-    private fun upsertKnowledgeGraphForPhoto(
-        appCtx: Context,
-        item: MediaItem,
-        effectivePlace: String?,
-        people: List<String>,
-        metadata: AuxiliaryMediaMetadata
-    ) {
-        runCatching {
-            val kg = KnowledgeGraphStore.getInstance(appCtx)
-            val effectiveTs = if (item.dateTakenMillis > 0L) item.dateTakenMillis else item.dateAddedSeconds * 1000L
-            val exifInfo = metadata.exifMap[item.uri]
-            val aiInfo = metadata.aiAnalyses[item.uri]
-            kg.upsertPhotoExifGraph(
-                mediaUri = item.uri,
-                displayName = item.name,
-                dateTakenMillis = effectiveTs,
-                placeName = effectivePlace,
-                cameraModel = exifInfo?.cameraDisplayName?.takeIf { it.isNotBlank() },
-                peopleNames = people
-            )
-            val visualConcepts = buildList {
-                addAll(metadata.customTagsMap[item.uri].orEmpty())
-                if (aiInfo != null && aiInfo.isCompleted) {
-                    addAll(aiInfo.tags)
-                    addAll(aiInfo.suggestedCollections)
-                }
-            }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-            if (visualConcepts.isNotEmpty() || !aiInfo?.description.isNullOrBlank()) {
-                kg.linkVisualEntitiesToPhoto(
-                    mediaUri = item.uri,
-                    concepts = visualConcepts,
-                    summaryDescription = aiInfo?.description
-                )
-            }
-        }
     }
 
     private class AuxiliaryMediaMetadata(

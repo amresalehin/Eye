@@ -49,6 +49,10 @@ object KnowledgeFileWatcher {
 
     fun start(context: Context) {
         val ctx = context.applicationContext
+        if (!KnowledgeIndexingSettings.load(ctx).autoIndexEnabled) {
+            stop()
+            return
+        }
         synchronized(lock) {
             appContext = ctx
             if (isStarted) return
@@ -59,6 +63,10 @@ object KnowledgeFileWatcher {
 
     fun refreshRoots(context: Context) {
         val ctx = context.applicationContext
+        if (!KnowledgeIndexingSettings.load(ctx).autoIndexEnabled) {
+            stop()
+            return
+        }
         synchronized(lock) {
             if (!isStarted) return
             appContext = ctx

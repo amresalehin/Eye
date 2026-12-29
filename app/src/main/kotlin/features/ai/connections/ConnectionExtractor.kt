@@ -448,91 +448,15 @@ object KnowledgeGraphExtractor {
     }
 
     /**
-     * Zero-LLM, deterministic structural concept extractor for offline indexing.
-     * Extracts Markdown headings, recurring multi-word proper concepts, and explicit ISO dates
-     * so separate documents discussing the same topic automatically link via shared CONCEPT nodes.
+     * Disabled: Emre's Connection Graph is strictly LLM-driven (zero hardcoded regex, heading,
+     * proper-noun, or ISO-date triple extraction).
      */
     fun extractHeuristicTriples(
         docTitle: String,
         sourceText: String,
         maxConcepts: Int = 8,
         includeTitlePhrases: Boolean = true
-    ): List<ExtractedTriple> {
-        val cleanTitle = docTitle.substringBeforeLast('.').trim()
-        if (cleanTitle.length < 2 || sourceText.isBlank()) return emptyList()
-
-        val sample = sourceText
-        val conceptScores = LinkedHashMap<String, Int>()
-
-        // 1. Markdown headings are strong topic anchors
-        for (m in HEADING_REGEX.findAll(sample)) {
-            val heading = m.groupValues[1].trim().trimEnd(':', '.', '-')
-            if (heading.length in 3..48 &&
-                !heading.equals(cleanTitle, ignoreCase = true) &&
-                heading !in STOP_PHRASES &&
-                !heading.startsWith("http", ignoreCase = true)
-            ) {
-                conceptScores[heading] = (conceptScores[heading] ?: 0) + 5
-            }
-        }
-
-        // 2. Recurring multi-word proper noun phrases
-        if (includeTitlePhrases) {
-            val phraseCounts = HashMap<String, Int>()
-            for (m in TITLE_PHRASE_REGEX.findAll(sample)) {
-                val phrase = m.groupValues[1].trim()
-                if (phrase.length in 5..44 &&
-                    !phrase.equals(cleanTitle, ignoreCase = true) &&
-                    phrase !in STOP_PHRASES
-                ) {
-                    phraseCounts[phrase] = (phraseCounts[phrase] ?: 0) + 1
-                }
-            }
-            for ((phrase, count) in phraseCounts) {
-                if (count >= 2) {
-                    conceptScores[phrase] = (conceptScores[phrase] ?: 0) + count * 2
-                }
-            }
-        }
-
-        val topConcepts = conceptScores.entries
-            .sortedByDescending { it.value }
-            .take(maxConcepts)
-            .map { it.key }
-
-        val triples = ArrayList<ExtractedTriple>(topConcepts.size + 4)
-        for (concept in topConcepts) {
-            triples.add(
-                ExtractedTriple(
-                    subject = cleanTitle,
-                    subjectKind = GraphNodeKind.CONCEPT,
-                    relation = GraphRelationType.APPEARS_IN,
-                    obj = concept,
-                    objectKind = GraphNodeKind.CONCEPT,
-                    description = "Key topic in $cleanTitle"
-                )
-            )
-        }
-
-        // 3. Explicit ISO dates
-        val seenDates = LinkedHashSet<String>()
-        for (m in ISO_DATE_REGEX.findAll(sample)) {
-            seenDates.add(m.value)
-        }
-        for (date in seenDates) {
-            triples.add(
-                ExtractedTriple(
-                    subject = cleanTitle,
-                    subjectKind = GraphNodeKind.CONCEPT,
-                    relation = GraphRelationType.MENTIONS_DATE,
-                    obj = date,
-                    objectKind = GraphNodeKind.DATE
-                )
-            )
-        }
-
-        return triples
-    }
+    ): List<ExtractedTriple> = emptyList()
 
     /**
      * Offline extraction pass used during vault indexing and local rebuilds.

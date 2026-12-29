@@ -1,5 +1,9 @@
 package com.amresalehin.emre.bookmarks
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -126,20 +130,26 @@ fun WebClipBookmarksScreen(
     val isInHighlightsView = activeFilter == "Highlights"
     val clipsVersion by WebClipperEngine.clipsVersion.collectAsState()
     var isPullRefreshing by remember { mutableStateOf(false) }
+    var refreshJob by remember { mutableStateOf<Job?>(null) }
 
-    fun refreshClips(fromPull: Boolean = false) {
-        scope.launch {
+    fun refreshClips(fromPull: Boolean = false, includeHighlights: Boolean = activeFilter == "Highlights") {
+        refreshJob?.cancel()
+        refreshJob = scope.launch {
             if (fromPull) isPullRefreshing = true
             val (loaded, trashed, highlights) = withContext(Dispatchers.IO) {
                 Triple(
                     WebClipperEngine.listClips(context),
                     WebClipperEngine.listTrashedClips(context),
-                    WebClipperEngine.listAllHighlights(context)
+                    if (includeHighlights) WebClipperEngine.listAllHighlights(context) else null
                 )
             }
             clips = loaded
             trashedClips = trashed
-            allHighlights = highlights
+            if (highlights != null) {
+                allHighlights = highlights
+            } else if (loaded.none { it.highlightsCount > 0 }) {
+                allHighlights = emptyList()
+            }
             onClipsChanged(loaded.size)
             if (activeFilter == "Trash" && trashed.isEmpty()) {
                 activeFilter = "All"
@@ -283,6 +293,50 @@ fun WebClipBookmarksScreen(
         refreshClips()
     }
 
+    LaunchedEffect(activeFilter) {
+        if (activeFilter == "Highlights") {
+            allHighlights = withContext(Dispatchers.IO) {
+                WebClipperEngine.listAllHighlights(context)
+            }
+        }
+    }
+
+    // Reconcile activeFilter & activeTagFilter whenever lists, smart lists, or clips change
+    LaunchedEffect(settings.lists, settings.smartLists, clips) {
+        if (activeFilter.startsWith("list:")) {
+            val listId = activeFilter.removePrefix("list:").substringBefore('|')
+            val exists = settings.lists.any { it.id == listId }
+            if (!exists) {
+                activeFilter = "All"
+            } else {
+                val updatedLabel = WebClipperEngine.formatListDisplayPath(settings.lists, listId)
+                val expected = "list:$listId|$updatedLabel"
+                if (activeFilter != expected) activeFilter = expected
+            }
+        } else if (activeFilter.startsWith("smart:")) {
+            val smartId = activeFilter.removePrefix("smart:").substringBefore('|')
+            val smart = settings.smartLists.firstOrNull { it.id == smartId }
+            if (smart == null) {
+                activeFilter = "All"
+            } else {
+                val expected = "smart:${smart.id}|✦ ${smart.name}"
+                if (activeFilter != expected) activeFilter = expected
+            }
+        }
+        val tagFilter = activeTagFilter
+        if (tagFilter != null && clips.isNotEmpty()) {
+            val tagStillExists = clips.any { clip ->
+                clip.tags.any { normalizeBookmarkTag(it)?.equals(tagFilter, ignoreCase = true) == true }
+            }
+            if (!tagStillExists) activeTagFilter = null
+        }
+        // Evict stale thumbnail aspect ratios for removed/replaced thumbnails
+        val activeThumbs = clips.mapNotNull { it.thumbnailUrl }.toHashSet()
+        thumbnailAspectRatios.keys.toList().forEach { key ->
+            if (key !in activeThumbs) thumbnailAspectRatios.remove(key)
+        }
+    }
+
     BackHandler(
         enabled = activeReaderClip != null || isSelectionMode || isSearchFocused ||
             searchQuery.isNotEmpty() || activeTagFilter != null || showSortSheet ||
@@ -337,6 +391,38 @@ fun WebClipBookmarksScreen(
         displayedResults = sortBookmarkSearchResults(matched, searchQuery, sortOrder)
     }
 
+    val homeListState = rememberLazyListState()
+    val homeStaggeredState = rememberLazyStaggeredGridState()
+    val showListFilterRow = rememberAutoHideFilterRow(
+        listState = homeListState,
+        enabled = layoutMode != BookmarkLayoutMode.MOSAIC,
+        resetKey = Triple(activeFilter, activeTagFilter, layoutMode)
+    )
+    var showMosaicFilterRow by remember(activeFilter, activeTagFilter, layoutMode) { mutableStateOf(true) }
+    LaunchedEffect(homeStaggeredState, layoutMode, activeFilter, activeTagFilter) {
+        if (layoutMode != BookmarkLayoutMode.MOSAIC) {
+            showMosaicFilterRow = true
+            return@LaunchedEffect
+        }
+        var lastIndex = homeStaggeredState.firstVisibleItemIndex
+        var lastOffset = homeStaggeredState.firstVisibleItemScrollOffset
+        snapshotFlow {
+            homeStaggeredState.firstVisibleItemIndex to homeStaggeredState.firstVisibleItemScrollOffset
+        }.distinctUntilChanged().collect { (index, offset) ->
+            if (index == 0 && offset < 24) {
+                showMosaicFilterRow = true
+            } else {
+                val scrollingDown = index > lastIndex || (index == lastIndex && offset > lastOffset + 12)
+                val scrollingUp = index < lastIndex || (index == lastIndex && offset < lastOffset - 12)
+                if (scrollingDown) showMosaicFilterRow = false
+                else if (scrollingUp) showMosaicFilterRow = true
+            }
+            lastIndex = index
+            lastOffset = offset
+        }
+    }
+    val showHomeFilterRow = if (layoutMode == BookmarkLayoutMode.MOSAIC) showMosaicFilterRow else showListFilterRow
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -344,141 +430,145 @@ fun WebClipBookmarksScreen(
             .statusBarsPadding()
             .testTag("inbox_bookmarks_screen")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            BookmarksTopBar(
-                isSelectionMode = isSelectionMode,
-                isInTrashView = isInTrashView,
-                selectedCount = selectedPaths.size,
-                isCapturingBulkScreenshots = isCapturingBulkScreenshots,
-                searchQuery = searchQuery,
-                isSearchFocused = isSearchFocused,
-                omnibarUrl = omnibarUrl,
-                clipboardUrlCandidate = clipboardUrlCandidate,
-                onSearchQueryChange = { searchQuery = it },
-                onSearchFocusChange = { isSearchFocused = it },
-                onClipboardCandidateChange = { clipboardUrlCandidate = it },
-                onBack = onBack,
-                onCancelSelection = { selectedPaths = emptySet() },
-                onRestoreSelected = {
-                    val targets = trashedClips.filter { it.file.absolutePath in selectedPaths }
-                    selectedPaths = emptySet()
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            targets.forEach { WebClipperEngine.restoreFromTrash(context, it.file) }
-                        }
-                        Toast.makeText(context, "Restored ${targets.size} bookmark(s)", Toast.LENGTH_SHORT).show()
-                        refreshClips()
-                    }
-                },
-                onDeleteSelectedForever = { showDeleteConfirm = true },
-                onBulkToggleRead = {
-                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
-                    val markAsRead = targets.any { !it.isRead }
-                    selectedPaths = emptySet()
-                    scope.launch(Dispatchers.IO) {
-                        WebClipperEngine.bulkMarkRead(context, targets.map { it.file }, markAsRead)
-                    }
-                    Toast.makeText(
-                        context,
-                        if (markAsRead) "Marked ${targets.size} as read" else "Marked ${targets.size} as unread",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                },
-                onBulkTagClick = { showBulkTagDialog = true },
-                onBulkCaptureScreenshots = {
-                    val targets = clips.filter {
-                        it.file.absolutePath in selectedPaths && !it.url.isNullOrBlank()
-                    }
-                    if (targets.isEmpty()) {
-                        Toast.makeText(context, "No URL bookmarks selected", Toast.LENGTH_SHORT).show()
-                    } else {
+        if (activeTab == BookmarkTab.HOME) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                BookmarksTopBar(
+                    isSelectionMode = isSelectionMode,
+                    isInTrashView = isInTrashView,
+                    selectedCount = selectedPaths.size,
+                    isCapturingBulkScreenshots = isCapturingBulkScreenshots,
+                    searchQuery = searchQuery,
+                    isSearchFocused = isSearchFocused,
+                    omnibarUrl = omnibarUrl,
+                    clipboardUrlCandidate = clipboardUrlCandidate,
+                    onSearchQueryChange = { searchQuery = it },
+                    onSearchFocusChange = { isSearchFocused = it },
+                    onClipboardCandidateChange = { clipboardUrlCandidate = it },
+                    onBack = onBack,
+                    onCancelSelection = { selectedPaths = emptySet() },
+                    onRestoreSelected = {
+                        val targets = trashedClips.filter { it.file.absolutePath in selectedPaths }
                         selectedPaths = emptySet()
-                        isCapturingBulkScreenshots = true
-                        Toast.makeText(context, "Capturing ${targets.size} screenshot(s)…", Toast.LENGTH_SHORT).show()
                         scope.launch {
-                            var saved = 0
-                            for (target in targets) {
-                                val res = WebClipperEngine.captureManualScreenshot(context, target)
-                                if (res is WebClipResult.Saved) saved++
+                            withContext(Dispatchers.IO) {
+                                targets.forEach { WebClipperEngine.restoreFromTrash(context, it.file) }
                             }
-                            isCapturingBulkScreenshots = false
+                            Toast.makeText(context, "Restored ${targets.size} bookmark(s)", Toast.LENGTH_SHORT).show()
+                            refreshClips()
+                        }
+                    },
+                    onDeleteSelectedForever = { showDeleteConfirm = true },
+                    onBulkToggleRead = {
+                        val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                        val markAsRead = targets.any { !it.isRead }
+                        selectedPaths = emptySet()
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                WebClipperEngine.bulkMarkRead(context, targets.map { it.file }, markAsRead)
+                            }
                             Toast.makeText(
                                 context,
-                                if (saved > 0) "Captured $saved/${targets.size} screenshot(s)" else "Could not capture screenshot",
+                                if (markAsRead) "Marked ${targets.size} as read" else "Marked ${targets.size} as unread",
                                 Toast.LENGTH_SHORT
                             ).show()
                             refreshClips()
                         }
-                    }
-                },
-                onBulkToggleArchive = {
-                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
-                    selectedPaths = emptySet()
-                    scope.launch(Dispatchers.IO) {
-                        targets.forEach { WebClipperEngine.toggleArchive(context, it.file) }
-                    }
-                },
-                onBulkMoveToTrash = {
-                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
-                    selectedPaths = emptySet()
-                    trashWithUndo(targets)
-                },
-                onSaveUrlFromOmnibar = ::clipUrlAndToast,
-                onAddUrlClick = { showAddUrlDialog = true },
-                onSortClick = { showSortSheet = true }
-            )
+                    },
+                    onBulkTagClick = { showBulkTagDialog = true },
+                    onBulkCaptureScreenshots = {
+                        val targets = clips.filter {
+                            it.file.absolutePath in selectedPaths && !it.url.isNullOrBlank()
+                        }
+                        if (targets.isEmpty()) {
+                            Toast.makeText(context, "No URL bookmarks selected", Toast.LENGTH_SHORT).show()
+                        } else {
+                            selectedPaths = emptySet()
+                            isCapturingBulkScreenshots = true
+                            Toast.makeText(context, "Capturing ${targets.size} screenshot(s)…", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                var saved = 0
+                                for (target in targets) {
+                                    val res = WebClipperEngine.captureManualScreenshot(context, target)
+                                    if (res is WebClipResult.Saved) saved++
+                                }
+                                isCapturingBulkScreenshots = false
+                                Toast.makeText(
+                                    context,
+                                    if (saved > 0) "Captured $saved/${targets.size} screenshot(s)" else "Could not capture screenshot",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                refreshClips()
+                            }
+                        }
+                    },
+                    onBulkToggleArchive = {
+                        val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                        selectedPaths = emptySet()
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                targets.forEach { WebClipperEngine.toggleArchive(context, it.file) }
+                            }
+                            Toast.makeText(context, "Updated archive for ${targets.size} bookmark(s)", Toast.LENGTH_SHORT).show()
+                            refreshClips()
+                        }
+                    },
+                    onBulkMoveToTrash = {
+                        val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                        selectedPaths = emptySet()
+                        trashWithUndo(targets)
+                    },
+                    onSaveUrlFromOmnibar = ::clipUrlAndToast,
+                    onAddUrlClick = { showAddUrlDialog = true },
+                    onSortClick = { showSortSheet = true }
+                )
 
-            val homeListState = rememberLazyListState()
-            val showHomeFilterRow = rememberAutoHideFilterRow(
-                listState = homeListState,
-                enabled = layoutMode != BookmarkLayoutMode.MOSAIC,
-                resetKey = Triple(activeFilter, activeTagFilter, layoutMode)
-            )
-            if (clips.isNotEmpty() || trashedClips.isNotEmpty() || activeTagFilter != null) {
-                AnimatedVisibility(
-                    visible = showHomeFilterRow,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    BookmarksFilterPillRow(
-                        filterPills = filterPills,
-                        tagFilterPills = tagFilterPills,
-                        activeFilter = activeFilter,
-                        activeTagFilter = activeTagFilter,
-                        onSelectFilter = { activeFilter = it },
-                        onSelectTagFilter = { activeTagFilter = it }
+                if (clips.isNotEmpty() || trashedClips.isNotEmpty() || activeTagFilter != null) {
+                    AnimatedVisibility(
+                        visible = showHomeFilterRow,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        BookmarksFilterPillRow(
+                            filterPills = filterPills,
+                            tagFilterPills = tagFilterPills,
+                            activeFilter = activeFilter,
+                            activeTagFilter = activeTagFilter,
+                            onSelectFilter = { activeFilter = it },
+                            onSelectTagFilter = { activeTagFilter = it }
+                        )
+                    }
+                }
+
+                if (activeFilter == "Failed" && displayedResults.isNotEmpty()) {
+                    BookmarksFailedBanner(
+                        failedCount = displayedResults.size,
+                        onRetryAll = ::retryFailedClips
                     )
                 }
-            }
 
-            if (activeFilter == "Failed" && displayedResults.isNotEmpty()) {
-                BookmarksFailedBanner(
-                    failedCount = displayedResults.size,
-                    onRetryAll = ::retryFailedClips
+                BookmarksHomeFeed(
+                    listState = homeListState,
+                    staggeredGridState = homeStaggeredState,
+                    isPullRefreshing = isPullRefreshing,
+                    onPullRefresh = { refreshClips(fromPull = true) },
+                    isInHighlightsView = isInHighlightsView,
+                    allHighlights = allHighlights,
+                    clips = clips,
+                    displayedResults = displayedResults,
+                    searchQuery = searchQuery,
+                    layoutMode = layoutMode,
+                    selectedPaths = selectedPaths,
+                    thumbnailAspectRatios = thumbnailAspectRatios,
+                    onTagClick = { tag -> activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#') },
+                    onOpenClip = { clip ->
+                        activeReaderClip = clip
+                        activeReaderClipPath = clip.file.absolutePath
+                    },
+                    onToggleSelect = { path ->
+                        selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
+                    }
                 )
             }
-
-            BookmarksHomeFeed(
-                listState = homeListState,
-                isPullRefreshing = isPullRefreshing,
-                onPullRefresh = { refreshClips(fromPull = true) },
-                isInHighlightsView = isInHighlightsView,
-                allHighlights = allHighlights,
-                clips = clips,
-                displayedResults = displayedResults,
-                searchQuery = searchQuery,
-                layoutMode = layoutMode,
-                selectedPaths = selectedPaths,
-                thumbnailAspectRatios = thumbnailAspectRatios,
-                onTagClick = { tag -> activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#') },
-                onOpenClip = { clip ->
-                    activeReaderClip = clip
-                    activeReaderClipPath = clip.file.absolutePath
-                },
-                onToggleSelect = { path ->
-                    selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
-                }
-            )
         }
 
         if (activeTab == BookmarkTab.TAGS && activeReaderClip == null) {
@@ -619,6 +709,9 @@ fun WebClipBookmarksScreen(
                 onTagClick = { tag ->
                     activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#')
                     if (activeFilter == "Highlights") activeFilter = "All"
+                    activeTab = BookmarkTab.HOME
+                    activeReaderClip = null
+                    activeReaderClipPath = null
                 },
                 onUpdated = { refreshClips() },
                 onMoveToTrash = { target ->
@@ -676,10 +769,13 @@ fun WebClipBookmarksScreen(
             onApplyTags = { tags ->
                 val targets = clips.filter { it.file.absolutePath in selectedPaths }.map { it.file }
                 selectedPaths = emptySet()
-                scope.launch(Dispatchers.IO) {
-                    WebClipperEngine.bulkAddTags(context, targets, tags)
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        WebClipperEngine.bulkAddTags(context, targets, tags)
+                    }
+                    Toast.makeText(context, "Tagged ${targets.size} bookmark(s)", Toast.LENGTH_SHORT).show()
+                    refreshClips()
                 }
-                Toast.makeText(context, "Tagged ${targets.size} bookmark(s)", Toast.LENGTH_SHORT).show()
             }
         )
     }

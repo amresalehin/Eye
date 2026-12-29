@@ -51,7 +51,7 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
         val clamped = progress.coerceIn(0f, 1f)
         val autoArchive = WebClipperSettingsStore.getSettings(context).autoArchiveOnRead
         val reachedEnd = clamped >= 0.90f
-        return WebClipperStorageDao.updateClipMetadata(context, file, notifyListeners = false) { meta ->
+        return WebClipperStorageDao.updateClipMetadata(context, file, notifyListeners = true) { meta ->
             val nextRead = meta.isRead || reachedEnd
             meta.copy(
                 readingProgress = max(meta.readingProgress, clamped),
@@ -62,8 +62,19 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
     }
 
     override fun bulkMarkRead(context: Context, files: List<File>, isRead: Boolean) {
-        files.forEach { markRead(context, it, isRead) }
-        WebClipperStorageDao.notifyClipsChanged()
+        if (files.isEmpty()) return
+        val autoArchive = WebClipperSettingsStore.getSettings(context).autoArchiveOnRead
+        var updated = false
+        files.forEach { file ->
+            val res = WebClipperStorageDao.updateClipMetadata(context, file, notifyListeners = false) { meta ->
+                meta.copy(
+                    isRead = isRead,
+                    isArchived = if (isRead && autoArchive) true else meta.isArchived
+                )
+            }
+            if (res != null) updated = true
+        }
+        if (updated) WebClipperStorageDao.notifyClipsChanged()
     }
 
     /**
@@ -86,12 +97,13 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
             val nextTags = normalizeBookmarkTags(clip.tags.map(::remap))
             val nextAiTags = normalizeBookmarkTags(clip.aiTags.map(::remap))
             if (nextTags != clip.tags || nextAiTags != clip.aiTags) {
-                WebClipperStorageDao.updateClipMetadata(context, clip.file) { meta ->
+                WebClipperStorageDao.updateClipMetadata(context, clip.file, notifyListeners = false) { meta ->
                     meta.copy(tags = nextTags, aiTags = nextAiTags)
                 }
                 updatedCount++
             }
         }
+        if (updatedCount > 0) WebClipperStorageDao.notifyClipsChanged()
         return updatedCount
     }
 
@@ -111,12 +123,13 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
             val nextTags = clip.tags.filterNot(::matches)
             val nextAiTags = clip.aiTags.filterNot(::matches)
             if (nextTags.size != clip.tags.size || nextAiTags.size != clip.aiTags.size) {
-                WebClipperStorageDao.updateClipMetadata(context, clip.file) { meta ->
+                WebClipperStorageDao.updateClipMetadata(context, clip.file, notifyListeners = false) { meta ->
                     meta.copy(tags = nextTags, aiTags = nextAiTags)
                 }
                 updatedCount++
             }
         }
+        if (updatedCount > 0) WebClipperStorageDao.notifyClipsChanged()
         return updatedCount
     }
 
@@ -160,43 +173,49 @@ internal object WebClipperMetadataMutator : WebClipperMetadataContract {
         val clean = highlightText.trim()
         if (clean.isEmpty() || !file.exists()) return null
         val safeColor = color.lowercase(Locale.ROOT).takeIf { it in setOf("yellow", "green", "blue", "pink") } ?: "yellow"
-        return runCatching {
-            val raw = file.readText(Charsets.UTF_8)
-            val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
-            val updatedBody = BookmarkParsers.insertHighlightIntoBody(
-                body = parsed.body,
-                highlightText = clean,
-                note = note,
-                color = safeColor
-            )
-            val updatedMeta = parsed.metadata.copy(updatedIso = KnowledgeVaultManager.nowIsoUtc())
-            file.writeText(
-                KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, updatedBody),
-                Charsets.UTF_8
-            )
-            WebClipperStorageDao.invalidateCacheFor(file)
-            UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
-            WebClipperStorageDao.notifyClipsChanged()
-            WebClipperStorageDao.parseClipFile(file)
-        }.getOrNull()
+        return WebClipperStorageDao.withFileLock(file) {
+            if (!file.exists()) return@withFileLock null
+            runCatching {
+                val raw = file.readText(Charsets.UTF_8)
+                val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
+                val updatedBody = BookmarkParsers.insertHighlightIntoBody(
+                    body = parsed.body,
+                    highlightText = clean,
+                    note = note,
+                    color = safeColor
+                )
+                val updatedMeta = parsed.metadata.copy(updatedIso = KnowledgeVaultManager.nowIsoUtc())
+                WebClipperStorageDao.writeTextAtomic(
+                    file,
+                    KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, updatedBody)
+                )
+                WebClipperStorageDao.invalidateCacheFor(file)
+                UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
+                WebClipperStorageDao.notifyClipsChanged()
+                WebClipperStorageDao.parseClipFile(file)
+            }.getOrNull()
+        }
     }
 
     override fun updatePersonalNote(context: Context, file: File, note: String): WebClipRecord? {
         if (!file.exists()) return null
-        return runCatching {
-            val raw = file.readText(Charsets.UTF_8)
-            val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
-            val updatedBody = BookmarkParsers.replacePersonalNoteInBody(parsed.body, note)
-            val updatedMeta = parsed.metadata.copy(updatedIso = KnowledgeVaultManager.nowIsoUtc())
-            file.writeText(
-                KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, updatedBody),
-                Charsets.UTF_8
-            )
-            WebClipperStorageDao.invalidateCacheFor(file)
-            UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
-            WebClipperStorageDao.notifyClipsChanged()
-            WebClipperStorageDao.parseClipFile(file)
-        }.getOrNull()
+        return WebClipperStorageDao.withFileLock(file) {
+            if (!file.exists()) return@withFileLock null
+            runCatching {
+                val raw = file.readText(Charsets.UTF_8)
+                val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
+                val updatedBody = BookmarkParsers.replacePersonalNoteInBody(parsed.body, note)
+                val updatedMeta = parsed.metadata.copy(updatedIso = KnowledgeVaultManager.nowIsoUtc())
+                WebClipperStorageDao.writeTextAtomic(
+                    file,
+                    KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, updatedBody)
+                )
+                WebClipperStorageDao.invalidateCacheFor(file)
+                UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
+                WebClipperStorageDao.notifyClipsChanged()
+                WebClipperStorageDao.parseClipFile(file)
+            }.getOrNull()
+        }
     }
 
     override fun listAllHighlights(context: Context): List<ClipHighlight> {

@@ -74,6 +74,22 @@ object BookmarkParsers {
     ): ExtractedWebPage? =
         BookmarkPdfParser.extractPdfFromBytes(context = context, bytes = bytes, url = url, clipId = clipId, suggestedFileName = suggestedFileName)
 
+    fun resolvePdfAssetFile(
+        context: Context,
+        url: String,
+        clipId: String,
+        suggestedFileName: String? = null
+    ): File =
+        BookmarkPdfParser.resolvePdfAssetFile(context = context, url = url, clipId = clipId, suggestedFileName = suggestedFileName)
+
+    fun extractPdfFromFile(
+        context: Context,
+        pdfFile: File,
+        url: String,
+        clipId: String
+    ): ExtractedWebPage? =
+        BookmarkPdfParser.extractPdfFromFile(context = context, pdfFile = pdfFile, url = url, clipId = clipId)
+
     internal fun parseContentDispositionFileName(header: String?): String? =
         BookmarkPdfParser.parseContentDispositionFileName(header = header)
 

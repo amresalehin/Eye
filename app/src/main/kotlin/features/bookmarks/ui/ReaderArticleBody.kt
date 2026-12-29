@@ -505,7 +505,8 @@ internal fun ReaderMarkdownBody(
                                     } else {
                                         Spacer(Modifier.weight(1f))
                                     }
-                                    if (hasLinkedTarget) {
+                                    val targetLink = block.linkUrl
+                                    if (hasLinkedTarget && targetLink != null) {
                                         Text(
                                             text = "Open link ↗",
                                             style = MaterialTheme.typography.labelSmall,
@@ -513,7 +514,7 @@ internal fun ReaderMarkdownBody(
                                             textDecoration = TextDecoration.Underline,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .clickable { onOpenUrl(block.linkUrl!!) }
+                                                .clickable { onOpenUrl(targetLink) }
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                         )
                                     }

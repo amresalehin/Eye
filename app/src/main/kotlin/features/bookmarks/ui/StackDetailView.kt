@@ -1,5 +1,6 @@
 package com.amresalehin.emre.bookmarks
 
+import androidx.compose.runtime.collectAsState
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -78,6 +79,7 @@ internal fun BookmarkStackDetailOverlay(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
 
+    val clipsVersion by WebClipperEngine.clipsVersion.collectAsState()
     var bodyMarkdown by remember(clip.file.absolutePath) { mutableStateOf("") }
     var bodyLoaded by remember(clip.file.absolutePath) { mutableStateOf(false) }
     var liveThumbnailUrl by remember(clip.file.absolutePath, clip.thumbnailUrl) {
@@ -96,7 +98,7 @@ internal fun BookmarkStackDetailOverlay(
 
     val readerScrollState = rememberScrollState()
 
-    LaunchedEffect(clip.file.absolutePath, clip.sizeBytes, clip.thumbnailUrl) {
+    LaunchedEffect(clip.file.absolutePath, clip.sizeBytes, clip.thumbnailUrl, clipsVersion) {
         val loadedBody = withContext(Dispatchers.IO) {
             runCatching { WebClipperEngine.readClipBody(clip.file) }.getOrDefault("")
         }
@@ -133,10 +135,12 @@ internal fun BookmarkStackDetailOverlay(
         if (onOpenBrowser != null) {
             onOpenBrowser(url)
         } else {
-            runCatching {
+            try {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
+            } catch (_: Throwable) {
+                // Ignore if no external viewer is installed
             }
         }
     }

@@ -59,10 +59,15 @@ internal object WebClipperTrashManager : WebClipperTrashContract {
                 trashedFile.delete()
             }
             if (!moved) return null
+            WebClipperStorageDao.invalidateCacheFor(trashedFile)
             WebClipperStorageDao.invalidateCacheFor(dest)
+            val restored = WebClipperStorageDao.parseClipFile(dest)
+            restored?.canonicalUrl?.lowercase(Locale.ROOT)?.let {
+                WebClipperStorageDao.canonicalPathIndex[it] = dest.absolutePath
+            }
             UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, dest, isVaultRoot = true)
             WebClipperStorageDao.notifyClipsChanged()
-            WebClipperStorageDao.parseClipFile(dest)
+            restored
         }.getOrNull()
     }
 

@@ -1,5 +1,11 @@
 package com.amresalehin.emre.bookmarks
 
+import kotlin.math.abs
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
+import android.speech.tts.UtteranceProgressListener
+import android.os.Looper
+import android.os.Handler
 import android.content.Intent
 import android.net.Uri
 import android.speech.tts.TextToSpeech
@@ -105,14 +111,15 @@ internal fun WebClipReaderOverlay(
     val scope = rememberCoroutineScope()
     val scrollState = externalScrollState ?: rememberScrollState()
 
+    val clipsVersion by WebClipperEngine.clipsVersion.collectAsState()
     var bodyMarkdown by remember(clip.file.absolutePath) { mutableStateOf("") }
-    var isRefreshing by remember { mutableStateOf(false) }
+    var isRefreshing by remember(clip.file.absolutePath) { mutableStateOf(false) }
     var isCapturingScreenshot by remember(clip.file.absolutePath) { mutableStateOf(false) }
     var liveThumbnailUrl by remember(clip.file.absolutePath, clip.thumbnailUrl) { mutableStateOf(clip.thumbnailUrl) }
-    var isEnrichingAi by remember { mutableStateOf(false) }
-    var isCheckingWayback by remember { mutableStateOf(false) }
-    var waybackResult by remember { mutableStateOf<WaybackLookupResult?>(null) }
-    var isEnrichingGitHub by remember { mutableStateOf(false) }
+    var isEnrichingAi by remember(clip.file.absolutePath) { mutableStateOf(false) }
+    var isCheckingWayback by remember(clip.file.absolutePath) { mutableStateOf(false) }
+    var waybackResult by remember(clip.file.absolutePath) { mutableStateOf<WaybackLookupResult?>(null) }
+    var isEnrichingGitHub by remember(clip.file.absolutePath) { mutableStateOf(false) }
     val isGitHubRepo = remember(clip.url) { WebClipperEngine.extractGitHubRepoSlug(clip.url) != null }
 
     var showTypographySheet by remember { mutableStateOf(false) }
@@ -135,7 +142,7 @@ internal fun WebClipReaderOverlay(
         WebClipperEngine.getReaderTypographyPrefs(context)
     }
 
-    LaunchedEffect(clip.file.absolutePath, clip.sizeBytes) {
+    LaunchedEffect(clip.file.absolutePath, clip.sizeBytes, clipsVersion) {
         bodyMarkdown = withContext(Dispatchers.IO) { WebClipperEngine.readClipBody(clip.file) }
     }
 
@@ -157,27 +164,65 @@ internal fun WebClipReaderOverlay(
     // Persist reading progress and clean up TTS on exit
     DisposableEffect(clip.file.absolutePath) {
         onDispose {
-            runCatching {
+            try {
                 ttsEngine?.stop()
                 ttsEngine?.shutdown()
+            } catch (_: Throwable) {
+                // Ignore TTS shutdown failures
             }
             val finalProgress = if (scrollState.maxValue > 0) {
                 (scrollState.value.toFloat() / scrollState.maxValue.toFloat()).coerceIn(0f, 1f)
             } else {
                 clip.readingProgress
             }
-            if (finalProgress > clip.readingProgress + 0.02f) {
+            if (abs(finalProgress - clip.readingProgress) >= 0.02f) {
                 val appCtx = context.applicationContext
-                scope.launch(Dispatchers.IO) {
-                    WebClipperEngine.updateReadingProgress(appCtx, clip.file, finalProgress)
+                val targetFile = clip.file
+                // Use an uncancelled IO scope because rememberCoroutineScope() is already cancelled in onDispose.
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    WebClipperEngine.updateReadingProgress(appCtx, targetFile, finalProgress)
                 }
             }
         }
     }
 
+    fun splitSpeechIntoChunks(text: String, maxLen: Int = 3200): List<String> {
+        if (text.length <= maxLen) return listOf(text)
+        val out = ArrayList<String>()
+        var start = 0
+        while (start < text.length) {
+            val end = (start + maxLen).coerceAtMost(text.length)
+            if (end == text.length) {
+                out.add(text.substring(start).trim())
+                break
+            }
+            val window = text.substring(start, end)
+            val sentenceBreak = maxOf(
+                window.lastIndexOf(". "),
+                window.lastIndexOf("! "),
+                window.lastIndexOf("? "),
+                window.lastIndexOf('\n')
+            )
+            val splitAt = when {
+                sentenceBreak >= maxLen / 2 -> start + sentenceBreak + 1
+                window.lastIndexOf(' ') >= maxLen / 2 -> start + window.lastIndexOf(' ') + 1
+                else -> end
+            }
+            val chunk = text.substring(start, splitAt).trim()
+            if (chunk.isNotEmpty()) out.add(chunk)
+            start = splitAt
+        }
+        return out
+    }
+
     fun startOrStopTts() {
+        val mainHandler = Handler(Looper.getMainLooper())
         if (isSpeaking) {
-            runCatching { ttsEngine?.stop() }
+            try {
+                ttsEngine?.stop()
+            } catch (_: Throwable) {
+                // Ignore TTS stop failures
+            }
             isSpeaking = false
             return
         }
@@ -187,14 +232,30 @@ internal fun WebClipReaderOverlay(
             return
         }
         fun speakChunks(engine: TextToSpeech) {
+            val chunks = splitSpeechIntoChunks(plain)
+            val lastUtteranceId = "emre_tts_${chunks.lastIndex}"
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId == lastUtteranceId) {
+                        mainHandler.post { isSpeaking = false }
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    mainHandler.post { isSpeaking = false }
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    mainHandler.post { isSpeaking = false }
+                }
+            })
             engine.setSpeechRate(speechRate)
             engine.stop()
-            val chunks = plain.chunked(3200)
             chunks.forEachIndexed { idx, chunk ->
                 val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 engine.speak(chunk, mode, null, "emre_tts_$idx")
             }
-            isSpeaking = true
+            mainHandler.post { isSpeaking = true }
         }
         val existing = ttsEngine
         if (existing != null) {
@@ -204,10 +265,12 @@ internal fun WebClipReaderOverlay(
             created = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     created.language = Locale.getDefault()
-                    ttsEngine = created
+                    mainHandler.post { ttsEngine = created }
                     speakChunks(created)
                 } else {
-                    Toast.makeText(context, "Text-to-Speech unavailable on this device", Toast.LENGTH_SHORT).show()
+                    mainHandler.post {
+                        Toast.makeText(context, "Text-to-Speech unavailable on this device", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -218,7 +281,11 @@ internal fun WebClipReaderOverlay(
             onOpenBrowser(url)
             onDismiss()
         } else {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (_: Throwable) {
+                // Ignore if no browser handler is installed
+            }
         }
     }
 
@@ -440,15 +507,18 @@ internal fun WebClipReaderOverlay(
                     }
                     IconButton(
                         onClick = {
-                            scope.launch(Dispatchers.IO) {
-                                WebClipperEngine.toggleRead(context, clip.file)
+                            val wasRead = clip.isRead
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    WebClipperEngine.toggleRead(context, clip.file)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (wasRead) "Marked unread" else "Marked read",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                onUpdated()
                             }
-                            Toast.makeText(
-                                context,
-                                if (clip.isRead) "Marked unread" else "Marked read",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            onUpdated()
                         },
                         modifier = Modifier.size(36.dp)
                     ) {
@@ -497,8 +567,8 @@ internal fun WebClipReaderOverlay(
                 val activeThumb = liveThumbnailUrl
                 val showHeroThumb = !activeThumb.isNullOrBlank() &&
                     activeThumb.trim() != firstBodyImageSrc?.trim()
-                if (showHeroThumb) {
-                    val heroSrc = activeThumb!!
+                if (showHeroThumb && activeThumb != null) {
+                    val heroSrc = activeThumb
                     var heroFailed by remember(heroSrc) { mutableStateOf(false) }
                     if (!heroFailed) {
                         Box(
@@ -621,8 +691,10 @@ internal fun WebClipReaderOverlay(
                     },
                     onNote = { showNoteDialog = true },
                     onTogglePin = {
-                        scope.launch(Dispatchers.IO) { WebClipperEngine.togglePin(context, clip.file) }
-                        onUpdated()
+                        scope.launch {
+                            withContext(Dispatchers.IO) { WebClipperEngine.togglePin(context, clip.file) }
+                            onUpdated()
+                        }
                     },
                     onEditTags = { showEditTagsDialog = true },
                     onEditLists = { showListsDialog = true },

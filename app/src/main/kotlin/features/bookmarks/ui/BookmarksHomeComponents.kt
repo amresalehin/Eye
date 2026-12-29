@@ -1,5 +1,7 @@
 package com.amresalehin.emre.bookmarks
 
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -634,6 +636,7 @@ internal fun BookmarksFailedBanner(
 @Composable
 internal fun ColumnScope.BookmarksHomeFeed(
     listState: LazyListState = rememberLazyListState(),
+    staggeredGridState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
     isPullRefreshing: Boolean,
     onPullRefresh: () -> Unit,
     isInHighlightsView: Boolean,
@@ -801,6 +804,7 @@ internal fun ColumnScope.BookmarksHomeFeed(
             }
 
             LazyVerticalStaggeredGrid(
+                state = staggeredGridState,
                 columns = StaggeredGridCells.Fixed(2),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

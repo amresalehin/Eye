@@ -114,22 +114,21 @@ internal object WebClipperAiEnricher : WebClipperAiEnrichmentContract {
             if (enrichment == null) {
                 return@withContext WebClipperEngine.AiEnrichmentOutcome.Failure(failureReason ?: "AI enrichment unavailable")
             }
-            val mergedTags = mergeBookmarkAiTags(
-                existingTags = parsed.metadata.tags,
-                existingAiTags = parsed.metadata.aiTags,
-                suggestedAiTags = enrichment.tags
-            )
-            val updatedMeta = parsed.metadata.copy(
-                summary = enrichment.summary ?: parsed.metadata.summary,
-                category = null,
-                tags = mergedTags.first,
-                aiTags = mergedTags.second,
-                aiEnriched = true
-            )
-            clip.file.writeText(KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body))
-            UnifiedKnowledgeIndexer.indexSingleFile(appCtx, clip.file, isVaultRoot = true)
-            WebClipperStorageDao.invalidateCacheFor(clip.file)
-            WebClipperStorageDao.notifyClipsChanged()
+            val updated = WebClipperStorageDao.updateClipMetadata(appCtx, clip.file, notifyListeners = true) { latestMeta ->
+                val mergedTags = mergeBookmarkAiTags(
+                    existingTags = latestMeta.tags,
+                    existingAiTags = latestMeta.aiTags,
+                    suggestedAiTags = enrichment.tags
+                )
+                latestMeta.copy(
+                    summary = enrichment.summary ?: latestMeta.summary,
+                    category = null,
+                    tags = mergedTags.first,
+                    aiTags = mergedTags.second,
+                    aiEnriched = true
+                )
+            } ?: return@withContext WebClipperEngine.AiEnrichmentOutcome.Failure("Bookmark was removed during enrichment")
+            runCatching { UnifiedKnowledgeIndexer.indexSingleFile(appCtx, updated.file, isVaultRoot = true) }
             WebClipperEngine.AiEnrichmentOutcome.Success
         } catch (e: CancellationException) {
             throw e

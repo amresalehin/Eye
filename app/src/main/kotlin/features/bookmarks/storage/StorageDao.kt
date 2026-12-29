@@ -19,6 +19,30 @@ internal object WebClipperStorageDao : WebClipperStorageContract {
     // Fast in-memory metadata cache keyed by absolutePath -> (fingerprint, WebClipRecord)
     internal val clipCache = ConcurrentHashMap<String, Pair<String, WebClipRecord>>()
     internal val canonicalPathIndex = ConcurrentHashMap<String, String>()
+    private val fileLocks = ConcurrentHashMap<String, Any>()
+
+    internal inline fun <T> withFileLock(file: File, block: () -> T): T {
+        val lock = fileLocks.computeIfAbsent(file.absolutePath) { Any() }
+        return synchronized(lock) { block() }
+    }
+
+    internal fun writeTextAtomic(file: File, content: String) {
+        val parent = file.parentFile
+        if (parent != null && parent.exists()) {
+            val tmp = File(parent, ".${file.name}.${System.nanoTime()}.tmp")
+            try {
+                tmp.writeText(content, Charsets.UTF_8)
+                if (!tmp.renameTo(file)) {
+                    file.writeText(content, Charsets.UTF_8)
+                    tmp.delete()
+                }
+                return
+            } catch (_: Throwable) {
+                runCatching { tmp.delete() }
+            }
+        }
+        file.writeText(content, Charsets.UTF_8)
+    }
 
     internal fun notifyClipsChanged() {
         _clipsVersion.value = _clipsVersion.value + 1L
@@ -58,28 +82,31 @@ internal object WebClipperStorageDao : WebClipperStorageContract {
         transform: (VaultNoteMetadata) -> VaultNoteMetadata
     ): WebClipRecord? {
         if (!file.exists()) return null
-        return runCatching {
-            val raw = file.readText(Charsets.UTF_8)
-            val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
-            val transformedMeta = transform(parsed.metadata)
-            val normalizedTags = normalizeBookmarkTags(transformedMeta.tags)
-            val normalizedTagKeys = normalizedTags.map { it.lowercase(Locale.ROOT) }.toSet()
-            val updatedMeta = transformedMeta.copy(
-                category = null,
-                tags = normalizedTags,
-                aiTags = normalizeBookmarkTags(transformedMeta.aiTags)
-                    .filter { it.lowercase(Locale.ROOT) in normalizedTagKeys },
-                updatedIso = KnowledgeVaultManager.nowIsoUtc()
-            )
-            file.writeText(
-                KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body),
-                Charsets.UTF_8
-            )
-            invalidateCacheFor(file)
-            UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
-            if (notifyListeners) notifyClipsChanged()
-            parseClipFile(file)
-        }.getOrNull()
+        return withFileLock(file) {
+            if (!file.exists()) return@withFileLock null
+            runCatching {
+                val raw = file.readText(Charsets.UTF_8)
+                val parsed = KnowledgeVaultManager.parseMarkdownWithFrontmatter(raw, fallbackTitle = file.nameWithoutExtension)
+                val transformedMeta = transform(parsed.metadata)
+                val normalizedTags = normalizeBookmarkTags(transformedMeta.tags)
+                val normalizedTagKeys = normalizedTags.map { it.lowercase(Locale.ROOT) }.toSet()
+                val updatedMeta = transformedMeta.copy(
+                    category = null,
+                    tags = normalizedTags,
+                    aiTags = normalizeBookmarkTags(transformedMeta.aiTags)
+                        .filter { it.lowercase(Locale.ROOT) in normalizedTagKeys },
+                    updatedIso = KnowledgeVaultManager.nowIsoUtc()
+                )
+                writeTextAtomic(
+                    file,
+                    KnowledgeVaultManager.renderMarkdownWithFrontmatter(updatedMeta, parsed.body)
+                )
+                invalidateCacheFor(file)
+                UnifiedKnowledgeIndexer.indexSingleFileAsync(context.applicationContext, file, isVaultRoot = true)
+                if (notifyListeners) notifyClipsChanged()
+                parseClipFile(file)
+            }.getOrNull()
+        }
     }
 
     override fun resolveArchiveOutputFile(context: Context, clipFile: File): File {
@@ -125,7 +152,11 @@ internal object WebClipperStorageDao : WebClipperStorageContract {
         }
 
         val activePaths = files.mapTo(HashSet()) { it.absolutePath }
-        clipCache.keys.retainAll(activePaths)
+        val clipsPrefix = clipsDir.absolutePath + File.separator
+        val trashPrefix = File(clipsDir, ".trash").absolutePath + File.separator
+        clipCache.keys.removeAll { path ->
+            path.startsWith(clipsPrefix) && !path.startsWith(trashPrefix) && path !in activePaths
+        }
         return files
             .mapNotNull { parseClipFile(it) }
             .sortedWith(compareByDescending<WebClipRecord> { it.isPinned }.thenByDescending { it.createdMillis })

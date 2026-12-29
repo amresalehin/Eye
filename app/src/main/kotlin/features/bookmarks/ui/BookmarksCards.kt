@@ -1,5 +1,6 @@
 package com.amresalehin.emre.bookmarks
 
+import androidx.compose.material.icons.filled.PushPin
 import android.content.Context
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -245,7 +246,7 @@ internal fun WebClipBookmarkListRow(
                         }
                         if (clip.isPinned) {
                             Icon(
-                                imageVector = Icons.Default.Favorite,
+                                imageVector = Icons.Filled.PushPin,
                                 contentDescription = "Pinned",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(12.dp)
@@ -402,7 +403,7 @@ internal fun WebClipBookmarkCard(
                             .padding(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Favorite,
+                            imageVector = Icons.Filled.PushPin,
                             contentDescription = "Pinned",
                             tint = MaterialTheme.colorScheme.inverseOnSurface,
                             modifier = Modifier
@@ -488,7 +489,10 @@ internal fun WebClipBookmarkCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.clickable { onTagClick(tag) }.basicMarquee(iterations = Int.MAX_VALUE)
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clickable { onTagClick(tag) }
+                                    .basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }

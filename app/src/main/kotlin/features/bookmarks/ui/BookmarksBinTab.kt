@@ -61,13 +61,11 @@ internal fun BookmarksBinTab(
             .background(MaterialTheme.colorScheme.background)
             .testTag("bookmarks_bin_screen")
     ) {
-        // Emre floating circular back button + centered title pill + right action pill
-        Row(
+        // Emre floating circular back button + truly centered title pill + right action pill
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Surface(
                 shape = CircleShape,
@@ -76,7 +74,9 @@ internal fun BookmarksBinTab(
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 onClick = onBack,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -93,7 +93,8 @@ internal fun BookmarksBinTab(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
                 shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.align(Alignment.Center)
             ) {
                 Text(
                     text = if (trashedClips.isEmpty()) "Bin" else "Bin (${trashedClips.size})",
@@ -109,7 +110,9 @@ internal fun BookmarksBinTab(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = onEmptyTrashClick,
-                    modifier = Modifier.height(40.dp)
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .height(40.dp)
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 14.dp),
@@ -123,8 +126,6 @@ internal fun BookmarksBinTab(
                         )
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.size(44.dp))
             }
         }
 

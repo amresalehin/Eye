@@ -579,12 +579,28 @@ internal fun EditSmartBookmarkListDialog(
                     label = { Text("Max reading minutes") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = smartUnread, onCheckedChange = { smartUnread = it })
-                    Text("Unread only", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.width(12.dp))
-                    Checkbox(checked = smartPinned, onCheckedChange = { smartPinned = it })
-                    Text("Pinned only", style = MaterialTheme.typography.bodySmall)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        Triple("Unread only", smartUnread, { smartUnread = !smartUnread }),
+                        Triple("Pinned only", smartPinned, { smartPinned = !smartPinned })
+                    ).forEach { (label, selected, onToggle) ->
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.clip(CircleShape).clickable(onClick = onToggle)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -751,15 +767,29 @@ internal fun EditAutoRuleDialog(
                             }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = autoPin, onCheckedChange = { autoPin = it })
-                    Text("Pin", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.width(8.dp))
-                    Checkbox(checked = autoArchive, onCheckedChange = { autoArchive = it })
-                    Text("Archive", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.width(8.dp))
-                    Checkbox(checked = saveOfflineMht, onCheckedChange = { saveOfflineMht = it })
-                    Text("MHT", style = MaterialTheme.typography.bodySmall)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        Triple("Pin", autoPin, { autoPin = !autoPin }),
+                        Triple("Archive", autoArchive, { autoArchive = !autoArchive }),
+                        Triple("MHT", saveOfflineMht, { saveOfflineMht = !saveOfflineMht })
+                    ).forEach { (label, selected, onToggle) ->
+                        Surface(
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.clip(CircleShape).clickable(onClick = onToggle)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
                 }
             }
         },

@@ -49,19 +49,25 @@ internal object BookmarkPdfParser {
                     return null
                 }
                 val body = resp.body ?: return null
-                val out = java.io.ByteArrayOutputStream()
+                val dispName = parseContentDispositionFileName(resp.header("Content-Disposition"))
+                val pdfFile = resolvePdfAssetFile(context, url, clipId, dispName)
+                var total = 0
                 body.byteStream().use { input ->
-                    val buf = ByteArray(8192)
-                    var total = 0
-                    while (total < MAX_PDF_DOWNLOAD_BYTES) {
-                        val r = input.read(buf, 0, min(buf.size, MAX_PDF_DOWNLOAD_BYTES - total))
-                        if (r <= 0) break
-                        out.write(buf, 0, r)
-                        total += r
+                    FileOutputStream(pdfFile).use { fos ->
+                        val buf = ByteArray(8192)
+                        while (total < MAX_PDF_DOWNLOAD_BYTES) {
+                            val r = input.read(buf, 0, min(buf.size, MAX_PDF_DOWNLOAD_BYTES - total))
+                            if (r <= 0) break
+                            fos.write(buf, 0, r)
+                            total += r
+                        }
                     }
                 }
-                val dispName = parseContentDispositionFileName(resp.header("Content-Disposition"))
-                extractPdfFromBytes(context, out.toByteArray(), url, clipId, dispName)
+                if (total < 16) {
+                    runCatching { pdfFile.delete() }
+                    return null
+                }
+                extractPdfFromFile(context, pdfFile, url, clipId)
             }
         }.getOrNull()
     }
@@ -71,6 +77,21 @@ internal object BookmarkPdfParser {
      * via [FileContentSearchEngine.extractPdfText] with [PdfOcrExtractor] fallback for scanned PDFs.
      * Supports both `.pdf` URLs and extensionless PDFs (e.g. `arxiv.org/pdf/2401.12345`).
      */
+    internal fun resolvePdfAssetFile(
+        context: Context,
+        url: String,
+        clipId: String,
+        suggestedFileName: String? = null
+    ): File {
+        val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId").apply { mkdirs() }
+        val rawName = suggestedFileName?.takeIf { it.isNotBlank() }
+            ?: url.substringBefore('?').substringBefore('#').substringAfterLast('/').ifBlank { "document.pdf" }
+        val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
+            if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf"
+        }
+        return File(assetsDir, safeName)
+    }
+
     fun extractPdfFromBytes(
         context: Context,
         bytes: ByteArray,
@@ -80,15 +101,22 @@ internal object BookmarkPdfParser {
     ): ExtractedWebPage? {
         if (bytes.size < 16) return null
         return runCatching {
-            val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId").apply { mkdirs() }
-            val rawName = suggestedFileName?.takeIf { it.isNotBlank() }
-                ?: url.substringBefore('?').substringBefore('#').substringAfterLast('/').ifBlank { "document.pdf" }
-            val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").let {
-                if (it.endsWith(".pdf", ignoreCase = true)) it else "$it.pdf"
-            }
-            val pdfFile = File(assetsDir, safeName)
+            val pdfFile = resolvePdfAssetFile(context, url, clipId, suggestedFileName)
             pdfFile.writeBytes(bytes)
+            extractPdfFromFile(context, pdfFile, url, clipId)
+        }.getOrNull()
+    }
 
+    fun extractPdfFromFile(
+        context: Context,
+        pdfFile: File,
+        url: String,
+        clipId: String
+    ): ExtractedWebPage? {
+        if (!pdfFile.exists() || pdfFile.length() < 16L) return null
+        return runCatching {
+            val assetsDir = pdfFile.parentFile ?: File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId").apply { mkdirs() }
+            val safeName = pdfFile.name
             var extractedText = FileContentSearchEngine.extractPdfText(pdfFile).trim()
             if (extractedText.length < PdfOcrExtractor.MIN_EMBEDDED_TEXT_CHARS) {
                 val ocrText = PdfOcrExtractor.extractTextFromScannedPdf(context, pdfFile, maxPages = 8)

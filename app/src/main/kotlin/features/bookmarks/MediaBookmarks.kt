@@ -196,20 +196,28 @@ internal object WebClipperMediaBookmarkService : WebClipperMediaBookmarkContract
         val appCtx = context.applicationContext
         val clipId = UUID.randomUUID().toString().replace("-", "")
         val displayName = resolveContentDisplayName(appCtx, pdfUri) ?: "document_$clipId.pdf"
-        val bytes = runCatching {
-            appCtx.contentResolver.openInputStream(pdfUri)?.use { it.readBytes() }
-        }.getOrNull()
-        if (bytes == null || bytes.isEmpty()) {
+        val pdfFile = BookmarkParsers.resolvePdfAssetFile(
+            context = appCtx,
+            url = pdfUri.toString(),
+            clipId = clipId,
+            suggestedFileName = displayName
+        )
+        val copiedBytes = runCatching {
+            appCtx.contentResolver.openInputStream(pdfUri)?.use { input ->
+                pdfFile.outputStream().use { output -> input.copyTo(output, bufferSize = 8192) }
+            } ?: 0L
+        }.getOrDefault(0L)
+        if (copiedBytes < 16L) {
+            runCatching { pdfFile.delete() }
             return@withContext WebClipResult.Failed("Could not read PDF file")
         }
 
         val extracted = runCatching {
-            BookmarkParsers.extractPdfFromBytes(
+            BookmarkParsers.extractPdfFromFile(
                 context = appCtx,
-                bytes = bytes,
+                pdfFile = pdfFile,
                 url = pdfUri.toString(),
-                clipId = clipId,
-                suggestedFileName = displayName
+                clipId = clipId
             )
         }.getOrNull() ?: return@withContext WebClipResult.Failed("Could not extract PDF content")
 

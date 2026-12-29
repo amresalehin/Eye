@@ -363,6 +363,23 @@ internal object WebClipperUrlClipper : WebClipperUrlClippingContract {
 
     override fun markClipFailed(context: Context, file: File, reason: String) {
         if (!file.exists()) return
+        val existing = WebClipperStorageDao.parseClipFile(file)
+        val hasUsableContent = existing != null && (
+            !existing.thumbnailUrl.isNullOrBlank() ||
+                (!existing.summary.isNullOrBlank() &&
+                    existing.summary != "Fetching article in background…" &&
+                    !existing.summary.startsWith("Preview unavailable.") &&
+                    !existing.summary.startsWith("Could not fetch article"))
+            )
+        if (hasUsableContent) {
+            // Preserve existing usable bookmark instead of falsely flagging it as failed.
+            if (existing?.clipStatus.equals("pending", ignoreCase = true)) {
+                WebClipperStorageDao.updateClipMetadata(context, file) { meta ->
+                    meta.copy(clipStatus = "ready")
+                }
+            }
+            return
+        }
         WebClipperStorageDao.updateClipMetadata(context, file) { meta ->
             meta.copy(
                 clipStatus = "failed",
@@ -376,11 +393,13 @@ internal object WebClipperUrlClipper : WebClipperUrlClippingContract {
     }
 
     override fun retryFailedClips(context: Context): Int {
+        val staleThresholdMs = System.currentTimeMillis() - 120_000L
         val failed = WebClipperStorageDao.listClips(context).filter {
             it.clipStatus.equals("failed", ignoreCase = true) ||
                 it.clipStatus.equals("partial", ignoreCase = true) ||
-                it.clipStatus.equals("pending", ignoreCase = true) ||
-                it.summary == "Fetching article in background…"
+                ((it.clipStatus.equals("pending", ignoreCase = true) ||
+                    it.summary == "Fetching article in background…") &&
+                    it.file.lastModified() < staleThresholdMs)
         }
         var queued = 0
         for (clip in failed) {

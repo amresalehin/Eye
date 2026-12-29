@@ -224,15 +224,14 @@ internal fun computeBookmarkFilterPills(
     val imageCount = activeClips.count { it.clipType.equals("image", ignoreCase = true) }
     val pdfCount = activeClips.count { it.clipType.equals("pdf", ignoreCase = true) }
     val failedCount = activeClips.count {
-        it.clipStatus.equals("failed", ignoreCase = true) ||
-            it.clipStatus.equals("partial", ignoreCase = true) ||
-            it.clipStatus.equals("pending", ignoreCase = true)
+        it.clipStatus.equals("failed", ignoreCase = true)
     }
     val archivedCount = clips.count { it.isArchived }
     return buildList {
         add("All" to activeClips.size)
         if (unreadCount > 0) add("Unread" to unreadCount)
-        if (allHighlights.isNotEmpty()) add("Highlights" to allHighlights.size)
+        val highlightsBadgeCount = if (allHighlights.isNotEmpty()) allHighlights.size else activeClips.sumOf { it.highlightsCount }
+        if (highlightsBadgeCount > 0) add("Highlights" to highlightsBadgeCount)
         if (pinnedCount > 0) add("Pinned" to pinnedCount)
         if (noteCount > 0) add("Notes" to noteCount)
         if (imageCount > 0) add("Images" to imageCount)
@@ -270,11 +269,7 @@ internal fun scopeBookmarksForFilter(
         activeFilter == "PDFs" -> clips.filter { it.clipType.equals("pdf", ignoreCase = true) && !it.isArchived }
         activeFilter == "Videos" -> clips.filter { it.isVideo && !it.isArchived }
         activeFilter == "Failed" -> clips.filter {
-            !it.isArchived && (
-                it.clipStatus.equals("failed", ignoreCase = true) ||
-                    it.clipStatus.equals("partial", ignoreCase = true) ||
-                    it.clipStatus.equals("pending", ignoreCase = true)
-                )
+            !it.isArchived && it.clipStatus.equals("failed", ignoreCase = true)
         }
         activeFilter == "Archived" -> clips.filter { it.isArchived }
         activeFilter == "Trash" -> trashedClips

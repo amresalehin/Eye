@@ -891,6 +891,7 @@ fun ConnectionsScreen(
             nodeById = nodeById,
             isDiscovering = uiState.isDiscoveringLinks,
             resynthesizingEpisodeId = uiState.resynthesizingEpisodeId,
+            graphHealth = uiState.graphHealth,
             onRunDiscovery = { viewModel.runIntelligentDiscovery() },
             onResynthesizeEpisode = { eventId -> viewModel.resynthesizeEpisode(eventId) },
             onAccept = { link, overrideType -> viewModel.acceptSuggestion(link, overrideType) },
@@ -2352,17 +2353,28 @@ private fun VisualGraphCanvas(
 
     @Suppress("OPT_IN_USAGE")
     LaunchedEffect(photoNodes, displayOptions.showThumbnails) {
-        if (!displayOptions.showThumbnails || photoNodes.isEmpty()) return@LaunchedEffect
+        if (!displayOptions.showThumbnails || photoNodes.isEmpty()) {
+            photoThumbs.clear()
+            photoThumbOrder.clear()
+            return@LaunchedEffect
+        }
         val appCtx = context.applicationContext
-        val maxCachedThumbs = 160
-        val decodeSem = Semaphore(4)
+        val maxCachedThumbs = 72
+        val decodeSem = Semaphore(3)
         snapshotFlow {
             Triple(camXProvider(), camYProvider(), camZoomProvider()) to viewportSize
         }
             .debounce(140L)
             .collectLatest { (cam, vp) ->
                 val (cx, cy, zoom) = cam
-                // Never decode thumbnails when zoomed out below visibility threshold
+                // Reclaim thumbnail RAM when zoomed far out where thumbnails aren't drawn
+                if (zoom < 0.30f) {
+                    if (photoThumbs.isNotEmpty()) {
+                        photoThumbs.clear()
+                        photoThumbOrder.clear()
+                    }
+                    return@collectLatest
+                }
                 if (zoom < 0.42f) return@collectLatest
                 val w = vp.width.toFloat()
                 val h = vp.height.toFloat()
@@ -2381,7 +2393,7 @@ private fun VisualGraphCanvas(
                         val dy = pn.y - cy
                         dx * dx + dy * dy
                     }
-                    .take(40)
+                    .take(24)
                     .toList()
                 if (candidates.isEmpty()) return@collectLatest
 
@@ -2395,7 +2407,7 @@ private fun VisualGraphCanvas(
                                     val bmp = runCatching {
                                         val uri = Uri.parse(uriStr)
                                         val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                            appCtx.contentResolver.loadThumbnail(uri, Size(96, 96), null)
+                                            appCtx.contentResolver.loadThumbnail(uri, Size(72, 72), null)
                                         } else {
                                             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                             appCtx.contentResolver.openInputStream(uri)?.use { ins ->
@@ -2403,7 +2415,7 @@ private fun VisualGraphCanvas(
                                             }
                                             var sample = 1
                                             val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                                            while (maxDim / (sample * 2) >= 96) sample *= 2
+                                            while (maxDim / (sample * 2) >= 72) sample *= 2
                                             appCtx.contentResolver.openInputStream(uri)?.use { ins ->
                                                 val opts = BitmapFactory.Options().apply {
                                                     inSampleSize = sample.coerceAtLeast(1)

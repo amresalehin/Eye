@@ -284,6 +284,8 @@ internal class KnowledgeGraphRelationDao(
             db.beginTransaction()
             try {
                 val idByNorm = LinkedHashMap<String, String>()
+                val sourceEntityExists = cleanSource.isNotBlank() &&
+                    KnowledgeGraphSqlSupport.getEntityByIdTx(db, cleanSource) != null
 
                 // 1. Emergent nodes (any free-form type & summary chosen by AI)
                 for (node in ops.nodes) {
@@ -318,7 +320,7 @@ internal class KnowledgeGraphRelationDao(
                         )
                     }
                     idByNorm[norm] = nodeId
-                    if (cleanSource.isNotBlank() && nodeId != cleanSource) {
+                    if (sourceEntityExists && nodeId != cleanSource) {
                         KnowledgeGraphSqlSupport.upsertRelationTx(
                             db = db,
                             sourceId = nodeId,
@@ -327,7 +329,8 @@ internal class KnowledgeGraphRelationDao(
                             weight = 0.85f,
                             description = summary.take(200),
                             now = now,
-                            predicateLabel = "from"
+                            predicateLabel = "from",
+                            sourceUri = cleanSource
                         )
                     }
                     changes++
@@ -375,7 +378,8 @@ internal class KnowledgeGraphRelationDao(
                         weight = 0.95f,
                         description = edge.reason.trim().take(240),
                         now = now,
-                        predicateLabel = pred
+                        predicateLabel = pred,
+                        sourceUri = cleanSource
                     )
                     changes++
                 }
@@ -389,7 +393,7 @@ internal class KnowledgeGraphRelationDao(
                         db,
                         existing.copy(description = nextSummary, kindLabel = nextType, updatedAt = now)
                     )
-                    if (cleanSource.isNotBlank() && existing.id != cleanSource) {
+                    if (sourceEntityExists && existing.id != cleanSource) {
                         KnowledgeGraphSqlSupport.upsertRelationTx(
                             db = db,
                             sourceId = cleanSource,
@@ -398,7 +402,8 @@ internal class KnowledgeGraphRelationDao(
                             weight = 0.95f,
                             description = upd.summary.trim().take(240),
                             now = now,
-                            predicateLabel = "updates"
+                            predicateLabel = "updates",
+                            sourceUri = cleanSource
                         )
                     }
                     changes++
@@ -622,5 +627,43 @@ internal class KnowledgeGraphRelationDao(
         }
         if (ok) KnowledgeGraphEvents.notifyChanged()
         return ok
+    }
+
+    /**
+     * True incremental compilation cleanup: removes only AI-generated relations previously produced
+     * by [sourceUri] before re-compiling an edited file, preserving manual links (`source_uri = ''`).
+     */
+    fun pruneRelationsForSource(sourceUri: String): Int {
+        val clean = sourceUri.trim()
+        if (clean.isBlank()) return 0
+        var deleted = 0
+        runCatching {
+            val db = writableDb()
+            deleted = db.delete(
+                KnowledgeGraphSchema.TABLE_RELATIONS,
+                "source_uri = ?",
+                arrayOf(clean)
+            )
+        }
+        if (deleted > 0) KnowledgeGraphEvents.notifyChanged()
+        return deleted
+    }
+
+    /**
+     * Gap/integrity repair: deletes dangling relations whose source_id or target_id no longer exists.
+     */
+    fun repairBrokenLinks(): Int {
+        var deleted = 0
+        runCatching {
+            val db = writableDb()
+            val entTable = KnowledgeGraphSchema.TABLE_ENTITIES
+            deleted = db.delete(
+                KnowledgeGraphSchema.TABLE_RELATIONS,
+                "NOT EXISTS (SELECT 1 FROM $entTable e WHERE e.id = source_id) OR NOT EXISTS (SELECT 1 FROM $entTable e WHERE e.id = target_id)",
+                null
+            )
+        }
+        if (deleted > 0) KnowledgeGraphEvents.notifyChanged()
+        return deleted
     }
 }

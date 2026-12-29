@@ -134,7 +134,8 @@ internal object KnowledgeGraphSqlSupport {
         weight: Float,
         description: String,
         now: Long,
-        predicateLabel: String = ""
+        predicateLabel: String = "",
+        sourceUri: String = ""
     ) {
         if (sourceId.isBlank() || targetId.isBlank() || sourceId == targetId) return
         val cv = ContentValues().apply {
@@ -145,6 +146,7 @@ internal object KnowledgeGraphSqlSupport {
             put("description", description)
             put("updated_at", now)
             put("predicate_label", predicateLabel.trim().take(64))
+            put("source_uri", sourceUri.trim())
         }
         db.insertWithOnConflict(KnowledgeGraphSchema.TABLE_RELATIONS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -202,6 +204,7 @@ internal object KnowledgeGraphSqlSupport {
         weight = c.getFloat(3),
         description = c.getString(4),
         updatedAt = c.getLong(5),
-        predicateLabel = if (c.columnCount > 6) (c.getString(6) ?: "") else ""
+        predicateLabel = if (c.columnCount > 6) (c.getString(6) ?: "") else "",
+        sourceUri = if (c.columnCount > 7) (c.getString(7) ?: "") else ""
     )
 }

@@ -1064,20 +1064,25 @@ object IntelligentLinkEngine {
         }
 
         val store = KnowledgeGraphStore.getInstance(appCtx)
-        val entities = withContext(Dispatchers.IO) { store.getAllEntities(limit = 4000) }
-        if (entities.size < 2) {
-            return@withContext IntelligentConsolidationReport(0, 0, false, "Graph up to date")
+        // Auto-repair any dangling edges before consolidation (zero JVM heap overhead)
+        val repairedBroken = withContext(Dispatchers.IO) { store.repairBrokenLinks() }
+        // RAM-efficient: pull ONLY a balanced 60-node working set (recent + orphans + stubs + stale)
+        val catalog = withContext(Dispatchers.IO) { store.getConsolidationCatalog(limit = 60) }
+        if (catalog.size < 2) {
+            return@withContext IntelligentConsolidationReport(
+                0, 0, false,
+                if (repairedBroken > 0) "Repaired $repairedBroken broken links" else "Graph up to date"
+            )
         }
-        val relations = withContext(Dispatchers.IO) { store.getAllRelations(limit = 20_000) }
-        val dismissed = withContext(Dispatchers.IO) { store.getDismissedPairKeys() }
-        val existingPairs = HashSet<String>(relations.size * 2)
-        for (r in relations) existingPairs.add(KnowledgeGraphStore.canonicalPairKey(r.sourceId, r.targetId))
+        val catalogIds = catalog.map { it.id }
+        val (existingPairs, dismissed, degreeById) = withContext(Dispatchers.IO) {
+            Triple(
+                store.getExistingPairKeysForNodes(catalogIds),
+                store.getDismissedPairKeys(),
+                store.getEntityDegrees()
+            )
+        }
 
-        // Build clean node catalog (most recent + richest summaries) for the LLM
-        val catalog = entities
-            .filter { it.label.length in 2..100 }
-            .sortedByDescending { it.updatedAt }
-            .take(60)
         val entityByNorm = HashMap<String, GraphEntity>(catalog.size * 2)
         for (e in catalog) {
             entityByNorm[KnowledgeGraphStore.normalizeForMatching(e.label)] = e
@@ -1086,11 +1091,14 @@ object IntelligentLinkEngine {
         val catalogPrompt = buildString {
             appendLine(GraphPromptSettings.getUserInstructions(appCtx, GraphPromptSlot.LINK_VERIFICATION).trim())
             appendLine()
-            appendLine("GRAPH NODES:")
+            appendLine("GRAPH NODES (isolated nodes have 0 links; stubs need a concise summary via updates):")
             for (e in catalog) {
                 val typeTag = e.kindLabel.trim().ifBlank { e.kind.wire }
                 val desc = e.description.replace('\n', ' ').trim().take(120)
+                val deg = degreeById[e.id] ?: 0
                 append("- [").append(typeTag).append("] ").append(e.label)
+                if (deg == 0) append(" (isolated)")
+                else if (desc.length < 12) append(" (stub)")
                 if (desc.isNotBlank()) append(" — ").append(desc)
                 appendLine()
             }
@@ -1153,9 +1161,10 @@ object IntelligentLinkEngine {
         } else 0
 
         val msg = buildString {
-            val parts = ArrayList<String>(2)
+            val parts = ArrayList<String>(3)
             if (nodesCreated > 0) parts.add("$nodesCreated AI updates")
             if (savedSuggestions > 0) parts.add("$savedSuggestions AI suggestions")
+            if (repairedBroken > 0) parts.add("$repairedBroken repaired")
             if (parts.isEmpty()) append("Graph up to date") else append("Found ").append(parts.joinToString(" · "))
         }
         IntelligentConsolidationReport(

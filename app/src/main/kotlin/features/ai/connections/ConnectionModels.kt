@@ -74,7 +74,8 @@ data class GraphRelation(
     val weight: Float = 1f,
     val description: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
-    val predicateLabel: String = ""
+    val predicateLabel: String = "",
+    val sourceUri: String = ""
 )
 
 data class GraphNeighborHit(
@@ -89,6 +90,22 @@ data class KnowledgeGraphStats(
     val countsByKind: Map<GraphNodeKind, Int>
 )
 
+/**
+ * Lightweight, SQLite-computed Knowledge Health & Gap Detection snapshot
+ * (computed via indexed SQL counts without loading the graph into JVM heap).
+ */
+data class GraphHealthReport(
+    val totalNodes: Int,
+    val totalEdges: Int,
+    val orphanCount: Int,
+    val stubCount: Int,
+    val staleCount: Int,
+    val brokenLinkCount: Int,
+    val freshnessScore: Int,
+    val sampleOrphans: List<GraphEntity> = emptyList(),
+    val sampleStubs: List<GraphEntity> = emptyList()
+)
+
 object KnowledgeGraphEvents {
     private val _version = MutableStateFlow(0L)
     val version: StateFlow<Long> = _version.asStateFlow()
@@ -100,7 +117,7 @@ object KnowledgeGraphEvents {
 
 internal object KnowledgeGraphSchema {
     const val DB_NAME = "emre_knowledge_graph.db"
-    const val DB_VERSION = 3
+    const val DB_VERSION = 4
     const val TABLE_ENTITIES = "kg_entities"
     const val TABLE_RELATIONS = "kg_relations"
     const val TABLE_PINNED_POSITIONS = "kg_pinned_positions"
@@ -187,6 +204,7 @@ internal object KnowledgeGraphSchema {
                 description TEXT NOT NULL DEFAULT '',
                 updated_at INTEGER NOT NULL,
                 predicate_label TEXT NOT NULL DEFAULT '',
+                source_uri TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (source_id, target_id, relation_type)
             )
             """.trimIndent()
@@ -247,7 +265,11 @@ internal object KnowledgeGraphSchema {
     fun ensureOpenOntologyColumns(db: SQLiteDatabase) {
         addColumnIfMissing(db, TABLE_ENTITIES, "kind_label", "TEXT NOT NULL DEFAULT ''")
         addColumnIfMissing(db, TABLE_RELATIONS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, TABLE_RELATIONS, "source_uri", "TEXT NOT NULL DEFAULT ''")
         addColumnIfMissing(db, TABLE_SUGGESTED_LINKS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_updated ON $TABLE_ENTITIES(updated_at DESC)") }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_norm ON $TABLE_ENTITIES(normalized_key)") }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_source_uri ON $TABLE_RELATIONS(source_uri)") }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, spec: String) {

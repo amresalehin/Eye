@@ -115,6 +115,27 @@ class KnowledgeGraphStore private constructor(context: Context) :
 
     fun getAllRelations(limit: Int = 0): List<GraphRelation> = queryDao.getAllRelations(limit = limit)
 
+    fun queryRelevantEntitiesForBrainMap(
+        excludeId: String,
+        tokens: List<String>,
+        limit: Int = 40
+    ): List<GraphEntity> = queryDao.queryRelevantEntitiesForBrainMap(excludeId = excludeId, tokens = tokens, limit = limit)
+
+    fun getEntityDegrees(): HashMap<String, Int> = queryDao.getEntityDegrees()
+
+    fun getExistingPairKeysForNodes(nodeIds: Collection<String>): HashSet<String> =
+        queryDao.getExistingPairKeysForNodes(nodeIds = nodeIds)
+
+    fun computeGraphHealth(
+        staleThresholdDays: Int = 30,
+        sampleLimit: Int = 12
+    ): GraphHealthReport = queryDao.computeGraphHealth(staleThresholdDays = staleThresholdDays, sampleLimit = sampleLimit)
+
+    fun getConsolidationCatalog(
+        limit: Int = 60,
+        staleThresholdDays: Int = 30
+    ): List<GraphEntity> = queryDao.getConsolidationCatalog(limit = limit, staleThresholdDays = staleThresholdDays)
+
 
     // Triples, entity merging, similarity & manual/event relations
 
@@ -127,6 +148,10 @@ class KnowledgeGraphStore private constructor(context: Context) :
         sourceUri: String?,
         ops: EmergentGraphOps
     ): Int = relationDao.upsertEmergentGraph(sourceUri = sourceUri, ops = ops)
+
+    fun pruneRelationsForSource(sourceUri: String): Int = relationDao.pruneRelationsForSource(sourceUri)
+
+    fun repairBrokenLinks(): Int = relationDao.repairBrokenLinks()
 
     fun upsertSecondBrainSynthesis(
         sourceUri: String,

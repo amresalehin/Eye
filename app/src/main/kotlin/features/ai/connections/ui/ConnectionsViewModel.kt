@@ -121,7 +121,8 @@ data class VisualGraphUiState(
     val cameraFocus: VisualGraphCameraFocus? = null,
     val sortedListNodes: List<VisualGraphNode> = emptyList(),
     val timelineBuckets: List<VisualTimelineBucket> = emptyList(),
-    val openableLocalNodeIds: Set<String> = emptySet()
+    val openableLocalNodeIds: Set<String> = emptySet(),
+    val graphHealth: GraphHealthReport? = null
 )
 
 class ConnectionsViewModel(application: Application) : AndroidViewModel(application) {
@@ -229,12 +230,15 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         layoutJob?.cancel()
         layoutJob = viewModelScope.launch(Dispatchers.Default) {
             _uiState.update { it.copy(isLoading = it.nodes.isEmpty(), isComputingLayout = true) }
-            val (entities, relations, openableLocalIds) = withContext(Dispatchers.IO) {
-                val loadedEntities = store.getAllEntities(limit = 0)
-                val loadedRelations = store.getAllRelations(limit = 0)
+            val (entities, relations, openableLocalIds, healthReport) = withContext(Dispatchers.IO) {
+                // RAM-bounded UI graph load (prevents OOM on massive vaults while SQLite holds the full graph)
+                val loadedEntities = store.getAllEntities(limit = MAX_UI_ENTITIES)
+                val loadedRelations = store.getAllRelations(limit = MAX_UI_RELATIONS)
                 val localIds = HashSet<String>()
                 for (entity in loadedEntities) {
-                    if (entity.kind == GraphNodeKind.PHOTO) continue
+                    if (entity.kind != GraphNodeKind.NOTE && entity.kind != GraphNodeKind.FILE && entity.kind != GraphNodeKind.WEB_CLIP) {
+                        continue
+                    }
                     val candidate = entity.sourceUri.ifBlank { entity.id }
                     val localPath = KnowledgeUri.extractLocalPath(candidate)
                         ?: KnowledgeUri.extractLocalPath(entity.id)
@@ -242,25 +246,53 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                         localIds.add(entity.id)
                     }
                 }
-                Triple(loadedEntities, loadedRelations, localIds)
+                val health = store.computeGraphHealth()
+                LoadedGraphPayload(loadedEntities, loadedRelations, localIds, health)
             }
             val pendingSuggestions = withContext(Dispatchers.IO) {
-                store.getPendingSuggestedLinks(limit = Int.MAX_VALUE)
+                store.getPendingSuggestedLinks(limit = 200)
             }
             cachedEntities = entities
             cachedRelations = relations
             cachedOpenableLocalIds = openableLocalIds
-            _uiState.update { it.copy(suggestedLinks = pendingSuggestions) }
+            _uiState.update {
+                it.copy(
+                    suggestedLinks = pendingSuggestions,
+                    graphHealth = healthReport
+                )
+            }
             recomputeSnapshotInternal(fitAfter = fitAfter)
         }
     }
 
     fun setViewMode(mode: VisualViewMode) {
         if (_uiState.value.viewMode == mode) return
-        _uiState.update { it.copy(viewMode = mode) }
-        if (mode != VisualViewMode.GRAPH && secondaryViewsDirty) {
-            rebuildSecondaryViewsAsync()
+        if (mode == VisualViewMode.GRAPH) {
+            // Release secondary sorted/timeline copies from heap when returning to Graph canvas
+            secondaryViewJob?.cancel()
+            secondaryViewsDirty = true
+            _uiState.update {
+                it.copy(
+                    viewMode = mode,
+                    sortedListNodes = emptyList(),
+                    timelineBuckets = emptyList()
+                )
+            }
+        } else {
+            _uiState.update { it.copy(viewMode = mode) }
+            if (secondaryViewsDirty) {
+                rebuildSecondaryViewsAsync()
+            }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        cachedEntities = emptyList()
+        cachedRelations = emptyList()
+        cachedNeighborsById = emptyMap()
+        cachedNodeIndexById = emptyMap()
+        cachedOpenableLocalIds = emptySet()
     }
 
     private fun rebuildSecondaryViewsAsync() {
@@ -972,7 +1004,16 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         return map.entries.map { VisualTimelineBucket(label = it.key, nodes = it.value) }
     }
 
+    private data class LoadedGraphPayload(
+        val entities: List<GraphEntity>,
+        val relations: List<GraphRelation>,
+        val openableLocalIds: Set<String>,
+        val health: GraphHealthReport
+    )
+
     companion object {
+        private const val MAX_UI_ENTITIES = 12_000
+        private const val MAX_UI_RELATIONS = 40_000
         private const val PREFS_NAME = "visual_graph_prefs"
         private const val KEY_SHOW_LABELS = "show_labels"
         private const val KEY_SHOW_EDGES = "show_edges"

@@ -159,33 +159,25 @@ object KnowledgeGraphExtractor {
         maxEntries: Int = 36
     ): String {
         val store = KnowledgeGraphStore.getInstance(context.applicationContext)
-        val entities = store.getAllEntities(limit = 4000)
-        if (entities.isEmpty()) return ""
-
+        // Extract a compact set of search tokens from the first 4KB of text (RAM-bounded)
+        val sampleText = if (sourceText.length > 4096) sourceText.substring(0, 4096) else sourceText
         val queryTokens = DEDUP_WHITESPACE_REGEX.split(
-            DEDUP_NON_ALNUM_REGEX.replace(sourceText.lowercase(Locale.ROOT), " ")
-        ).asSequence().filter { it.length >= 4 }.take(120).toHashSet()
-
-        val eligible = entities.asSequence()
-            .filter { it.id != sourceUri && it.label.length in 2..100 }
-            .map { entity ->
-                val text = "${entity.label} ${entity.kindLabel} ${entity.description}".lowercase(Locale.ROOT)
-                var overlap = 0
-                for (tok in queryTokens) {
-                    if (text.contains(tok)) overlap++
-                }
-                entity to overlap
-            }
-            .sortedWith(
-                compareByDescending<Pair<GraphEntity, Int>> { it.second }
-                    .thenByDescending { it.first.updatedAt }
-            )
-            .take(maxEntries)
+            DEDUP_NON_ALNUM_REGEX.replace(sampleText.lowercase(Locale.ROOT), " ")
+        ).asSequence()
+            .filter { it.length >= 4 && !it.all(Char::isDigit) }
+            .distinct()
+            .take(12)
             .toList()
 
+        // Pull ONLY the top-K relevant + recent rows directly from SQLite (never 4,000 objects in heap)
+        val eligible = store.queryRelevantEntitiesForBrainMap(
+            excludeId = sourceUri,
+            tokens = queryTokens,
+            limit = maxEntries
+        )
         if (eligible.isEmpty()) return ""
         return buildString {
-            for ((e, _) in eligible) {
+            for (e in eligible) {
                 val typeTag = e.kindLabel.trim()
                 val snippet = e.description.replace('\n', ' ').trim().take(100)
                 append("- ")
@@ -579,6 +571,7 @@ object KnowledgeGraphExtractor {
         context: Context,
         sourceUri: String,
         docTitle: String,
+        replaceExistingForSource: Boolean = false,
         beforeEachChunk: suspend () -> Unit = {}
     ): GraphEnrichResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
@@ -606,24 +599,38 @@ object KnowledgeGraphExtractor {
         }
 
         val kgLimits = EmreLimitsStore.load(context)
-        val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc))
-        val brainMap = buildActiveBrainMap(appCtx, sourceUri, text, maxEntries = 40)
-        val allNodes = LinkedHashMap<String, EmergentNode>()
-        val allEdges = ArrayList<EmergentEdge>()
-        val allUpdates = ArrayList<EmergentNodeUpdate>()
-        val carryoverLabels = LinkedHashSet<String>()
+        val cleanText = text.trim()
+        val chunkSize = 2600
+        val overlap = 240
+        val step = (chunkSize - overlap).coerceAtLeast(500)
+        val maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc).coerceAtLeast(1)
+        val brainMap = buildActiveBrainMap(appCtx, sourceUri, cleanText, maxEntries = 36)
+        val store = KnowledgeGraphStore.getInstance(appCtx)
+        val carryoverLabels = ArrayDeque<String>(14)
         val cleanTitle = docTitle.trim().take(80)
+        val userInstructions = GraphPromptSettings.getUserInstructions(context, GraphPromptSlot.TRIPLE_EXTRACTION)
+        val brainSystem = GraphPromptSettings.getSystemPrompt(context, GraphPromptSlot.TRIPLE_EXTRACTION)
+
+        var start = 0
+        var chunkIndex = 0
         var successfulChunks = 0
+        var totalChanges = 0
+        var totalNodes = 0
+        var totalEdges = 0
+        var totalUpdates = 0
+        var prunedOld = false
         var lastEngineTag = "cloud_llm"
 
-        for (idx in chunks.indices) {
+        // Stream chunks by sliding window and flush directly to SQLite (O(1) RAM even on huge PDFs)
+        while (start < cleanText.length && chunkIndex < maxChunks) {
             currentCoroutineContext().ensureActive()
             beforeEachChunk()
-            val chunk = chunks[idx]
-            val contextualChunk = if (idx == 0) {
+            val end = minOf(cleanText.length, start + chunkSize)
+            val chunk = cleanText.substring(start, end)
+            val contextualChunk = if (chunkIndex == 0) {
                 if (cleanTitle.isNotBlank()) "Source: $cleanTitle\n\n$chunk" else chunk
             } else {
-                val known = carryoverLabels.take(10).joinToString(", ")
+                val known = carryoverLabels.joinToString(", ")
                 buildString {
                     if (cleanTitle.isNotBlank()) append("Source: ").append(cleanTitle)
                     if (known.isNotBlank()) {
@@ -634,14 +641,6 @@ object KnowledgeGraphExtractor {
                     append(chunk)
                 }
             }
-            val userInstructions = GraphPromptSettings.getUserInstructions(
-                context,
-                GraphPromptSlot.TRIPLE_EXTRACTION
-            )
-            val brainSystem = GraphPromptSettings.getSystemPrompt(
-                context,
-                GraphPromptSlot.TRIPLE_EXTRACTION
-            )
             val prompt = buildSecondBrainPrompt(
                 sourceText = contextualChunk,
                 brainMap = brainMap,
@@ -660,21 +659,38 @@ object KnowledgeGraphExtractor {
                 successfulChunks++
                 lastEngineTag = completion.engineTag
                 val parsed = parseEmergentGraphJson(completion.text)
-                for (n in parsed.nodes) {
-                    val key = n.label.lowercase(Locale.ROOT)
-                    allNodes.putIfAbsent(key, n)
-                    carryoverLabels.add(n.label)
+                if (replaceExistingForSource && !prunedOld) {
+                    store.pruneRelationsForSource(sourceUri)
+                    prunedOld = true
                 }
-                allEdges.addAll(parsed.edges)
-                allUpdates.addAll(parsed.updates)
-                for (e in parsed.edges) {
-                    if (e.from.length in 2..50) carryoverLabels.add(e.from)
-                    if (e.to.length in 2..50) carryoverLabels.add(e.to)
+                if (!parsed.isEmpty()) {
+                    val flushed = store.upsertEmergentGraph(sourceUri = sourceUri, ops = parsed)
+                    totalChanges += flushed
+                    totalNodes += parsed.nodes.size
+                    totalEdges += parsed.edges.size
+                    totalUpdates += parsed.updates.size
+                    for (n in parsed.nodes) {
+                        if (carryoverLabels.size >= 12) carryoverLabels.removeFirst()
+                        if (n.label !in carryoverLabels) carryoverLabels.addLast(n.label)
+                    }
+                    for (e in parsed.edges) {
+                        if (e.from.length in 2..50 && e.from !in carryoverLabels) {
+                            if (carryoverLabels.size >= 12) carryoverLabels.removeFirst()
+                            carryoverLabels.addLast(e.from)
+                        }
+                        if (e.to.length in 2..50 && e.to !in carryoverLabels) {
+                            if (carryoverLabels.size >= 12) carryoverLabels.removeFirst()
+                            carryoverLabels.addLast(e.to)
+                        }
+                    }
                 }
             }
+            chunkIndex++
+            if (end >= cleanText.length) break
+            start += step
         }
 
-        if (chunks.isNotEmpty() && successfulChunks == 0) {
+        if (chunkIndex > 0 && successfulChunks == 0) {
             return@withContext GraphEnrichResult(
                 triplesAdded = 0,
                 usedLlm = false,
@@ -684,35 +700,20 @@ object KnowledgeGraphExtractor {
             )
         }
 
-        val dedupedEdges = allEdges.distinctBy {
-            "${it.from.lowercase(Locale.ROOT)}|${it.relation.lowercase(Locale.ROOT)}|${it.to.lowercase(Locale.ROOT)}"
-        }
-        val dedupedUpdates = allUpdates.distinctBy { it.label.lowercase(Locale.ROOT) }
-        val ops = EmergentGraphOps(
-            nodes = allNodes.values.toList(),
-            edges = dedupedEdges,
-            updates = dedupedUpdates
-        )
-        if (!ops.isEmpty()) {
-            val count = KnowledgeGraphStore.getInstance(appCtx).upsertEmergentGraph(
-                sourceUri = sourceUri,
-                ops = ops
-            )
-            if (count > 0) {
-                val modeTag = if (lastEngineTag == "local_llm") "Local AI" else "AI"
-                val summaryMsg = buildString {
-                    if (ops.nodes.isNotEmpty()) append("${ops.nodes.size} nodes · ")
-                    append("${ops.edges.size} $modeTag links")
-                    if (ops.updates.isNotEmpty()) append(" · ${ops.updates.size} updated")
-                }
-                return@withContext GraphEnrichResult(
-                    triplesAdded = count,
-                    usedLlm = true,
-                    message = summaryMsg,
-                    shouldMarkEnriched = true,
-                    llmFailed = false
-                )
+        if (totalChanges > 0) {
+            val modeTag = if (lastEngineTag == "local_llm") "Local AI" else "AI"
+            val summaryMsg = buildString {
+                if (totalNodes > 0) append("$totalNodes nodes · ")
+                append("$totalEdges $modeTag links")
+                if (totalUpdates > 0) append(" · $totalUpdates updated")
             }
+            return@withContext GraphEnrichResult(
+                triplesAdded = totalChanges,
+                usedLlm = true,
+                message = summaryMsg,
+                shouldMarkEnriched = true,
+                llmFailed = false
+            )
         }
 
         GraphEnrichResult(
@@ -738,14 +739,9 @@ object KnowledgeGraphExtractor {
     ): Int = withContext(Dispatchers.Default) {
         val appCtx = context.applicationContext
         val store = KnowledgeGraphStore.getInstance(appCtx)
-        val allEntities = store.getAllEntities(limit = 50_000)
-        val allRelations = store.getAllRelations(limit = 200_000)
-
-        val degreeById = HashMap<String, Int>(allEntities.size)
-        for (rel in allRelations) {
-            degreeById[rel.sourceId] = (degreeById[rel.sourceId] ?: 0) + 1
-            degreeById[rel.targetId] = (degreeById[rel.targetId] ?: 0) + 1
-        }
+        // RAM-efficient: compute degrees in SQLite (zero GraphRelation objects in heap) and cap entities
+        val allEntities = store.getAllEntities(limit = 10_000)
+        val degreeById = store.getEntityDegrees()
 
         val aliasToCanonical = LinkedHashMap<String, String>()
         val byKind = allEntities
@@ -867,6 +863,11 @@ object KnowledgeGraphExtractor {
         val prefs = context.applicationContext.getSharedPreferences(ENRICHED_PREFS, Context.MODE_PRIVATE)
         val saved = prefs.getString(sourceUri, null) ?: return false
         return saved == fingerprint.ifBlank { "v1" }
+    }
+
+    fun wasSourcePreviouslyEnriched(context: Context, sourceUri: String): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(ENRICHED_PREFS, Context.MODE_PRIVATE)
+        return prefs.contains(sourceUri)
     }
 
     fun markSourceEnriched(context: Context, sourceUri: String, fingerprint: String) {

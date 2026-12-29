@@ -326,4 +326,107 @@ class ConnectionGraphAiEngineTest {
         val relations = store.getAllRelations()
         assertTrue(relations.any { it.predicateLabel == "dissolves" && it.relationType == GraphRelationType.RELATES_TO })
     }
+
+    @Test
+    fun computeGraphHealthAndConsolidationCatalog_detectOrphansStubsAndStaleInSqlite() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = KnowledgeGraphStore.getInstance(context)
+        store.clearAll()
+
+        // Create 1 connected rich node, 1 connected stub node (empty summary), and 1 isolated orphan node
+        store.upsertEmergentGraph(
+            sourceUri = "note://study.md",
+            ops = EmergentGraphOps(
+                nodes = listOf(
+                    EmergentNode("Active Recall", "method", "Testing yourself beats rereading for long-term retention.")
+                ),
+                edges = listOf(
+                    // "Spaced Repetition" is auto-created as a stub with empty summary!
+                    EmergentEdge("Active Recall", "pairs with", "Spaced Repetition", "Stronger together")
+                )
+            )
+        )
+        // Isolated orphan node (no edges)
+        store.upsertEmergentGraph(
+            sourceUri = null,
+            ops = EmergentGraphOps(
+                nodes = listOf(
+                    EmergentNode("Isolated Idea", "spark", "An unlinked thought waiting to be connected.")
+                )
+            )
+        )
+
+        val health = store.computeGraphHealth(staleThresholdDays = 30)
+        assertTrue(health.totalNodes >= 3)
+        assertTrue(health.orphanCount >= 1)
+        assertTrue(health.sampleOrphans.any { it.label == "Isolated Idea" })
+        assertTrue(health.stubCount >= 1)
+        assertTrue(health.sampleStubs.any { it.label == "Spaced Repetition" })
+        assertEquals(0, health.brokenLinkCount)
+        assertEquals(100, health.freshnessScore)
+
+        val catalog = store.getConsolidationCatalog(limit = 10)
+        assertTrue(catalog.any { it.label == "Isolated Idea" })
+        assertTrue(catalog.any { it.label == "Spaced Repetition" })
+    }
+
+    @Test
+    fun pruneRelationsForSource_replacesOnlyEditedSourceEdgesAndPreservesManualLinks() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = KnowledgeGraphStore.getInstance(context)
+        store.clearAll()
+
+        store.upsertEmergentGraph(
+            sourceUri = "note://draft.md",
+            ops = EmergentGraphOps(
+                nodes = listOf(
+                    EmergentNode("Idea A", "thought", "First idea summary here."),
+                    EmergentNode("Idea B", "thought", "Second idea summary here.")
+                ),
+                edges = listOf(
+                    EmergentEdge("Idea A", "inspires", "Idea B", "From draft v1")
+                )
+            )
+        )
+        val entities = store.getAllEntities()
+        val idA = entities.first { it.label == "Idea A" }.id
+        val idB = entities.first { it.label == "Idea B" }.id
+        // Add a manual link (source_uri = "")
+        store.upsertManualRelation(idA, idB, GraphRelationType.SUPPORTS, "Manual link")
+
+        val pruned = store.pruneRelationsForSource("note://draft.md")
+        assertTrue(pruned >= 1)
+
+        val remaining = store.getAllRelations()
+        // AI edge from draft.md was removed, manual edge remains intact
+        assertTrue(remaining.none { it.sourceUri == "note://draft.md" })
+        assertTrue(remaining.any { it.sourceId == idA && it.targetId == idB && it.relationType == GraphRelationType.SUPPORTS })
+    }
+
+    @Test
+    fun queryRelevantEntitiesForBrainMap_respectsLimitAndExcludesSelf() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val store = KnowledgeGraphStore.getInstance(context)
+        store.clearAll()
+
+        store.upsertEmergentGraph(
+            sourceUri = null,
+            ops = EmergentGraphOps(
+                nodes = listOf(
+                    EmergentNode("Constitutional Federalism", "concept", "Division of powers in India."),
+                    EmergentNode("Coffee Brewing", "hobby", "Pour-over grind size notes."),
+                    EmergentNode("Sarkaria Report", "document", "Centre-state relations commission.")
+                )
+            )
+        )
+
+        val hits = store.queryRelevantEntitiesForBrainMap(
+            excludeId = "node://coffee brewing",
+            tokens = listOf("federalism", "sarkaria"),
+            limit = 2
+        )
+        assertEquals(2, hits.size)
+        assertTrue(hits.none { it.label == "Coffee Brewing" })
+        assertTrue(hits.any { it.label == "Constitutional Federalism" })
+    }
 }

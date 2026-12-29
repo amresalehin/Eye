@@ -279,6 +279,7 @@ internal fun EpisodicAndSuggestionsSheet(
     nodeById: Map<String, VisualGraphNode>,
     isDiscovering: Boolean,
     resynthesizingEpisodeId: String?,
+    graphHealth: GraphHealthReport? = null,
     onRunDiscovery: () -> Unit,
     onResynthesizeEpisode: (String) -> Unit,
     onAccept: (SuggestedGraphLink, GraphRelationType) -> Unit,
@@ -369,6 +370,56 @@ internal fun EpisodicAndSuggestionsSheet(
                     modifier = Modifier.fillMaxWidth().height(2.dp),
                     color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+
+            if (graphHealth != null && graphHealth.totalNodes > 0) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Health ${graphHealth.freshnessScore}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${graphHealth.orphanCount} isolated",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${graphHealth.stubCount} gaps",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (graphHealth.staleCount > 0) {
+                            Text(
+                                text = "${graphHealth.staleCount} stale",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (graphHealth.brokenLinkCount > 0) {
+                            Text(
+                                text = "${graphHealth.brokenLinkCount} broken",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
             }
 
             // Segmented Tabs

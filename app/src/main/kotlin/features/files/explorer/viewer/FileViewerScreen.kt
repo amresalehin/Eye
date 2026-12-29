@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.amresalehin.emre.files.rclone.RcloneEngine
+import com.amresalehin.emre.files.telegram.TelegramDriveFileUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -123,7 +124,7 @@ fun FileViewerScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val entry = request.entry
-    val isRclonePreviewCache = remember(entry.path) { RcloneEngine.isPreviewCachePath(context, entry.path) }
+    val isRclonePreviewCache = remember(entry.path) { RcloneEngine.isPreviewCachePath(context, entry.path) || TelegramDriveFileUtils.isPreviewCachePath(context, entry.path) }
     var activeMode by remember(request) { mutableStateOf(request.mode) }
 
     val openExternal: () -> Unit = {

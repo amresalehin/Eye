@@ -1,0 +1,269 @@
+package com.amresalehin.emre.files.telegram
+
+import android.content.Context
+import android.webkit.MimeTypeMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.log10
+import kotlin.math.pow
+
+/**
+ * Scoped storage paths, >2 GB file split/merge utilities, caption tag parsers,
+ * and formatting helpers for Emre Telegram Drive.
+ *
+ * All cache and TDLib directories are strictly scoped under dedicated subdirectories
+ * so Telegram Drive cache cleanups never touch Emre's AI models, databases, or caches.
+ */
+object TelegramDriveFileUtils {
+    const val MAX_FILE_SIZE = 2000L * 1024L * 1024L // 2,000 MiB safe limit under Telegram 2 GB cap
+    private const val IO_BUFFER_SIZE = 1024 * 1024 // 1 MiB streaming buffer
+
+    data class SplitMetadata(
+        val groupId: String,
+        val partIndex: Int,
+        val totalParts: Int,
+        val originalName: String
+    )
+
+    fun scopedTdlibDir(context: Context): File =
+        File(context.applicationContext.filesDir, "tdlib").apply { mkdirs() }
+
+    fun scopedCacheDir(context: Context): File =
+        File(context.applicationContext.cacheDir, "telegram_drive").apply { mkdirs() }
+
+    fun scopedUploadPartsDir(context: Context): File =
+        File(scopedCacheDir(context), "upload_parts").apply { mkdirs() }
+
+    fun scopedPreviewDir(context: Context): File =
+        File(scopedCacheDir(context), "preview").apply { mkdirs() }
+
+    fun isPreviewCachePath(context: Context, path: String): Boolean {
+        if (path.isBlank()) return false
+        val previewRoot = runCatching { scopedPreviewDir(context).canonicalPath }.getOrNull()
+        val tdlibRoot = runCatching { scopedTdlibDir(context).canonicalPath }.getOrNull()
+        val target = runCatching { File(path).canonicalPath }.getOrNull() ?: return false
+        return (previewRoot != null && target.startsWith(previewRoot)) ||
+            (tdlibRoot != null && target.startsWith(tdlibRoot))
+    }
+
+    suspend fun splitFile(
+        outputDir: File,
+        sourceFile: File,
+        chunkSize: Long = MAX_FILE_SIZE,
+        onProgress: (Float) -> Unit = {}
+    ): List<File> = withContext(Dispatchers.IO) {
+        require(chunkSize > 0L) { "chunkSize must be positive" }
+        outputDir.mkdirs()
+
+        val parts = mutableListOf<File>()
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        val totalSize = sourceFile.length()
+        var totalRead = 0L
+        var lastReported = -1f
+        var fos: FileOutputStream? = null
+
+        try {
+            FileInputStream(sourceFile).use { fis ->
+                var partIndex = 1
+                var bytesInPart = 0L
+                var currentPart = createTempPartFile(outputDir, sourceFile.name, partIndex)
+                fos = FileOutputStream(currentPart)
+                parts.add(currentPart)
+
+                var read = fis.read(buffer)
+                while (read != -1) {
+                    var offset = 0
+                    var remaining = read
+                    while (remaining > 0) {
+                        val spaceLeft = chunkSize - bytesInPart
+                        if (spaceLeft <= 0L) {
+                            fos?.close()
+                            partIndex++
+                            bytesInPart = 0L
+                            currentPart = createTempPartFile(outputDir, sourceFile.name, partIndex)
+                            fos = FileOutputStream(currentPart)
+                            parts.add(currentPart)
+                        }
+                        val toWrite = minOf(remaining.toLong(), chunkSize - bytesInPart).toInt()
+                        fos?.write(buffer, offset, toWrite)
+                        offset += toWrite
+                        remaining -= toWrite
+                        bytesInPart += toWrite
+                    }
+
+                    totalRead += read
+                    if (totalSize > 0L) {
+                        val progress = (totalRead.toFloat() / totalSize.toFloat()).coerceIn(0f, 1f)
+                        if (progress - lastReported >= 0.02f || progress >= 1f) {
+                            onProgress(progress)
+                            lastReported = progress
+                        }
+                    }
+                    yield()
+                    read = fis.read(buffer)
+                }
+            }
+            onProgress(1f)
+            parts
+        } catch (e: Exception) {
+            runCatching { fos?.close() }
+            cleanupParts(parts)
+            throw e
+        } finally {
+            runCatching { fos?.close() }
+        }
+    }
+
+    suspend fun mergeFiles(
+        parts: List<File>,
+        targetFile: File,
+        onProgress: (Float) -> Unit = {}
+    ) = withContext(Dispatchers.IO) {
+        targetFile.parentFile?.mkdirs()
+        val totalSize = parts.sumOf { it.length() }
+        var bytesMerged = 0L
+        var lastReported = -1f
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+
+        FileOutputStream(targetFile).use { fos ->
+            for (part in parts) {
+                FileInputStream(part).use { fis ->
+                    var read = fis.read(buffer)
+                    while (read != -1) {
+                        fos.write(buffer, 0, read)
+                        bytesMerged += read
+                        if (totalSize > 0L) {
+                            val progress = (bytesMerged.toFloat() / totalSize.toFloat()).coerceIn(0f, 1f)
+                            if (progress - lastReported >= 0.02f || progress >= 1f) {
+                                onProgress(progress)
+                                lastReported = progress
+                            }
+                        }
+                        yield()
+                        read = fis.read(buffer)
+                    }
+                }
+            }
+        }
+        onProgress(1f)
+    }
+
+    private fun createTempPartFile(outputDir: File, originalName: String, index: Int): File {
+        val safeName = originalName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        return File(outputDir, "$safeName.${index.toString().padStart(3, '0')}.tdpart")
+    }
+
+    fun generateSplitGroupId(): String = UUID.randomUUID().toString().substring(0, 8)
+
+    fun cleanupParts(parts: List<File>) {
+        parts.forEach { runCatching { if (it.exists()) it.delete() } }
+    }
+
+    fun hasEnoughSpace(context: Context, requiredSize: Long): Boolean {
+        val usable = scopedCacheDir(context).usableSpace
+        return usable > requiredSize + (100L * 1024L * 1024L)
+    }
+
+    fun calculateDirectorySize(directory: File?): Long {
+        if (directory == null || !directory.exists()) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.add(directory)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) stack.add(child) else total += child.length()
+            }
+        }
+        return total
+    }
+
+    fun formatSize(size: Long): String {
+        if (size <= 0L) return "0 B"
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        val digitGroups = (log10(size.toDouble()) / log10(1024.0)).toInt().coerceIn(0, units.lastIndex)
+        val scaled = size / 1024.0.pow(digitGroups.toDouble())
+        return if (digitGroups == 0) {
+            "$size B"
+        } else {
+            String.format(Locale.US, "%.1f %s", scaled, units[digitGroups])
+        }
+    }
+
+    fun getMimeType(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext.isEmpty()) return "application/octet-stream"
+        val fromSystem = runCatching { MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) }.getOrNull()
+        if (!fromSystem.isNullOrBlank()) return fromSystem
+        return when (ext) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "mp4", "m4v" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mp3" -> "audio/mpeg"
+            "ogg", "opus" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            "pdf" -> "application/pdf"
+            "txt", "md", "log" -> "text/plain"
+            "json" -> "application/json"
+            "zip" -> "application/zip"
+            "apk" -> "application/vnd.android.package-archive"
+            else -> "application/octet-stream"
+        }
+    }
+
+    fun parseSplitMetadata(caption: String): SplitMetadata? {
+        if (!caption.contains("[TD_SPLIT|")) return null
+        val block = caption.substringAfter("[TD_SPLIT|").substringBefore("]")
+        val id = block.substringAfter("ID:", "").substringBefore("|")
+        val partInfo = block.substringAfter("PART:", "").substringBefore("|")
+        val partIndex = partInfo.substringBefore("/").toIntOrNull() ?: 0
+        val totalParts = partInfo.substringAfter("/", "1").toIntOrNull() ?: 1
+        val originalName = block.substringAfter("NAME:", "")
+        if (id.isEmpty() || originalName.isEmpty()) return null
+        return SplitMetadata(id, partIndex, totalParts, originalName)
+    }
+
+    fun parseVirtualFolderTag(caption: String): String? {
+        val start = caption.indexOf("[VF:")
+        if (start == -1) return null
+        val end = caption.indexOf(']', start)
+        if (end == -1) return null
+        return caption.substring(start + 4, end).takeIf { it.isNotBlank() }
+    }
+
+    fun cleanEncryptedFileName(fileName: String): String =
+        fileName.replace(Regex("^enc_\\d+_"), "").replace(Regex("^enc_"), "")
+
+    fun buildRenamedCaption(currentCaption: String, newName: String): String {
+        val tagRegex = Regex("\\[(ENC|TD_SPLIT|VF:|ID:|PART:|NAME:).*?\\]")
+        val tags = tagRegex.findAll(currentCaption).map { it.value }.toList()
+        val updatedTags = tags.map { tag ->
+            if (tag.startsWith("[TD_SPLIT|") && tag.contains("NAME:")) {
+                tag.replace(Regex("NAME:.*?(?=\\]|\\|)"), "NAME:$newName")
+            } else {
+                tag
+            }
+        }
+        return if (updatedTags.isNotEmpty()) {
+            if (updatedTags.any { it.startsWith("[TD_SPLIT") }) {
+                updatedTags.joinToString("")
+            } else {
+                "$newName ${updatedTags.joinToString("")}"
+            }
+        } else {
+            newName
+        }
+    }
+}

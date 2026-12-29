@@ -185,3 +185,8 @@
 -keep class com.amresalehin.emre.widgets.EmrePhotoWidgetConfigActivity {
     public <init>();
 }
+
+# TDLib (Telegram Drive)
+-keep class org.drinkless.tdlib.** { *; }
+-keep class org.drinkless.td.** { *; }
+-dontwarn org.drinkless.tdlib.**

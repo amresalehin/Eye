@@ -50,6 +50,7 @@
     <application
         android:name=".EmreApplication"
         android:allowBackup="false"
+        tools:replace="android:allowBackup"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -80,6 +81,10 @@
             android:foregroundServiceType="dataSync" />
         <service
             android:name=".files.rclone.RcloneTransferService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".files.telegram.TelegramTransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
         <service

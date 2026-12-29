@@ -1,0 +1,209 @@
+package com.amresalehin.emre.files.telegram
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * WorkManager background auto-backup worker that scans selected local folders
+ * (MediaStore + recursive non-media files) and uploads new/modified files to Telegram Drive.
+ */
+class TelegramMediaBackupWorker(
+    context: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(context, workerParams) {
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            runCatching { setForeground(createForegroundInfo(0, 0)) }
+
+            val repo = TelegramDriveGraph.get(applicationContext).driveRepository
+            val folders = repo.secureStore.getStringList(TelegramSecureStore.KEY_BACKUP_FOLDERS)
+            if (folders.isEmpty()) return@withContext Result.success()
+
+            val lastBackupTime = inputData.getLong(
+                TelegramSecureStore.KEY_LAST_BACKUP_TIME,
+                repo.secureStore.getLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, 0L)
+            )
+            val newFiles = scanNewFiles(lastBackupTime, folders)
+            if (newFiles.isEmpty()) return@withContext Result.success()
+
+            newFiles.forEachIndexed { index, file ->
+                val current = index + 1
+                val total = newFiles.size
+                setProgress(
+                    workDataOf(
+                        "progress" to (index.toFloat() / total.toFloat()),
+                        "fileName" to file.name,
+                        "current" to current,
+                        "total" to total
+                    )
+                )
+                runCatching { setForeground(createForegroundInfo(current, total)) }
+                repo.uploadFile(file.absolutePath, file.name)
+                delay(1500L)
+            }
+
+            repo.recordBackupCompleted(System.currentTimeMillis())
+            Result.success()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+
+    private fun createForegroundInfo(current: Int, total: Int): ForegroundInfo {
+        createNotificationChannel()
+        val content = if (total > 0) {
+            "Backing up file $current of $total"
+        } else {
+            "Scanning backup folders..."
+        }
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setContentTitle("Emre Telegram Backup")
+            .setContentText(content)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setOngoing(true)
+            .setProgress(total, current, total == 0)
+            .build()
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Telegram Drive Auto Backup",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun scanNewFiles(sinceTimestamp: Long, folders: List<String>): List<File> {
+        val found = linkedMapOf<String, File>()
+
+        // 1. Fast MediaStore scan for gallery/media folders
+        @Suppress("DEPRECATION")
+        val projection = arrayOf(MediaStore.MediaColumns.DATA)
+        val selection = "${MediaStore.MediaColumns.DATE_MODIFIED} > ?"
+        val selectionArgs = arrayOf((sinceTimestamp / 1000L).toString())
+        val uris = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        )
+        uris.forEach { uri ->
+            runCatching {
+                applicationContext.contentResolver.query(uri, projection, selection, selectionArgs, null)?.use { cursor ->
+                    @Suppress("DEPRECATION")
+                    val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                    if (idx >= 0) {
+                        while (cursor.moveToNext()) {
+                            val path = cursor.getString(idx) ?: continue
+                            if (folders.any { path.startsWith(it) }) {
+                                val file = File(path)
+                                if (file.isFile) found[file.absolutePath] = file
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Recursive filesystem scan for non-media documents & nested directories
+        folders.forEach { folderPath ->
+            val root = File(folderPath)
+            if (root.exists() && root.isDirectory) {
+                scanRecursive(root, sinceTimestamp, found)
+            }
+        }
+
+        return found.values.sortedBy { it.lastModified() }
+    }
+
+    private fun scanRecursive(dir: File, sinceTimestamp: Long, out: MutableMap<String, File>) {
+        val children = dir.listFiles() ?: return
+        for (child in children) {
+            if (child.name.startsWith(".")) continue
+            if (child.isDirectory) {
+                scanRecursive(child, sinceTimestamp, out)
+            } else if (child.isFile && child.lastModified() > sinceTimestamp) {
+                out[child.absolutePath] = child
+            }
+        }
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 4102
+        private const val CHANNEL_ID = "emre_telegram_backup"
+    }
+}
+
+object TelegramBackupScheduler {
+    private const val PERIODIC_WORK_NAME = "emre_telegram_media_backup"
+    private const val MANUAL_WORK_NAME = "emre_telegram_manual_backup"
+
+    fun schedulePeriodicBackup(context: Context, enabled: Boolean, wifiOnly: Boolean) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        if (!enabled) {
+            wm.cancelUniqueWork(PERIODIC_WORK_NAME)
+            return
+        }
+        val lastTime = TelegramDriveGraph.get(context).secureStore.getLong(
+            TelegramSecureStore.KEY_LAST_BACKUP_TIME,
+            0L
+        )
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+        val request = PeriodicWorkRequestBuilder<TelegramMediaBackupWorker>(1, TimeUnit.HOURS)
+            .setInputData(Data.Builder().putLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, lastTime).build())
+            .setConstraints(constraints)
+            .build()
+        wm.enqueueUniquePeriodicWork(PERIODIC_WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
+    }
+
+    fun triggerOneTimeBackup(context: Context, wifiOnly: Boolean) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        val lastTime = TelegramDriveGraph.get(context).secureStore.getLong(
+            TelegramSecureStore.KEY_LAST_BACKUP_TIME,
+            0L
+        )
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<TelegramMediaBackupWorker>()
+            .setInputData(Data.Builder().putLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, lastTime).build())
+            .setConstraints(constraints)
+            .build()
+        wm.enqueueUniqueWork(MANUAL_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+}

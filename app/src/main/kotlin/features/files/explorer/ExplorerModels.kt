@@ -23,7 +23,8 @@ enum class FileExplorerToolScreen(val title: String) {
     APP_MANAGER("App Manager"),
     TREE("Tree"),
     CONVERT("Convert"),
-    RCLONE("Rclone")
+    RCLONE("Rclone"),
+    TELEGRAM_DRIVE("Telegram Drive")
 }
 
 enum class FileSortField(val label: String) {

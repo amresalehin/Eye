@@ -119,6 +119,8 @@ import com.amresalehin.emre.core.ui.LocalScreenBackActive
 import com.amresalehin.emre.core.ui.predictiveBackForegroundLayer
 import com.amresalehin.emre.files.rclone.RcloneIcons
 import com.amresalehin.emre.files.rclone.RcloneScreen
+import com.amresalehin.emre.files.telegram.TelegramDriveIcons
+import com.amresalehin.emre.files.telegram.TelegramDriveScreen
 import com.amresalehin.emre.files.disktree.DiskTreeEngine
 import com.amresalehin.emre.files.disktree.DiskTreeScreen
 import com.amresalehin.emre.files.duplicates.DuplicateFinderScreen
@@ -1779,6 +1781,9 @@ fun FilesScreen(
                                     onOpenRclone = {
                                         activeToolScreen = FileExplorerToolScreen.RCLONE
                                     },
+                                    onOpenTelegramDrive = {
+                                        activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                                    },
                                     onOpenBatchOrganizer = onOpenBatchOrganizer,
                                     onOpenDateFixer = onOpenDateFixer,
                                     vaultNoteCount = vaultNoteCount,
@@ -2307,6 +2312,15 @@ fun FilesScreen(
             FileExplorerToolScreen.RCLONE -> {
                 RcloneScreen(
                     localStorageRoot = toolScanRoot,
+                    isVisible = isBackActive,
+                    onOpenMediaInViewer = onOpenMediaInViewer,
+                    onOpenFileInViewer = onOpenFileInViewer,
+                    onMessage = onShowMessage,
+                    onBack = { activeToolScreen = null }
+                )
+            }
+            FileExplorerToolScreen.TELEGRAM_DRIVE -> {
+                TelegramDriveScreen(
                     isVisible = isBackActive,
                     onOpenMediaInViewer = onOpenMediaInViewer,
                     onOpenFileInViewer = onOpenFileInViewer,
@@ -2983,6 +2997,7 @@ private fun FilesRootDashboard(
     onOpenTree: () -> Unit,
     onOpenConvertTool: (String, List<ConvertCategory>) -> Unit,
     onOpenRclone: () -> Unit,
+    onOpenTelegramDrive: () -> Unit,
     onOpenBatchOrganizer: (BatchOrganizerRequest) -> Unit = {},
     onOpenDateFixer: (DateFixerRequest) -> Unit = {},
     vaultNoteCount: Int = 0,
@@ -3246,7 +3261,17 @@ private fun FilesRootDashboard(
                             .weight(1f)
                             .testTag("files_tool_rclone")
                     )
-                    Spacer(Modifier.weight(1f))
+                    CollectionTile(
+                        title = "Telegram Drive",
+                        count = "Unlimited cloud",
+                        icon = TelegramDriveIcons.TelegramLogo,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onOpenTelegramDrive,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("files_tool_telegram_drive")
+                    )
                 }
             }
         }

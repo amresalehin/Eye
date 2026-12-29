@@ -21,8 +21,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
- * Executes Visual Knowledge Graph maintenance tasks: heuristic rebuild, LLM enrichment,
- * entity deduplication, and GLiNER ONNX NER model download/removal.
+ * Executes LLM-only Visual Knowledge Graph build, enrichment, and entity deduplication tasks.
  */
 internal class ConnectionsIndexingRunner(
     private val runnerContext: IndexingRunnerContext
@@ -279,9 +278,9 @@ internal class ConnectionsIndexingRunner(
             llmHits > 0 ->
                 "Enriched $llmHits/${docs.size} · $addedTotal links"
             failedCount > 0 ->
-                "AI failed on $failedCount/${docs.size} · $addedTotal local links"
+                "AI failed on $failedCount/${docs.size} · $addedTotal links"
             else ->
-                "Local pass on ${docs.size} · $addedTotal links"
+                "Processed ${docs.size} docs · $addedTotal links"
         }
         runnerContext.updateState(
             task = TASK_VISUAL_GRAPH,

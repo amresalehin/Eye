@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,9 +67,12 @@ import com.amresalehin.emre.notes.KnowledgeLinkEvents
 import com.amresalehin.emre.notes.KnowledgeUri
 import com.amresalehin.emre.notes.KnowledgeVaultManager
 import com.amresalehin.emre.notes.SidecarTagCodec
+import com.amresalehin.emre.ai.documents.KnowledgeFileWatcher
+import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
 import com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
+import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +83,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.people.ui.IndexingCardAction
 import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
@@ -146,8 +151,11 @@ fun KnowledgeVaultIndexingCard(
     downloadBytes: Long = 0L,
     downloadTotalBytes: Long = 0L,
     downloadError: String? = null,
+    selectedProfile: SemanticModelProfile? = null,
+    onSelectProfile: ((SemanticModelProfile) -> Unit)? = null,
     onDownloadModel: (() -> Unit)? = null,
     onStopDownload: (() -> Unit)? = null,
+    onOpenAiSettings: (() -> Unit)? = null,
     refreshTrigger: Int = 0
 ) {
     val context = LocalContext.current
@@ -179,13 +187,20 @@ fun KnowledgeVaultIndexingCard(
     var showFolderPicker by remember { mutableStateOf(false) }
     var showAddFolderDialog by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf(VaultIndexingSnapshot()) }
+    var localProfile by remember { mutableStateOf(SemanticIndexingSettings.getSelectedProfile(context.applicationContext)) }
+    val activeProfile = selectedProfile ?: localProfile
+    var autoIndexEnabled by remember {
+        mutableStateOf(KnowledgeIndexingSettings.load(context.applicationContext).autoIndexEnabled)
+    }
 
     LaunchedEffect(Unit) {
         KnowledgeLinkEvents.version.collect { refreshTick++ }
     }
 
     // Stage 1 (Instant): discover top-level folders + indexed SQLite count without blocking on recursive storage walk.
-    LaunchedEffect(refreshTick, refreshTrigger, isModelInstalled, isDownloadingModel) {
+    LaunchedEffect(refreshTick, refreshTrigger, isModelInstalled, isDownloadingModel, activeProfile) {
+        autoIndexEnabled = KnowledgeIndexingSettings.load(context.applicationContext).autoIndexEnabled
+        localProfile = SemanticIndexingSettings.getSelectedProfile(context.applicationContext)
         val fastSnapshot = withContext(Dispatchers.IO) {
             runCatching {
                 val appCtx = context.applicationContext
@@ -888,6 +903,154 @@ fun KnowledgeVaultIndexingCard(
                         }
                     }
 
+                    Spacer(Modifier.height(4.dp))
+
+                    // Embedding Model capsule matching SemanticIndexingCard
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Model",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val canSwitchModel = !isTaskActive && !isDownloadingModel && !isClearingIndex
+                                val switchAlpha = if (canSwitchModel) 1f else 0.45f
+                                listOf(
+                                    SemanticModelProfile.FAST to "knowledge_model_pill_fast",
+                                    SemanticModelProfile.ACCURATE_MULTILINGUAL to "knowledge_model_pill_accurate"
+                                ).forEach { (profileOption, tag) ->
+                                    val isActiveOption = activeProfile == profileOption
+                                    Surface(
+                                        onClick = {
+                                            if (canSwitchModel) {
+                                                lastError = null
+                                                if (activeProfile != profileOption) {
+                                                    localProfile = profileOption
+                                                    if (onSelectProfile != null) {
+                                                        onSelectProfile(profileOption)
+                                                    } else {
+                                                        SemanticIndexingSettings.setSelectedProfile(
+                                                            context.applicationContext,
+                                                            profileOption
+                                                        )
+                                                    }
+                                                    refreshTick++
+                                                } else if (!effectiveModelInstalled) {
+                                                    requestModelDownload()
+                                                }
+                                            }
+                                        },
+                                        enabled = canSwitchModel,
+                                        shape = CircleShape,
+                                        color = if (isActiveOption) {
+                                            MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (canSwitchModel) 1f else 0.6f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(38.dp)
+                                            .testTag(tag)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = profileOption.shortLabel,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isActiveOption) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = (if (isActiveOption) {
+                                                        MaterialTheme.colorScheme.inverseOnSurface
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }).copy(alpha = switchAlpha)
+                                                ),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val next = !autoIndexEnabled
+                                autoIndexEnabled = next
+                                KnowledgeIndexingSettings.saveAutoIndexEnabled(context.applicationContext, next)
+                                IndexingForegroundService.markAutoTask(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_KNOWLEDGE,
+                                    next
+                                )
+                                if (next) {
+                                    KnowledgeFileWatcher.start(context.applicationContext)
+                                } else {
+                                    KnowledgeFileWatcher.stop()
+                                }
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("knowledge_auto_index_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Auto-Index",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                        Switch(
+                            checked = autoIndexEnabled,
+                            onCheckedChange = { enabled ->
+                                autoIndexEnabled = enabled
+                                KnowledgeIndexingSettings.saveAutoIndexEnabled(context.applicationContext, enabled)
+                                IndexingForegroundService.markAutoTask(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_KNOWLEDGE,
+                                    enabled
+                                )
+                                if (enabled) {
+                                    KnowledgeFileWatcher.start(context.applicationContext)
+                                } else {
+                                    KnowledgeFileWatcher.stop()
+                                }
+                            }
+                        )
+                    }
+
                     Spacer(Modifier.height(2.dp))
 
                     IndexingCardActionButtonGrid(
@@ -946,6 +1109,16 @@ fun KnowledgeVaultIndexingCard(
                                     testTag = "knowledge_action_clean_sidecars"
                                 )
                             )
+                            if (!effectiveModelInstalled && !isDownloadingModel) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Download",
+                                        leadingIcon = Icons.Default.Download,
+                                        onClick = { requestModelDownload() },
+                                        testTag = "knowledge_action_download"
+                                    )
+                                )
+                            }
                             if (!isTaskActive && (snapshot.indexedDocs > 0 || snapshot.failedDocs > 0)) {
                                 add(
                                     IndexingCardAction(
@@ -955,6 +1128,16 @@ fun KnowledgeVaultIndexingCard(
                                         isDestructive = true,
                                         onClick = { triggerClearIndex() },
                                         testTag = "knowledge_action_clear_index"
+                                    )
+                                )
+                            }
+                            if (onOpenAiSettings != null) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Settings",
+                                        leadingIcon = Icons.Outlined.Settings,
+                                        onClick = onOpenAiSettings,
+                                        testTag = "knowledge_action_settings"
                                     )
                                 )
                             }

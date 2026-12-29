@@ -507,8 +507,11 @@ fun IndexingStatusScreen(
                 downloadBytes = uiState.semantic.downloadBytes,
                 downloadTotalBytes = uiState.semantic.downloadTotalBytes,
                 downloadError = uiState.semantic.error,
+                selectedProfile = uiState.semantic.selectedProfile,
+                onSelectProfile = viewModel::setSemanticModelProfile,
                 onDownloadModel = viewModel::downloadSemanticModel,
                 onStopDownload = viewModel::stopSemanticModelDownload,
+                onOpenAiSettings = onOpenAiSettings,
                 refreshTrigger = manualRefreshTick
             )
 
@@ -517,6 +520,7 @@ fun IndexingStatusScreen(
                 cardBackground = cardBackground,
                 cardBorder = cardBorder,
                 numberFormat = numberFormat,
+                onOpenAiSettings = onOpenAiSettings,
                 refreshTrigger = manualRefreshTick
             )
 

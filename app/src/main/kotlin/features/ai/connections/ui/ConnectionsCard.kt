@@ -13,21 +13,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,7 +44,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
+import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
+import com.amresalehin.emre.core.preferences.AiConfig
+import com.amresalehin.emre.core.preferences.AiFeatureSlot
+import com.amresalehin.emre.core.preferences.PreferencesRepository
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -123,6 +129,7 @@ fun KnowledgeGraphIndexingCard(
     cardBackground: Color,
     cardBorder: BorderStroke,
     numberFormat: NumberFormat,
+    onOpenAiSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     refreshTrigger: Int = 0
 ) {
@@ -136,11 +143,28 @@ fun KnowledgeGraphIndexingCard(
     val allTaskStates by IndexingForegroundService.taskStates.collectAsState()
     val graphTask = allTaskStates[IndexingForegroundService.TASK_VISUAL_GRAPH]
 
+    val aiPrefs = remember(context) { PreferencesRepository.getInstance(context.applicationContext) }
+    val aiConfig by remember(aiPrefs) {
+        aiPrefs.aiConfigFor(AiFeatureSlot.VISUAL_GRAPH)
+    }.collectAsStateWithLifecycle(initialValue = AiConfig())
+    val allProviders by aiPrefs.aiProviders.collectAsStateWithLifecycle(initialValue = emptyList())
+    val featureAssignments by aiPrefs.aiFeatureAssignments.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val configuredProviders = remember(allProviders) {
+        allProviders.filter {
+            it.isConfigured && !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(it.baseUrl)
+        }.distinctBy { it.id }
+    }
+    val selectedProviderId = featureAssignments[AiFeatureSlot.VISUAL_GRAPH] ?: aiConfig.providerId
+
     var expanded by rememberSaveable { mutableStateOf(false) }
     var stats by remember { mutableStateOf(KnowledgeGraphStats(0, 0, emptyMap())) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var lastError by remember { mutableStateOf<String?>(null) }
     var isClearing by remember { mutableStateOf(false) }
+    var isAiReady by remember { mutableStateOf(false) }
+    var autoIndexEnabled by remember {
+        mutableStateOf(GraphAiBehaviorSettings.load(context.applicationContext).autoIndexEnabled)
+    }
 
     val isTaskActive = graphTask?.running == true
     val isPaused = isTaskActive && graphTask?.paused == true
@@ -155,6 +179,14 @@ fun KnowledgeGraphIndexingCard(
             runCatching { kgStore.getGraphStats() }.getOrDefault(stats)
         }
         stats = loadedStats
+        autoIndexEnabled = GraphAiBehaviorSettings.load(context.applicationContext).autoIndexEnabled
+    }
+
+    LaunchedEffect(context, aiConfig, allProviders, featureAssignments, restoreVersion, refreshTrigger) {
+        isAiReady = withContext(Dispatchers.IO) {
+            runCatching { ConnectionGraphAiEngine.isAnyAiAvailable(context.applicationContext) }
+                .getOrDefault(false)
+        }
     }
 
     LaunchedEffect(graphTask?.running, graphTask?.error, graphTask?.stage, graphTask?.currentItemStatus) {
@@ -205,10 +237,6 @@ fun KnowledgeGraphIndexingCard(
 
     fun startRebuildFromVault() {
         startOperation(IndexingForegroundService.VISUAL_GRAPH_MODE_REBUILD)
-    }
-
-    fun startBatchAiEnrich() {
-        startOperation(IndexingForegroundService.VISUAL_GRAPH_MODE_ENRICH)
     }
 
     fun startDeduplicate() {
@@ -268,6 +296,7 @@ fun KnowledgeGraphIndexingCard(
             } else {
                 runModeLabel.ifBlank { "Working…" }
             }
+            !isAiReady && stats.totalEntities == 0 -> "Configure AI model"
             stats.totalEntities > 0 || stats.totalRelations > 0 ->
                 "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
             else -> "Not built yet"
@@ -341,6 +370,7 @@ fun KnowledgeGraphIndexingCard(
                     onClick = {
                         when {
                             isTaskActive -> togglePause()
+                            !isAiReady -> onOpenAiSettings?.invoke()
                             else -> startRebuildFromVault()
                         }
                     },
@@ -406,6 +436,22 @@ fun KnowledgeGraphIndexingCard(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.secondary
+                                    )
+                                )
+                            }
+                            !isAiReady -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Configure AI",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Configure",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 )
                             }
@@ -526,88 +572,131 @@ fun KnowledgeGraphIndexingCard(
                         dismissActionTestTag = "knowledge_graph_error_dismiss_button",
                         dismissIconTestTag = "knowledge_graph_error_dismiss_icon"
                     )
-                    val nonZeroKinds = remember(stats.countsByKind) {
-                        GraphNodeKind.entries.filter { (stats.countsByKind[it] ?: 0) > 0 }
-                    }
-                    if (stats.totalEntities > 0 || stats.totalRelations > 0) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    if (configuredProviders.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Graph",
+                                text = "Model",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             )
-
                             Surface(
-                                shape = RoundedCornerShape(16.dp),
+                                shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(
                                     1.dp,
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
                                 ),
-                                modifier = Modifier.height(34.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                CenteredScrollablePillRow(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(3.dp),
+                                    rowModifier = Modifier.fillMaxHeight(),
+                                    spacing = 4.dp,
+                                    outlinedRow = false
                                 ) {
-                                    Text(
-                                        text = "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links",
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                    )
-                                }
-                            }
-                        }
-
-                        if (nonZeroKinds.isNotEmpty()) {
-                            Spacer(Modifier.height(2.dp))
-                            CenteredScrollablePillRow(
-                                rowModifier = Modifier.testTag("knowledge_graph_kinds_row"),
-                                spacing = 8.dp
-                            ) {
-                                nonZeroKinds.forEach { kind ->
-                                    val count = stats.countsByKind[kind] ?: 0
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                        ),
-                                        modifier = Modifier.height(36.dp)
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                    val providerSwitchEnabled = !isTaskActive && !isClearing
+                                    val providerContentAlpha = if (providerSwitchEnabled) 1f else 0.45f
+                                    configuredProviders.forEach { provider ->
+                                        val selected = provider.id == selectedProviderId
+                                        Surface(
+                                            onClick = {
+                                                scope.launch {
+                                                    try {
+                                                        aiPrefs.setAiFeatureProvider(AiFeatureSlot.VISUAL_GRAPH, provider.id)
+                                                    } catch (_: Exception) {}
+                                                }
+                                            },
+                                            enabled = providerSwitchEnabled,
+                                            shape = CircleShape,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.inverseSurface.copy(alpha = if (providerSwitchEnabled) 1f else 0.6f)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                            modifier = Modifier
+                                                .height(38.dp)
+                                                .widthIn(min = 72.dp, max = 160.dp)
+                                                .testTag("knowledge_graph_provider_${provider.id}")
                                         ) {
-                                            Text(
-                                                text = "${VisualKnowledgeGraphEngine.formatKindLabel(kind)} ${numberFormat.format(count)}",
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontSize = 13.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                ),
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 14.dp)
+                                            ) {
+                                                Text(
+                                                    text = provider.name,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontSize = 13.sp,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = (if (selected) {
+                                                            MaterialTheme.colorScheme.inverseOnSurface
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        }).copy(alpha = providerContentAlpha)
+                                                    ),
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val next = !autoIndexEnabled
+                                autoIndexEnabled = next
+                                GraphAiBehaviorSettings.update(context.applicationContext) {
+                                    it.copy(autoIndexEnabled = next)
+                                }
+                                IndexingForegroundService.markAutoTask(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_VISUAL_GRAPH,
+                                    next
+                                )
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("knowledge_graph_auto_index_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Auto-Index",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        )
+                        Switch(
+                            checked = autoIndexEnabled,
+                            onCheckedChange = { enabled ->
+                                autoIndexEnabled = enabled
+                                GraphAiBehaviorSettings.update(context.applicationContext) {
+                                    it.copy(autoIndexEnabled = enabled)
+                                }
+                                IndexingForegroundService.markAutoTask(
+                                    context.applicationContext,
+                                    IndexingForegroundService.TASK_VISUAL_GRAPH,
+                                    enabled
+                                )
+                            }
+                        )
                     }
 
                     if (!statusMessage.isNullOrBlank()) {
@@ -640,18 +729,9 @@ fun KnowledgeGraphIndexingCard(
                                 IndexingCardAction(
                                     label = if (isCompleted) "Rebuild" else "Build",
                                     leadingIcon = Icons.Outlined.Refresh,
-                                    enabled = !isTaskActive && !isClearing,
+                                    enabled = isAiReady && !isTaskActive && !isClearing,
                                     onClick = { startRebuildFromVault() },
                                     testTag = "knowledge_graph_action_rebuild"
-                                )
-                            )
-                            add(
-                                IndexingCardAction(
-                                    label = "Enrich",
-                                    leadingIcon = Icons.Outlined.AutoAwesome,
-                                    enabled = !isTaskActive && !isClearing,
-                                    onClick = { startBatchAiEnrich() },
-                                    testTag = "knowledge_graph_action_enrich"
                                 )
                             )
                             add(
@@ -678,6 +758,16 @@ fun KnowledgeGraphIndexingCard(
                                     testTag = "knowledge_graph_action_clear"
                                 )
                             )
+                            if (onOpenAiSettings != null) {
+                                add(
+                                    IndexingCardAction(
+                                        label = "Settings",
+                                        leadingIcon = Icons.Outlined.Settings,
+                                        onClick = onOpenAiSettings,
+                                        testTag = "knowledge_graph_action_settings"
+                                    )
+                                )
+                            }
                         }
                     )
                 }

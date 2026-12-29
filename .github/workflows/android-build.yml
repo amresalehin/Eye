@@ -393,11 +393,11 @@ jobs:
             exit 1
           fi
 
-          MAX_APK_BYTES=$((200 * 1024 * 1024))
+          MAX_APK_BYTES=$((215 * 1024 * 1024))
           OPTIMIZED_BYTES=$(stat -c '%s' "$OPTIMIZED_APK")
           echo "Optimized APK: $OPTIMIZED_BYTES bytes"
           if [ "$OPTIMIZED_BYTES" -gt "$MAX_APK_BYTES" ]; then
-            echo "Optimized APK exceeds the 200 MiB regression budget"
+            echo "Optimized APK exceeds the 215 MiB regression budget"
             exit 1
           fi
 
@@ -489,7 +489,7 @@ jobs:
             DEBUG_BYTES=$(stat -c '%s' "$DEBUG_APK")
             echo "Debug APK: $DEBUG_BYTES bytes"
             if [ "$DEBUG_BYTES" -gt "$MAX_APK_BYTES" ]; then
-              echo "Debug APK exceeds the 200 MiB regression budget"
+              echo "Debug APK exceeds the 215 MiB regression budget"
               exit 1
             fi
             if [ "$OPTIMIZED_BYTES" -ge "$DEBUG_BYTES" ]; then

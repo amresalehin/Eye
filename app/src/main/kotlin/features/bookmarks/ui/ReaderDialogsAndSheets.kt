@@ -40,7 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.core.ui.EmreTextField
-import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -92,29 +92,12 @@ internal fun ReaderAppearanceSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 8.dp,
-                        outlinedRow = false
-                    ) {
-                        ReaderThemeOption.entries.forEach { opt ->
-                            val selected = readerPrefs.theme == opt
-                            val displayLabel = if (opt == ReaderThemeOption.SEPIA) "Paper" else opt.label
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                onClick = { onUpdatePrefs { it.copy(theme = opt) } }
-                            ) {
-                                Text(
-                                    text = displayLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
+                    FileToolScrollableChoicePillRow(
+                        options = ReaderThemeOption.entries,
+                        selectedOption = readerPrefs.theme,
+                        labelFor = { opt -> if (opt == ReaderThemeOption.SEPIA) "Paper" else opt.label },
+                        onSelect = { opt -> onUpdatePrefs { it.copy(theme = opt) } }
+                    )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 
@@ -124,28 +107,12 @@ internal fun ReaderAppearanceSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 8.dp,
-                        outlinedRow = false
-                    ) {
-                        ReaderFontOption.entries.forEach { opt ->
-                            val selected = readerPrefs.font == opt
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                onClick = { onUpdatePrefs { it.copy(font = opt) } }
-                            ) {
-                                Text(
-                                    text = opt.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
+                    FileToolScrollableChoicePillRow(
+                        options = ReaderFontOption.entries,
+                        selectedOption = readerPrefs.font,
+                        labelFor = { it.label },
+                        onSelect = { opt -> onUpdatePrefs { it.copy(font = opt) } }
+                    )
                 }
             }
 
@@ -211,28 +178,15 @@ internal fun ReaderAppearanceSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 8.dp,
-                        outlinedRow = false
-                    ) {
-                        listOf("Compact" to 1.35f, "Normal" to 1.55f, "Relaxed" to 1.80f).forEach { (label, mult) ->
-                            val selected = abs(readerPrefs.lineHeightMultiplier - mult) < 0.08f
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                onClick = { onUpdatePrefs { it.copy(lineHeightMultiplier = mult) } }
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
+                    val spacingOptions = listOf("Compact" to 1.35f, "Normal" to 1.55f, "Relaxed" to 1.80f)
+                    FileToolScrollableChoicePillRow(
+                        options = spacingOptions,
+                        selectedOption = spacingOptions.firstOrNull { (_, mult) ->
+                            abs(readerPrefs.lineHeightMultiplier - mult) < 0.08f
+                        },
+                        labelFor = { it.first },
+                        onSelect = { (_, mult) -> onUpdatePrefs { it.copy(lineHeightMultiplier = mult) } }
+                    )
                 }
             }
         }
@@ -264,35 +218,18 @@ internal fun AddHighlightDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CenteredScrollablePillRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    spacing = 6.dp,
-                    outlinedRow = false
-                ) {
-                    listOf(
-                        "yellow" to "Soft",
-                        "green" to "Medium",
-                        "blue" to "Strong",
-                        "pink" to "Framed"
-                    ).forEach { (key, label) ->
-                        val selected = selectedTone == key
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { selectedTone = key }
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
+                val toneOptions = listOf(
+                    "yellow" to "Soft",
+                    "green" to "Medium",
+                    "blue" to "Strong",
+                    "pink" to "Framed"
+                )
+                FileToolScrollableChoicePillRow(
+                    options = toneOptions,
+                    selectedOption = toneOptions.firstOrNull { it.first == selectedTone },
+                    labelFor = { it.second },
+                    onSelect = { selectedTone = it.first }
+                )
                 EmreTextField(
                     value = highlightText,
                     onValueChange = { highlightText = it },

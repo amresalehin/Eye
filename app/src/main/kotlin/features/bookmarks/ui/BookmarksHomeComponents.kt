@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -491,6 +493,64 @@ internal fun BookmarksTopBar(
     }
 }
 
+/**
+ * Shared Emre-Style pill switch track matching [com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow]:
+ * outer bordered CircleShape track (`surfaceContainerLow`), solid `inverseSurface` active pill,
+ * and `Color.Transparent` inactive pills.
+ */
+@Composable
+internal fun BookmarkPillSwitchTrack(
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 40.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f),
+    tonalElevation: androidx.compose.ui.unit.Dp = 0.dp,
+    shadowElevation: androidx.compose.ui.unit.Dp = 0.dp,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        tonalElevation = tonalElevation,
+        shadowElevation = shadowElevation,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+    ) {
+        CenteredScrollablePillRow(
+            modifier = Modifier.fillMaxSize(),
+            rowModifier = Modifier.fillMaxHeight(),
+            spacing = 4.dp,
+            contentPadding = PaddingValues(3.dp),
+            outlinedRow = false,
+            content = content
+        )
+    }
+}
+
+@Composable
+internal fun BookmarkPillSwitchItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+        modifier = modifier.fillMaxHeight()
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        ) {
+            content()
+        }
+    }
+}
+
 @Composable
 internal fun BookmarksFilterPillRow(
     filterPills: List<Pair<String, Int>>,
@@ -500,26 +560,17 @@ internal fun BookmarksFilterPillRow(
     onSelectFilter: (String) -> Unit,
     onSelectTagFilter: (String?) -> Unit
 ) {
-    CenteredScrollablePillRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        spacing = 8.dp,
-        outlinedRow = false
+    BookmarkPillSwitchTrack(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
     ) {
         activeTagFilter?.takeIf { selected ->
             tagFilterPills.none { it.first.equals(selected, ignoreCase = true) }
         }?.let { tag ->
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.inverseSurface,
-                modifier = Modifier
-                    .height(34.dp)
-                    .clip(CircleShape)
-                    .clickable { onSelectTagFilter(null) }
+            BookmarkPillSwitchItem(
+                selected = true,
+                onClick = { onSelectTagFilter(null) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -527,7 +578,9 @@ internal fun BookmarksFilterPillRow(
                         text = tag,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.inverseOnSurface
+                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Icon(
                         imageVector = Icons.Outlined.Close,
@@ -541,16 +594,11 @@ internal fun BookmarksFilterPillRow(
         filterPills.forEach { (label, count) ->
             val displayLabel = if (label.contains('|')) label.substringAfter('|') else label
             val selected = activeFilter == label
-            Surface(
-                shape = CircleShape,
-                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .height(34.dp)
-                    .clip(CircleShape)
-                    .clickable { onSelectFilter(label) }
+            BookmarkPillSwitchItem(
+                selected = selected,
+                onClick = { onSelectFilter(label) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -558,7 +606,9 @@ internal fun BookmarksFilterPillRow(
                         text = displayLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = "$count",
@@ -566,24 +616,21 @@ internal fun BookmarksFilterPillRow(
                         color = if (selected) {
                             MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f)
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                        },
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
         }
         tagFilterPills.forEach { (tag, count) ->
             val selected = activeTagFilter.equals(tag, ignoreCase = true)
-            Surface(
-                shape = CircleShape,
-                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .height(34.dp)
-                    .clip(CircleShape)
-                    .clickable { onSelectTagFilter(if (selected) null else tag) }
+            BookmarkPillSwitchItem(
+                selected = selected,
+                onClick = { onSelectTagFilter(if (selected) null else tag) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -591,13 +638,20 @@ internal fun BookmarksFilterPillRow(
                         text = tag,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = count.toString(),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f)
-                        else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                        },
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

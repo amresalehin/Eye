@@ -106,11 +106,13 @@ internal fun BookmarksOrganizeTab(
             .background(MaterialTheme.colorScheme.background)
             .testTag("bookmarks_organize_screen")
     ) {
-        // Unified Emre floating circular back button + centered title pill + contextual right action
-        Box(
+        // Compact top bar: Back button + inline Emre pill switcher (no redundant "Organize" header)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Surface(
                 shape = CircleShape,
@@ -119,9 +121,7 @@ internal fun BookmarksOrganizeTab(
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .size(44.dp)
+                modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -133,21 +133,55 @@ internal fun BookmarksOrganizeTab(
                 }
             }
 
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            BookmarkPillSwitchTrack(
+                height = 44.dp,
+                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                 tonalElevation = 6.dp,
                 shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.align(Alignment.Center)
+                modifier = Modifier.weight(1f)
             ) {
-                Text(
-                    text = "Organize",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
+                OrganizeSection.entries.forEach { section ->
+                    val selected = selectedSection == section
+                    val countBadge = when (section) {
+                        OrganizeSection.LISTS -> lists.size + smartLists.size
+                        OrganizeSection.HIGHLIGHTS -> allHighlights.size
+                        OrganizeSection.BIN -> trashedClips.size
+                        OrganizeSection.TAGS -> 0
+                    }
+                    BookmarkPillSwitchItem(
+                        selected = selected,
+                        onClick = { onSelectSection(section) },
+                        modifier = Modifier.testTag("bookmarks_organize_pill_${section.name.lowercase(Locale.ROOT)}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = section.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            if (countBadge > 0) {
+                                Text(
+                                    text = countBadge.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (selectedSection == OrganizeSection.BIN && trashedClips.isNotEmpty()) {
@@ -155,9 +189,7 @@ internal fun BookmarksOrganizeTab(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     onClick = onEmptyTrashClick,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .height(40.dp)
+                    modifier = Modifier.height(44.dp)
                 ) {
                     Box(
                         modifier = Modifier.padding(horizontal = 14.dp),
@@ -169,58 +201,6 @@ internal fun BookmarksOrganizeTab(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.error
                         )
-                    }
-                }
-            }
-        }
-
-        // Borderless monochrome section pill bar
-        CenteredScrollablePillRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            spacing = 8.dp,
-            outlinedRow = false
-        ) {
-            OrganizeSection.entries.forEach { section ->
-                val selected = selectedSection == section
-                val countBadge = when (section) {
-                    OrganizeSection.LISTS -> lists.size + smartLists.size
-                    OrganizeSection.HIGHLIGHTS -> allHighlights.size
-                    OrganizeSection.BIN -> trashedClips.size
-                    OrganizeSection.TAGS -> 0
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .clickable { onSelectSection(section) }
-                        .testTag("bookmarks_organize_pill_${section.name.lowercase(Locale.ROOT)}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = section.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                        )
-                        if (countBadge > 0) {
-                            Text(
-                                text = countBadge.toString(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f)
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
                     }
                 }
             }

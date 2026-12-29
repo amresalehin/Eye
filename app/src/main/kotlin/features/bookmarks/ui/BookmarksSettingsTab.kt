@@ -66,7 +66,7 @@ import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiProviderProfile
 import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.core.ui.EmreTextField
-import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import java.util.Locale
 
 @Composable
@@ -175,16 +175,11 @@ internal fun BookmarksSettingsTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SettingsSectionHeader("Search Mode")
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 8.dp,
-                        outlinedRow = false
-                    ) {
+                    BookmarkPillSwitchTrack {
                         BookmarkSearchMode.entries.forEach { mode ->
                             val selected = settings.searchMode == mode
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            BookmarkPillSwitchItem(
+                                selected = selected,
                                 onClick = {
                                     WebClipperEngine.updateSettings(context) { it.copy(searchMode = mode) }
                                 },
@@ -194,12 +189,10 @@ internal fun BookmarksSettingsTab(
                                     text = mode.label,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                        .basicMarquee(iterations = Int.MAX_VALUE)
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
                         }
@@ -221,34 +214,14 @@ internal fun BookmarksSettingsTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SettingsSectionHeader("Duplicate URLs")
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 8.dp,
-                        outlinedRow = false
-                    ) {
-                        DuplicateClipPolicy.entries.forEach { policy ->
-                            val selected = settings.duplicatePolicy == policy
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                onClick = {
-                                    WebClipperEngine.updateSettings(context) { it.copy(duplicatePolicy = policy) }
-                                }
-                            ) {
-                                Text(
-                                    text = policy.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                                        .basicMarquee(iterations = Int.MAX_VALUE)
-                                )
-                            }
+                    FileToolScrollableChoicePillRow(
+                        options = DuplicateClipPolicy.entries,
+                        selectedOption = settings.duplicatePolicy,
+                        labelFor = { it.label },
+                        onSelect = { policy ->
+                            WebClipperEngine.updateSettings(context) { it.copy(duplicatePolicy = policy) }
                         }
-                    }
+                    )
                 }
             }
 

@@ -107,14 +107,8 @@ internal fun BookmarksTagsTab(
     val context = LocalContext.current
     var showTagsSortMenu by remember { mutableStateOf(false) }
     val tagsListState = rememberLazyListState()
-    val showTagsFilterRow = rememberAutoHideFilterRow(
-        listState = tagsListState,
-        enabled = !tagsGridMode,
-        resetKey = Pair(tagsSourceFilter, tagsGridMode)
-    )
-
-    val tagTreeRoots = remember(clips, tagsSourceFilter, tagsSortOrder) {
-        buildBookmarkTagTree(clips, tagsSourceFilter, tagsSortOrder)
+    val tagTreeRoots = remember(clips, tagsSortOrder) {
+        buildBookmarkTagTree(clips, TagSourceFilter.ALL, tagsSortOrder)
     }
     val filteredRoots = remember(tagTreeRoots, tagsTabSearchQuery) {
         filterBookmarkTagTree(tagTreeRoots, tagsTabSearchQuery)
@@ -281,6 +275,16 @@ internal fun BookmarksTagsTab(
                                     }
                                 )
                             }
+                            if (allBranchPaths.isNotEmpty()) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(if (allExpanded) "Collapse all" else "Expand all") },
+                                    onClick = {
+                                        showTagsSortMenu = false
+                                        onExpandedTagPathsChange(if (allExpanded) emptySet() else allBranchPaths)
+                                    }
+                                )
+                            }
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text("Tidy tags") },
@@ -288,77 +292,6 @@ internal fun BookmarksTagsTab(
                                     showTagsSortMenu = false
                                     onTidyTagsClick()
                                 }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Source Filter Pills (All / Custom / AI) + Expand/Collapse All — auto-hides on scroll down
-        AnimatedVisibility(
-            visible = showTagsFilterRow,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            CenteredScrollablePillRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                spacing = 8.dp,
-                outlinedRow = false
-            ) {
-                TagSourceFilter.entries.forEach { filter ->
-                    val selected = tagsSourceFilter == filter
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(CircleShape)
-                            .clickable { onSourceFilterChange(filter) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            if (filter == TagSourceFilter.AI) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-                if (allBranchPaths.isNotEmpty()) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                onExpandedTagPathsChange(if (allExpanded) emptySet() else allBranchPaths)
-                            }
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (allExpanded) "Collapse all" else "Expand all",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

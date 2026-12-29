@@ -45,7 +45,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.core.ui.EmreTextField
-import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 
 @Composable
 internal fun AddBookmarkDialog(
@@ -80,30 +80,12 @@ internal fun AddBookmarkDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CenteredScrollablePillRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    spacing = 6.dp,
-                    outlinedRow = false
-                ) {
-                    listOf("URL", "Note", "Image", "PDF").forEach { tab ->
-                        val selected = captureTab == tab
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { captureTab = tab }
-                        ) {
-                            Text(
-                                text = tab,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = listOf("URL", "Note", "Image", "PDF"),
+                    selectedOption = captureTab,
+                    labelFor = { it },
+                    onSelect = { captureTab = it }
+                )
                 when (captureTab) {
                     "URL" -> {
                         EmreTextField(
@@ -292,38 +274,34 @@ internal fun BookmarksViewAndSortSheet(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 8.dp,
-                        outlinedRow = false
-                    ) {
+                    BookmarkPillSwitchTrack {
                         listOf(
                             Triple(BookmarkLayoutMode.LIST, "List", Icons.Filled.ViewAgenda),
                             Triple(BookmarkLayoutMode.GRID, "Grid", Icons.Filled.GridView),
                             Triple(BookmarkLayoutMode.MOSAIC, "Mosaic", Icons.Outlined.AutoAwesomeMosaic)
                         ).forEach { (modeOption, label, icon) ->
                             val selected = layoutMode == modeOption
-                            Surface(
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            BookmarkPillSwitchItem(
+                                selected = selected,
                                 onClick = { onLayoutModeChange(modeOption) }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = null,
-                                        tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                        tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -482,29 +460,14 @@ internal fun EditBookmarkListDialog(
                 )
                 if (existingLists.isNotEmpty()) {
                     Text("Parent (optional)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 6.dp,
-                        outlinedRow = false
-                    ) {
-                        listOf<Pair<String?, String>>(null to "Root")
-                            .plus(existingLists.map { it.id to WebClipperEngine.formatListDisplayPath(existingLists, it.id) })
-                            .forEach { (id, label) ->
-                                val selected = parentListId == id
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.clip(CircleShape).clickable { parentListId = id }
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                    }
+                    val parentOptions = listOf<Pair<String?, String>>(null to "Root")
+                        .plus(existingLists.map { it.id to WebClipperEngine.formatListDisplayPath(existingLists, it.id) })
+                    FileToolScrollableChoicePillRow(
+                        options = parentOptions,
+                        selectedOption = parentOptions.firstOrNull { it.first == parentListId },
+                        labelFor = { it.second },
+                        onSelect = { parentListId = it.first }
+                    )
                 }
             }
         },
@@ -672,27 +635,12 @@ internal fun EditAutoRuleDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CenteredScrollablePillRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    spacing = 6.dp,
-                    outlinedRow = false
-                ) {
-                    WebClipRuleTrigger.entries.forEach { trig ->
-                        val selected = selectedTrigger == trig
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.clip(CircleShape).clickable { selectedTrigger = trig }
-                        ) {
-                            Text(
-                                text = trig.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = WebClipRuleTrigger.entries,
+                    selectedOption = selectedTrigger,
+                    labelFor = { it.label },
+                    onSelect = { selectedTrigger = it }
+                )
                 EmreTextField(
                     value = urlPattern,
                     onValueChange = { urlPattern = it },
@@ -714,27 +662,19 @@ internal fun EditAutoRuleDialog(
                     label = { Text("Has tag") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                CenteredScrollablePillRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    spacing = 6.dp,
-                    outlinedRow = false
-                ) {
-                    listOf<Pair<String?, String>>(null to "Any type", "link" to "Link", "note" to "Note", "image" to "Image", "pdf" to "PDF").forEach { (typeVal, label) ->
-                        val selected = clipTypeFilter == typeVal
-                        Surface(
-                            shape = CircleShape,
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.clip(CircleShape).clickable { clipTypeFilter = typeVal }
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
+                val typeOptions = listOf<Pair<String?, String>>(
+                    null to "Any type",
+                    "link" to "Link",
+                    "note" to "Note",
+                    "image" to "Image",
+                    "pdf" to "PDF"
+                )
+                FileToolScrollableChoicePillRow(
+                    options = typeOptions,
+                    selectedOption = typeOptions.firstOrNull { it.first == clipTypeFilter },
+                    labelFor = { it.second },
+                    onSelect = { clipTypeFilter = it.first }
+                )
                 EmreTextField(
                     value = tagsText,
                     onValueChange = { tagsText = it },
@@ -743,29 +683,14 @@ internal fun EditAutoRuleDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (existingLists.isNotEmpty()) {
-                    CenteredScrollablePillRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        spacing = 6.dp,
-                        outlinedRow = false
-                    ) {
-                        listOf<Pair<String?, String>>(null to "No list")
-                            .plus(existingLists.map { it.id to WebClipperEngine.formatListDisplayPath(existingLists, it.id) })
-                            .forEach { (id, label) ->
-                                val selected = selectedListId == id
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier.clip(CircleShape).clickable { selectedListId = id }
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                    }
+                    val listOptions = listOf<Pair<String?, String>>(null to "No list")
+                        .plus(existingLists.map { it.id to WebClipperEngine.formatListDisplayPath(existingLists, it.id) })
+                    FileToolScrollableChoicePillRow(
+                        options = listOptions,
+                        selectedOption = listOptions.firstOrNull { it.first == selectedListId },
+                        labelFor = { it.second },
+                        onSelect = { selectedListId = it.first }
+                    )
                 }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

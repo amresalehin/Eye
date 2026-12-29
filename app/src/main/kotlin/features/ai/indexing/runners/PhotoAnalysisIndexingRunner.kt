@@ -113,6 +113,7 @@ internal class PhotoAnalysisIndexingRunner(
                     if (isOnDeviceAiVlm) {
                         runnerContext.awaitThermalCooldown(task = TASK_AI, delayMs = 10_000L)
                     }
+                    runnerContext.awaitMemoryHeadroom(TASK_AI)
                     currentCoroutineContext().ensureActive()
                     val itemName = item.name.ifBlank { item.uri.substringAfterLast('/') }
                     if (index == 0) {
@@ -161,9 +162,10 @@ internal class PhotoAnalysisIndexingRunner(
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
+                        if (e is CancellationException) throw e
                         failedCount++
-                        val errMsg = e.message ?: "AI analysis failed"
+                        val errMsg = e.message ?: e.javaClass.simpleName
                         lastError = errMsg
                         withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) { aiStore.markFailed(item.uri, config.modelId, errMsg) }
                     }

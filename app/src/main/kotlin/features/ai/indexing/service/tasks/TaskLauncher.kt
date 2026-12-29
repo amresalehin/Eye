@@ -22,10 +22,24 @@ internal class IndexingServiceTaskLauncher(
         val title = IndexingNotificationController.taskDisplayName(taskKey)
         val initialNotification = runtime.notificationController.buildAggregateNotificationOrNull()
             ?: runtime.notificationController.buildNotification(title, "Starting…", 0, 0, paused = false)
+        val hadActiveJobs = synchronized(runtime.jobLock) { runtime.taskJobs.values.any { it.isActive } }
         try {
             runtime.startForegroundCompat(initialNotification)
         } catch (e: Throwable) {
             Log.w(IndexingServiceRuntimeState.TAG, "startForeground rejected for $action: ${e.message}", e)
+            if (!hadActiveJobs) {
+                if (taskKey in IndexingStateStore.RESUMABLE_TASKS) {
+                    IndexingResumeWorker.enqueue(runtime.appContext, listOf(taskKey))
+                }
+                runtime.updateState(
+                    task = taskKey,
+                    running = false,
+                    paused = false,
+                    error = "Deferred until app is in foreground"
+                )
+                runtime.stopServiceIfIdle()
+                return Service.START_NOT_STICKY
+            }
         }
 
         // Allow different indexers to run concurrently; guard only against duplicate launches of the same task slot.
@@ -65,12 +79,19 @@ internal class IndexingServiceTaskLauncher(
                 throw cancelled
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
+                if (e is OutOfMemoryError) {
+                    runtime.releaseIdleNativeSessions()
+                }
                 Log.e(IndexingServiceRuntimeState.TAG, "Task $taskKey failed", e)
                 runtime.updateState(
                     task = taskKey,
                     running = false,
                     paused = false,
-                    error = e.localizedMessage ?: e.javaClass.simpleName
+                    error = if (e is OutOfMemoryError) {
+                        "Low memory — released caches, tap Resume to continue"
+                    } else {
+                        e.localizedMessage ?: e.javaClass.simpleName
+                    }
                 )
             } finally {
                 val selfJob = coroutineContext[Job]

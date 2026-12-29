@@ -15,6 +15,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
 import java.io.File
 import com.amresalehin.emre.ai.connections.KnowledgeGraphExtractor
 import com.amresalehin.emre.ai.research.ResearchContentChunker
@@ -55,11 +58,12 @@ internal object UnifiedKnowledgeFileIndexer {
         if (!rootDir.exists() || !rootDir.isDirectory) return 0
         val appCtx = context.applicationContext
         val tuning = KnowledgeIndexingSettings.load(appCtx)
-        val effectiveMaxFiles = maxFilesPerPass ?: tuning.maxFilesPerPass
+        val rawMaxFiles = maxFilesPerPass ?: tuning.maxFilesPerPass
+        val effectiveMaxFiles = if (rawMaxFiles <= 0) Int.MAX_VALUE else rawMaxFiles
         val effectiveIgnored = tuning.effectiveIgnoredDirectories
         val effectiveExtensions = tuning.effectiveExtensions
         val maxFileSizeBytes = tuning.maxFileSizeBytes
-        val maxChunksPerFile = tuning.maxChunksPerFile
+        val maxChunksPerFile = if (tuning.maxChunksPerFile <= 0) Int.MAX_VALUE else tuning.maxChunksPerFile
 
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
@@ -95,7 +99,8 @@ internal object UnifiedKnowledgeFileIndexer {
                     continue
                 }
                 val ext = SidecarTagCodec.extractFileExtension(child.name)
-                if (ext !in effectiveExtensions || child.length() !in 1L..maxFileSizeBytes) {
+                val fileLen = child.length()
+                if (ext !in effectiveExtensions || fileLen <= 0L || (maxFileSizeBytes > 0L && fileLen > maxFileSizeBytes)) {
                     continue
                 }
                 if (seenPaths != null && !seenPaths.add(child.absolutePath)) {
@@ -185,7 +190,7 @@ internal object UnifiedKnowledgeFileIndexer {
             parentTagCache = null,
             effectiveExtensions = effectiveExts,
             maxFileSizeBytes = effectiveMaxBytes,
-            maxChunksPerFile = tuning.maxChunksPerFile,
+            maxChunksPerFile = if (tuning.maxChunksPerFile <= 0) Int.MAX_VALUE else tuning.maxChunksPerFile,
             chunkWordLimitOverride = tuning.chunkWordLimit,
             chunkWordOverlapOverride = tuning.chunkWordOverlap,
             forceAudioTranscription = forceAudioTranscription,
@@ -274,15 +279,19 @@ internal object UnifiedKnowledgeFileIndexer {
         // Scanned-PDF OCR fallback when embedded PDF text streams are empty or near-empty.
         if (ext == "pdf") {
             if (extractedText.trim().length < PdfOcrExtractor.MIN_EMBEDDED_TEXT_CHARS) {
-                val ocrText = PdfOcrExtractor.extractTextFromScannedPdf(appCtx, file)
+                val ocrText = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                    runCatching { PdfOcrExtractor.extractTextFromScannedPdf(appCtx, file) }.getOrDefault("")
+                }
                 if (ocrText.isNotBlank()) {
                     extractedText = if (extractedText.isBlank()) ocrText else "$extractedText\n\n$ocrText"
                 }
             }
             // Optional on-device VLM captioning for PDF pages containing charts, diagrams, or figures
-            val visualCaptions = runCatching {
-                PdfOcrExtractor.extractVisualDiagramCaptions(appCtx, file, maxPages = 3)
-            }.getOrDefault("")
+            val visualCaptions = UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                runCatching {
+                    PdfOcrExtractor.extractVisualDiagramCaptions(appCtx, file, maxPages = PdfOcrExtractor.DEFAULT_MAX_PAGES)
+                }.getOrDefault("")
+            }
             if (visualCaptions.isNotBlank()) {
                 extractedText = if (extractedText.isBlank()) visualCaptions else "$extractedText\n\n$visualCaptions"
             }
@@ -368,8 +377,10 @@ internal object UnifiedKnowledgeFileIndexer {
         val batchResult = if (missingTexts.isEmpty()) {
             Result.success(emptyList<FloatArray?>())
         } else {
-            runCatching {
-                MediaKnowledgeEmbedder.embedBatch(appCtx, missingTexts, profile, batchSize = 8)
+            UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                runCatching {
+                    MediaKnowledgeEmbedder.embedBatch(appCtx, missingTexts, profile, batchSize = 8)
+                }
             }
         }
         val embeddedMissing = batchResult.getOrNull()

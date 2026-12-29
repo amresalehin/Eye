@@ -50,6 +50,7 @@ internal class KnowledgeIndexingRunner(
                     currentCoroutineContext().ensureActive()
                     runnerContext.awaitResume(TASK_KNOWLEDGE)
                     runnerContext.awaitThermalCooldown(task = TASK_KNOWLEDGE, delayMs = 10_000L)
+                    runnerContext.awaitMemoryHeadroom(TASK_KNOWLEDGE)
                     runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
                 },
                 onProgressWithFailures = { processed, total, failed, currentName ->
@@ -74,6 +75,11 @@ internal class KnowledgeIndexingRunner(
         } catch (e: Throwable) {
             Log.w(TAG, "Knowledge indexing failed: ${e.message}", e)
             e.message?.takeIf { it.isNotBlank() } ?: "Knowledge indexing failed"
+        } finally {
+            runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
+            runCatching { com.amresalehin.emre.ai.speech.NemoOnnxAsrEngine.close() }
+            runCatching { com.amresalehin.emre.ai.ocr.MlKitOcr.close() }
+            runCatching { UnifiedKnowledgeIndexer.clearFastFingerprintCache() }
         }
     }
 

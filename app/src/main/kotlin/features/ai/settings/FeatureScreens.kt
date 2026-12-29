@@ -1901,7 +1901,7 @@ internal fun AiKnowledgeIndexingScreen(
                     valueRange = KnowledgeIndexingSettings.MIN_CHUNK_WORD_OVERLAP.toFloat()..KnowledgeIndexingSettings.MAX_CHUNK_WORD_OVERLAP.toFloat()
                 )
 
-                Text("Max File Size · $maxFileSizeMb MB", style = MaterialTheme.typography.bodySmall)
+                Text(if (maxFileSizeMb <= 0) "Max File Size · Unlimited" else "Max File Size · $maxFileSizeMb MB", style = MaterialTheme.typography.bodySmall)
                 Slider(
                     value = maxFileSizeMb.toFloat(),
                     onValueChange = {
@@ -1914,7 +1914,7 @@ internal fun AiKnowledgeIndexingScreen(
                     valueRange = KnowledgeIndexingSettings.MIN_FILE_SIZE_MB.toFloat()..KnowledgeIndexingSettings.MAX_FILE_SIZE_MB.toFloat()
                 )
 
-                Text("Chunks Per File · $maxChunks", style = MaterialTheme.typography.bodySmall)
+                Text(if (maxChunks <= 0) "Chunks Per File · Unlimited" else "Chunks Per File · $maxChunks", style = MaterialTheme.typography.bodySmall)
                 Slider(
                     value = maxChunks.toFloat(),
                     onValueChange = {
@@ -1927,7 +1927,7 @@ internal fun AiKnowledgeIndexingScreen(
                     valueRange = KnowledgeIndexingSettings.MIN_CHUNKS_PER_FILE.toFloat()..KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE.toFloat()
                 )
 
-                Text("Files Per Pass · $maxFilesPerPass", style = MaterialTheme.typography.bodySmall)
+                Text(if (maxFilesPerPass <= 0) "Files Per Pass · Unlimited" else "Files Per Pass · $maxFilesPerPass", style = MaterialTheme.typography.bodySmall)
                 Slider(
                     value = maxFilesPerPass.toFloat(),
                     onValueChange = {

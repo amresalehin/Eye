@@ -145,21 +145,42 @@ internal class OcrIndexingRunner(
                 runnerContext.awaitResume(TASK_OCR)
                 currentCoroutineContext().ensureActive()
                 runnerContext.awaitThermalCooldown(task = TASK_OCR, delayMs = 10_000L)
+                runnerContext.awaitMemoryHeadroom(TASK_OCR)
 
                 attempted++
                 var itemSucceeded = false
                 try {
                     val mediaUri = Uri.parse(item.uri)
                     val results = if (item.isVideo) {
-                        VideoOcrRecognizer.recognizeVideo(
-                            context = appCtx,
-                            uri = mediaUri,
-                            durationMillis = item.durationMillis,
-                            engineId = selectedEngineId,
-                            languageCodes = selectedCodes,
-                            tesseractModel = model,
-                            vlmOcrModel = vlmOcrModel
-                        )
+                        if (isVlmOcr) {
+                            UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                    VideoOcrRecognizer.recognizeVideo(
+                                        context = appCtx,
+                                        uri = mediaUri,
+                                        durationMillis = item.durationMillis,
+                                        engineId = selectedEngineId,
+                                        languageCodes = selectedCodes,
+                                        tesseractModel = model,
+                                        vlmOcrModel = vlmOcrModel
+                                    )
+                                }
+                            }
+                        } else {
+                            UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                    VideoOcrRecognizer.recognizeVideo(
+                                        context = appCtx,
+                                        uri = mediaUri,
+                                        durationMillis = item.durationMillis,
+                                        engineId = selectedEngineId,
+                                        languageCodes = selectedCodes,
+                                        tesseractModel = model,
+                                        vlmOcrModel = vlmOcrModel
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         when {
                             isVlmOcr -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
@@ -201,13 +222,17 @@ internal class OcrIndexingRunner(
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     if (e is CancellationException) throw e
+                    if (e is OutOfMemoryError) {
+                        runCatching { PpOcrV5Engine.close() }
+                        runCatching { MlKitOcr.close() }
+                    }
                     failedCount++
-                    lastFailureMessage = e.localizedMessage ?: e.message ?: lastFailureMessage
-                    runCatching { Log.w(TAG, "Suppressed exception: ${e.message}", e) }
+                    lastFailureMessage = e.localizedMessage ?: e.message ?: e.javaClass.simpleName
+                    runCatching { Log.w(TAG, "OCR item failed: ${e.message}", e) }
                     runCatching {
-                        saveFailedResults(appCtx, Uri.parse(item.uri), selectedCodes, selectedEngineId, selectedModelId, e.message)
+                        saveFailedResults(appCtx, Uri.parse(item.uri), selectedCodes, selectedEngineId, selectedModelId, lastFailureMessage)
                     }
                 }
 
@@ -225,6 +250,9 @@ internal class OcrIndexingRunner(
         } finally {
             if (isVlmOcr) {
                 runnerContext.releaseNativeVlmUser()
+            }
+            if (isPpOcr) {
+                runCatching { PpOcrV5Engine.close() }
             }
             if (isMlKit) {
                 runCatching { MlKitOcr.close() }

@@ -55,10 +55,14 @@ data class KnowledgeIndexingConfig(
         }
 
     val maxFileSizeBytes: Long
-        get() = maxFileSizeMb.coerceIn(
-            KnowledgeIndexingSettings.MIN_FILE_SIZE_MB,
-            KnowledgeIndexingSettings.MAX_FILE_SIZE_MB
-        ).toLong() * 1024L * 1024L
+        get() = if (maxFileSizeMb <= 0) {
+            Long.MAX_VALUE
+        } else {
+            maxFileSizeMb.coerceIn(
+                1,
+                KnowledgeIndexingSettings.MAX_FILE_SIZE_MB
+            ).toLong() * 1024L * 1024L
+        }
 
     val effectiveExtensions: Set<String>
         get() = customExtensions?.takeIf { it.isNotEmpty() } ?: UnifiedKnowledgeIndexer.INDEXABLE_EXTENSIONS
@@ -111,12 +115,12 @@ object KnowledgeIndexingSettings {
     val QA_AGENT_ITERATION_PRESETS = listOf(4, 8, 16, 32, 64)
     val QA_PRIVACY_POLICY_OPTIONS = listOf("STRICT", "BALANCED", "PERMISSIVE")
 
-    const val MIN_FILE_SIZE_MB = 1
-    const val DEFAULT_MAX_FILE_SIZE_MB = 15
+    const val MIN_FILE_SIZE_MB = 0
+    const val DEFAULT_MAX_FILE_SIZE_MB = 0
     const val MAX_FILE_SIZE_MB = 500
 
-    const val MIN_CHUNKS_PER_FILE = 8
-    const val DEFAULT_MAX_CHUNKS_PER_FILE = UnifiedKnowledgeIndexer.MAX_CHUNKS_PER_FILE
+    const val MIN_CHUNKS_PER_FILE = 0
+    const val DEFAULT_MAX_CHUNKS_PER_FILE = 0
     const val MAX_CHUNKS_PER_FILE = 4096
 
     const val DEFAULT_CHUNK_WORD_LIMIT_AUTO = 0
@@ -125,8 +129,8 @@ object KnowledgeIndexingSettings {
     const val DEFAULT_CHUNK_WORD_OVERLAP = 35
     const val MAX_CHUNK_WORD_OVERLAP = 400
 
-    const val MIN_FILES_PER_PASS = 50
-    const val DEFAULT_MAX_FILES_PER_PASS = 2000
+    const val MIN_FILES_PER_PASS = 0
+    const val DEFAULT_MAX_FILES_PER_PASS = 0
     const val MAX_FILES_PER_PASS = 50000
 
     const val DEFAULT_QA_CONTEXT_WINDOW_AUTO = 0

@@ -1,8 +1,10 @@
 package com.amresalehin.emre.ai.indexing.service
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import coil.Coil
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.catalog.MediaRepository
 import com.amresalehin.emre.core.preferences.PreferencesRepository
@@ -163,5 +165,35 @@ interface IndexingRunnerContext {
         if (notifiedStart) {
             onCooldownEnd()
         }
+    }
+
+    /**
+     * Dynamic memory-pressure relief without artificial item caps:
+     * When Android reports lowMemory or JVM heap usage exceeds 85%, trims image/embedding caches
+     * and yields briefly so GC can reclaim pixel/tensor buffers before the next heavy allocation.
+     */
+    suspend fun awaitMemoryHeadroom(task: String) {
+        val rt = Runtime.getRuntime()
+        val maxMem = rt.maxMemory().coerceAtLeast(1L)
+        val usedMem = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+        val heapRatio = usedMem.toDouble() / maxMem.toDouble()
+        val sysLowMemory = runCatching {
+            val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val info = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(info)
+                info.lowMemory
+            } else false
+        }.getOrDefault(false)
+
+        if (heapRatio < 0.85 && !sysLowMemory) return
+        currentCoroutineContext().ensureActive()
+        awaitResume(task, waitForUiIdle = false)
+        runCatching { Coil.imageLoader(appContext).memoryCache?.clear() }
+        runCatching { com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore.trimCacheIfInitialized() }
+        runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.trimCacheIfInitialized() }
+        runCatching { com.amresalehin.emre.people.data.FaceThumbnailFetcher.clearMetadataCache() }
+        delay(250L)
+        currentCoroutineContext().ensureActive()
     }
 }

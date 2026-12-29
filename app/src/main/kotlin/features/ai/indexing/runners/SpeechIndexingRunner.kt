@@ -131,60 +131,71 @@ internal class SpeechIndexingRunner(
         var failedCount = 0
         val failedPaths = mutableSetOf<String>()
 
-        targetFiles.forEachIndexed { index, file ->
-            runnerContext.awaitResume(TASK_SPEECH)
-            currentCoroutineContext().ensureActive()
-            runnerContext.awaitThermalCooldown(task = TASK_SPEECH, delayMs = 10_000L)
-            try {
-                val inVault = UnifiedKnowledgeIndexer.isPathInsideRoot(file.absolutePath, vaultRoot.absolutePath)
-                val outcome = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                    UiResponsivenessCoordinator.withBackgroundPriority {
-                        UnifiedKnowledgeIndexer.indexSingleFileOutcome(
-                            context = appCtx,
-                            file = file,
-                            isVaultRoot = inVault,
-                            forceAudioTranscription = true,
-                            rescanAll = rescanAll || retryFailedOnly
-                        )
+        try {
+            targetFiles.forEachIndexed { index, file ->
+                runnerContext.awaitResume(TASK_SPEECH)
+                currentCoroutineContext().ensureActive()
+                runnerContext.awaitThermalCooldown(task = TASK_SPEECH, delayMs = 10_000L)
+                runnerContext.awaitMemoryHeadroom(TASK_SPEECH)
+                try {
+                    val inVault = UnifiedKnowledgeIndexer.isPathInsideRoot(file.absolutePath, vaultRoot.absolutePath)
+                    val outcome = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                        UiResponsivenessCoordinator.withBackgroundPriority {
+                            UnifiedKnowledgeIndexer.indexSingleFileOutcome(
+                                context = appCtx,
+                                file = file,
+                                isVaultRoot = inVault,
+                                forceAudioTranscription = true,
+                                rescanAll = rescanAll || retryFailedOnly
+                            )
+                        }
                     }
-                }
-                when (outcome) {
-                    UnifiedKnowledgeIndexer.FileIndexOutcome.INDEXED -> indexed++
-                    UnifiedKnowledgeIndexer.FileIndexOutcome.SKIPPED_UNCHANGED -> skipped++
-                    UnifiedKnowledgeIndexer.FileIndexOutcome.FAILED -> {
-                        failedCount++
-                        failedPaths += file.absolutePath
+                    when (outcome) {
+                        UnifiedKnowledgeIndexer.FileIndexOutcome.INDEXED -> indexed++
+                        UnifiedKnowledgeIndexer.FileIndexOutcome.SKIPPED_UNCHANGED -> skipped++
+                        UnifiedKnowledgeIndexer.FileIndexOutcome.FAILED -> {
+                            failedCount++
+                            failedPaths += file.absolutePath
+                        }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    if (error is OutOfMemoryError) {
+                        runCatching { com.amresalehin.emre.ai.speech.NemoOnnxAsrEngine.close() }
+                        runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
+                    }
+                    failedCount++
+                    failedPaths += file.absolutePath
+                    Log.w(TAG, "Speech transcription failed for ${file.name}: ${error.message}", error)
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                failedCount++
-                failedPaths += file.absolutePath
-                Log.w(TAG, "Speech transcription failed for ${file.name}: ${error.message}", error)
-            }
 
-            val processed = index + 1
-            runnerContext.updateState(
-                task = TASK_SPEECH,
-                running = true,
-                paused = runnerContext.isPaused(TASK_SPEECH),
-                processed = processed,
-                total = targetFiles.size,
-                failed = failedCount,
-                stage = "Transcribing",
-                currentItemName = file.name
-            )
-            runnerContext.refreshWakeLockLease()
-            runnerContext.postProgress(
-                TASK_SPEECH,
-                "Speech",
-                "$processed / ${targetFiles.size}",
-                processed,
-                targetFiles.size,
-                force = processed == targetFiles.size
-            )
-            yield()
+                val processed = index + 1
+                runnerContext.updateState(
+                    task = TASK_SPEECH,
+                    running = true,
+                    paused = runnerContext.isPaused(TASK_SPEECH),
+                    processed = processed,
+                    total = targetFiles.size,
+                    failed = failedCount,
+                    stage = "Transcribing",
+                    currentItemName = file.name
+                )
+                runnerContext.refreshWakeLockLease()
+                runnerContext.postProgress(
+                    TASK_SPEECH,
+                    "Speech",
+                    "$processed / ${targetFiles.size}",
+                    processed,
+                    targetFiles.size,
+                    force = processed == targetFiles.size
+                )
+                yield()
+            }
+        } finally {
+            runCatching { com.amresalehin.emre.ai.speech.NemoOnnxAsrEngine.close() }
+            runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
         }
 
         if (indexed > 0) {

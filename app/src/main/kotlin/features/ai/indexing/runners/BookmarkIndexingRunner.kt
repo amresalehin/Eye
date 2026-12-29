@@ -75,7 +75,15 @@ internal class BookmarkIndexingRunner(
                     error = null
                 )
             }
-            val outcome = WebClipperEngine.enrichClipWithAiDetailed(appCtx, clip)
+            runnerContext.awaitThermalCooldown(task = TASK_BOOKMARKS, delayMs = 10_000L)
+            runnerContext.awaitMemoryHeadroom(TASK_BOOKMARKS)
+            val outcome = try {
+                WebClipperEngine.enrichClipWithAiDetailed(appCtx, clip)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                WebClipperEngine.AiEnrichmentOutcome.Failure(t.message ?: t.javaClass.simpleName)
+            }
             if (outcome is WebClipperEngine.AiEnrichmentOutcome.Failure) {
                 failed++
                 lastFailureReason = outcome.reason

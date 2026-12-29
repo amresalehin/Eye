@@ -222,9 +222,13 @@ class EmreApplication : Application() {
                     com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.trimCacheIfInitialized()
                     com.amresalehin.emre.files.explorer.FileExplorerEngine.trimMemoryCache()
                     if (level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+                        runCatching { com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.clearFastFingerprintCache() }
                         CoroutineScope(Dispatchers.IO).launch {
                             runCatching { com.amresalehin.emre.ai.embeddings.ClipOnnxEngine.closeAll() }
                             runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
+                            runCatching { com.amresalehin.emre.ai.ocr.PpOcrV5Engine.close() }
+                            runCatching { com.amresalehin.emre.ai.ocr.MlKitOcr.close() }
+                            runCatching { com.amresalehin.emre.ai.speech.NemoOnnxAsrEngine.close() }
                             runCatching { com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.release() }
                             runCatching { com.amresalehin.emre.video.VideoOnnxCutoutEngine.close() }
                         }
@@ -245,9 +249,13 @@ class EmreApplication : Application() {
             com.amresalehin.emre.people.data.FaceThumbnailFetcher.clearMetadataCache()
             com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore.trimCacheIfInitialized()
             com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.trimCacheIfInitialized()
+            runCatching { com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.clearFastFingerprintCache() }
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { com.amresalehin.emre.ai.embeddings.ClipOnnxEngine.closeAll() }
                 runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
+                runCatching { com.amresalehin.emre.ai.ocr.PpOcrV5Engine.close() }
+                runCatching { com.amresalehin.emre.ai.ocr.MlKitOcr.close() }
+                runCatching { com.amresalehin.emre.ai.speech.NemoOnnxAsrEngine.close() }
                 runCatching { com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.release() }
                 runCatching { com.amresalehin.emre.video.VideoOnnxCutoutEngine.close() }
             }

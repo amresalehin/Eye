@@ -151,8 +151,15 @@ internal class SemanticIndexingRunner(
 
         val clipStore = SemanticEmbeddingStore.getInstance(appCtx)
         val knowledgeStore = MediaKnowledgeStore.getInstance(appCtx)
-        val mediaLoadOk = runCatching { MediaRepository(appCtx.contentResolver).loadMediaOrThrow() }.isSuccess
-        val visibleMedia = runnerContext.loadAllVisibleMedia()
+        // Single MediaStore scan (eliminates previous double loadMedia() RAM spike)
+        val rawLoadResult = runCatching { MediaRepository(appCtx.contentResolver).loadMediaOrThrow() }
+        val mediaLoadOk = rawLoadResult.isSuccess
+        val prefsRepo = PreferencesRepository.getInstance(appCtx)
+        val hiddenUris = runCatching { prefsRepo.hidden.first() }.getOrDefault(emptySet())
+        val binUris = runCatching { prefsRepo.bin.first() }.getOrDefault(emptySet())
+        val visibleMedia = rawLoadResult.getOrNull()
+            ?.filterNot { it.isTrashed || it.uri in hiddenUris || it.uri in binUris }
+            ?: runnerContext.loadAllVisibleMedia()
         val visibleUriSet = visibleMedia.mapTo(HashSet(visibleMedia.size)) { it.uri }
 
         if (mediaLoadOk && visibleUriSet.isNotEmpty()) {
@@ -173,13 +180,14 @@ internal class SemanticIndexingRunner(
             resetForRescan(appCtx, clipStore, knowledgeStore, profile, allMedia)
         }
 
-        val metadata = snapshotAuxiliaryMetadata(appCtx, allMedia)
         val alreadyClip = if (rescanAll) emptySet() else clipStore.getIndexedUris(profile.visionModelId)
         val alreadyFailedClip = if (rescanAll) emptySet() else clipStore.getFailedUris(profile.visionModelId)
         val existingHashes = if (rescanAll) emptyMap() else knowledgeStore.getIndexedHashes(profile.knowledgeModelId)
         val existingFailedKnowledgeHashes = if (rescanAll) emptyMap() else knowledgeStore.getFailedHashes(profile.knowledgeModelId)
-        val powerManager = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
+        val pendingVision = allMedia.filter { item ->
+            !item.isVideo && (rescanAll || (item.uri !in alreadyClip && item.uri !in alreadyFailedClip))
+        }
         val initialCompleted = if (rescanAll) {
             0
         } else {
@@ -190,7 +198,6 @@ internal class SemanticIndexingRunner(
             }
         }
         var processed = initialCompleted
-        var visited = 0
         var firstError: String? = null
         var fatalFailure: Throwable? = null
 
@@ -206,10 +213,10 @@ internal class SemanticIndexingRunner(
 
         var errorEvents = 0
         var consecutiveStateErrors = 0
-        // A lone IllegalStateException (e.g. one undecodable image) is not fatal; three in a row is.
+        // A lone IllegalStateException or single-item OOM is recoverable; native link / OrtException / 3 consecutive failures are fatal.
         fun isFatalEngineError(err: Throwable): Boolean {
             errorEvents++
-            if (err is UnsatisfiedLinkError || err is OutOfMemoryError || err.javaClass.name.contains("OrtException")) return true
+            if (err is UnsatisfiedLinkError || err.javaClass.name.contains("OrtException")) return true
             if (err is IllegalStateException) {
                 consecutiveStateErrors++
                 return consecutiveStateErrors >= 3
@@ -217,52 +224,130 @@ internal class SemanticIndexingRunner(
             return false
         }
 
-        PlaceLocationResolver.hydrateFromDisk(appCtx)
-        val cachedLocationsForKnowledge = runCatching {
-            PhotoMapLocationCache.getInstance(appCtx).loadAll()
-        }.getOrDefault(emptyMap())
-
-        try {
-            for (item in allMedia) {
-                currentCoroutineContext().ensureActive()
-                val errorEventsBefore = errorEvents
-                runnerContext.awaitUiIdle()
-
-                val pauseSignal = runnerContext.pauseSignalFor(TASK_SEMANTIC)
-                if (pauseSignal.value) {
-                    runnerContext.updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
-                    runnerContext.refreshAggregateNotification(force = true)
-                    pauseSignal.first { !it }
-                    runnerContext.updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = firstError)
-                    runnerContext.refreshAggregateNotification(force = true)
+        suspend fun checkPauseAndHeadroom(itemName: String) {
+            currentCoroutineContext().ensureActive()
+            runnerContext.awaitUiIdle()
+            val pauseSignal = runnerContext.pauseSignalFor(TASK_SEMANTIC)
+            if (pauseSignal.value) {
+                runnerContext.updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
+                runnerContext.refreshAggregateNotification(force = true)
+                pauseSignal.first { !it }
+                runnerContext.updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = firstError)
+                runnerContext.refreshAggregateNotification(force = true)
+            }
+            runnerContext.awaitThermalCooldown(
+                task = TASK_SEMANTIC,
+                delayMs = 5_000L,
+                onCooldownStart = {
+                    runnerContext.updateState(
+                        task = TASK_SEMANTIC,
+                        running = true,
+                        paused = false,
+                        processed = processed,
+                        total = total,
+                        currentItemName = itemName,
+                        currentItemStatus = "Cooling down…",
+                        error = firstError
+                    )
+                },
+                onCooldownEnd = {
+                    runnerContext.updateState(
+                        task = TASK_SEMANTIC,
+                        running = true,
+                        paused = false,
+                        processed = processed,
+                        total = total,
+                        currentItemName = itemName,
+                        currentItemStatus = "",
+                        error = firstError
+                    )
                 }
+            )
+            runnerContext.awaitMemoryHeadroom(TASK_SEMANTIC)
+        }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && powerManager != null) {
-                    var thermalChecks = 0
-                    while (powerManager.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE && thermalChecks < 12) {
-                        currentCoroutineContext().ensureActive()
+        // Two-phase streaming: run Vision ONNX alone and close it BEFORE loading Knowledge text ONNX,
+        // cutting peak native RSS in half with zero artificial item caps.
+        val visionCompletedUris = HashSet<String>(pendingVision.size)
+        if (pendingVision.isNotEmpty()) {
+            var visitedVision = 0
+            try {
+                for (item in pendingVision) {
+                    checkPauseAndHeadroom(item.name)
+                    val errorEventsBefore = errorEvents
+                    val result = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                        runCatching { ClipOnnxEngine.encodeImageUri(appCtx, Uri.parse(item.uri), profile) }
+                    }
+                    val err = result.exceptionOrNull()
+                    if (err != null) {
+                        if (err is CancellationException) throw err
+                        val reason = err.localizedMessage ?: err.javaClass.simpleName
+                        if (firstError == null) firstError = "Visual encoder: $reason"
+                        Log.e(TAG, "Visual embed failed for ${item.name}", err)
+                        if (err is OutOfMemoryError) {
+                            ClipOnnxEngine.closeVisionSession()
+                            clipStore.recordFailure(item.uri, profile.visionModelId, "Out of memory decoding ${item.name}")
+                            visionCompletedUris.add(item.uri)
+                        } else if (isFatalEngineError(err)) {
+                            fatalFailure = err
+                            break
+                        } else {
+                            clipStore.recordFailure(item.uri, profile.visionModelId, reason)
+                            visionCompletedUris.add(item.uri)
+                        }
+                    } else {
+                        val vec = result.getOrNull()
+                        if (vec != null) {
+                            clipStore.saveEmbedding(item.uri, vec, profile.visionModelId)
+                        } else {
+                            val reason = "Visual encoder: failed to decode ${item.name}"
+                            if (firstError == null) firstError = reason
+                            clipStore.recordFailure(item.uri, profile.visionModelId, reason)
+                        }
+                        visionCompletedUris.add(item.uri)
+                    }
+                    if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
+                    val hasKbDone = !hasKnowledge || (!rescanAll && (item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes))
+                    if (hasKbDone) {
+                        processed = (processed + 1).coerceAtMost(total)
+                    }
+                    visitedVision++
+                    yield()
+                    if (visitedVision <= 5 || visitedVision % 4 == 0 || visitedVision == pendingVision.size) {
                         runnerContext.updateState(
                             task = TASK_SEMANTIC,
                             running = true,
-                            paused = false,
+                            paused = runnerContext.isPaused(TASK_SEMANTIC),
                             processed = processed,
                             total = total,
                             currentItemName = item.name,
-                            currentItemStatus = "Cooling down…",
                             error = firstError
                         )
-                        delay(5_000L)
-                        thermalChecks++
+                        runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
                     }
                 }
+            } finally {
+                // Immediately free vision ONNX native memory before Phase 2
+                ClipOnnxEngine.closeVisionSession()
+            }
+        }
 
-                val wasAlreadyCounted = !rescanAll &&
-                    (!hasKnowledge || item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes) &&
-                    (item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip)
+        // Phase 2: Knowledge text embedding (metadata loaded only if needed, then GC-eligible after phase)
+        if (hasKnowledge && fatalFailure == null) {
+            val metadata = snapshotAuxiliaryMetadata(appCtx, allMedia)
+            PlaceLocationResolver.hydrateFromDisk(appCtx)
+            val cachedLocationsForKnowledge = runCatching {
+                PhotoMapLocationCache.getInstance(appCtx).loadAll()
+            }.getOrDefault(emptyMap())
+            var visitedKnowledge = 0
+            try {
+                for (item in allMedia) {
+                    checkPauseAndHeadroom(item.name)
+                    val errorEventsBefore = errorEvents
+                    val wasAlreadyCounted = !rescanAll &&
+                        (item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes) &&
+                        (item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris)
 
-                // 1. Build & embed unified MediaKnowledgeDocument if new or metadata changed.
-                var knowledgeOk = !hasKnowledge
-                if (hasKnowledge) {
                     val ocrText = runCatching { TesseractOcr.readCachedResult(appCtx, Uri.parse(item.uri)) }.getOrNull()
                     val people = buildList {
                         addAll(metadata.namedPeopleByUri[item.uri].orEmpty())
@@ -285,28 +370,24 @@ internal class SemanticIndexingRunner(
                         chunkWordOverlap = profile.chunkWordOverlap
                     )
                     if (rescanAll || (existingHashes[item.uri] != doc.contentHash && existingFailedKnowledgeHashes[item.uri] != doc.contentHash)) {
-                        val chunkVecs = ArrayList<FloatArray>(doc.chunks.size)
                         var knowledgeErrReason: String? = null
-                        for (chunk in doc.chunks) {
-                            val result = runCatching { MediaKnowledgeEmbedder.embedText(appCtx, chunk, profile) }
-                            val err = result.exceptionOrNull()
-                            if (err != null) {
-                                if (err is CancellationException) throw err
-                                knowledgeErrReason = err.localizedMessage ?: err.javaClass.simpleName
-                                if (firstError == null) firstError = "Knowledge embedder: $knowledgeErrReason"
-                                Log.e(TAG, "Knowledge embed failed for ${item.name}", err)
-                                if (isFatalEngineError(err)) {
-                                    fatalFailure = err
-                                    break
-                                }
-                                break
+                        val batchResult = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                            runCatching { MediaKnowledgeEmbedder.embedBatch(appCtx, doc.chunks, profile, batchSize = 8) }
+                        }
+                        val err = batchResult.exceptionOrNull()
+                        val chunkVecs = if (err != null) {
+                            if (err is CancellationException) throw err
+                            knowledgeErrReason = err.localizedMessage ?: err.javaClass.simpleName
+                            if (firstError == null) firstError = "Knowledge embedder: $knowledgeErrReason"
+                            Log.e(TAG, "Knowledge embed failed for ${item.name}", err)
+                            if (err is OutOfMemoryError) {
+                                MediaKnowledgeEmbedder.close()
+                            } else if (isFatalEngineError(err)) {
+                                fatalFailure = err
                             }
-                            val vec = result.getOrNull()
-                            if (vec == null) {
-                                knowledgeErrReason = "Empty knowledge embedding"
-                                break
-                            }
-                            chunkVecs.add(vec)
+                            emptyList()
+                        } else {
+                            batchResult.getOrNull().orEmpty().filterNotNull()
                         }
                         if (fatalFailure != null) break
                         if (chunkVecs.size != doc.chunks.size) {
@@ -323,68 +404,32 @@ internal class SemanticIndexingRunner(
                                 modelId = profile.knowledgeModelId
                             )
                             upsertKnowledgeGraphForPhoto(appCtx, item, effectivePlace, people, metadata)
-                            knowledgeOk = true
                         }
-                    } else {
-                        knowledgeOk = true
                     }
-                }
 
-                // 2. Encode raw photo pixels with active visual encoder (CLIP / SigLIP 2).
-                var clipOk = item.isVideo || (!rescanAll && (item.uri in alreadyClip || item.uri in alreadyFailedClip))
-                if (!item.isVideo && (rescanAll || (item.uri !in alreadyClip && item.uri !in alreadyFailedClip))) {
-                    val result = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                        runCatching { ClipOnnxEngine.encodeImageUri(appCtx, Uri.parse(item.uri), profile) }
+                    if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
+                    val clipDone = item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris
+                    if (clipDone && !wasAlreadyCounted) {
+                        processed = (processed + 1).coerceAtMost(total)
                     }
-                    val err = result.exceptionOrNull()
-                    if (err != null) {
-                        if (err is CancellationException) throw err
-                        val reason = err.localizedMessage ?: err.javaClass.simpleName
-                        if (firstError == null) firstError = "Visual encoder: $reason"
-                        Log.e(TAG, "Visual embed failed for ${item.name}", err)
-                        if (isFatalEngineError(err)) {
-                            fatalFailure = err
-                            break
-                        }
-                        clipStore.recordFailure(item.uri, profile.visionModelId, reason)
-                        clipOk = true
-                    } else {
-                        val vec = result.getOrNull()
-                        if (vec != null) {
-                            clipStore.saveEmbedding(item.uri, vec, profile.visionModelId)
-                            clipOk = true
-                        } else {
-                            val reason = "Visual encoder: failed to decode ${item.name}"
-                            if (firstError == null) firstError = reason
-                            clipStore.recordFailure(item.uri, profile.visionModelId, reason)
-                            clipOk = true
-                        }
+                    visitedKnowledge++
+                    yield()
+                    if (visitedKnowledge <= 5 || visitedKnowledge % 4 == 0 || visitedKnowledge == total) {
+                        runnerContext.updateState(
+                            task = TASK_SEMANTIC,
+                            running = true,
+                            paused = runnerContext.isPaused(TASK_SEMANTIC),
+                            processed = processed,
+                            total = total,
+                            currentItemName = item.name,
+                            error = firstError
+                        )
+                        runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
                     }
                 }
-
-                if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
-                if (!knowledgeOk && hasKnowledge && firstError != null && fatalFailure == null) knowledgeOk = true
-                if (knowledgeOk && clipOk && !wasAlreadyCounted) {
-                    processed = (processed + 1).coerceAtMost(total)
-                }
-                visited++
-                yield()
-                if (visited <= 5 || visited % 4 == 0 || visited == total) {
-                    runnerContext.updateState(
-                        task = TASK_SEMANTIC,
-                        running = true,
-                        paused = runnerContext.isPaused(TASK_SEMANTIC),
-                        processed = processed,
-                        total = total,
-                        currentItemName = item.name,
-                        error = firstError
-                    )
-                    runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
-                }
+            } finally {
+                MediaKnowledgeEmbedder.close()
             }
-        } finally {
-            ClipOnnxEngine.closeVisionSession()
-            MediaKnowledgeEmbedder.close()
         }
 
         return firstError

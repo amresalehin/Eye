@@ -31,7 +31,7 @@ object UiResponsivenessCoordinator {
      * make steady interleaved progress without starving or saturating all CPU cores.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val backgroundIndexingDispatcher = Dispatchers.IO.limitedParallelism(4)
+    val backgroundIndexingDispatcher = Dispatchers.IO.limitedParallelism(2)
 
     /**
      * Serializes access to the native llama.cpp VLM bridge across VLM OCR,
@@ -41,10 +41,10 @@ object UiResponsivenessCoordinator {
     val nativeVlmMutex = Mutex()
 
     /**
-     * Caps simultaneous heavy native ML inferences (ONNX/CLIP/Face) to 2 at a time
-     * to prevent memory spikes / LMK kills when multiple indexers run together.
+     * Serializes heavy native ML inferences (ONNX/CLIP/Face/OCR/ASR) to 1 at a time
+     * so multiple native sessions never stack peak RSS simultaneously and trigger LMK kills.
      */
-    val heavyMlSemaphore = Semaphore(permits = 2)
+    val heavyMlSemaphore = Semaphore(permits = 1)
 
     fun setUiBusy(sourceKey: String, busy: Boolean) {
         if (busy) {

@@ -151,9 +151,21 @@ internal class IndexingServiceRuntimeState(
         wakeLockManager.refreshLease(anyActive, isServiceDestroyed)
     }
 
+    fun releaseIdleNativeSessions() {
+        runCatching { com.amresalehin.emre.ai.embeddings.ClipOnnxEngine.closeVisionSession() }
+        runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder.close() }
+        runCatching { com.amresalehin.emre.ai.ocr.PpOcrV5Engine.close() }
+        runCatching { com.amresalehin.emre.ai.ocr.MlKitOcr.close() }
+        runCatching { com.amresalehin.emre.ai.speech.NemoOnnxAsrEngine.close() }
+        runCatching { com.amresalehin.emre.ai.documents.UnifiedKnowledgeIndexer.clearFastFingerprintCache() }
+        runCatching { com.amresalehin.emre.ai.embeddings.SemanticEmbeddingStore.trimCacheIfInitialized() }
+        runCatching { com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore.trimCacheIfInitialized() }
+    }
+
     fun stopServiceIfIdle() {
         val shouldStop = synchronized(jobLock) { taskJobs.values.none { it.isActive } }
         if (shouldStop) {
+            releaseIdleNativeSessions()
             wakeLockManager.release()
             runCatching { stopForegroundRemove() }
             AppNotifications.safeCancel(serviceContext, AppNotifications.INDEXING_NOTIFICATION_ID)

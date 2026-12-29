@@ -114,6 +114,7 @@ internal class ConnectionsIndexingRunner(
             currentCoroutineContext().ensureActive()
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
             runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
+            runnerContext.awaitMemoryHeadroom(TASK_VISUAL_GRAPH)
             if (!KnowledgeGraphExtractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)) {
                 val isModifiedResync = KnowledgeGraphExtractor.wasSourcePreviouslyEnriched(appCtx, doc.mediaUri)
                 val res = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
@@ -237,6 +238,7 @@ internal class ConnectionsIndexingRunner(
             currentCoroutineContext().ensureActive()
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
             runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
+            runnerContext.awaitMemoryHeadroom(TASK_VISUAL_GRAPH)
             val isModifiedResync = KnowledgeGraphExtractor.wasSourcePreviouslyEnriched(appCtx, doc.mediaUri)
             val result = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
                 UiResponsivenessCoordinator.withBackgroundPriority {

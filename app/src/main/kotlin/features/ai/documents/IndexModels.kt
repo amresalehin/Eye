@@ -26,9 +26,9 @@ data class FileIndexSkipDecision(
 /** Indexing eligibility rules, ignored directories, bounded UTF-8 reading, and fingerprint cache. */
 internal object UnifiedKnowledgePolicy {
 
-    const val MAX_FILE_SIZE_BYTES = 15L * 1024L * 1024L
+    const val MAX_FILE_SIZE_BYTES = Long.MAX_VALUE
 
-    const val MAX_CHUNKS_PER_FILE = KnowledgeIndexingSettings.MAX_CHUNKS_PER_FILE
+    const val MAX_CHUNKS_PER_FILE = Int.MAX_VALUE
 
     const val DEFAULT_RRF_K = 60f
 
@@ -107,7 +107,7 @@ internal object UnifiedKnowledgePolicy {
         }
         val size = file.length()
         if (size <= 0L) return FileIndexSkipDecision(false, "empty")
-        if (size > maxFileSizeBytes) return FileIndexSkipDecision(false, "exceeds_size_cap")
+        if (maxFileSizeBytes > 0L && size > maxFileSizeBytes) return FileIndexSkipDecision(false, "exceeds_size_cap")
 
         val fingerprint = fastFingerprint(file)
         if (cachedFingerprint != null && cachedFingerprint == fingerprint) {

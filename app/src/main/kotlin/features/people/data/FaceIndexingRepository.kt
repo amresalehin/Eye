@@ -522,9 +522,9 @@ class FaceIndexingRepository(
     }
 
     companion object {
-        private const val DECODER_WORKERS = 2
-        private const val PREFETCH_BUFFER_SIZE = 3
-        private const val THUMB_WRITER_BUFFER_SIZE = 24
+        private const val DECODER_WORKERS = 1
+        private const val PREFETCH_BUFFER_SIZE = 2
+        private const val THUMB_WRITER_BUFFER_SIZE = 8
         private const val DB_BATCH_SIZE = 16
         private const val INITIAL_CLUSTER_TRIGGER = 32
         private const val MID_CLUSTER_TRIGGER = 128
@@ -532,12 +532,11 @@ class FaceIndexingRepository(
         private const val PROGRESS_THROTTLE_MS = 100L
         private const val VIDEO_FRAME_MAX_DIM = 960
 
-        private const val MAX_VIDEO_FRAMES = 32
         private const val MIN_VIDEO_STEP_MS = 4_000L
 
         internal fun computeVideoSampleTimesUs(durationMs: Long): List<Long> {
             if (durationMs <= 1_500L) return listOf(0L)
-            val count = ((durationMs / MIN_VIDEO_STEP_MS).toInt() + 1).coerceIn(2, MAX_VIDEO_FRAMES)
+            val count = ((durationMs / MIN_VIDEO_STEP_MS).toInt() + 1).coerceAtLeast(2)
             val stepMs = durationMs / (count + 1)
             return (1..count).map { idx -> idx * stepMs * 1_000L }
         }

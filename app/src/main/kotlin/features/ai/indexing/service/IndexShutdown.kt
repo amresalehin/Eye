@@ -37,6 +37,7 @@ internal class IndexingServiceShutdownHandler(
         if (resumableTasks.isNotEmpty()) {
             IndexingResumeWorker.enqueue(runtime.appContext, resumableTasks)
         }
+        runtime.releaseIdleNativeSessions()
         runCatching { runtime.stopForegroundRemove() }
         AppNotifications.safeCancel(runtime.serviceContext, AppNotifications.INDEXING_NOTIFICATION_ID)
         runtime.stopSelfWithStartId(startId)
@@ -88,6 +89,7 @@ internal class IndexingServiceShutdownHandler(
             runtime.pauseSignalFor(taskKey).value = false
             runtime.updateState(task = taskKey, running = false, paused = false)
         }
+        runtime.releaseIdleNativeSessions()
         AppNotifications.safeCancel(runtime.serviceContext, AppNotifications.INDEXING_NOTIFICATION_ID)
         runtime.serviceScope.cancel()
     }

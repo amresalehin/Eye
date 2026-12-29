@@ -46,13 +46,21 @@ internal class LocationIndexingRunner(
         for (item in pending) {
             runnerContext.awaitResume(TASK_LOCATION)
             currentCoroutineContext().ensureActive()
-            val point = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-                UiResponsivenessCoordinator.withBackgroundPriority {
-                    PhotoMapLocationCache.extractLocation(appCtx, item.uri, isVideo = item.isVideo)
+            val point = try {
+                withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                    UiResponsivenessCoordinator.withBackgroundPriority {
+                        PhotoMapLocationCache.extractLocation(appCtx, item.uri, isVideo = item.isVideo)
+                    }
                 }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
             }
-            withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-                cache.save(item.uri, point)
+            runCatching {
+                withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                    cache.save(item.uri, point)
+                }
             }
             if (point != null) locatedCount++
             completed++

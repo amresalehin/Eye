@@ -74,8 +74,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
+import androidx.compose.runtime.collectAsState
 import coil.compose.AsyncImage
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
+import coil.size.Precision
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -159,16 +167,16 @@ internal fun applyTelegramViewOptions(
     val folders = filtered.filterIsInstance<TelegramDriveItem.Folder>()
     val files = filtered.filterIsInstance<TelegramDriveItem.File>()
     val sortedFolders = when (sortOrder) {
-        TelegramSortOrder.NAME_DESC -> folders.sortedByDescending { it.name.lowercase() }
+        TelegramSortOrder.NAME_DESC -> folders.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
         TelegramSortOrder.DATE_ASC -> folders.sortedBy { it.createdAt }
         TelegramSortOrder.DATE_DESC -> folders.sortedByDescending { it.createdAt }
-        else -> folders.sortedBy { it.name.lowercase() }
+        else -> folders.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
     val sortedFiles = when (sortOrder) {
         TelegramSortOrder.DATE_DESC -> files.sortedByDescending { it.createdAt }
         TelegramSortOrder.DATE_ASC -> files.sortedBy { it.createdAt }
-        TelegramSortOrder.NAME_ASC -> files.sortedBy { it.name.lowercase() }
-        TelegramSortOrder.NAME_DESC -> files.sortedByDescending { it.name.lowercase() }
+        TelegramSortOrder.NAME_ASC -> files.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        TelegramSortOrder.NAME_DESC -> files.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
         TelegramSortOrder.SIZE_DESC -> files.sortedByDescending { it.size }
         TelegramSortOrder.SIZE_ASC -> files.sortedBy { it.size }
     }
@@ -586,35 +594,44 @@ internal fun TelegramViewOptionsBottomSheet(
     }
 }
 
+internal val EmptyLiveThumbnailPathsFlow: StateFlow<Map<Int, String>> =
+    MutableStateFlow(emptyMap())
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TelegramFileThumbnail(
     item: TelegramDriveItem.File,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit,
-    liveThumbnailPaths: Map<Int, String> = emptyMap(),
-    decodeSizePx: Int = 256,
+    liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
+    decodeSizePx: Int = 224,
     iconSize: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val liveHit = remember(liveThumbnailPaths, item.thumbnailFileId, item.telegramFileId) {
-        (item.thumbnailFileId?.let { liveThumbnailPaths[it] }
-            ?: liveThumbnailPaths[item.telegramFileId])
-            ?.takeIf { it.isNotEmpty() && File(it).exists() }
+
+    // Per-cell StateFlow observation: ONLY this single item recomposes when its thumbnail completes
+    val initialLiveHit = remember(liveThumbnailPathsFlow, item.thumbnailFileId, item.telegramFileId) {
+        val map = liveThumbnailPathsFlow.value
+        (item.thumbnailFileId?.let { map[it] } ?: map[item.telegramFileId])
+            ?.takeIf { it.isNotEmpty() }
     }
-    val existingThumb = remember(liveHit, item.thumbnailPath) {
-        liveHit ?: item.thumbnailPath?.takeIf { it.isNotEmpty() && File(it).exists() }
-    }
-    val isMiniThumb = remember(existingThumb) {
-        existingThumb != null && File(existingThumb).name.startsWith("mini_")
-    }
-    val existingLocal = remember(item.localPath) {
-        item.localPath?.takeIf { it.isNotEmpty() && File(it).exists() }
-    }
+    val liveHit by remember(liveThumbnailPathsFlow, item.thumbnailFileId, item.telegramFileId) {
+        liveThumbnailPathsFlow
+            .map { map ->
+                (item.thumbnailFileId?.let { map[it] } ?: map[item.telegramFileId])
+                    ?.takeIf { it.isNotEmpty() }
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = initialLiveHit)
+
+    val existingThumb = liveHit ?: item.thumbnailPath?.takeIf { it.isNotEmpty() }
+    val isMiniThumb = existingThumb != null && existingThumb.substringAfterLast('/').startsWith("mini_")
+    val existingLocal = item.localPath?.takeIf { it.isNotEmpty() }
     val ext = remember(item.name) {
         item.name.substringAfterLast('.', "").lowercase()
     }
+    val needsAlpha = ext == "png" || ext == "webp" || ext == "gif" || ext == "apk"
 
     LaunchedEffect(item.id, existingThumb, isMiniThumb, existingLocal, item.thumbnailFileId) {
         if ((existingThumb == null || isMiniThumb) && existingLocal == null) {
@@ -622,17 +639,42 @@ internal fun TelegramFileThumbnail(
         }
     }
 
-    val model: Any? = remember(existingThumb, existingLocal, ext, item.createdAt, item.size, decodeSizePx, isDarkTheme) {
+    // Track last loaded Coil memory key so mini -> crisp upgrade swaps smoothly with zero icon flash
+    var lastLoadedKey by remember(item.id) { mutableStateOf<MemoryCache.Key?>(null) }
+    var hasLoadedAny by remember(item.id) { mutableStateOf(false) }
+
+    val activeKey = remember(existingThumb, existingLocal, decodeSizePx, isDarkTheme) {
+        when {
+            existingThumb != null -> "tg_t:${existingThumb}:$decodeSizePx"
+            existingLocal != null -> "tg_l:${existingLocal}:$decodeSizePx:$isDarkTheme"
+            else -> null
+        }
+    }
+
+    val model: Any? = remember(existingThumb, existingLocal, ext, item.createdAt, item.size, decodeSizePx, isDarkTheme, activeKey, needsAlpha) {
+        val prevKey = lastLoadedKey
+        val crossfadeMs = if (prevKey != null) 0 else 80
+        val bitmapCfg = if (needsAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
         when {
             existingThumb != null -> ImageRequest.Builder(context)
                 .data(File(existingThumb))
                 .size(decodeSizePx)
-                .crossfade(120)
+                .precision(Precision.INEXACT)
+                .bitmapConfig(bitmapCfg)
+                .memoryCacheKey(activeKey)
+                .diskCacheKey(activeKey)
+                .apply { if (prevKey != null) placeholderMemoryCacheKey(prevKey) }
+                .crossfade(crossfadeMs)
                 .build()
             existingLocal != null && (item.isImage || item.isVideo) -> ImageRequest.Builder(context)
                 .data(File(existingLocal))
                 .size(decodeSizePx)
-                .crossfade(120)
+                .precision(Precision.INEXACT)
+                .bitmapConfig(bitmapCfg)
+                .memoryCacheKey(activeKey)
+                .diskCacheKey(activeKey)
+                .apply { if (prevKey != null) placeholderMemoryCacheKey(prevKey) }
+                .crossfade(crossfadeMs)
                 .build()
             existingLocal != null && FileExplorerThumbnailFetcher.isSupportedExtension(ext) -> ImageRequest.Builder(context)
                 .data(
@@ -645,20 +687,22 @@ internal fun TelegramFileThumbnail(
                     )
                 )
                 .size(decodeSizePx)
-                .crossfade(120)
+                .precision(Precision.INEXACT)
+                .memoryCacheKey(activeKey)
+                .diskCacheKey(activeKey)
+                .crossfade(crossfadeMs)
                 .build()
             else -> null
         }
     }
 
-    var loaded by remember(model) { mutableStateOf(false) }
     val isApk = ext == "apk"
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        if (!loaded) {
+        if (!hasLoadedAny) {
             Icon(
                 imageVector = iconForTelegramFile(item),
                 contentDescription = null,
@@ -671,25 +715,32 @@ internal fun TelegramFileThumbnail(
                 model = model,
                 contentDescription = item.name,
                 contentScale = if (isApk) ContentScale.Fit else ContentScale.Crop,
-                onSuccess = { loaded = true },
-                onError = { loaded = false },
+                onSuccess = { state ->
+                    hasLoadedAny = true
+                    lastLoadedKey = state.result.memoryCacheKey
+                },
+                onError = {
+                    if (!hasLoadedAny) {
+                        onRequestThumbnail(item)
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
-        if (item.isVideo && loaded) {
+        if (item.isVideo && hasLoadedAny) {
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.62f),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(if (decodeSizePx >= 240) 28.dp else 18.dp)
+                    .size(if (decodeSizePx >= 220) 28.dp else 18.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Outlined.PlayArrow,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(if (decodeSizePx >= 240) 16.dp else 12.dp)
+                        modifier = Modifier.size(if (decodeSizePx >= 220) 16.dp else 12.dp)
                     )
                 }
             }
@@ -703,7 +754,7 @@ internal fun TelegramDriveGridCard(
     item: TelegramDriveItem,
     isSelected: Boolean,
     folderStats: TelegramFolderStats? = null,
-    liveThumbnailPaths: Map<Int, String> = emptyMap(),
+    liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -753,8 +804,8 @@ internal fun TelegramDriveGridCard(
                         TelegramFileThumbnail(
                             item = item,
                             onRequestThumbnail = onRequestThumbnail,
-                            liveThumbnailPaths = liveThumbnailPaths,
-                            decodeSizePx = 320,
+                            liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                            decodeSizePx = 240,
                             iconSize = 32.dp,
                             modifier = Modifier.fillMaxSize()
                         )

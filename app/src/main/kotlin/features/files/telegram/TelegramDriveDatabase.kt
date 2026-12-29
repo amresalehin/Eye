@@ -63,6 +63,9 @@ class TelegramDriveDatabase(
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_parent ON drive_items(parentChatId, virtualParentId)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_unique ON drive_items(remoteUniqueId)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_virtual ON drive_items(virtualId)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_file_id ON drive_items(telegramFileId)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_thumb_id ON drive_items(thumbnailFileId)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_thumb_unique ON drive_items(thumbnailRemoteUniqueId)")
 
         db.execSQL(
             """
@@ -89,6 +92,11 @@ class TelegramDriveDatabase(
         }
         if (oldVersion < 3) {
             runCatching { db.execSQL("ALTER TABLE drive_items ADD COLUMN colorKey TEXT") }
+        }
+        if (oldVersion < 4) {
+            runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_file_id ON drive_items(telegramFileId)") }
+            runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_thumb_id ON drive_items(thumbnailFileId)") }
+            runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_thumb_unique ON drive_items(thumbnailRemoteUniqueId)") }
         }
     }
 
@@ -369,37 +377,37 @@ class TelegramDriveDatabase(
     }
 
     @Synchronized
-    fun updateLocalPathByUniqueId(uniqueId: String, localPath: String?) {
+    fun updateLocalPathByUniqueId(uniqueId: String, localPath: String?, notify: Boolean = true) {
         if (uniqueId.isEmpty()) return
         val cv = ContentValues().apply {
             if (localPath == null) putNull("localPath") else put("localPath", localPath)
         }
         val rows = writableDatabase.update("drive_items", cv, "remoteUniqueId = ?", arrayOf(uniqueId))
-        if (rows > 0) notifyItemsChanged()
+        if (rows > 0 && notify) notifyItemsChanged()
     }
 
     @Synchronized
-    fun updateThumbnailPathByUniqueId(uniqueId: String, thumbnailPath: String?) {
+    fun updateThumbnailPathByUniqueId(uniqueId: String, thumbnailPath: String?, notify: Boolean = true) {
         if (uniqueId.isEmpty()) return
         val cv = ContentValues().apply {
             if (thumbnailPath == null) putNull("thumbnailPath") else put("thumbnailPath", thumbnailPath)
         }
         val rows = writableDatabase.update("drive_items", cv, "thumbnailRemoteUniqueId = ?", arrayOf(uniqueId))
-        if (rows > 0) notifyItemsChanged()
+        if (rows > 0 && notify) notifyItemsChanged()
     }
 
     @Synchronized
-    fun updateLocalPathByFileId(fileId: Int, localPath: String?) {
+    fun updateLocalPathByFileId(fileId: Int, localPath: String?, notify: Boolean = true) {
         if (fileId <= 0) return
         val cv = ContentValues().apply {
             if (localPath == null) putNull("localPath") else put("localPath", localPath)
         }
         val rows = writableDatabase.update("drive_items", cv, "telegramFileId = ?", arrayOf(fileId.toString()))
-        if (rows > 0) notifyItemsChanged()
+        if (rows > 0 && notify) notifyItemsChanged()
     }
 
     @Synchronized
-    fun updateThumbnailPathByFileId(fileId: Int, thumbnailPath: String?) {
+    fun updateThumbnailPathByFileId(fileId: Int, thumbnailPath: String?, notify: Boolean = true) {
         if (fileId <= 0) return
         val cv = ContentValues().apply {
             if (thumbnailPath == null) putNull("thumbnailPath") else put("thumbnailPath", thumbnailPath)
@@ -410,7 +418,47 @@ class TelegramDriveDatabase(
             "thumbnailFileId = ? OR (telegramFileId = ? AND thumbnailFileId IS NULL AND mimeType LIKE 'image/%')",
             arrayOf(fileId.toString(), fileId.toString())
         )
-        if (rows > 0) notifyItemsChanged()
+        if (rows > 0 && notify) notifyItemsChanged()
+    }
+
+    /**
+     * Persists local/thumbnail paths in a single indexed SQLite transaction.
+     * Passing notify = false avoids triggering full-table observer re-queries when
+     * the UI already received the instant in-memory liveThumbnailPaths update.
+     */
+    @Synchronized
+    fun updateDownloadedFilePaths(
+        fileId: Int,
+        uniqueId: String,
+        path: String,
+        notify: Boolean = false
+    ) {
+        if (path.isEmpty() || (fileId <= 0 && uniqueId.isEmpty())) return
+        val db = writableDatabase
+        var totalRows = 0
+        db.beginTransaction()
+        try {
+            val localCv = ContentValues().apply { put("localPath", path) }
+            val thumbCv = ContentValues().apply { put("thumbnailPath", path) }
+            if (uniqueId.isNotEmpty()) {
+                totalRows += db.update("drive_items", localCv, "remoteUniqueId = ?", arrayOf(uniqueId))
+                totalRows += db.update("drive_items", thumbCv, "thumbnailRemoteUniqueId = ?", arrayOf(uniqueId))
+            }
+            if (fileId > 0) {
+                val idArg = fileId.toString()
+                totalRows += db.update("drive_items", localCv, "telegramFileId = ?", arrayOf(idArg))
+                totalRows += db.update(
+                    "drive_items",
+                    thumbCv,
+                    "thumbnailFileId = ? OR (telegramFileId = ? AND thumbnailFileId IS NULL AND mimeType LIKE 'image/%')",
+                    arrayOf(idArg, idArg)
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (totalRows > 0 && notify) notifyItemsChanged()
     }
 
     @Synchronized
@@ -904,6 +952,6 @@ class TelegramDriveDatabase(
 
     companion object {
         private const val DB_NAME = "emre_telegram_drive.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
     }
 }

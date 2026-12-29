@@ -53,7 +53,8 @@ class TelegramDriveRepository(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manifestLock = Any()
-    private val requestedThumbIds = ConcurrentHashMap.newKeySet<Int>()
+    private val thumbQueueLock = Any()
+    private val inflightThumbIds = LinkedHashSet<Int>(MAX_INFLIGHT_THUMBNAILS + 2)
     private val lastStorageSweepMs = AtomicLong(0L)
 
     val hasBuiltInApiCredentials: Boolean
@@ -88,31 +89,49 @@ class TelegramDriveRepository(
 
     private fun enqueueThumbnailDownload(fileId: Int, priority: Int = 30) {
         if (fileId <= 0 || !gateway.isAvailable) return
-        if (requestedThumbIds.size >= MAX_INFLIGHT_THUMBNAILS) return
-        if (!requestedThumbIds.add(fileId)) return
+        var evictedId: Int? = null
+        val shouldStart = synchronized(thumbQueueLock) {
+            if (inflightThumbIds.remove(fileId)) {
+                // Already in-flight: bump to most-recently-visible tail
+                inflightThumbIds.add(fileId)
+                false
+            } else {
+                if (inflightThumbIds.size >= MAX_INFLIGHT_THUMBNAILS) {
+                    evictedId = inflightThumbIds.firstOrNull()
+                    if (evictedId != null) inflightThumbIds.remove(evictedId)
+                }
+                inflightThumbIds.add(fileId)
+                true
+            }
+        }
+        evictedId?.let { oldId ->
+            gateway.send(TdApi.CancelDownloadFile(oldId, false))
+        }
+        if (!shouldStart) return
         gateway.send(TdApi.DownloadFile(fileId, priority, 0, 0, false)) { result ->
             if (result is TdApi.Error) {
-                requestedThumbIds.remove(fileId)
+                synchronized(thumbQueueLock) { inflightThumbIds.remove(fileId) }
             }
         }
     }
 
     /**
-     * On-demand thumbnail loader called for visible items in List/Compact/Grid/Media views.
-     * Downloads TDLib thumbnails at priority 30 (just under user-tapped media at 32), upgrades
-     * instant inline mini-thumbnails to full crisp thumbnails, and fetches small image documents (<= 4 MB).
+     * Zero-disk-I/O on-demand thumbnail loader called for visible items in List/Compact/Grid/Media views.
+     * Uses a bounded visible-first queue (canceling scrolled-offscreen downloads) to prevent RAM/network
+     * pressure, upgrades inline mini-thumbnails to crisp previews at priority 30, and fetches small
+     * image documents (<= 4 MB) at priority 26.
      */
     fun requestThumbnail(item: TelegramDriveItem.File) {
         if (!gateway.isAvailable || !_thumbnailAutoDownload.value) return
         val thumbId = item.thumbnailFileId
-        val liveHit = (thumbId?.let { _liveThumbnailPaths.value[it] }
-            ?: _liveThumbnailPaths.value[item.telegramFileId])
-            ?.takeIf { File(it).exists() }
+        val liveMap = _liveThumbnailPaths.value
+        val liveHit = (thumbId?.let { liveMap[it] } ?: liveMap[item.telegramFileId])
+            ?.takeIf { it.isNotEmpty() }
         if (liveHit != null) return
-        val existingThumb = item.thumbnailPath?.takeIf { File(it).exists() && !File(it).name.startsWith("mini_") }
+        val existingThumb = item.thumbnailPath
+            ?.takeIf { it.isNotEmpty() && !it.substringAfterLast('/').startsWith("mini_") }
         if (existingThumb != null) return
-        val existingLocal = item.localPath?.takeIf { File(it).exists() }
-        if (existingLocal != null) return
+        if (!item.localPath.isNullOrEmpty()) return
         if (thumbId != null && thumbId > 0) {
             enqueueThumbnailDownload(thumbId, priority = 30)
         } else if (item.isImage && item.telegramFileId > 0 && item.size in 1L..4_000_000L && !item.isEncrypted) {
@@ -216,26 +235,26 @@ class TelegramDriveRepository(
                             val file = update.file
                             streamServer.notifyFileUpdate(file)
                             if (file.local.isDownloadingCompleted || !file.local.isDownloadingActive) {
-                                requestedThumbIds.remove(file.id)
+                                synchronized(thumbQueueLock) { inflightThumbIds.remove(file.id) }
                             }
                             if (file.local.isDownloadingCompleted && file.local.path.isNotEmpty()) {
                                 val currentLive = _liveThumbnailPaths.value
                                 if (currentLive[file.id] != file.local.path) {
-                                    val next = LinkedHashMap<Int, String>(currentLive.size + 1)
+                                    val next = LinkedHashMap<Int, String>(minOf(currentLive.size + 1, 260))
                                     next.putAll(currentLive)
                                     next[file.id] = file.local.path
-                                    if (next.size > 400) {
-                                        val firstKey = next.keys.firstOrNull()
-                                        if (firstKey != null) next.remove(firstKey)
+                                    while (next.size > 256) {
+                                        val firstKey = next.keys.firstOrNull() ?: break
+                                        next.remove(firstKey)
                                     }
                                     _liveThumbnailPaths.value = next
                                 }
-                                if (file.remote.uniqueId.isNotEmpty()) {
-                                    database.updateLocalPathByUniqueId(file.remote.uniqueId, file.local.path)
-                                    database.updateThumbnailPathByUniqueId(file.remote.uniqueId, file.local.path)
-                                }
-                                database.updateLocalPathByFileId(file.id, file.local.path)
-                                database.updateThumbnailPathByFileId(file.id, file.local.path)
+                                database.updateDownloadedFilePaths(
+                                    fileId = file.id,
+                                    uniqueId = file.remote.uniqueId,
+                                    path = file.local.path,
+                                    notify = false
+                                )
                             }
                         }
                     }
@@ -443,18 +462,18 @@ class TelegramDriveRepository(
     }
 
     fun observeAllFiles(): Flow<List<TelegramDriveItem.File>> =
-        database.observeAllFiles().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.File } }
+        database.observeAllFiles().conflate().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.File } }
 
     fun observeAllFolders(): Flow<List<TelegramDriveItem.Folder>> =
-        database.observeAllFolders().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.Folder } }
+        database.observeAllFolders().conflate().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.Folder } }
 
     fun observeStarredItems(): Flow<List<TelegramDriveItem>> =
-        database.observeStarredItems().map { list -> list.map { it.toDomain() } }
+        database.observeStarredItems().conflate().map { list -> list.map { it.toDomain() } }
 
     fun observeCloudFileTypeStats(): Flow<List<CloudFileTypeStat>> =
-        database.observeCloudFileTypeStats()
+        database.observeCloudFileTypeStats().conflate()
 
-    fun observeTotalCloudStorageUsed(): Flow<Long> = database.observeAllFiles().map { files ->
+    fun observeTotalCloudStorageUsed(): Flow<Long> = database.observeAllFiles().conflate().map { files ->
         var total = 0L
         val seenGroups = HashSet<String>()
         for (file in files) {
@@ -2005,10 +2024,38 @@ class TelegramDriveRepository(
             return
         }
 
-        // If already cached locally, handle decryption/return directly
-        val existingPath = file.localPath
+        // If already cached locally (in DB or live in-memory map), return immediately
+        val existingPath = _liveThumbnailPaths.value[file.telegramFileId]
+            ?.takeIf { it.isNotEmpty() }
+            ?: file.localPath
         if (!existingPath.isNullOrEmpty() && File(existingPath).exists()) {
             prepareLocalFileForUse(file, File(existingPath), onError, onReady)
+            return
+        }
+
+        fun enqueueAtTopPriority(tdFileId: Int, remoteUniqueId: String, expectedSize: Long) {
+            val transferKey = transferRepository.enqueueTransfer(
+                fileId = tdFileId,
+                remoteUniqueId = remoteUniqueId,
+                fileName = file.name,
+                isDownload = true,
+                totalSize = expectedSize.takeIf { it > 0L } ?: file.size
+            ) {
+                // Priority 32 ensures user-tapped files always preempt background thumbnails
+                gateway.send(TdApi.DownloadFile(tdFileId, 32, 0, 0, false))
+                transferRepository.waitForCompletion(remoteUniqueId.ifEmpty { tdFileId.toString() })
+                val liveFile = _liveThumbnailPaths.value[tdFileId]?.let(::File)?.takeIf { it.exists() }
+                val downloaded = liveFile
+                    ?: database.getItemById(file.id, file.parentChatId)?.localPath?.let(::File)?.takeIf { it.exists() }
+                if (downloaded != null) {
+                    prepareLocalFileForUse(file, downloaded, onError, onReady)
+                }
+            }
+            Log.d(TAG, "Queued priority-32 download $transferKey for ${file.name}")
+        }
+
+        if (file.telegramFileId > 0) {
+            enqueueAtTopPriority(file.telegramFileId, file.remoteUniqueId.orEmpty(), file.size)
             return
         }
 
@@ -2022,22 +2069,7 @@ class TelegramDriveRepository(
                 onError("File attachment unavailable.")
                 return@send
             }
-            val transferKey = transferRepository.enqueueTransfer(
-                fileId = tdFile.id,
-                remoteUniqueId = tdFile.remote.uniqueId,
-                fileName = file.name,
-                isDownload = true,
-                totalSize = tdFile.expectedSize.takeIf { it > 0L } ?: file.size
-            ) {
-                gateway.send(TdApi.DownloadFile(tdFile.id, 1, 0, 0, false))
-                transferRepository.waitForCompletion(tdFile.remote.uniqueId.ifEmpty { tdFile.id.toString() })
-                val updated = database.getItemById(file.id, file.parentChatId)
-                val downloaded = updated?.localPath?.let { File(it) }?.takeIf { it.exists() }
-                if (downloaded != null) {
-                    prepareLocalFileForUse(file, downloaded, onError, onReady)
-                }
-            }
-            Log.d(TAG, "Queued download $transferKey for ${file.name}")
+            enqueueAtTopPriority(tdFile.id, tdFile.remote.uniqueId, tdFile.expectedSize)
         }
     }
 
@@ -3029,7 +3061,7 @@ class TelegramDriveRepository(
 
     companion object {
         private const val TAG = "TelegramDriveRepo"
-        private const val MAX_INFLIGHT_THUMBNAILS = 64
+        private const val MAX_INFLIGHT_THUMBNAILS = 16
         private const val STORAGE_SWEEP_INTERVAL_MS = 5L * 60L * 1000L
         const val MANIFEST_PREFIX = "#TELEDRIVE_MANIFEST"
         const val MANIFEST_BACKUP_PREFIX = "#TELEDRIVE_MANIFEST_BACKUP_"

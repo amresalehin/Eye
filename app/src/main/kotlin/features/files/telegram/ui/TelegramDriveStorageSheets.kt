@@ -90,6 +90,7 @@ import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -120,7 +121,7 @@ internal enum class TelegramStorageSection(val label: String) {
 internal fun TelegramMediaTimelineView(
     allFiles: List<TelegramDriveItem.File>,
     gridColumns: Int,
-    liveThumbnailPaths: Map<Int, String> = emptyMap(),
+    liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onOpenFile: (TelegramDriveItem.File) -> Unit,
     onLongPressFile: (TelegramDriveItem.File) -> Unit
@@ -246,8 +247,8 @@ internal fun TelegramMediaTimelineView(
                             TelegramFileThumbnail(
                                 item = file,
                                 onRequestThumbnail = onRequestThumbnail,
-                                liveThumbnailPaths = liveThumbnailPaths,
-                                decodeSizePx = 320,
+                                liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                decodeSizePx = 224,
                                 iconSize = 26.dp,
                                 modifier = Modifier.fillMaxSize()
                             )

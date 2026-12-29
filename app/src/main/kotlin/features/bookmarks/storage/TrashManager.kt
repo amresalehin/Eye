@@ -95,8 +95,63 @@ internal object WebClipperTrashManager : WebClipperTrashContract {
                     }
                 }
             }
+        pruneOrphanedClipAssets(context)
         if (purged > 0) WebClipperStorageDao.notifyClipsChanged()
         return purged
+    }
+
+    /**
+     * Reclaims orphaned asset folders (`clips/assets/<id>/`), legacy thumbnails, unreferenced
+     * `.mht` archives, and stale `.tmp` files that belong to no active or trashed bookmark.
+     * Skips anything modified within the last 10 minutes so in-flight clips are never touched.
+     */
+    internal fun pruneOrphanedClipAssets(context: Context): Int {
+        return runCatching {
+            val vaultRoot = KnowledgeVaultManager.resolveVaultRoot(context)
+            val clipsDir = File(vaultRoot, "clips")
+            if (!clipsDir.exists() || !clipsDir.isDirectory) return 0
+
+            val activeRecords = WebClipperStorageDao.listClips(context) + listTrashedClips(context)
+            val validIds = activeRecords.mapNotNull { it.id.takeIf { id -> id.isNotBlank() } }.toHashSet()
+            val validArchivePaths = activeRecords.mapNotNull { it.archivePath?.let { p -> File(p).absolutePath } }.toHashSet()
+            val safeAgeCutoff = System.currentTimeMillis() - 10L * 60L * 1000L
+            var removed = 0
+
+            // 1. Prune orphaned clips/assets/<id> directories & legacy thumb_<id>.jpg files
+            val assetsRoot = File(clipsDir, "assets")
+            if (assetsRoot.exists() && assetsRoot.isDirectory) {
+                assetsRoot.listFiles()?.forEach { entry ->
+                    if (entry.lastModified() >= safeAgeCutoff) return@forEach
+                    if (entry.isDirectory) {
+                        val newestChildMod = entry.listFiles()?.maxOfOrNull { it.lastModified() } ?: entry.lastModified()
+                        if (newestChildMod < safeAgeCutoff && entry.name !in validIds) {
+                            if (entry.deleteRecursively()) removed++
+                        }
+                    } else if (entry.isFile && entry.name.startsWith("thumb_") && entry.name.endsWith(".jpg")) {
+                        val id = entry.name.removePrefix("thumb_").removeSuffix(".jpg")
+                        if (id !in validIds && entry.delete()) removed++
+                    }
+                }
+            }
+
+            // 2. Prune orphaned .mht archives not referenced by any active or trashed clip
+            val archivesDir = File(clipsDir, "archives")
+            if (archivesDir.exists() && archivesDir.isDirectory) {
+                archivesDir.listFiles()?.forEach { file ->
+                    if (file.isFile && file.lastModified() < safeAgeCutoff && file.absolutePath !in validArchivePaths) {
+                        if (file.delete()) removed++
+                    }
+                }
+            }
+
+            // 3. Prune stale .tmp files left behind by interrupted atomic writes
+            clipsDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.endsWith(".tmp") && file.lastModified() < safeAgeCutoff) {
+                    if (file.delete()) removed++
+                }
+            }
+            removed
+        }.getOrDefault(0)
     }
 
     private fun cleanupClipArtifacts(context: Context, file: File, record: WebClipRecord?): Boolean {

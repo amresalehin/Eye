@@ -34,15 +34,18 @@ import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -84,7 +87,7 @@ internal fun EmptyBookmarksPlaceholder(title: String) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.Language,
+                imageVector = Icons.Outlined.Language,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 modifier = Modifier.size(34.dp)
@@ -165,7 +168,8 @@ internal fun WebClipBookmarkListRow(
     isSelected: Boolean,
     onTagClick: (String) -> Unit,
     onClick: () -> Unit,
-    onLongClick: () -> Unit
+    onLongClick: () -> Unit,
+    onMoreClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val thumbModel: Any? = clip.thumbnailUrl?.let { if (it.startsWith("/")) File(it) else it }
@@ -252,6 +256,19 @@ internal fun WebClipBookmarkListRow(
                                 modifier = Modifier.size(12.dp)
                             )
                         }
+                        if (onMoreClick != null) {
+                            IconButton(
+                                onClick = onMoreClick,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MoreVert,
+                                    contentDescription = "More actions",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
 
                     Text(
@@ -329,6 +346,7 @@ internal fun WebClipBookmarkCard(
     onTagClick: (String) -> Unit,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onMoreClick: (() -> Unit)? = null,
     preserveImageAspect: Boolean = false,
     imageAspectRatio: Float = 1.5f,
     onImageAspectResolved: ((Float) -> Unit)? = null,
@@ -388,7 +406,7 @@ internal fun WebClipBookmarkCard(
                     )
                 } else {
                     Icon(
-                        imageVector = if (clip.isVideo) Icons.Outlined.PlayArrow else Icons.Default.Language,
+                        imageVector = if (clip.isVideo) Icons.Outlined.PlayArrow else Icons.Outlined.Language,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier.size(28.dp)
@@ -456,6 +474,19 @@ internal fun WebClipBookmarkCard(
                         softWrap = false,
                         modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE)
                     )
+                    if (onMoreClick != null) {
+                        IconButton(
+                            onClick = onMoreClick,
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = "More actions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = clip.title,
@@ -526,9 +557,8 @@ internal fun BookmarksBottomNavigationBar(
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
-        Triple(BookmarkTab.HOME, "Home", Icons.Outlined.Home to Icons.Filled.Home),
-        Triple(BookmarkTab.TAGS, "Tags", Icons.Filled.LocalOffer to Icons.Filled.LocalOffer),
-        Triple(BookmarkTab.BIN, "Bin", Icons.Outlined.Delete to Icons.Filled.Delete),
+        Triple(BookmarkTab.LIBRARY, "Library", Icons.Outlined.Home to Icons.Filled.Home),
+        Triple(BookmarkTab.ORGANIZE, "Organize", Icons.Outlined.Folder to Icons.Outlined.FolderOpen),
         Triple(BookmarkTab.SETTINGS, "Settings", Icons.Outlined.Settings to Icons.Filled.Settings)
     )
     Surface(

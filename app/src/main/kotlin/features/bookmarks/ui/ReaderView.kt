@@ -38,7 +38,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Stop
@@ -105,7 +107,8 @@ internal fun WebClipReaderOverlay(
     isEmbeddedInSheet: Boolean = false,
     onCollapseToStack: (() -> Unit)? = null,
     onHeaderVerticalDrag: ((Float) -> Unit)? = null,
-    onHeaderVerticalDragEnd: ((Float) -> Unit)? = null
+    onHeaderVerticalDragEnd: ((Float) -> Unit)? = null,
+    onOpenVisualStack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -123,6 +126,7 @@ internal fun WebClipReaderOverlay(
     val isGitHubRepo = remember(clip.url) { WebClipperEngine.extractGitHubRepoSlug(clip.url) != null }
 
     var showTypographySheet by remember { mutableStateOf(false) }
+    var showMoreSheet by remember { mutableStateOf(false) }
     var showHighlightDialog by remember { mutableStateOf(false) }
     var highlightPrefill by remember { mutableStateOf("") }
     var showNoteDialog by remember { mutableStateOf(false) }
@@ -488,7 +492,7 @@ internal fun WebClipReaderOverlay(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                            imageVector = if (isSpeaking) Icons.Filled.Stop else Icons.Outlined.VolumeUp,
                             contentDescription = if (isSpeaking) "Stop listening" else "Listen (TTS)",
                             tint = palette.onBackground,
                             modifier = Modifier.size(19.dp)
@@ -506,41 +510,15 @@ internal fun WebClipReaderOverlay(
                         )
                     }
                     IconButton(
-                        onClick = {
-                            val wasRead = clip.isRead
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    WebClipperEngine.toggleRead(context, clip.file)
-                                }
-                                Toast.makeText(
-                                    context,
-                                    if (wasRead) "Marked unread" else "Marked read",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                onUpdated()
-                            }
-                        },
+                        onClick = { showMoreSheet = true },
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = if (clip.isRead) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                            contentDescription = if (clip.isRead) "Mark unread" else "Mark read",
-                            tint = if (clip.isRead) palette.onBackground else palette.secondaryText,
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = "More actions",
+                            tint = palette.onBackground,
                             modifier = Modifier.size(19.dp)
                         )
-                    }
-                    if (!clip.url.isNullOrBlank()) {
-                        IconButton(
-                            onClick = { openExternalUrl(clip.url) },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = "Open original",
-                                tint = palette.onBackground,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
                     }
                 }
             }
@@ -588,6 +566,22 @@ internal fun WebClipReaderOverlay(
                                     .fillMaxWidth()
                                     .heightIn(min = 120.dp, max = 320.dp)
                             )
+                            if (readerVisualMedia.size > 1) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = palette.onBackground.copy(alpha = 0.78f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "1 / ${readerVisualMedia.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.background,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -624,185 +618,7 @@ internal fun WebClipReaderOverlay(
                     )
                 }
 
-                ReaderActionStrip(
-                    clip = clip,
-                    isTrashed = isTrashed,
-                    hasLists = clipperSettings.lists.isNotEmpty(),
-                    isGitHubRepo = isGitHubRepo,
-                    isEnrichingAi = isEnrichingAi,
-                    isRefreshing = isRefreshing,
-                    isCapturingScreenshot = isCapturingScreenshot,
-                    isCheckingWayback = isCheckingWayback,
-                    isEnrichingGitHub = isEnrichingGitHub,
-                    palette = palette,
-                    onAskEmre = {
-                        runCatching {
-                            val fileUri = FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.fileprovider",
-                                clip.file
-                            )
-                            context.startActivity(
-                                AskEmreIntent.create(
-                                    context = context,
-                                    initialPrompt = "Summarize key takeaways from \"${clip.title}\"",
-                                    attachmentUris = listOf(fileUri)
-                                )
-                            )
-                            onDismiss()
-                        }.onFailure {
-                            Toast.makeText(context, "Could not launch Ask Emre", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onAiEnrich = {
-                        if (!isEnrichingAi) {
-                            isEnrichingAi = true
-                            scope.launch {
-                                val outcome = try {
-                                    WebClipperEngine.enrichClipWithAiDetailed(context, clip)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (t: Throwable) {
-                                    WebClipperEngine.AiEnrichmentOutcome.Failure(
-                                        t.message?.take(120) ?: "AI enrichment failed"
-                                    )
-                                } finally {
-                                    isEnrichingAi = false
-                                }
-                                when (outcome) {
-                                    is WebClipperEngine.AiEnrichmentOutcome.Success -> {
-                                        Toast.makeText(context, "Enriched", Toast.LENGTH_SHORT).show()
-                                        onUpdated()
-                                    }
-                                    is WebClipperEngine.AiEnrichmentOutcome.Failure -> {
-                                        Toast.makeText(
-                                            context,
-                                            "AI enrichment: ${outcome.reason}",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onHighlight = {
-                        highlightPrefill = ""
-                        showHighlightDialog = true
-                    },
-                    onNote = { showNoteDialog = true },
-                    onTogglePin = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { WebClipperEngine.togglePin(context, clip.file) }
-                            onUpdated()
-                        }
-                    },
-                    onEditTags = { showEditTagsDialog = true },
-                    onEditLists = { showListsDialog = true },
-                    onRefresh = {
-                        val url = clip.url ?: return@ReaderActionStrip
-                        if (!isRefreshing) {
-                            isRefreshing = true
-                            scope.launch {
-                                val res = WebClipperEngine.clipUrl(
-                                    context = context,
-                                    url = url,
-                                    fallbackTitle = clip.title,
-                                    existingFileOverride = clip.file,
-                                    forceRefresh = true
-                                )
-                                isRefreshing = false
-                                when (res) {
-                                    is WebClipResult.Saved -> {
-                                        bodyMarkdown = withContext(Dispatchers.IO) { WebClipperEngine.readClipBody(clip.file) }
-                                        res.record.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { liveThumbnailUrl = it }
-                                        Toast.makeText(context, "Refreshed (highlights preserved)", Toast.LENGTH_SHORT).show()
-                                        onUpdated()
-                                    }
-                                    is WebClipResult.DuplicateSkipped -> {
-                                        Toast.makeText(context, "Already up to date", Toast.LENGTH_SHORT).show()
-                                    }
-                                    is WebClipResult.Failed -> {
-                                        Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onScreenshot = {
-                        if (!isCapturingScreenshot) {
-                            isCapturingScreenshot = true
-                            scope.launch {
-                                val res = WebClipperEngine.captureManualScreenshot(context, clip)
-                                isCapturingScreenshot = false
-                                when (res) {
-                                    is WebClipResult.Saved -> {
-                                        liveThumbnailUrl = res.record.thumbnailUrl
-                                        Toast.makeText(context, "Screenshot saved", Toast.LENGTH_SHORT).show()
-                                        onUpdated()
-                                    }
-                                    is WebClipResult.DuplicateSkipped -> {
-                                        Toast.makeText(context, "Screenshot unchanged", Toast.LENGTH_SHORT).show()
-                                    }
-                                    is WebClipResult.Failed -> {
-                                        Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onOpenOriginal = ::openExternalUrl,
-                    onOpenOfflineArchive = { archivePath ->
-                        runCatching {
-                            val uri = FileProvider.getUriForFile(
-                                context,
-                                "${context.packageName}.fileprovider",
-                                File(archivePath)
-                            )
-                            val intent = Intent(Intent.ACTION_VIEW).apply {
-                                setDataAndType(uri, "multipart/related")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(intent)
-                        }.onFailure {
-                            Toast.makeText(context, "Archive saved at $archivePath", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onCheckWayback = { url ->
-                        if (!isCheckingWayback) {
-                            isCheckingWayback = true
-                            scope.launch {
-                                waybackResult = WebClipperEngine.lookupWaybackSnapshot(url)
-                                isCheckingWayback = false
-                            }
-                        }
-                    },
-                    onEnrichGitHub = {
-                        if (!isEnrichingGitHub) {
-                            isEnrichingGitHub = true
-                            scope.launch {
-                                val meta = WebClipperEngine.enrichGitHubRepoClip(context, clip)
-                                isEnrichingGitHub = false
-                                if (meta != null) {
-                                    Toast.makeText(
-                                        context,
-                                        "Updated: ★ ${meta.stars}${meta.language?.let { " • $it" }.orEmpty()}",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    onUpdated()
-                                } else {
-                                    Toast.makeText(context, "Could not fetch GitHub repo info", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    },
-                    onRestore = { onRestoreFromTrash(clip) },
-                    onDeleteForever = { onDeleteForever(clip) },
-                    onToggleArchive = {
-                        scope.launch(Dispatchers.IO) { WebClipperEngine.toggleArchive(context, clip.file) }
-                        onUpdated()
-                    },
-                    onMoveToTrash = { onMoveToTrash(clip) }
-                )
+
 
                 // Summary callout
                 if (!clip.summary.isNullOrBlank()) {
@@ -873,9 +689,231 @@ internal fun WebClipReaderOverlay(
                     onOpenImage = ::openImageInViewer
                 )
 
-                Spacer(Modifier.height(48.dp))
+                Spacer(Modifier.height(92.dp))
             }
         }
+
+        if (!isEmbeddedInSheet) {
+            val clipUrl = clip.url
+            ReaderBottomActionBar(
+                clip = clip,
+                palette = palette,
+                onToggleRead = {
+                    val wasRead = clip.isRead
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            WebClipperEngine.toggleRead(context, clip.file)
+                        }
+                        Toast.makeText(
+                            context,
+                            if (wasRead) "Marked unread" else "Marked read",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onUpdated()
+                    }
+                },
+                onTogglePin = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { WebClipperEngine.togglePin(context, clip.file) }
+                        onUpdated()
+                    }
+                },
+                onHighlight = {
+                    highlightPrefill = ""
+                    showHighlightDialog = true
+                },
+                onEditTags = { showEditTagsDialog = true },
+                onPrimaryExternal = {
+                    if (!clipUrl.isNullOrBlank()) {
+                        openExternalUrl(clipUrl)
+                    } else {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, clip.title)
+                            putExtra(Intent.EXTRA_TEXT, "${clip.title}\n\n${bodyMarkdown.take(2000)}")
+                        }
+                        runCatching {
+                            context.startActivity(Intent.createChooser(shareIntent, "Share note"))
+                        }
+                    }
+                },
+                primaryExternalLabel = if (!clipUrl.isNullOrBlank()) "Open" else "Share",
+                primaryExternalIcon = if (!clipUrl.isNullOrBlank()) Icons.AutoMirrored.Filled.OpenInNew else Icons.Outlined.Share,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
+    }
+
+    if (showMoreSheet) {
+        ReaderMoreSheet(
+            clip = clip,
+            isTrashed = isTrashed,
+            hasLists = clipperSettings.lists.isNotEmpty(),
+            hasVisualMedia = readerVisualMedia.isNotEmpty(),
+            isGitHubRepo = isGitHubRepo,
+            isEnrichingAi = isEnrichingAi,
+            isRefreshing = isRefreshing,
+            isCapturingScreenshot = isCapturingScreenshot,
+            isCheckingWayback = isCheckingWayback,
+            isEnrichingGitHub = isEnrichingGitHub,
+            onDismiss = { showMoreSheet = false },
+            onAskEmre = {
+                runCatching {
+                    val fileUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        clip.file
+                    )
+                    context.startActivity(
+                        AskEmreIntent.create(
+                            context = context,
+                            initialPrompt = "Summarize key takeaways from \"${clip.title}\"",
+                            attachmentUris = listOf(fileUri)
+                        )
+                    )
+                    onDismiss()
+                }.onFailure {
+                    Toast.makeText(context, "Could not launch Ask Emre", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onAiEnrich = {
+                if (!isEnrichingAi) {
+                    isEnrichingAi = true
+                    scope.launch {
+                        val outcome = try {
+                            WebClipperEngine.enrichClipWithAiDetailed(context, clip)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            WebClipperEngine.AiEnrichmentOutcome.Failure(
+                                t.message?.take(120) ?: "AI enrichment failed"
+                            )
+                        } finally {
+                            isEnrichingAi = false
+                        }
+                        when (outcome) {
+                            is WebClipperEngine.AiEnrichmentOutcome.Success -> {
+                                Toast.makeText(context, "Enriched", Toast.LENGTH_SHORT).show()
+                                onUpdated()
+                            }
+                            is WebClipperEngine.AiEnrichmentOutcome.Failure -> {
+                                Toast.makeText(context, "AI enrichment: ${outcome.reason}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+            },
+            onNote = { showNoteDialog = true },
+            onEditLists = { showListsDialog = true },
+            onEditTags = { showEditTagsDialog = true },
+            onToggleArchive = {
+                scope.launch(Dispatchers.IO) { WebClipperEngine.toggleArchive(context, clip.file) }
+                onUpdated()
+            },
+            onRefresh = {
+                val url = clip.url ?: return@ReaderMoreSheet
+                if (!isRefreshing) {
+                    isRefreshing = true
+                    scope.launch {
+                        val res = WebClipperEngine.clipUrl(
+                            context = context,
+                            url = url,
+                            fallbackTitle = clip.title,
+                            existingFileOverride = clip.file,
+                            forceRefresh = true
+                        )
+                        isRefreshing = false
+                        when (res) {
+                            is WebClipResult.Saved -> {
+                                bodyMarkdown = withContext(Dispatchers.IO) { WebClipperEngine.readClipBody(clip.file) }
+                                res.record.thumbnailUrl?.takeIf { it.isNotBlank() }?.let { liveThumbnailUrl = it }
+                                Toast.makeText(context, "Refreshed (highlights preserved)", Toast.LENGTH_SHORT).show()
+                                onUpdated()
+                            }
+                            is WebClipResult.DuplicateSkipped -> {
+                                Toast.makeText(context, "Already up to date", Toast.LENGTH_SHORT).show()
+                            }
+                            is WebClipResult.Failed -> {
+                                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
+            },
+            onScreenshot = {
+                if (!isCapturingScreenshot) {
+                    isCapturingScreenshot = true
+                    scope.launch {
+                        val res = WebClipperEngine.captureManualScreenshot(context, clip)
+                        isCapturingScreenshot = false
+                        when (res) {
+                            is WebClipResult.Saved -> {
+                                liveThumbnailUrl = res.record.thumbnailUrl
+                                Toast.makeText(context, "Screenshot saved", Toast.LENGTH_SHORT).show()
+                                onUpdated()
+                            }
+                            is WebClipResult.DuplicateSkipped -> {
+                                Toast.makeText(context, "Screenshot unchanged", Toast.LENGTH_SHORT).show()
+                            }
+                            is WebClipResult.Failed -> {
+                                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+            },
+            onOpenVisualStack = onOpenVisualStack,
+            onOpenOriginal = ::openExternalUrl,
+            onOpenOfflineArchive = { archivePath ->
+                runCatching {
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        File(archivePath)
+                    )
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "multipart/related")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(intent)
+                }.onFailure {
+                    Toast.makeText(context, "Archive saved at $archivePath", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onCheckWayback = { url ->
+                if (!isCheckingWayback) {
+                    isCheckingWayback = true
+                    scope.launch {
+                        waybackResult = WebClipperEngine.lookupWaybackSnapshot(url)
+                        isCheckingWayback = false
+                    }
+                }
+            },
+            onEnrichGitHub = {
+                if (!isEnrichingGitHub) {
+                    isEnrichingGitHub = true
+                    scope.launch {
+                        val meta = WebClipperEngine.enrichGitHubRepoClip(context, clip)
+                        isEnrichingGitHub = false
+                        if (meta != null) {
+                            Toast.makeText(
+                                context,
+                                "Updated: ★ ${meta.stars}${meta.language?.let { " • $it" }.orEmpty()}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            onUpdated()
+                        } else {
+                            Toast.makeText(context, "Could not fetch GitHub repo info", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+            onRestore = { onRestoreFromTrash(clip) },
+            onDeleteForever = { onDeleteForever(clip) },
+            onMoveToTrash = { onMoveToTrash(clip) }
+        )
     }
 
     if (showTypographySheet) {

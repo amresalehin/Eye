@@ -253,6 +253,44 @@ internal object WebClipperClipSaver : WebClipperClipSavingContract {
         if (!generatedScreenshotFallback.isNullOrBlank() && record.thumbnailUrl != generatedScreenshotFallback) {
             runCatching { File(generatedScreenshotFallback).delete() }
         }
+        pruneStaleClipAssets(
+            context = appCtx,
+            clipId = clipIdForAssets,
+            activeThumbnailUrl = record.thumbnailUrl,
+            bodyMarkdown = bodyMarkdown
+        )
         WebClipResult.Saved(record = record, updatedExisting = existingFile != null)
+    }
+
+    /**
+     * Deletes unreferenced cached inline images (`img_*`) and old fallback screenshots
+     * (`thumb_screenshot_*`) inside this clip's asset folder after a refresh or overwrite,
+     * leaving active media and PDFs completely untouched.
+     */
+    private fun pruneStaleClipAssets(
+        context: Context,
+        clipId: String,
+        activeThumbnailUrl: String?,
+        bodyMarkdown: String
+    ) {
+        if (clipId.isBlank()) return
+        runCatching {
+            val assetsDir = File(KnowledgeVaultManager.resolveVaultRoot(context), "clips/assets/$clipId")
+            if (!assetsDir.exists() || !assetsDir.isDirectory) return
+            val files = assetsDir.listFiles() ?: return
+            for (file in files) {
+                if (!file.isFile) continue
+                val name = file.name
+                val isManagedCacheAsset = name.startsWith("img_") || name.startsWith("thumb_screenshot_")
+                if (!isManagedCacheAsset) continue
+                val path = file.absolutePath
+                val isReferenced = path == activeThumbnailUrl ||
+                    bodyMarkdown.contains(path) ||
+                    bodyMarkdown.contains(name)
+                if (!isReferenced) {
+                    file.delete()
+                }
+            }
+        }
     }
 }

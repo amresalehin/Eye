@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -50,6 +52,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -57,7 +62,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +85,8 @@ import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.core.ui.EmreMicIcon
 import com.amresalehin.emre.core.ui.rememberVoiceInputController
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -649,11 +659,24 @@ internal fun ColumnScope.BookmarksHomeFeed(
     thumbnailAspectRatios: SnapshotStateMap<String, Float>,
     onTagClick: (String) -> Unit,
     onOpenClip: (WebClipRecord) -> Unit,
-    onToggleSelect: (String) -> Unit
+    onToggleSelect: (String) -> Unit,
+    onMoreClick: (WebClipRecord) -> Unit = {},
+    onSwipeArchive: (WebClipRecord) -> Unit = {},
+    onSwipeTrash: (WebClipRecord) -> Unit = {}
 ) {
     val isSelectionMode = selectedPaths.isNotEmpty()
     val bookmarksHaptic = LocalHapticFeedback.current
     val bookmarksPullRefreshState = rememberPullToRefreshState()
+    val feedScope = rememberCoroutineScope()
+    val showBackToTop by remember(listState, staggeredGridState, layoutMode) {
+        derivedStateOf {
+            if (layoutMode == BookmarkLayoutMode.MOSAIC) {
+                staggeredGridState.firstVisibleItemIndex > 3
+            } else {
+                listState.firstVisibleItemIndex > 4
+            }
+        }
+    }
 
     PullToRefreshBox(
         isRefreshing = isPullRefreshing,
@@ -718,17 +741,86 @@ internal fun ColumnScope.BookmarksHomeFeed(
             ) {
                 items(displayedResults, key = { it.first.file.absolutePath }) { (clip, matchSnippet) ->
                     val isSelected = clip.file.absolutePath in selectedPaths
-                    WebClipBookmarkListRow(
-                        clip = clip,
-                        matchSnippet = matchSnippet,
-                        isSelected = isSelected,
-                        onTagClick = onTagClick,
-                        onClick = {
-                            if (isSelectionMode) onToggleSelect(clip.file.absolutePath)
-                            else onOpenClip(clip)
-                        },
-                        onLongClick = { onToggleSelect(clip.file.absolutePath) }
-                    )
+                    if (isSelectionMode) {
+                        WebClipBookmarkListRow(
+                            clip = clip,
+                            matchSnippet = matchSnippet,
+                            isSelected = isSelected,
+                            onTagClick = onTagClick,
+                            onClick = { onToggleSelect(clip.file.absolutePath) },
+                            onLongClick = { onToggleSelect(clip.file.absolutePath) }
+                        )
+                    } else {
+                        val dismissState = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { value ->
+                                when (value) {
+                                    SwipeToDismissBoxValue.StartToEnd -> {
+                                        bookmarksHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onSwipeArchive(clip)
+                                        false
+                                    }
+                                    SwipeToDismissBoxValue.EndToStart -> {
+                                        bookmarksHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onSwipeTrash(clip)
+                                        false
+                                    }
+                                    SwipeToDismissBoxValue.Settled -> false
+                                }
+                            }
+                        )
+                        SwipeToDismissBox(
+                            state = dismissState,
+                            enableDismissFromStartToEnd = true,
+                            enableDismissFromEndToStart = true,
+                            backgroundContent = {
+                                val direction = dismissState.dismissDirection
+                                val isTrashDir = direction == SwipeToDismissBoxValue.EndToStart
+                                val bgColor = when (direction) {
+                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                                    SwipeToDismissBoxValue.Settled -> MaterialTheme.colorScheme.surfaceContainerLow
+                                }
+                                val iconTint = if (isTrashDir) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(bgColor)
+                                        .padding(horizontal = 20.dp),
+                                    contentAlignment = if (isTrashDir) Alignment.CenterEnd else Alignment.CenterStart
+                                ) {
+                                    if (direction != SwipeToDismissBoxValue.Settled) {
+                                        Icon(
+                                            imageVector = if (isTrashDir) {
+                                                Icons.Outlined.Delete
+                                            } else if (clip.isArchived) {
+                                                Icons.Outlined.Unarchive
+                                            } else {
+                                                Icons.Outlined.Archive
+                                            },
+                                            contentDescription = if (isTrashDir) "Move to bin" else if (clip.isArchived) "Unarchive" else "Archive",
+                                            tint = iconTint,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            WebClipBookmarkListRow(
+                                clip = clip,
+                                matchSnippet = matchSnippet,
+                                isSelected = false,
+                                onTagClick = onTagClick,
+                                onClick = { onOpenClip(clip) },
+                                onLongClick = { onToggleSelect(clip.file.absolutePath) },
+                                onMoreClick = { onMoreClick(clip) }
+                            )
+                        }
+                    }
                 }
             }
         } else if (layoutMode == BookmarkLayoutMode.GRID) {
@@ -765,6 +857,7 @@ internal fun ColumnScope.BookmarksHomeFeed(
                                     else onOpenClip(clip)
                                 },
                                 onLongClick = { onToggleSelect(clip.file.absolutePath) },
+                                onMoreClick = if (!isSelectionMode) ({ onMoreClick(clip) }) else null,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
@@ -833,10 +926,24 @@ internal fun ColumnScope.BookmarksHomeFeed(
                             if (isSelectionMode) onToggleSelect(clip.file.absolutePath)
                             else onOpenClip(clip)
                         },
-                        onLongClick = { onToggleSelect(clip.file.absolutePath) }
+                        onLongClick = { onToggleSelect(clip.file.absolutePath) },
+                        onMoreClick = if (!isSelectionMode) ({ onMoreClick(clip) }) else null
                     )
                 }
             }
         }
+        CollectionBackToTopButton(
+            visible = showBackToTop && !isSelectionMode,
+            onClick = {
+                feedScope.launch {
+                    if (layoutMode == BookmarkLayoutMode.MOSAIC) {
+                        staggeredGridState.scrollToItem(0)
+                    } else {
+                        listState.scrollToItem(0)
+                    }
+                }
+            },
+            bottomPadding = 92.dp
+        )
     }
 }

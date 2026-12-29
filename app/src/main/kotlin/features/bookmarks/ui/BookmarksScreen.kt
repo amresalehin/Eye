@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.ui.PredictiveBackSubScreenContainer
 import com.amresalehin.emre.core.ui.rememberAutoHideFilterRow
 import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
 import com.amresalehin.emre.notes.TagSourceFilter
@@ -97,7 +98,12 @@ fun WebClipBookmarksScreen(
     var activeFilter by remember { mutableStateOf("All") }
     var activeTagFilter by remember { mutableStateOf<String?>(null) }
     var layoutMode by remember { mutableStateOf(BookmarkLayoutMode.LIST) }
-    var activeTab by remember { mutableStateOf(BookmarkTab.HOME) }
+    var activeTab by remember { mutableStateOf(BookmarkTab.LIBRARY) }
+    var organizeSection by rememberSaveable { mutableStateOf(OrganizeSection.LISTS) }
+    var showVisualStackOverlay by rememberSaveable { mutableStateOf(false) }
+    var quickActionClip by remember { mutableStateOf<WebClipRecord?>(null) }
+    var quickEditTagsClip by remember { mutableStateOf<WebClipRecord?>(null) }
+    var quickAssignListsClip by remember { mutableStateOf<WebClipRecord?>(null) }
     var tagsTabSearchQuery by remember { mutableStateOf("") }
     val thumbnailAspectRatios = remember { mutableStateMapOf<String, Float>() }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -132,7 +138,7 @@ fun WebClipBookmarksScreen(
     var isPullRefreshing by remember { mutableStateOf(false) }
     var refreshJob by remember { mutableStateOf<Job?>(null) }
 
-    fun refreshClips(fromPull: Boolean = false, includeHighlights: Boolean = activeFilter == "Highlights") {
+    fun refreshClips(fromPull: Boolean = false, includeHighlights: Boolean = activeFilter == "Highlights" || (activeTab == BookmarkTab.ORGANIZE && organizeSection == OrganizeSection.HIGHLIGHTS)) {
         refreshJob?.cancel()
         refreshJob = scope.launch {
             if (fromPull) isPullRefreshing = true
@@ -221,6 +227,30 @@ fun WebClipBookmarksScreen(
         }
     }
 
+    fun toggleArchiveWithUndo(target: WebClipRecord) {
+        val wasArchived = target.isArchived
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                WebClipperEngine.toggleArchive(context, target.file)
+            }
+            refreshClips()
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val label = if (wasArchived) "Moved back to Library" else "Archived bookmark"
+            val result = snackbarHostState.showSnackbar(
+                message = label,
+                actionLabel = "Undo",
+                withDismissAction = true,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                withContext(Dispatchers.IO) {
+                    WebClipperEngine.toggleArchive(context, target.file)
+                }
+                refreshClips()
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             WebClipperEngine.purgeExpiredTrash(context)
@@ -293,8 +323,8 @@ fun WebClipBookmarksScreen(
         refreshClips()
     }
 
-    LaunchedEffect(activeFilter) {
-        if (activeFilter == "Highlights") {
+    LaunchedEffect(activeFilter, activeTab, organizeSection) {
+        if (activeFilter == "Highlights" || (activeTab == BookmarkTab.ORGANIZE && organizeSection == OrganizeSection.HIGHLIGHTS)) {
             allHighlights = withContext(Dispatchers.IO) {
                 WebClipperEngine.listAllHighlights(context)
             }
@@ -338,20 +368,15 @@ fun WebClipBookmarksScreen(
     }
 
     BackHandler(
-        enabled = activeReaderClip != null || isSelectionMode || isSearchFocused ||
+        enabled = isSelectionMode || isSearchFocused ||
             searchQuery.isNotEmpty() || activeTagFilter != null || showSortSheet ||
-            activeTab != BookmarkTab.HOME
+            activeTab != BookmarkTab.LIBRARY
     ) {
         when {
-            activeReaderClip != null -> {
-                activeReaderClip = null
-                activeReaderClipPath = null
-                refreshClips()
-            }
             isSelectionMode -> selectedPaths = emptySet()
             showSortSheet -> showSortSheet = false
-            activeTab != BookmarkTab.HOME -> {
-                activeTab = BookmarkTab.HOME
+            activeTab != BookmarkTab.LIBRARY -> {
+                activeTab = BookmarkTab.LIBRARY
                 tagsTabSearchQuery = ""
             }
             activeTagFilter != null -> activeTagFilter = null
@@ -430,7 +455,7 @@ fun WebClipBookmarksScreen(
             .statusBarsPadding()
             .testTag("inbox_bookmarks_screen")
     ) {
-        if (activeTab == BookmarkTab.HOME) {
+        if (activeTab == BookmarkTab.LIBRARY) {
             Column(modifier = Modifier.fillMaxSize()) {
                 BookmarksTopBar(
                     isSelectionMode = isSelectionMode,
@@ -561,67 +586,93 @@ fun WebClipBookmarksScreen(
                     thumbnailAspectRatios = thumbnailAspectRatios,
                     onTagClick = { tag -> activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#') },
                     onOpenClip = { clip ->
+                        showVisualStackOverlay = false
                         activeReaderClip = clip
                         activeReaderClipPath = clip.file.absolutePath
                     },
                     onToggleSelect = { path ->
                         selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path
-                    }
+                    },
+                    onMoreClick = { clip -> quickActionClip = clip },
+                    onSwipeArchive = { clip -> toggleArchiveWithUndo(clip) },
+                    onSwipeTrash = { clip -> trashWithUndo(listOf(clip)) }
                 )
             }
         }
 
-        if (activeTab == BookmarkTab.TAGS && activeReaderClip == null) {
-            BookmarksTagsTab(
+        if (activeTab == BookmarkTab.ORGANIZE && activeReaderClip == null) {
+            BookmarksOrganizeTab(
+                selectedSection = organizeSection,
+                onSelectSection = { organizeSection = it },
                 clips = clips,
+                trashedClips = trashedClips,
+                allHighlights = allHighlights,
+                lists = settings.lists,
+                smartLists = settings.smartLists,
                 tagsTabSearchQuery = tagsTabSearchQuery,
-                onSearchQueryChange = { tagsTabSearchQuery = it },
+                onTagsSearchQueryChange = { tagsTabSearchQuery = it },
                 tagsSourceFilter = tagsSourceFilter,
-                onSourceFilterChange = { tagsSourceFilter = it },
+                onTagsSourceFilterChange = { tagsSourceFilter = it },
                 tagsSortOrder = tagsSortOrder,
-                onSortOrderChange = { tagsSortOrder = it },
+                onTagsSortOrderChange = { tagsSortOrder = it },
                 tagsGridMode = tagsGridMode,
-                onToggleGridMode = { tagsGridMode = !tagsGridMode },
+                onToggleTagsGridMode = { tagsGridMode = !tagsGridMode },
                 expandedTagPaths = expandedBookmarkTagPaths,
                 onExpandedTagPathsChange = { expandedBookmarkTagPaths = it },
                 activeTagFilter = activeTagFilter,
                 isPullRefreshing = isPullRefreshing,
                 onPullRefresh = { refreshClips(fromPull = true) },
-                onBack = { activeTab = BookmarkTab.HOME },
+                onBack = { activeTab = BookmarkTab.LIBRARY },
+                onOpenListFilter = { list ->
+                    val label = WebClipperEngine.formatListDisplayPath(settings.lists, list.id)
+                    activeFilter = "list:${list.id}|$label"
+                    activeTagFilter = null
+                    activeTab = BookmarkTab.LIBRARY
+                },
+                onAddListClick = { editingList = null; showAddListDialog = true },
+                onEditListClick = { list -> editingList = list; showAddListDialog = true },
+                onDeleteListClick = { list ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) { WebClipperEngine.deleteList(context, list.id) }
+                        refreshClips()
+                    }
+                },
+                onOpenSmartListFilter = { smart ->
+                    activeFilter = "smart:${smart.id}|✦ ${smart.name}"
+                    activeTagFilter = null
+                    activeTab = BookmarkTab.LIBRARY
+                },
+                onAddSmartListClick = { editingSmartList = null; showAddSmartListDialog = true },
+                onEditSmartListClick = { smart -> editingSmartList = smart; showAddSmartListDialog = true },
+                onDeleteSmartListClick = { smart -> WebClipperEngine.deleteSmartList(context, smart.id) },
                 onSelectTag = { fullPath ->
                     val isActive = activeTagFilter.equals(fullPath, ignoreCase = true)
                     activeTagFilter = if (isActive) null else fullPath
                     if (activeFilter == "Highlights") activeFilter = "All"
-                    activeTab = BookmarkTab.HOME
+                    activeTab = BookmarkTab.LIBRARY
                 },
                 onRenameTagClick = { tagToRename = it },
                 onDeleteTagClick = { tagToDelete = it },
-                onTidyTagsClick = ::previewTidyTags
-            )
-        }
-
-        if (activeTab == BookmarkTab.BIN && activeReaderClip == null) {
-            BookmarksBinTab(
-                trashedClips = trashedClips,
-                isPullRefreshing = isPullRefreshing,
-                onPullRefresh = { refreshClips(fromPull = true) },
-                onBack = { activeTab = BookmarkTab.HOME },
-                onEmptyTrashClick = { showEmptyTrashConfirm = true },
+                onTidyTagsClick = ::previewTidyTags,
                 onOpenClip = { clip ->
+                    showVisualStackOverlay = false
                     activeReaderClip = clip
                     activeReaderClipPath = clip.file.absolutePath
                 },
+                onEmptyTrashClick = { showEmptyTrashConfirm = true },
                 onRestoreClip = { clip ->
                     scope.launch {
                         withContext(Dispatchers.IO) { WebClipperEngine.restoreFromTrash(context, clip.file) }
-                        Toast.makeText(context, "Restored", Toast.LENGTH_SHORT).show()
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("Restored bookmark", duration = SnackbarDuration.Short)
                         refreshClips()
                     }
                 },
                 onDeleteClipForever = { clip ->
                     scope.launch {
                         withContext(Dispatchers.IO) { WebClipperEngine.deleteClip(context, clip) }
-                        Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar("Deleted permanently", duration = SnackbarDuration.Short)
                         refreshClips()
                     }
                 }
@@ -635,18 +686,7 @@ fun WebClipBookmarksScreen(
                 assignedProviderId = aiFeatureAssignments[AiFeatureSlot.BOOKMARKS],
                 defaultAiProvider = defaultAiProvider,
                 aiPreferences = aiPreferences,
-                onBack = { activeTab = BookmarkTab.HOME },
-                onAddListClick = { editingList = null; showAddListDialog = true },
-                onEditListClick = { list -> editingList = list; showAddListDialog = true },
-                onDeleteListClick = { list ->
-                    scope.launch {
-                        withContext(Dispatchers.IO) { WebClipperEngine.deleteList(context, list.id) }
-                        refreshClips()
-                    }
-                },
-                onAddSmartListClick = { editingSmartList = null; showAddSmartListDialog = true },
-                onEditSmartListClick = { smart -> editingSmartList = smart; showAddSmartListDialog = true },
-                onDeleteSmartListClick = { smart -> WebClipperEngine.deleteSmartList(context, smart.id) },
+                onBack = { activeTab = BookmarkTab.LIBRARY },
                 onAddRuleClick = { editingRule = null; showAddRuleDialog = true },
                 onEditRuleClick = { rule -> editingRule = rule; showAddRuleDialog = true },
                 onDeleteRuleClick = { rule -> WebClipperEngine.deleteRule(context, rule.id) },
@@ -691,53 +731,115 @@ fun WebClipBookmarksScreen(
 
         activeReaderClip?.let { clip ->
             val clipIsTrashed = trashedClips.any { it.file.absolutePath == clip.file.absolutePath }
-            BookmarkStackDetailOverlay(
-                clip = clip,
-                isTrashed = clipIsTrashed,
-                onDismiss = {
+            val mediaHandler: ((String, List<String>) -> Unit)? = if (onOpenMediaWithList != null || onOpenMediaItem != null) {
+                { uri, allUris ->
+                    if (onOpenMediaWithList != null) onOpenMediaWithList(uri, allUris)
+                    else onOpenMediaItem?.invoke(uri)
+                }
+            } else null
+            val closeReader = {
+                if (showVisualStackOverlay) {
+                    showVisualStackOverlay = false
+                } else {
                     activeReaderClip = null
                     activeReaderClipPath = null
                     refreshClips()
-                },
-                onOpenBrowser = onOpenBrowser,
-                onOpenMedia = if (onOpenMediaWithList != null || onOpenMediaItem != null) {
-                    { uri, allUris ->
-                        if (onOpenMediaWithList != null) onOpenMediaWithList(uri, allUris)
-                        else onOpenMediaItem?.invoke(uri)
-                    }
-                } else null,
-                onTagClick = { tag ->
-                    activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#')
-                    if (activeFilter == "Highlights") activeFilter = "All"
-                    activeTab = BookmarkTab.HOME
-                    activeReaderClip = null
-                    activeReaderClipPath = null
-                },
-                onUpdated = { refreshClips() },
-                onMoveToTrash = { target ->
-                    activeReaderClip = null
-                    activeReaderClipPath = null
-                    trashWithUndo(listOf(target))
-                },
-                onRestoreFromTrash = { target ->
-                    activeReaderClip = null
-                    activeReaderClipPath = null
-                    scope.launch {
-                        withContext(Dispatchers.IO) { WebClipperEngine.restoreFromTrash(context, target.file) }
-                        Toast.makeText(context, "Bookmark restored", Toast.LENGTH_SHORT).show()
-                        refreshClips()
-                    }
-                },
-                onDeleteForever = { target ->
-                    activeReaderClip = null
-                    activeReaderClipPath = null
-                    scope.launch {
-                        withContext(Dispatchers.IO) { WebClipperEngine.deleteClip(context, target) }
-                        Toast.makeText(context, "Deleted permanently", Toast.LENGTH_SHORT).show()
-                        refreshClips()
-                    }
                 }
-            )
+            }
+            PredictiveBackSubScreenContainer(
+                enabled = true,
+                onBack = closeReader,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (showVisualStackOverlay) {
+                    BookmarkStackDetailOverlay(
+                        clip = clip,
+                        isTrashed = clipIsTrashed,
+                        onDismiss = { showVisualStackOverlay = false },
+                        onOpenBrowser = onOpenBrowser,
+                        onOpenMedia = mediaHandler,
+                        onTagClick = { tag ->
+                            activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#')
+                            if (activeFilter == "Highlights") activeFilter = "All"
+                            activeTab = BookmarkTab.LIBRARY
+                            showVisualStackOverlay = false
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                        },
+                        onUpdated = { refreshClips() },
+                        onMoveToTrash = { target ->
+                            showVisualStackOverlay = false
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                            trashWithUndo(listOf(target))
+                        },
+                        onRestoreFromTrash = { target ->
+                            showVisualStackOverlay = false
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) { WebClipperEngine.restoreFromTrash(context, target.file) }
+                                snackbarHostState.showSnackbar("Bookmark restored", duration = SnackbarDuration.Short)
+                                refreshClips()
+                            }
+                        },
+                        onDeleteForever = { target ->
+                            showVisualStackOverlay = false
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) { WebClipperEngine.deleteClip(context, target) }
+                                snackbarHostState.showSnackbar("Deleted permanently", duration = SnackbarDuration.Short)
+                                refreshClips()
+                            }
+                        }
+                    )
+                } else {
+                    WebClipReaderOverlay(
+                        clip = clip,
+                        isTrashed = clipIsTrashed,
+                        onDismiss = {
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                            refreshClips()
+                        },
+                        onOpenBrowser = onOpenBrowser,
+                        onOpenMedia = mediaHandler,
+                        onOpenVisualStack = { showVisualStackOverlay = true },
+                        onTagClick = { tag ->
+                            activeTagFilter = normalizeBookmarkTag(tag) ?: tag.trim().trimStart('#')
+                            if (activeFilter == "Highlights") activeFilter = "All"
+                            activeTab = BookmarkTab.LIBRARY
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                        },
+                        onUpdated = { refreshClips() },
+                        onMoveToTrash = { target ->
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                            trashWithUndo(listOf(target))
+                        },
+                        onRestoreFromTrash = { target ->
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) { WebClipperEngine.restoreFromTrash(context, target.file) }
+                                snackbarHostState.showSnackbar("Bookmark restored", duration = SnackbarDuration.Short)
+                                refreshClips()
+                            }
+                        },
+                        onDeleteForever = { target ->
+                            activeReaderClip = null
+                            activeReaderClipPath = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) { WebClipperEngine.deleteClip(context, target) }
+                                snackbarHostState.showSnackbar("Deleted permanently", duration = SnackbarDuration.Short)
+                                refreshClips()
+                            }
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -965,6 +1067,64 @@ fun WebClipBookmarksScreen(
                 scope.launch {
                     val removed = withContext(Dispatchers.IO) { WebClipperEngine.emptyTrash(context) }
                     Toast.makeText(context, "Removed $removed bookmark(s)", Toast.LENGTH_SHORT).show()
+                    refreshClips()
+                }
+            }
+        )
+    }
+
+    quickActionClip?.let { target ->
+        BookmarkQuickActionSheet(
+            clip = target,
+            hasLists = settings.lists.isNotEmpty(),
+            onDismiss = { quickActionClip = null },
+            onToggleRead = {
+                val wasRead = target.isRead
+                scope.launch {
+                    withContext(Dispatchers.IO) { WebClipperEngine.toggleRead(context, target.file) }
+                    refreshClips()
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        if (wasRead) "Marked unread" else "Marked read",
+                        duration = SnackbarDuration.Short
+                    )
+                }
+            },
+            onTogglePin = {
+                scope.launch {
+                    withContext(Dispatchers.IO) { WebClipperEngine.togglePin(context, target.file) }
+                    refreshClips()
+                }
+            },
+            onToggleArchive = { toggleArchiveWithUndo(target) },
+            onEditTags = { quickEditTagsClip = target },
+            onAssignLists = { quickAssignListsClip = target },
+            onOpenBrowser = onOpenBrowser,
+            onMoveToTrash = { trashWithUndo(listOf(target)) }
+        )
+    }
+
+    quickEditTagsClip?.let { target ->
+        EditBookmarkTagsDialog(
+            initialTags = target.tags,
+            onDismiss = { quickEditTagsClip = null },
+            onSave = { updatedTags ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { WebClipperEngine.updateTags(context, target.file, updatedTags) }
+                    refreshClips()
+                }
+            }
+        )
+    }
+
+    quickAssignListsClip?.let { target ->
+        AssignBookmarkListsDialog(
+            lists = settings.lists,
+            initialSelectedIds = target.listIds.toSet(),
+            onDismiss = { quickAssignListsClip = null },
+            onSave = { selectedIds ->
+                scope.launch {
+                    withContext(Dispatchers.IO) { WebClipperEngine.setClipLists(context, target.file, selectedIds) }
                     refreshClips()
                 }
             }

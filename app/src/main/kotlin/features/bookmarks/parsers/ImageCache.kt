@@ -1,6 +1,10 @@
 package com.amresalehin.emre.bookmarks
 
+import kotlin.math.max
+import java.io.FileOutputStream
+import android.os.Build
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.amresalehin.emre.core.network.OkHttpDownloader
 import okhttp3.OkHttpClient
@@ -16,6 +20,8 @@ import com.amresalehin.emre.notes.KnowledgeVaultManager
 internal object BookmarkImageCache {
 
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 8 * 1024 * 1024
+    private const val OPTIMIZE_SIZE_THRESHOLD_BYTES = 250 * 1024L
+    private const val MAX_CACHED_IMAGE_EDGE_PX = 1600
 
     private const val MAX_OFFLINE_INLINE_IMAGES = Int.MAX_VALUE
 
@@ -82,6 +88,7 @@ internal object BookmarkImageCache {
                         outFile.delete()
                         return null
                     }
+                    var finalFile = outFile
                     if (ext != "svg") {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeFile(outFile.absolutePath, bounds)
@@ -89,8 +96,13 @@ internal object BookmarkImageCache {
                             outFile.delete()
                             return null
                         }
+                        if (ext != "gif" && (outFile.length() > OPTIMIZE_SIZE_THRESHOLD_BYTES ||
+                                max(bounds.outWidth, bounds.outHeight) > MAX_CACHED_IMAGE_EDGE_PX)
+                        ) {
+                            finalFile = optimizeCachedRasterImage(outFile, bounds.outWidth, bounds.outHeight)
+                        }
                     }
-                    val localPath = outFile.absolutePath
+                    val localPath = finalFile.absolutePath
                     downloadedMap[remoteUrl] = localPath
                     localPath
                 }
@@ -142,5 +154,71 @@ internal object BookmarkImageCache {
             markdown = rewrittenMd,
             thumbnailCachedLocally = thumbnailCachedLocally
         )
+    }
+
+    /**
+     * Re-encodes oversized static raster images (>250 KB or >1600 px) to crisp WebP/JPEG
+     * using subsampled decoding so offline reading stays sharp without multi-MB image bloat.
+     */
+    private fun optimizeCachedRasterImage(sourceFile: File, origWidth: Int, origHeight: Int): File {
+        return runCatching {
+            val longest = max(origWidth, origHeight)
+            var sampleSize = 1
+            while (longest / (sampleSize * 2) >= MAX_CACHED_IMAGE_EDGE_PX) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = BitmapFactory.decodeFile(sourceFile.absolutePath, decodeOpts) ?: return sourceFile
+            val scaled = try {
+                val curLongest = max(decoded.width, decoded.height)
+                if (curLongest > MAX_CACHED_IMAGE_EDGE_PX) {
+                    val scale = MAX_CACHED_IMAGE_EDGE_PX.toFloat() / curLongest.toFloat()
+                    val dstW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                    val dstH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(decoded, dstW, dstH, true).also {
+                        if (it !== decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+            } catch (t: Throwable) {
+                decoded.recycle()
+                throw t
+            }
+
+            val useWebp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+            val targetExt = if (useWebp) "webp" else "jpg"
+            val candidate = File(sourceFile.parentFile, "${sourceFile.nameWithoutExtension}.$targetExt.opt")
+            try {
+                FileOutputStream(candidate).use { out ->
+                    if (useWebp) {
+                        @Suppress("NewApi")
+                        scaled.compress(Bitmap.CompressFormat.WEBP_LOSSY, 82, out)
+                    } else {
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    }
+                }
+            } finally {
+                scaled.recycle()
+            }
+
+            if (candidate.exists() && candidate.length() in 128L until sourceFile.length()) {
+                val finalDest = File(sourceFile.parentFile, "${sourceFile.nameWithoutExtension}.$targetExt")
+                if (sourceFile != finalDest) sourceFile.delete()
+                if (candidate.renameTo(finalDest)) {
+                    finalDest
+                } else {
+                    candidate.copyTo(finalDest, overwrite = true)
+                    candidate.delete()
+                    finalDest
+                }
+            } else {
+                candidate.delete()
+                sourceFile
+            }
+        }.getOrDefault(sourceFile)
     }
 }

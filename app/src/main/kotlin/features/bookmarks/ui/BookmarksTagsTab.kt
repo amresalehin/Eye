@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.DropdownMenu
@@ -100,7 +101,8 @@ internal fun BookmarksTagsTab(
     onSelectTag: (String) -> Unit,
     onRenameTagClick: (String) -> Unit,
     onDeleteTagClick: (String) -> Unit,
-    onTidyTagsClick: () -> Unit
+    onTidyTagsClick: () -> Unit,
+    embedded: Boolean = false
 ) {
     val context = LocalContext.current
     var showTagsSortMenu by remember { mutableStateOf(false) }
@@ -158,22 +160,36 @@ internal fun BookmarksTagsTab(
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = {
-                        if (tagsTabSearchQuery.isNotEmpty()) {
-                            onSearchQueryChange("")
-                        } else {
-                            onBack()
-                        }
-                    },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
+                if (embedded) {
+                    Box(
+                        modifier = Modifier.size(34.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            if (tagsTabSearchQuery.isNotEmpty()) {
+                                onSearchQueryChange("")
+                            } else {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier

@@ -195,6 +195,14 @@ internal object WebClipperImportExportService : WebClipperImportExportContract {
             appendLine("</DL><p>")
         }
         outFile.writeText(html, Charsets.UTF_8)
+        // Retain the 3 most recent HTML exports to prevent unbounded accumulation in clips/.
+        runCatching {
+            outDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("Emre_Bookmarks_") && it.name.endsWith(".html") }
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(3)
+                ?.forEach { it.delete() }
+        }
         outFile
     }
 

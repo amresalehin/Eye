@@ -53,7 +53,8 @@ internal fun BookmarksBinTab(
     onEmptyTrashClick: () -> Unit,
     onOpenClip: (WebClipRecord) -> Unit,
     onRestoreClip: (WebClipRecord) -> Unit,
-    onDeleteClipForever: (WebClipRecord) -> Unit
+    onDeleteClipForever: (WebClipRecord) -> Unit,
+    embedded: Boolean = false
 ) {
     Column(
         modifier = Modifier
@@ -61,6 +62,7 @@ internal fun BookmarksBinTab(
             .background(MaterialTheme.colorScheme.background)
             .testTag("bookmarks_bin_screen")
     ) {
+        if (!embedded) {
         // Emre floating circular back button + truly centered title pill + right action pill
         Box(
             modifier = Modifier
@@ -127,6 +129,7 @@ internal fun BookmarksBinTab(
                     }
                 }
             }
+        }
         }
 
         if (trashedClips.isEmpty()) {

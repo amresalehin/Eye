@@ -10,10 +10,16 @@ internal enum class BookmarkLayoutMode {
 }
 
 internal enum class BookmarkTab {
-    HOME,
-    TAGS,
-    BIN,
+    LIBRARY,
+    ORGANIZE,
     SETTINGS
+}
+
+internal enum class OrganizeSection(val label: String) {
+    LISTS("Lists"),
+    TAGS("Tags"),
+    HIGHLIGHTS("Highlights"),
+    BIN("Bin")
 }
 
 internal data class BookmarkTagTreeNode(
@@ -230,8 +236,7 @@ internal fun computeBookmarkFilterPills(
     return buildList {
         add("All" to activeClips.size)
         if (unreadCount > 0) add("Unread" to unreadCount)
-        val highlightsBadgeCount = if (allHighlights.isNotEmpty()) allHighlights.size else activeClips.sumOf { it.highlightsCount }
-        if (highlightsBadgeCount > 0) add("Highlights" to highlightsBadgeCount)
+        // Highlights now live in the dedicated Organize -> Highlights section
         if (pinnedCount > 0) add("Pinned" to pinnedCount)
         if (noteCount > 0) add("Notes" to noteCount)
         if (imageCount > 0) add("Images" to imageCount)

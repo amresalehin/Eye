@@ -53,6 +53,33 @@ data class MemoryEvolution(
     val reason: String = ""
 )
 
+data class EmergentNode(
+    val label: String,
+    val type: String = "",
+    val summary: String = ""
+)
+
+data class EmergentEdge(
+    val from: String,
+    val relation: String,
+    val to: String,
+    val reason: String = ""
+)
+
+data class EmergentNodeUpdate(
+    val label: String,
+    val summary: String = "",
+    val type: String = ""
+)
+
+data class EmergentGraphOps(
+    val nodes: List<EmergentNode> = emptyList(),
+    val edges: List<EmergentEdge> = emptyList(),
+    val updates: List<EmergentNodeUpdate> = emptyList()
+) {
+    fun isEmpty(): Boolean = nodes.isEmpty() && edges.isEmpty() && updates.isEmpty()
+}
+
 data class SecondBrainSynthesis(
     val memories: List<AtomicMemory> = emptyList(),
     val connections: List<OpenConnection> = emptyList(),
@@ -140,33 +167,14 @@ object KnowledgeGraphExtractor {
         ).asSequence().filter { it.length >= 4 }.take(120).toHashSet()
 
         val eligible = entities.asSequence()
-            .filter {
-                it.id != sourceUri &&
-                    it.label.length in 2..90 &&
-                    it.kind in setOf(
-                        GraphNodeKind.CONCEPT,
-                        GraphNodeKind.NOTE,
-                        GraphNodeKind.EVENT,
-                        GraphNodeKind.PERSON,
-                        GraphNodeKind.LOCATION,
-                        GraphNodeKind.WEB_CLIP
-                    )
-            }
+            .filter { it.id != sourceUri && it.label.length in 2..100 }
             .map { entity ->
-                val text = "${entity.label} ${entity.description}".lowercase(Locale.ROOT)
+                val text = "${entity.label} ${entity.kindLabel} ${entity.description}".lowercase(Locale.ROOT)
                 var overlap = 0
                 for (tok in queryTokens) {
                     if (text.contains(tok)) overlap++
                 }
-                val kindBoost = when (entity.kind) {
-                    GraphNodeKind.CONCEPT -> 2
-                    GraphNodeKind.NOTE -> 2
-                    GraphNodeKind.EVENT -> 2
-                    GraphNodeKind.PERSON -> 1
-                    else -> 0
-                }
-                val score = overlap * 10 + kindBoost
-                entity to score
+                entity to overlap
             }
             .sortedWith(
                 compareByDescending<Pair<GraphEntity, Int>> { it.second }
@@ -178,17 +186,11 @@ object KnowledgeGraphExtractor {
         if (eligible.isEmpty()) return ""
         return buildString {
             for ((e, _) in eligible) {
-                val kindTag = when (e.kind) {
-                    GraphNodeKind.CONCEPT -> "Idea"
-                    GraphNodeKind.NOTE -> "Note"
-                    GraphNodeKind.EVENT -> "Event"
-                    GraphNodeKind.PERSON -> "Person"
-                    GraphNodeKind.LOCATION -> "Place"
-                    GraphNodeKind.WEB_CLIP -> "Clip"
-                    else -> e.kind.wire
-                }
-                val snippet = e.description.replace('\n', ' ').trim().take(90)
-                append("- [").append(kindTag).append("] ").append(e.label)
+                val typeTag = e.kindLabel.trim()
+                val snippet = e.description.replace('\n', ' ').trim().take(100)
+                append("- ")
+                if (typeTag.isNotBlank()) append("[").append(typeTag).append("] ")
+                append(e.label)
                 if (snippet.isNotBlank()) append(" — ").append(snippet)
                 appendLine()
             }
@@ -249,6 +251,76 @@ object KnowledgeGraphExtractor {
             )
         }
         return out
+    }
+
+    /**
+     * Parses completely schema-free AI Second Brain graph JSON:
+     * `{ "nodes": [...], "edges": [...], "updates": [...] }`
+     * (Also accepts legacy `{ "memories", "connections", "evolutions" }` or flat `[ { s, r, o } ]` if a user customized their prompt.)
+     */
+    fun parseEmergentGraphJson(rawResponse: String): EmergentGraphOps {
+        val cleaned = rawResponse.trim()
+            .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
+            .removeSuffix("```").trim()
+        val objStart = cleaned.indexOf('{')
+        val objEnd = cleaned.lastIndexOf('}')
+        val arrStart = cleaned.indexOf('[')
+
+        if (objStart >= 0 && objEnd > objStart && (arrStart < 0 || objStart < arrStart)) {
+            val root = runCatching { JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+            if (root != null && (root.has("nodes") || root.has("edges") || root.has("updates"))) {
+                val nodes = ArrayList<EmergentNode>()
+                val nodesArr = root.optJSONArray("nodes")
+                if (nodesArr != null) {
+                    for (i in 0 until nodesArr.length()) {
+                        val n = nodesArr.optJSONObject(i) ?: continue
+                        val label = n.optString("label").ifBlank { n.optString("title").ifBlank { n.optString("name") } }.trim().take(100)
+                        if (label.length < 2) continue
+                        val type = n.optString("type").ifBlank { n.optString("kind") }.trim().take(48)
+                        val summary = n.optString("summary").ifBlank { n.optString("description") }.trim().take(600)
+                        nodes.add(EmergentNode(label = label, type = type, summary = summary))
+                    }
+                }
+
+                val edges = ArrayList<EmergentEdge>()
+                val edgesArr = root.optJSONArray("edges")
+                if (edgesArr != null) {
+                    for (i in 0 until edgesArr.length()) {
+                        val e = edgesArr.optJSONObject(i) ?: continue
+                        val from = e.optString("from").ifBlank { e.optString("source").ifBlank { e.optString("s") } }.trim()
+                        val to = e.optString("to").ifBlank { e.optString("target").ifBlank { e.optString("o") } }.trim()
+                        val rel = normalizeFreeformPredicate(e.optString("relation").ifBlank { e.optString("predicate").ifBlank { e.optString("r") } })
+                        if (from.length < 2 || to.length < 2 || rel.isBlank() || from.equals(to, ignoreCase = true)) continue
+                        val reason = e.optString("reason").ifBlank { e.optString("description").ifBlank { e.optString("d") } }.trim().take(240)
+                        edges.add(EmergentEdge(from = from, relation = rel, to = to, reason = reason))
+                    }
+                }
+
+                val updates = ArrayList<EmergentNodeUpdate>()
+                val updArr = root.optJSONArray("updates")
+                if (updArr != null) {
+                    for (i in 0 until updArr.length()) {
+                        val u = updArr.optJSONObject(i) ?: continue
+                        val label = u.optString("label").ifBlank { u.optString("title").ifBlank { u.optString("existing_title") } }.trim()
+                        if (label.length < 2) continue
+                        val summary = u.optString("summary").ifBlank { u.optString("updated_summary") }.trim().take(600)
+                        val type = u.optString("type").ifBlank { u.optString("kind") }.trim().take(48)
+                        if (summary.isBlank() && type.isBlank()) continue
+                        updates.add(EmergentNodeUpdate(label = label, summary = summary, type = type))
+                    }
+                }
+                return EmergentGraphOps(nodes = nodes, edges = edges, updates = updates)
+            }
+        }
+
+        // Compatibility fallback if a user customized their prompt to use memories/connections or flat triples
+        val fallback = parseSecondBrainJson(rawResponse)
+        if (fallback.isEmpty()) return EmergentGraphOps()
+        return EmergentGraphOps(
+            nodes = fallback.memories.map { EmergentNode(label = it.title, type = "", summary = it.summary) },
+            edges = fallback.connections.map { EmergentEdge(from = it.source, relation = it.predicate, to = it.target, reason = it.reason) },
+            updates = fallback.evolutions.map { EmergentNodeUpdate(label = it.existingTitle, summary = it.updatedSummary) }
+        )
     }
 
     /**
@@ -474,31 +546,16 @@ object KnowledgeGraphExtractor {
      * Offline extraction pass used during vault indexing and local rebuilds.
          * blended with structural Markdown headings and ISO dates.
      */
+    /**
+     * Disabled: Emre's Connection Graph is strictly AI-driven (zero hardcoded regex/heuristic triples).
+     * Retained as a clean no-op stub for FileIndexer compatibility.
+     */
     fun ingestHeuristicTriples(
         context: Context,
         sourceUri: String,
         docTitle: String,
         sourceText: String
-    ): Int {
-        val cleanTitle = docTitle.substringBeforeLast('.').trim()
-        val combined = ArrayList<ExtractedTriple>()
-
-        // Structural Markdown headings + ISO dates fallback when LLM is unavailable
-        combined.addAll(
-            extractHeuristicTriples(
-                docTitle = docTitle,
-                sourceText = sourceText,
-                includeTitlePhrases = true
-            )
-        )
-
-        val deduped = deduplicateTriples(combined)
-        if (deduped.isEmpty()) return 0
-        return KnowledgeGraphStore.getInstance(context).upsertExtractedTriples(
-            sourceUri = sourceUri,
-            triples = deduped
-        )
-    }
+    ): Int = 0
 
     fun ingestTriplesFromLlmJson(
         context: Context,
@@ -538,129 +595,132 @@ object KnowledgeGraphExtractor {
 
         val aiReady = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
 
-        var cloudAttemptedAndFailed = false
-        if (aiReady) {
-            val kgLimits = EmreLimitsStore.load(context)
-            val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc))
-            val brainMap = buildActiveBrainMap(appCtx, sourceUri, text, maxEntries = 36)
-            val allMemories = LinkedHashMap<String, AtomicMemory>()
-            val allConnections = ArrayList<OpenConnection>()
-            val allEvolutions = ArrayList<MemoryEvolution>()
-            val carryoverEntities = LinkedHashSet<String>()
-            val cleanTitle = docTitle.trim().take(80)
-            var successfulChunks = 0
-            var lastEngineTag = "cloud_llm"
-            for (idx in chunks.indices) {
-                currentCoroutineContext().ensureActive()
-                beforeEachChunk()
-                val chunk = chunks[idx]
-                // Cross-chunk context carryover so pronouns and distilled ideas connect across chunks
-                val contextualChunk = if (idx == 0) {
-                    if (cleanTitle.isNotBlank()) "Source: $cleanTitle\n\n$chunk" else chunk
-                } else {
-                    val known = carryoverEntities.take(10).joinToString(", ")
-                    buildString {
-                        if (cleanTitle.isNotBlank()) append("Source: ").append(cleanTitle)
-                        if (known.isNotBlank()) {
-                            if (isNotEmpty()) append(" | ")
-                            append("Memories distilled from earlier sections: ").append(known)
-                        }
-                        if (isNotEmpty()) append("\n\n")
-                        append(chunk)
-                    }
-                }
-                val userInstructions = GraphPromptSettings.getUserInstructions(
-                    context,
-                    GraphPromptSlot.TRIPLE_EXTRACTION
-                )
-                val brainSystem = GraphPromptSettings.getSystemPrompt(
-                    context,
-                    GraphPromptSlot.TRIPLE_EXTRACTION
-                )
-                val prompt = buildSecondBrainPrompt(
-                    sourceText = contextualChunk,
-                    brainMap = brainMap,
-                    instructions = userInstructions
-                )
-                val completion = ConnectionGraphAiEngine.completePrompt(
-                    context = appCtx,
-                    systemPrompt = brainSystem,
-                    userPrompt = prompt,
-                    maxTokens = kgLimits.kgExtractionMaxTokens,
-                    temperature = 0.15,
-                    expectJson = true
-                )
-
-                if (completion != null) {
-                    successfulChunks++
-                    lastEngineTag = completion.engineTag
-                    val parsed = parseSecondBrainJson(completion.text)
-                    for (m in parsed.memories) {
-                        val key = m.title.lowercase(Locale.ROOT)
-                        allMemories.putIfAbsent(key, m)
-                        carryoverEntities.add(m.title)
-                    }
-                    allConnections.addAll(parsed.connections)
-                    allEvolutions.addAll(parsed.evolutions)
-                    for (c in parsed.connections) {
-                        if (c.source.length in 2..50) carryoverEntities.add(c.source)
-                        if (c.target.length in 2..50) carryoverEntities.add(c.target)
-                    }
-                }
-            }
-
-            if (chunks.isNotEmpty() && successfulChunks == 0) {
-                cloudAttemptedAndFailed = true
-            }
-
-            val dedupedConnections = allConnections.distinctBy {
-                "${it.source.lowercase(Locale.ROOT)}|${it.predicate.lowercase(Locale.ROOT)}|${it.target.lowercase(Locale.ROOT)}"
-            }
-            val dedupedEvolutions = allEvolutions.distinctBy { it.existingTitle.lowercase(Locale.ROOT) }
-            val synthesis = SecondBrainSynthesis(
-                memories = allMemories.values.toList(),
-                connections = dedupedConnections,
-                evolutions = dedupedEvolutions
+        if (!aiReady) {
+            return@withContext GraphEnrichResult(
+                triplesAdded = 0,
+                usedLlm = false,
+                message = "Configure Cloud or Local AI to grow graph",
+                shouldMarkEnriched = false,
+                llmFailed = false
             )
-            if (!synthesis.isEmpty()) {
-                val count = KnowledgeGraphStore.getInstance(appCtx).upsertSecondBrainSynthesis(
-                    sourceUri = sourceUri,
-                    synthesis = synthesis
-                )
-                if (count > 0) {
-                    val modeTag = if (lastEngineTag == "local_llm") "Local AI" else "AI"
-                    val summaryMsg = buildString {
-                        append("Synthesized ")
-                        if (synthesis.memories.isNotEmpty()) append("${synthesis.memories.size} ideas · ")
-                        append("$count $modeTag links")
-                        if (synthesis.evolutions.isNotEmpty()) append(" · ${synthesis.evolutions.size} evolved")
+        }
+
+        val kgLimits = EmreLimitsStore.load(context)
+        val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc))
+        val brainMap = buildActiveBrainMap(appCtx, sourceUri, text, maxEntries = 40)
+        val allNodes = LinkedHashMap<String, EmergentNode>()
+        val allEdges = ArrayList<EmergentEdge>()
+        val allUpdates = ArrayList<EmergentNodeUpdate>()
+        val carryoverLabels = LinkedHashSet<String>()
+        val cleanTitle = docTitle.trim().take(80)
+        var successfulChunks = 0
+        var lastEngineTag = "cloud_llm"
+
+        for (idx in chunks.indices) {
+            currentCoroutineContext().ensureActive()
+            beforeEachChunk()
+            val chunk = chunks[idx]
+            val contextualChunk = if (idx == 0) {
+                if (cleanTitle.isNotBlank()) "Source: $cleanTitle\n\n$chunk" else chunk
+            } else {
+                val known = carryoverLabels.take(10).joinToString(", ")
+                buildString {
+                    if (cleanTitle.isNotBlank()) append("Source: ").append(cleanTitle)
+                    if (known.isNotBlank()) {
+                        if (isNotEmpty()) append(" | ")
+                        append("From earlier sections: ").append(known)
                     }
-                    return@withContext GraphEnrichResult(
-                        triplesAdded = count,
-                        usedLlm = true,
-                        message = summaryMsg,
-                        shouldMarkEnriched = true,
-                        llmFailed = false
-                    )
+                    if (isNotEmpty()) append("\n\n")
+                    append(chunk)
+                }
+            }
+            val userInstructions = GraphPromptSettings.getUserInstructions(
+                context,
+                GraphPromptSlot.TRIPLE_EXTRACTION
+            )
+            val brainSystem = GraphPromptSettings.getSystemPrompt(
+                context,
+                GraphPromptSlot.TRIPLE_EXTRACTION
+            )
+            val prompt = buildSecondBrainPrompt(
+                sourceText = contextualChunk,
+                brainMap = brainMap,
+                instructions = userInstructions
+            )
+            val completion = ConnectionGraphAiEngine.completePrompt(
+                context = appCtx,
+                systemPrompt = brainSystem,
+                userPrompt = prompt,
+                maxTokens = kgLimits.kgExtractionMaxTokens,
+                temperature = 0.2,
+                expectJson = true
+            )
+
+            if (completion != null) {
+                successfulChunks++
+                lastEngineTag = completion.engineTag
+                val parsed = parseEmergentGraphJson(completion.text)
+                for (n in parsed.nodes) {
+                    val key = n.label.lowercase(Locale.ROOT)
+                    allNodes.putIfAbsent(key, n)
+                    carryoverLabels.add(n.label)
+                }
+                allEdges.addAll(parsed.edges)
+                allUpdates.addAll(parsed.updates)
+                for (e in parsed.edges) {
+                    if (e.from.length in 2..50) carryoverLabels.add(e.from)
+                    if (e.to.length in 2..50) carryoverLabels.add(e.to)
                 }
             }
         }
 
-        currentCoroutineContext().ensureActive()
-        beforeEachChunk()
-        val localCount = ingestHeuristicTriples(appCtx, sourceUri, docTitle, text)
-        val engineLabel = "local"
-        val fallbackMessage = if (cloudAttemptedAndFailed) {
-            if (localCount > 0) "AI failed · added $localCount $engineLabel links" else "AI enrichment failed"
-        } else {
-            if (localCount > 0) "Added $localCount $engineLabel links" else "No new concepts found"
+        if (chunks.isNotEmpty() && successfulChunks == 0) {
+            return@withContext GraphEnrichResult(
+                triplesAdded = 0,
+                usedLlm = false,
+                message = "AI request failed",
+                shouldMarkEnriched = false,
+                llmFailed = true
+            )
         }
+
+        val dedupedEdges = allEdges.distinctBy {
+            "${it.from.lowercase(Locale.ROOT)}|${it.relation.lowercase(Locale.ROOT)}|${it.to.lowercase(Locale.ROOT)}"
+        }
+        val dedupedUpdates = allUpdates.distinctBy { it.label.lowercase(Locale.ROOT) }
+        val ops = EmergentGraphOps(
+            nodes = allNodes.values.toList(),
+            edges = dedupedEdges,
+            updates = dedupedUpdates
+        )
+        if (!ops.isEmpty()) {
+            val count = KnowledgeGraphStore.getInstance(appCtx).upsertEmergentGraph(
+                sourceUri = sourceUri,
+                ops = ops
+            )
+            if (count > 0) {
+                val modeTag = if (lastEngineTag == "local_llm") "Local AI" else "AI"
+                val summaryMsg = buildString {
+                    if (ops.nodes.isNotEmpty()) append("${ops.nodes.size} nodes · ")
+                    append("${ops.edges.size} $modeTag links")
+                    if (ops.updates.isNotEmpty()) append(" · ${ops.updates.size} updated")
+                }
+                return@withContext GraphEnrichResult(
+                    triplesAdded = count,
+                    usedLlm = true,
+                    message = summaryMsg,
+                    shouldMarkEnriched = true,
+                    llmFailed = false
+                )
+            }
+        }
+
         GraphEnrichResult(
-            triplesAdded = localCount,
-            usedLlm = false,
-            message = fallbackMessage,
-            shouldMarkEnriched = !cloudAttemptedAndFailed,
-            llmFailed = cloudAttemptedAndFailed
+            triplesAdded = 0,
+            usedLlm = true,
+            message = "No new links found",
+            shouldMarkEnriched = true,
+            llmFailed = false
         )
     }
 

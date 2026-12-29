@@ -146,9 +146,9 @@ class KnowledgeGraphSystemTest {
             )
 
             val okResult = KnowledgeGraphExtractor.enrichSource(ctx, uri, "Constitutional History")
-            assertTrue("Expected shouldMarkEnriched=true when text exists", okResult.shouldMarkEnriched)
-            assertFalse("Expected llmFailed=false when cloud LLM is not configured", okResult.llmFailed)
-            assertTrue("Expected local heuristic triples to be added", okResult.triplesAdded > 0)
+            assertFalse("Must NOT mark enriched when no AI is configured", okResult.shouldMarkEnriched)
+            assertEquals("Configure Cloud or Local AI to grow graph", okResult.message)
+            assertEquals("Zero hardcoded heuristic triples should be added without AI", 0, okResult.triplesAdded)
 
             val missingResult = KnowledgeGraphExtractor.enrichSource(ctx, "knowledge://file/does-not-exist.md", "Missing")
             assertFalse("Missing text must NOT be marked enriched", missingResult.shouldMarkEnriched)

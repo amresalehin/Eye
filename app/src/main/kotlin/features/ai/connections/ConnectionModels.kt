@@ -63,7 +63,8 @@ data class GraphEntity(
     val description: String = "",
     val sourceUri: String = "",
     val timestampMillis: Long = 0L,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val kindLabel: String = ""
 )
 
 data class GraphRelation(
@@ -99,7 +100,7 @@ object KnowledgeGraphEvents {
 
 internal object KnowledgeGraphSchema {
     const val DB_NAME = "emre_knowledge_graph.db"
-    const val DB_VERSION = 2
+    const val DB_VERSION = 3
     const val TABLE_ENTITIES = "kg_entities"
     const val TABLE_RELATIONS = "kg_relations"
     const val TABLE_PINNED_POSITIONS = "kg_pinned_positions"
@@ -171,7 +172,8 @@ internal object KnowledgeGraphSchema {
                 description TEXT NOT NULL DEFAULT '',
                 source_uri TEXT NOT NULL DEFAULT '',
                 timestamp_millis INTEGER NOT NULL DEFAULT 0,
-                updated_at INTEGER NOT NULL
+                updated_at INTEGER NOT NULL,
+                kind_label TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -243,6 +245,7 @@ internal object KnowledgeGraphSchema {
     }
 
     fun ensureOpenOntologyColumns(db: SQLiteDatabase) {
+        addColumnIfMissing(db, TABLE_ENTITIES, "kind_label", "TEXT NOT NULL DEFAULT ''")
         addColumnIfMissing(db, TABLE_RELATIONS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
         addColumnIfMissing(db, TABLE_SUGGESTED_LINKS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
     }

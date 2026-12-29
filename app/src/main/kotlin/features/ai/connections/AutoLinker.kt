@@ -1047,31 +1047,121 @@ object IntelligentLinkEngine {
     }
 
     /**
-     * Runs the full offline/hybrid "sleep consolidation" pass:
-     * 1. Synthesizes episodic cross-modal `EVENT` nodes.
-     * 2. Discovers and verifies cross-modal semantic bridges into the Suggested Links queue.
+     * Pure schema-free AI consolidation pass:
+     * Feeds a snapshot of the user's current graph straight to the LLM (Cloud or Local GGUF)
+     * and lets the LLM organically create emergent synthesis nodes, edges, and free-form
+     * link suggestions — zero hardcoded day-bucketing, stopwords, or fixed relation enums.
      */
-    suspend fun runConsolidationPass(context: Context): IntelligentConsolidationReport {
-        val events = synthesizeEpisodicEvents(context)
-        val (suggestions, usedLlm) = discoverIntelligentSuggestions(context)
-        val msg = buildString {
-            val parts = ArrayList<String>(2)
-            if (events > 0) parts.add("$events ${if (events == 1) "event" else "events"}")
-            if (suggestions > 0) {
-                val src = if (usedLlm) "AI" else "semantic"
-                parts.add("$suggestions $src ${if (suggestions == 1) "suggestion" else "suggestions"}")
-            }
-            if (parts.isEmpty()) {
-                append("Graph up to date")
-            } else {
-                append("Found ")
-                append(parts.joinToString(" · "))
+    suspend fun runConsolidationPass(context: Context): IntelligentConsolidationReport = withContext(Dispatchers.Default) {
+        val appCtx = context.applicationContext
+        if (!ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)) {
+            return@withContext IntelligentConsolidationReport(
+                eventsSynthesized = 0,
+                suggestionsAdded = 0,
+                usedLlm = false,
+                message = "Configure Cloud or Local AI to consolidate graph"
+            )
+        }
+
+        val store = KnowledgeGraphStore.getInstance(appCtx)
+        val entities = withContext(Dispatchers.IO) { store.getAllEntities(limit = 4000) }
+        if (entities.size < 2) {
+            return@withContext IntelligentConsolidationReport(0, 0, false, "Graph up to date")
+        }
+        val relations = withContext(Dispatchers.IO) { store.getAllRelations(limit = 20_000) }
+        val dismissed = withContext(Dispatchers.IO) { store.getDismissedPairKeys() }
+        val existingPairs = HashSet<String>(relations.size * 2)
+        for (r in relations) existingPairs.add(KnowledgeGraphStore.canonicalPairKey(r.sourceId, r.targetId))
+
+        // Build clean node catalog (most recent + richest summaries) for the LLM
+        val catalog = entities
+            .filter { it.label.length in 2..100 }
+            .sortedByDescending { it.updatedAt }
+            .take(60)
+        val entityByNorm = HashMap<String, GraphEntity>(catalog.size * 2)
+        for (e in catalog) {
+            entityByNorm[KnowledgeGraphStore.normalizeForMatching(e.label)] = e
+        }
+
+        val catalogPrompt = buildString {
+            appendLine(GraphPromptSettings.getUserInstructions(appCtx, GraphPromptSlot.LINK_VERIFICATION).trim())
+            appendLine()
+            appendLine("GRAPH NODES:")
+            for (e in catalog) {
+                val typeTag = e.kindLabel.trim().ifBlank { e.kind.wire }
+                val desc = e.description.replace('\n', ' ').trim().take(120)
+                append("- [").append(typeTag).append("] ").append(e.label)
+                if (desc.isNotBlank()) append(" — ").append(desc)
+                appendLine()
             }
         }
-        return IntelligentConsolidationReport(
-            eventsSynthesized = events,
-            suggestionsAdded = suggestions,
-            usedLlm = usedLlm,
+
+        val completion = completeWithConfiguredAi(
+            context = appCtx,
+            systemPrompt = GraphPromptSettings.getSystemPrompt(appCtx, GraphPromptSlot.LINK_VERIFICATION),
+            userPrompt = catalogPrompt,
+            maxTokens = 1400
+        ) ?: return@withContext IntelligentConsolidationReport(0, 0, false, "AI consolidation unavailable")
+
+        val (raw, methodTag) = completion
+        val emergentOps = KnowledgeGraphExtractor.parseEmergentGraphJson(raw)
+        val nodesCreated = if (!emergentOps.isEmpty()) {
+            withContext(Dispatchers.IO) { store.upsertEmergentGraph(sourceUri = null, ops = emergentOps) }
+        } else 0
+
+        // Parse optional free-form "suggestions" array from the same AI response
+        val suggestions = ArrayList<SuggestedGraphLink>()
+        val cleaned = raw.trim()
+            .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
+            .removeSuffix("```").trim()
+        val objStart = cleaned.indexOf('{')
+        val objEnd = cleaned.lastIndexOf('}')
+        if (objStart >= 0 && objEnd > objStart) {
+            val root = runCatching { org.json.JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+            val suggArr = root?.optJSONArray("suggestions")
+            if (suggArr != null) {
+                for (i in 0 until suggArr.length()) {
+                    val s = suggArr.optJSONObject(i) ?: continue
+                    val fromLabel = s.optString("from").ifBlank { s.optString("source") }.trim()
+                    val toLabel = s.optString("to").ifBlank { s.optString("target") }.trim()
+                    val pred = KnowledgeGraphExtractor.normalizeFreeformPredicate(s.optString("relation").ifBlank { s.optString("r") })
+                    if (fromLabel.isBlank() || toLabel.isBlank() || pred.isBlank()) continue
+                    val src = entityByNorm[KnowledgeGraphStore.normalizeForMatching(fromLabel)] ?: continue
+                    val dst = entityByNorm[KnowledgeGraphStore.normalizeForMatching(toLabel)] ?: continue
+                    if (src.id == dst.id) continue
+                    val pairKey = KnowledgeGraphStore.canonicalPairKey(src.id, dst.id)
+                    if (pairKey in existingPairs || pairKey in dismissed) continue
+                    val conf = s.optDouble("confidence", s.optDouble("c", 0.8)).toFloat().coerceIn(0.45f, 0.99f)
+                    val reason = s.optString("reason").ifBlank { s.optString("d") }.trim().take(200)
+                    suggestions.add(
+                        SuggestedGraphLink(
+                            sourceId = src.id,
+                            targetId = dst.id,
+                            relationType = GraphRelationType.RELATES_TO,
+                            confidence = conf,
+                            reason = reason,
+                            method = methodTag,
+                            predicateLabel = pred
+                        )
+                    )
+                }
+            }
+        }
+
+        val savedSuggestions = if (suggestions.isNotEmpty()) {
+            withContext(Dispatchers.IO) { store.upsertSuggestedLinks(suggestions) }
+        } else 0
+
+        val msg = buildString {
+            val parts = ArrayList<String>(2)
+            if (nodesCreated > 0) parts.add("$nodesCreated AI updates")
+            if (savedSuggestions > 0) parts.add("$savedSuggestions AI suggestions")
+            if (parts.isEmpty()) append("Graph up to date") else append("Found ").append(parts.joinToString(" · "))
+        }
+        IntelligentConsolidationReport(
+            eventsSynthesized = emergentOps.nodes.size,
+            suggestionsAdded = savedSuggestions,
+            usedLlm = true,
             message = msg
         )
     }

@@ -60,7 +60,7 @@ internal class KnowledgeGraphQueryDao(
         return runCatching {
             val db = readableDb()
             val sql = """
-                SELECT DISTINCT e.id, e.kind, e.label, e.normalized_key, e.description, e.source_uri, e.timestamp_millis, e.updated_at
+                SELECT DISTINCT e.id, e.kind, e.label, e.normalized_key, e.description, e.source_uri, e.timestamp_millis, e.updated_at, e.kind_label
                 FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} e
                 WHERE e.kind IN ('photo', 'note', 'web_clip', 'file')
                   AND (
@@ -104,7 +104,7 @@ internal class KnowledgeGraphQueryDao(
             val db = readableDb()
             // 1. Exact ID match
             db.rawQuery(
-                "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE id = ? LIMIT 1",
+                "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE id = ? LIMIT 1",
                 arrayOf(raw)
             ).use { c ->
                 while (c.moveToNext()) {
@@ -115,7 +115,7 @@ internal class KnowledgeGraphQueryDao(
             // 2. Exact normalized_key or case-insensitive label match
             if (norm.isNotEmpty() && out.size < limit) {
                 db.rawQuery(
-                    "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key = ? OR LOWER(label) = ? LIMIT ?",
+                    "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key = ? OR LOWER(label) = ? LIMIT ?",
                     arrayOf(norm, raw.lowercase(Locale.ROOT), limit.toString())
                 ).use { c ->
                     while (c.moveToNext() && out.size < limit) {
@@ -128,7 +128,7 @@ internal class KnowledgeGraphQueryDao(
             if (norm.length >= 2 && out.size < limit) {
                 val pattern = "%$norm%"
                 db.rawQuery(
-                    "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key LIKE ? OR LOWER(label) LIKE ? ORDER BY timestamp_millis DESC LIMIT ?",
+                    "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key LIKE ? OR LOWER(label) LIKE ? ORDER BY timestamp_millis DESC LIMIT ?",
                     arrayOf(pattern, "%${raw.lowercase(Locale.ROOT)}%", limit.toString())
                 ).use { c ->
                     while (c.moveToNext() && out.size < limit) {
@@ -167,9 +167,9 @@ internal class KnowledgeGraphQueryDao(
     fun getAllEntities(limit: Int = 0): List<GraphEntity> = runCatching {
         val out = ArrayList<GraphEntity>()
         val sql = if (limit > 0) {
-            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} ORDER BY timestamp_millis DESC LIMIT ?"
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} ORDER BY timestamp_millis DESC LIMIT ?"
         } else {
-            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} ORDER BY timestamp_millis DESC"
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} ORDER BY timestamp_millis DESC"
         }
         val args = if (limit > 0) arrayOf(limit.toString()) else emptyArray()
         readableDb().rawQuery(sql, args).use { c ->

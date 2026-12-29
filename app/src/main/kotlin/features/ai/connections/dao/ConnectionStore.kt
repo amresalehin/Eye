@@ -123,6 +123,11 @@ class KnowledgeGraphStore private constructor(context: Context) :
         triples: Collection<ExtractedTriple>
     ): Int = relationDao.upsertExtractedTriples(sourceUri = sourceUri, triples = triples)
 
+    fun upsertEmergentGraph(
+        sourceUri: String?,
+        ops: EmergentGraphOps
+    ): Int = relationDao.upsertEmergentGraph(sourceUri = sourceUri, ops = ops)
+
     fun upsertSecondBrainSynthesis(
         sourceUri: String,
         synthesis: SecondBrainSynthesis

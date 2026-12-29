@@ -121,6 +121,7 @@ internal object KnowledgeGraphSqlSupport {
             put("source_uri", entity.sourceUri)
             put("timestamp_millis", entity.timestampMillis)
             put("updated_at", entity.updatedAt)
+            put("kind_label", entity.kindLabel.trim().take(48))
         }
         db.insertWithOnConflict(KnowledgeGraphSchema.TABLE_ENTITIES, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -154,7 +155,7 @@ internal object KnowledgeGraphSqlSupport {
         val norm = KnowledgeGraphSchema.normalizeForMatching(clean.removeSuffix(".md"))
         if (norm.isBlank()) return null
         db.rawQuery(
-            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key = ? OR LOWER(label) = ? ORDER BY CASE kind WHEN 'note' THEN 0 WHEN 'concept' THEN 1 WHEN 'event' THEN 2 WHEN 'person' THEN 3 ELSE 4 END LIMIT 1",
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key = ? OR LOWER(label) = ? LIMIT 1",
             arrayOf(norm, clean.lowercase(java.util.Locale.ROOT))
         ).use { c ->
             if (c.moveToFirst()) return readEntity(c)
@@ -175,7 +176,7 @@ internal object KnowledgeGraphSqlSupport {
 
     fun getEntityByIdTx(db: SQLiteDatabase, id: String): GraphEntity? {
         db.rawQuery(
-            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE id = ? LIMIT 1",
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE id = ? LIMIT 1",
             arrayOf(id)
         ).use { c ->
             return if (c.moveToFirst()) readEntity(c) else null
@@ -190,7 +191,8 @@ internal object KnowledgeGraphSqlSupport {
         description = c.getString(4),
         sourceUri = c.getString(5),
         timestampMillis = c.getLong(6),
-        updatedAt = c.getLong(7)
+        updatedAt = c.getLong(7),
+        kindLabel = if (c.columnCount > 8) (c.getString(8) ?: "") else ""
     )
 
     fun readRelation(c: android.database.Cursor) = GraphRelation(

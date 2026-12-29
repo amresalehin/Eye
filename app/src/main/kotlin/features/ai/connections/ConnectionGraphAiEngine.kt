@@ -423,7 +423,7 @@ object ConnectionGraphAiEngine {
         appendLine(headerInstructions.trim())
         for (i in pathNodes.indices) {
             val node = pathNodes[i]
-            append("${i + 1}. ${node.label} (${VisualKnowledgeGraphEngine.formatKindSingular(node.kind)})")
+            append("${i + 1}. ${node.label} (${VisualKnowledgeGraphEngine.formatNodeKindLabel(node)})")
             if (node.description.isNotBlank()) {
                 append(" — ${node.description.take(100)}")
             }
@@ -456,7 +456,7 @@ object ConnectionGraphAiEngine {
             appendLine("\nDirect connections:")
             for (nb in neighbors.take(10)) {
                 val dir = if (nb.isOutgoing) "→" else "←"
-                appendLine("- $dir [${VisualKnowledgeGraphEngine.formatPredicateOrType(nb.predicateLabel, nb.relationType)}] ${nb.node.label} (${VisualKnowledgeGraphEngine.formatKindSingular(nb.node.kind)})")
+                appendLine("- $dir [${VisualKnowledgeGraphEngine.formatPredicateOrType(nb.predicateLabel, nb.relationType)}] ${nb.node.label} (${VisualKnowledgeGraphEngine.formatNodeKindLabel(nb.node)})")
             }
         }
         if (recalls.isNotEmpty()) {

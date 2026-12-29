@@ -11,30 +11,24 @@ enum class GraphPromptSlot(
     TRIPLE_EXTRACTION(
         storageKey = "triple_extraction",
         label = "Second Brain",
-        defaultSystemPrompt = "You are Emre's personal Second Brain architect. You distill notes and media into atomic evergreen memories, discover open-ontology natural-language connections to the user's existing vault, and evolve outdated memories when thinking shifts. Output ONLY valid JSON.",
-        defaultUserInstructions = """Synthesize this source into the user's living Second Brain using the Active Brain Map below.
-Return ONLY a JSON object with three arrays:
-1. "memories": up to 5 atomic evergreen ideas, insights, decisions, or moments worth remembering:
-   [{"title": "concise 3-7 word title", "summary": "1-2 sentence distilled evergreen takeaway", "kind": "concept|event"}]
-2. "connections": up to 10 open-ontology links connecting new memories, people, places, or this source to EXISTING items in the Brain Map (or to each other):
-   [{"from": "exact existing or new title", "from_kind": "concept|person|location|event|note", "relation": "natural 1-4 word verb phrase", "to": "exact existing or new title", "to_kind": "concept|person|location|event|note", "reason": "1 concise sentence explaining the real link"}]
-   NEVER use generic filler like "relates to" when a specific natural relationship fits (e.g., "inspired by", "counterexample to", "learned from", "applied in", "met during", "challenges", "prerequisite for", "reminds me of", "built on").
-3. "evolutions": any EXISTING Brain Map memory whose understanding is updated, refined, or superseded by this source:
-   [{"existing_title": "exact title from Brain Map", "relation": "evolves|reframes|supersedes|refines", "updated_summary": "updated 1-2 sentence evergreen takeaway", "reason": "how thinking shifted"}]
-Do not invent facts. Omit empty or trivial items."""
+        defaultSystemPrompt = "You are the user's living Second Brain. You have no fixed taxonomy or hardcoded categories. Decide organically what nodes, free-form node types, natural-language relationships, and updates to existing nodes belong in the graph. Output ONLY valid JSON.",
+        defaultUserInstructions = """Read the new source alongside the user's current Brain State and grow the graph organically.
+Return ONLY a JSON object with any of these optional arrays:
+- "nodes": [{"label": "concise name", "type": "any free-form type you choose", "summary": "concise takeaway"}]
+- "edges": [{"from": "existing or new node label", "relation": "any natural relationship phrase", "to": "existing or new node label", "reason": "why they genuinely connect"}]
+- "updates": [{"label": "exact existing node label", "summary": "evolved takeaway", "type": "optional refined type"}]
+Nothing is hardcoded: invent whatever node types and relationship phrases best reflect the real meaning in the user's life and thinking. Link to existing Brain State nodes whenever genuinely relevant. Omit empty or trivial items."""
     ),
     LINK_VERIFICATION(
         storageKey = "link_verification",
         label = "Links",
-        defaultSystemPrompt = "You are Emre's personal Second Brain link curator. Output ONLY valid JSON.",
-        defaultUserInstructions = """Evaluate each candidate pair below and decide if a genuine, meaningful personal-memory connection exists.
-Return ONLY a compact JSON array of objects with keys:
-  i (pair index), r (concise natural 1-4 word relationship phrase like "inspired by", "updates plan in", "counterexample to", "same trip as", "depends on", or "none"),
-  c (confidence 0.0-1.0), d (one crisp sentence explaining WHY they connect).
-Rules:
-- Use 'none' for superficial or coincidental word overlap.
-- Prefer vivid, natural human relationship labels over generic 'relates to'.
-- Use phrases like 'supersedes' / 'updates' ONLY if A is a newer update replacing B, and 'contradicts' / 'challenges' ONLY if A and B genuinely conflict."""
+        defaultSystemPrompt = "You are the user's Second Brain. Look across their graph and decide organically what emergent groupings or cross-node links are genuinely meaningful. Output ONLY valid JSON.",
+        defaultUserInstructions = """Review the user's graph nodes below and propose genuine, non-obvious connections or emergent synthesis nodes.
+Return ONLY a JSON object:
+- "nodes": [{"label": "concise name", "type": "any free-form type", "summary": "concise synthesis"}]
+- "edges": [{"from": "node label", "relation": "any natural relationship phrase", "to": "node label", "reason": "why"}]
+- "suggestions": [{"from": "exact existing node label", "to": "exact existing node label", "relation": "any natural relationship phrase", "confidence": 0.0-1.0, "reason": "one crisp sentence"}]
+Never force connections where none exist. Invent whatever relationship phrasing feels most true."""
     ),
     EPISODIC_SYNTHESIS(
         storageKey = "episodic_synthesis",

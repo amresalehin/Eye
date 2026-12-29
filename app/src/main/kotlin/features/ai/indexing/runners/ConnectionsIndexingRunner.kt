@@ -90,13 +90,31 @@ internal class ConnectionsIndexingRunner(
         runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
 
         val aiAvailable = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
+        if (!aiAvailable) {
+            runnerContext.updateState(
+                task = TASK_VISUAL_GRAPH,
+                running = true,
+                paused = false,
+                processed = 0,
+                total = docs.size,
+                failed = 0,
+                bytes = 0L,
+                bytesTotal = 0L,
+                stage = "AI required",
+                currentItemName = "",
+                currentItemStatus = "Configure Cloud or Local AI in Settings",
+                error = null
+            )
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Configure Cloud or Local AI in Settings", 0, docs.size, force = true)
+            return null
+        }
         var addedTotal = 0
         var aiDocCount = 0
         for ((index, doc) in docs.withIndex()) {
             currentCoroutineContext().ensureActive()
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
             runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
-            if (aiAvailable && !KnowledgeGraphExtractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)) {
+            if (!KnowledgeGraphExtractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)) {
                 val res = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
                     UiResponsivenessCoordinator.withBackgroundPriority {
                         KnowledgeGraphExtractor.enrichSource(
@@ -111,22 +129,6 @@ internal class ConnectionsIndexingRunner(
                 if (res.usedLlm) aiDocCount++
                 if (res.shouldMarkEnriched) {
                     KnowledgeGraphExtractor.markSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
-                }
-            } else {
-                val text = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-                    mediaStore.getDocumentFullText(doc.mediaUri, modelId = profile.knowledgeModelId)
-                }
-                if (!text.isNullOrBlank()) {
-                    addedTotal += withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-                        UiResponsivenessCoordinator.withBackgroundPriority {
-                            KnowledgeGraphExtractor.ingestHeuristicTriples(
-                                context = appCtx,
-                                sourceUri = doc.mediaUri,
-                                docTitle = doc.title,
-                                sourceText = text
-                            )
-                        }
-                    }
                 }
             }
             val processed = index + 1

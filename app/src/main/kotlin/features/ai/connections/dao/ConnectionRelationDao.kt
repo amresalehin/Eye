@@ -264,6 +264,156 @@ internal class KnowledgeGraphRelationDao(
     }
 
     /**
+     * Persists completely schema-free AI Second Brain graph operations:
+     * - `nodes`: any node with whatever free-form `type` (`kindLabel`) and `summary` the AI invented
+     * - `edges`: any relationship with whatever free-form `relation` (`predicateLabel`) and `reason` the AI invented
+     * - `updates`: evolving existing nodes' summaries or types without hardcoded buckets
+     */
+    fun upsertEmergentGraph(
+        sourceUri: String?,
+        ops: EmergentGraphOps
+    ): Int {
+        if (ops.isEmpty()) return 0
+        val cleanSource = sourceUri?.trim().orEmpty()
+        val now = System.currentTimeMillis()
+        var changes = 0
+
+        runCatching {
+            val db = writableDb()
+            KnowledgeGraphSchema.ensureOpenOntologyColumns(db)
+            db.beginTransaction()
+            try {
+                val idByNorm = LinkedHashMap<String, String>()
+
+                // 1. Emergent nodes (any free-form type & summary chosen by AI)
+                for (node in ops.nodes) {
+                    val label = node.label.trim().take(100)
+                    if (label.length < 2) continue
+                    val norm = KnowledgeGraphSchema.normalizeForMatching(label)
+                    val existing = KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, label)
+                    val nodeId = existing?.id ?: "node://$norm"
+                    val freeType = node.type.trim().take(48)
+                    val summary = node.summary.trim().take(600)
+                    if (existing != null) {
+                        val nextDesc = if (summary.isNotBlank() && summary.length >= existing.description.length) summary else existing.description
+                        val nextType = if (freeType.isNotBlank()) freeType else existing.kindLabel
+                        KnowledgeGraphSqlSupport.upsertEntityTx(
+                            db,
+                            existing.copy(description = nextDesc, kindLabel = nextType, updatedAt = now)
+                        )
+                    } else {
+                        KnowledgeGraphSqlSupport.upsertEntityTx(
+                            db,
+                            GraphEntity(
+                                id = nodeId,
+                                kind = GraphNodeKind.CONCEPT,
+                                label = label,
+                                normalizedKey = norm,
+                                description = summary,
+                                sourceUri = cleanSource,
+                                timestampMillis = now,
+                                updatedAt = now,
+                                kindLabel = freeType
+                            )
+                        )
+                    }
+                    idByNorm[norm] = nodeId
+                    if (cleanSource.isNotBlank() && nodeId != cleanSource) {
+                        KnowledgeGraphSqlSupport.upsertRelationTx(
+                            db = db,
+                            sourceId = nodeId,
+                            targetId = cleanSource,
+                            type = GraphRelationType.RELATES_TO,
+                            weight = 0.85f,
+                            description = summary.take(200),
+                            now = now,
+                            predicateLabel = "from"
+                        )
+                    }
+                    changes++
+                }
+
+                // 2. Emergent free-form edges (zero hardcoded relation buckets)
+                for (edge in ops.edges) {
+                    val pred = edge.relation.trim().take(64)
+                    if (pred.isBlank()) continue
+                    val fromLabel = edge.from.trim()
+                    val toLabel = edge.to.trim()
+                    if (fromLabel.length < 2 || toLabel.length < 2 || fromLabel.equals(toLabel, ignoreCase = true)) continue
+
+                    val fromNorm = KnowledgeGraphSchema.normalizeForMatching(fromLabel)
+                    val toNorm = KnowledgeGraphSchema.normalizeForMatching(toLabel)
+                    val fromId = idByNorm[fromNorm]
+                        ?: KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, fromLabel)?.id
+                        ?: run {
+                            val id = "node://$fromNorm"
+                            KnowledgeGraphSqlSupport.upsertEntityTx(
+                                db,
+                                GraphEntity(id = id, kind = GraphNodeKind.CONCEPT, label = fromLabel.take(100), normalizedKey = fromNorm, timestampMillis = now, updatedAt = now)
+                            )
+                            idByNorm[fromNorm] = id
+                            id
+                        }
+                    val toId = idByNorm[toNorm]
+                        ?: KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, toLabel)?.id
+                        ?: run {
+                            val id = "node://$toNorm"
+                            KnowledgeGraphSqlSupport.upsertEntityTx(
+                                db,
+                                GraphEntity(id = id, kind = GraphNodeKind.CONCEPT, label = toLabel.take(100), normalizedKey = toNorm, timestampMillis = now, updatedAt = now)
+                            )
+                            idByNorm[toNorm] = id
+                            id
+                        }
+                    if (fromId == toId) continue
+
+                    KnowledgeGraphSqlSupport.upsertRelationTx(
+                        db = db,
+                        sourceId = fromId,
+                        targetId = toId,
+                        type = GraphRelationType.RELATES_TO,
+                        weight = 0.95f,
+                        description = edge.reason.trim().take(240),
+                        now = now,
+                        predicateLabel = pred
+                    )
+                    changes++
+                }
+
+                // 3. Living node updates (evolve existing nodes' summary or emergent type)
+                for (upd in ops.updates) {
+                    val existing = KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, upd.label) ?: continue
+                    val nextSummary = upd.summary.trim().take(600).ifBlank { existing.description }
+                    val nextType = upd.type.trim().take(48).ifBlank { existing.kindLabel }
+                    KnowledgeGraphSqlSupport.upsertEntityTx(
+                        db,
+                        existing.copy(description = nextSummary, kindLabel = nextType, updatedAt = now)
+                    )
+                    if (cleanSource.isNotBlank() && existing.id != cleanSource) {
+                        KnowledgeGraphSqlSupport.upsertRelationTx(
+                            db = db,
+                            sourceId = cleanSource,
+                            targetId = existing.id,
+                            type = GraphRelationType.RELATES_TO,
+                            weight = 0.95f,
+                            description = upd.summary.trim().take(240),
+                            now = now,
+                            predicateLabel = "updates"
+                        )
+                    }
+                    changes++
+                }
+
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (changes > 0) KnowledgeGraphEvents.notifyChanged()
+        return changes
+    }
+
+    /**
      * Persists vault-aware Second Brain synthesis:
      * 1. Distilled atomic evergreen memories (rich CONCEPT/EVENT nodes linked back to [sourceUri]).
      * 2. Open-ontology free-form connections linking new memories/sources to existing vault nodes.

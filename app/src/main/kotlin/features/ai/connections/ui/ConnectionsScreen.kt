@@ -1438,7 +1438,7 @@ private fun VisualNodeInspectorCard(
                         modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
                     Text(
-                        text = "${VisualKnowledgeGraphEngine.formatKindSingular(node.kind)} · ${neighbors.size} links",
+                        text = "${VisualKnowledgeGraphEngine.formatNodeKindLabel(node)} · ${neighbors.size} links",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -3487,7 +3487,7 @@ private fun VisualPeerNodeRow(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${VisualKnowledgeGraphEngine.formatKindSingular(node.kind)} · ${node.degree} links",
+                    text = "${VisualKnowledgeGraphEngine.formatNodeKindLabel(node)} · ${node.degree} links",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

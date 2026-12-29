@@ -54,7 +54,8 @@ data class VisualGraphNode(
     val isHub: Boolean,
     val communityId: Int = 0,
     val isBridge: Boolean = false,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val kindLabel: String = ""
 )
 
 data class VisualGraphEdge(
@@ -123,6 +124,11 @@ object VisualKnowledgeGraphEngine {
         GraphRelationType.WIKILINK,
         GraphRelationType.MEDIA_EMBED
     )
+
+    fun formatNodeKindLabel(node: VisualGraphNode): String =
+        node.kindLabel.trim().takeIf { it.isNotBlank() }
+            ?.replaceFirstChar { it.uppercase() }
+            ?: formatKindSingular(node.kind)
 
     fun formatEdgeLabel(edge: VisualGraphEdge): String =
         formatPredicateOrType(edge.predicateLabel, edge.relationType)
@@ -578,7 +584,8 @@ object VisualKnowledgeGraphEngine {
                     isHub = degrees[i] >= hubThreshold || i == rootIdx,
                     communityId = communities[i],
                     isBridge = isBridgeArr[i],
-                    isPinned = pinned != null
+                    isPinned = pinned != null,
+                    kindLabel = e.kindLabel
                 )
             )
         }

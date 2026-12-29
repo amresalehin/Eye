@@ -278,4 +278,52 @@ class ConnectionGraphAiEngineTest {
         assertTrue(store.acceptSuggestedLink("note://new_study_log.md", "note://study_routine.md"))
         assertTrue(store.getAllRelations().any { it.predicateLabel == "builds directly on" })
     }
+
+    @Test
+    fun `parseEmergentGraphJson and upsertEmergentGraph support completely free-form node types and predicates`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = KnowledgeGraphStore.getInstance(ctx)
+        store.clearAll()
+
+        store.upsertDocumentGraph(
+            documentUri = "note://morning.md",
+            title = "Morning Walk",
+            bodyText = "Realized walking without podcasts clears mental fog.",
+            parsedLinks = emptyList()
+        )
+
+        val raw = """
+            {
+              "nodes": [
+                {"label": "Silent Morning Walks", "type": "habit", "summary": "Walking without audio restores clarity."},
+                {"label": "Mental Fog", "type": "state", "summary": "Cognitive overload from constant audio input."}
+              ],
+              "edges": [
+                {"from": "Silent Morning Walks", "relation": "dissolves", "to": "Mental Fog", "reason": "Observed after three quiet walks."}
+              ],
+              "updates": [
+                {"label": "Morning Walk", "summary": "Quiet walks beat podcast walks for deep thinking.", "type": "reflection"}
+              ]
+            }
+        """.trimIndent()
+
+        val ops = KnowledgeGraphExtractor.parseEmergentGraphJson(raw)
+        assertEquals(2, ops.nodes.size)
+        assertEquals("habit", ops.nodes[0].type)
+        assertEquals(1, ops.edges.size)
+        assertEquals("dissolves", ops.edges[0].relation)
+        assertEquals(1, ops.updates.size)
+
+        val changed = store.upsertEmergentGraph("note://morning.md", ops)
+        assertTrue(changed >= 4)
+
+        val entities = store.getAllEntities()
+        val habitNode = entities.first { it.label == "Silent Morning Walks" }
+        assertEquals("habit", habitNode.kindLabel)
+        val updatedNote = entities.first { it.id == "note://morning.md" }
+        assertEquals("reflection", updatedNote.kindLabel)
+
+        val relations = store.getAllRelations()
+        assertTrue(relations.any { it.predicateLabel == "dissolves" && it.relationType == GraphRelationType.RELATES_TO })
+    }
 }

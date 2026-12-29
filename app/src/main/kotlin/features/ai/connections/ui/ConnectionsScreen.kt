@@ -2359,7 +2359,10 @@ private fun VisualGraphCanvas(
             return@LaunchedEffect
         }
         val appCtx = context.applicationContext
-        val maxCachedThumbs = 72
+        // Dynamic heap-aware budget (~3% of JVM max heap for 72x72 ARGB_8888 circular thumbs)
+        val dynamicThumbBudget = ((Runtime.getRuntime().maxMemory() * 3L / 100L) / (72L * 72L * 4L))
+            .toInt()
+            .coerceAtLeast(120)
         val decodeSem = Semaphore(3)
         snapshotFlow {
             Triple(camXProvider(), camYProvider(), camZoomProvider()) to viewportSize
@@ -2381,67 +2384,85 @@ private fun VisualGraphCanvas(
                 if (w <= 0f || h <= 0f) return@collectLatest
                 val halfW = (w * 0.65f) / zoom
                 val halfH = (h * 0.65f) / zoom
-                val candidates = photoNodes
-                    .asSequence()
-                    .filter { pn ->
-                        !photoThumbs.containsKey(pn.id) &&
-                            abs(pn.x - cx) <= halfW &&
-                            abs(pn.y - cy) <= halfH
+                val visiblePhotoNodes = photoNodes.filter { pn ->
+                    abs(pn.x - cx) <= halfW && abs(pn.y - cy) <= halfH
+                }
+                val visibleIds = visiblePhotoNodes.mapTo(HashSet(visiblePhotoNodes.size * 2)) { it.id }
+
+                fun evictOffViewportIfNeeded() {
+                    if (photoThumbs.size <= dynamicThumbBudget) return
+                    var inspected = 0
+                    val maxScan = photoThumbOrder.size
+                    while (photoThumbs.size > dynamicThumbBudget && inspected < maxScan && photoThumbOrder.isNotEmpty()) {
+                        val id = photoThumbOrder.removeFirst()
+                        inspected++
+                        if (id !in visibleIds) {
+                            photoThumbs.remove(id)
+                        } else {
+                            photoThumbOrder.addLast(id)
+                        }
                     }
+                }
+
+                // Stream ALL visible viewport thumbnails in 16-item decode waves (zero fixed visible cap)
+                val candidates = visiblePhotoNodes
+                    .asSequence()
+                    .filter { pn -> !photoThumbs.containsKey(pn.id) }
                     .sortedBy { pn ->
                         val dx = pn.x - cx
                         val dy = pn.y - cy
                         dx * dx + dy * dy
                     }
-                    .take(24)
                     .toList()
-                if (candidates.isEmpty()) return@collectLatest
-
-                val decoded = withContext(Dispatchers.IO) {
-                    coroutineScope {
-                        candidates.map { pn ->
-                            async {
-                                decodeSem.withPermit {
-                                    val uriStr = pn.sourceUri.ifBlank { pn.id }
-                                    if (!uriStr.startsWith("content://")) return@withPermit null
-                                    val bmp = runCatching {
-                                        val uri = Uri.parse(uriStr)
-                                        val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                            appCtx.contentResolver.loadThumbnail(uri, Size(72, 72), null)
-                                        } else {
-                                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                                            appCtx.contentResolver.openInputStream(uri)?.use { ins ->
-                                                BitmapFactory.decodeStream(ins, null, bounds)
-                                            }
-                                            var sample = 1
-                                            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                                            while (maxDim / (sample * 2) >= 72) sample *= 2
-                                            appCtx.contentResolver.openInputStream(uri)?.use { ins ->
-                                                val opts = BitmapFactory.Options().apply {
-                                                    inSampleSize = sample.coerceAtLeast(1)
-                                                    inPreferredConfig = Bitmap.Config.RGB_565
-                                                }
-                                                BitmapFactory.decodeStream(ins, null, opts)
-                                            }
-                                        }
-                                        raw?.let { cropCircularBitmap(it) }
-                                    }.getOrNull()
-                                    bmp?.let { pn.id to it }
-                                }
-                            }
-                        }.awaitAll().filterNotNull()
-                    }
+                if (candidates.isEmpty()) {
+                    evictOffViewportIfNeeded()
+                    return@collectLatest
                 }
-                if (decoded.isNotEmpty()) {
-                    for ((id, img) in decoded) {
-                        if (!photoThumbs.containsKey(id)) {
-                            photoThumbOrder.addLast(id)
+
+                for (wave in candidates.chunked(16)) {
+                    val decoded = withContext(Dispatchers.IO) {
+                        coroutineScope {
+                            wave.map { pn ->
+                                async {
+                                    decodeSem.withPermit {
+                                        val uriStr = pn.sourceUri.ifBlank { pn.id }
+                                        if (!uriStr.startsWith("content://")) return@withPermit null
+                                        val bmp = runCatching {
+                                            val uri = Uri.parse(uriStr)
+                                            val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                appCtx.contentResolver.loadThumbnail(uri, Size(72, 72), null)
+                                            } else {
+                                                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                                appCtx.contentResolver.openInputStream(uri)?.use { ins ->
+                                                    BitmapFactory.decodeStream(ins, null, bounds)
+                                                }
+                                                var sample = 1
+                                                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                                                while (maxDim / (sample * 2) >= 72) sample *= 2
+                                                appCtx.contentResolver.openInputStream(uri)?.use { ins ->
+                                                    val opts = BitmapFactory.Options().apply {
+                                                        inSampleSize = sample.coerceAtLeast(1)
+                                                        inPreferredConfig = Bitmap.Config.RGB_565
+                                                    }
+                                                    BitmapFactory.decodeStream(ins, null, opts)
+                                                }
+                                            }
+                                            raw?.let { cropCircularBitmap(it) }
+                                        }.getOrNull()
+                                        bmp?.let { pn.id to it }
+                                    }
+                                }
+                            }.awaitAll().filterNotNull()
                         }
-                        photoThumbs[id] = img
                     }
-                    while (photoThumbs.size > maxCachedThumbs && photoThumbOrder.isNotEmpty()) {
-                        val oldest = photoThumbOrder.removeFirst()
-                        photoThumbs.remove(oldest)
+                    if (decoded.isNotEmpty()) {
+                        for ((id, img) in decoded) {
+                            if (!photoThumbs.containsKey(id)) {
+                                photoThumbOrder.addLast(id)
+                            }
+                            photoThumbs[id] = img
+                        }
+                        evictOffViewportIfNeeded()
                     }
                 }
             }

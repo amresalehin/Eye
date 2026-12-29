@@ -115,6 +115,8 @@ class KnowledgeGraphStore private constructor(context: Context) :
 
     fun getAllRelations(limit: Int = 0): List<GraphRelation> = queryDao.getAllRelations(limit = limit)
 
+    fun getAllEntityDedupStubs(): List<EntityDedupStub> = queryDao.getAllEntityDedupStubs()
+
     fun queryRelevantEntitiesForBrainMap(
         excludeId: String,
         tokens: List<String>,
@@ -132,7 +134,7 @@ class KnowledgeGraphStore private constructor(context: Context) :
     ): GraphHealthReport = queryDao.computeGraphHealth(staleThresholdDays = staleThresholdDays, sampleLimit = sampleLimit)
 
     fun getConsolidationCatalog(
-        limit: Int = 60,
+        limit: Int = 0,
         staleThresholdDays: Int = 30
     ): List<GraphEntity> = queryDao.getConsolidationCatalog(limit = limit, staleThresholdDays = staleThresholdDays)
 

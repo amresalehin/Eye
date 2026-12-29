@@ -912,7 +912,12 @@ object IntelligentLinkEngine {
 
         if (candidates.isEmpty()) return@withContext (0 to false)
 
-        val topRaw = candidates.sortedByDescending { it.noveltyScore }.take(maxSuggestions.coerceAtMost(40))
+        val sortedCandidates = candidates.sortedByDescending { it.noveltyScore }
+        val topRaw = if (maxSuggestions < sortedCandidates.size) {
+            sortedCandidates.take(maxSuggestions)
+        } else {
+            sortedCandidates
+        }
 
         // Hydrate short excerpts & shared informative terms off main thread
         val hydrated = withContext(Dispatchers.IO) {
@@ -936,7 +941,6 @@ object IntelligentLinkEngine {
         val finalSuggestions = ArrayList<SuggestedGraphLink>(hydrated.size)
         var usedLlm = false
 
-        val llmBatch = hydrated.take(16)
         val linkInstructions = GraphPromptSettings.getUserInstructions(
             context,
             GraphPromptSlot.LINK_VERIFICATION
@@ -945,27 +949,29 @@ object IntelligentLinkEngine {
             context,
             GraphPromptSlot.LINK_VERIFICATION
         )
-        val prompt = buildString {
-            appendLine(linkInstructions)
-            appendLine()
-            llmBatch.forEachIndexed { idx, c ->
-                appendLine("[$idx]")
-                appendLine("  A (${c.src.kind.wire}): ${c.src.label} | ${c.srcExcerpt}")
-                appendLine("  B (${c.dst.kind.wire}): ${c.dst.label} | ${c.dstExcerpt}")
-                if (!c.viaBridgeLabel.isNullOrBlank()) {
-                    appendLine("  2-Hop Bridge: ${c.viaBridgeLabel}")
+        // Stream all hydrated candidates in O(16) LLM windows — zero truncation cap
+        for (llmBatch in hydrated.chunked(16)) {
+            coroutineContext.ensureActive()
+            val prompt = buildString {
+                appendLine(linkInstructions)
+                appendLine()
+                llmBatch.forEachIndexed { idx, c ->
+                    appendLine("[$idx]")
+                    appendLine("  A (${c.src.kind.wire}): ${c.src.label} | ${c.srcExcerpt}")
+                    appendLine("  B (${c.dst.kind.wire}): ${c.dst.label} | ${c.dstExcerpt}")
+                    if (!c.viaBridgeLabel.isNullOrBlank()) {
+                        appendLine("  2-Hop Bridge: ${c.viaBridgeLabel}")
+                    }
                 }
             }
-        }
 
-        val completion = completeWithConfiguredAi(
-            context = appCtx,
-            systemPrompt = linkSystem,
-            userPrompt = prompt,
-            maxTokens = 1100
-        )
+            val completion = completeWithConfiguredAi(
+                context = appCtx,
+                systemPrompt = linkSystem,
+                userPrompt = prompt,
+                maxTokens = 1100
+            ) ?: break
 
-        if (completion != null) {
             val (raw, methodTag) = completion
             val start = raw.indexOf('[')
             val end = raw.lastIndexOf(']')
@@ -1066,110 +1072,131 @@ object IntelligentLinkEngine {
         val store = KnowledgeGraphStore.getInstance(appCtx)
         // Auto-repair any dangling edges before consolidation (zero JVM heap overhead)
         val repairedBroken = withContext(Dispatchers.IO) { store.repairBrokenLinks() }
-        // RAM-efficient: pull ONLY a balanced 60-node working set (recent + orphans + stubs + stale)
-        val catalog = withContext(Dispatchers.IO) { store.getConsolidationCatalog(limit = 60) }
-        if (catalog.size < 2) {
+        // Uncapped prioritized worklist (orphans -> stubs -> stale -> recent), streamed in O(60)-node LLM windows
+        val fullCatalog = withContext(Dispatchers.IO) { store.getConsolidationCatalog(limit = 0) }
+        if (fullCatalog.size < 2) {
             return@withContext IntelligentConsolidationReport(
                 0, 0, false,
                 if (repairedBroken > 0) "Repaired $repairedBroken broken links" else "Graph up to date"
             )
         }
-        val catalogIds = catalog.map { it.id }
-        val (existingPairs, dismissed, degreeById) = withContext(Dispatchers.IO) {
-            Triple(
-                store.getExistingPairKeysForNodes(catalogIds),
-                store.getDismissedPairKeys(),
-                store.getEntityDegrees()
-            )
+        val (dismissed, degreeById) = withContext(Dispatchers.IO) {
+            store.getDismissedPairKeys() to store.getEntityDegrees()
         }
 
-        val entityByNorm = HashMap<String, GraphEntity>(catalog.size * 2)
-        for (e in catalog) {
-            entityByNorm[KnowledgeGraphStore.normalizeForMatching(e.label)] = e
-        }
+        val userInstructions = GraphPromptSettings.getUserInstructions(appCtx, GraphPromptSlot.LINK_VERIFICATION).trim()
+        val systemPrompt = GraphPromptSettings.getSystemPrompt(appCtx, GraphPromptSlot.LINK_VERIFICATION)
 
-        val catalogPrompt = buildString {
-            appendLine(GraphPromptSettings.getUserInstructions(appCtx, GraphPromptSlot.LINK_VERIFICATION).trim())
-            appendLine()
-            appendLine("GRAPH NODES (isolated nodes have 0 links; stubs need a concise summary via updates):")
-            for (e in catalog) {
-                val typeTag = e.kindLabel.trim().ifBlank { e.kind.wire }
-                val desc = e.description.replace('\n', ' ').trim().take(120)
-                val deg = degreeById[e.id] ?: 0
-                append("- [").append(typeTag).append("] ").append(e.label)
-                if (deg == 0) append(" (isolated)")
-                else if (desc.length < 12) append(" (stub)")
-                if (desc.isNotBlank()) append(" — ").append(desc)
-                appendLine()
+        var totalNodesCreated = 0
+        var totalEventsSynthesized = 0
+        var totalSavedSuggestions = 0
+        var anyUsedLlm = false
+
+        for (catalog in fullCatalog.chunked(60)) {
+            coroutineContext.ensureActive()
+            val windowIds = catalog.map { it.id }
+            val existingPairs = withContext(Dispatchers.IO) {
+                store.getExistingPairKeysForNodes(windowIds)
             }
-        }
 
-        val completion = completeWithConfiguredAi(
-            context = appCtx,
-            systemPrompt = GraphPromptSettings.getSystemPrompt(appCtx, GraphPromptSlot.LINK_VERIFICATION),
-            userPrompt = catalogPrompt,
-            maxTokens = 1400
-        ) ?: return@withContext IntelligentConsolidationReport(0, 0, false, "AI consolidation unavailable")
+            val entityByNorm = HashMap<String, GraphEntity>(catalog.size * 2)
+            for (e in catalog) {
+                entityByNorm[KnowledgeGraphStore.normalizeForMatching(e.label)] = e
+            }
 
-        val (raw, methodTag) = completion
-        val emergentOps = KnowledgeGraphExtractor.parseEmergentGraphJson(raw)
-        val nodesCreated = if (!emergentOps.isEmpty()) {
-            withContext(Dispatchers.IO) { store.upsertEmergentGraph(sourceUri = null, ops = emergentOps) }
-        } else 0
+            val catalogPrompt = buildString {
+                appendLine(userInstructions)
+                appendLine()
+                appendLine("GRAPH NODES (isolated nodes have 0 links; stubs need a concise summary via updates):")
+                for (e in catalog) {
+                    val typeTag = e.kindLabel.trim().ifBlank { e.kind.wire }
+                    val desc = e.description.replace('\n', ' ').trim().take(120)
+                    val deg = degreeById[e.id] ?: 0
+                    append("- [").append(typeTag).append("] ").append(e.label)
+                    if (deg == 0) append(" (isolated)")
+                    else if (desc.length < 12) append(" (stub)")
+                    if (desc.isNotBlank()) append(" — ").append(desc)
+                    appendLine()
+                }
+            }
 
-        // Parse optional free-form "suggestions" array from the same AI response
-        val suggestions = ArrayList<SuggestedGraphLink>()
-        val cleaned = raw.trim()
-            .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
-            .removeSuffix("```").trim()
-        val objStart = cleaned.indexOf('{')
-        val objEnd = cleaned.lastIndexOf('}')
-        if (objStart >= 0 && objEnd > objStart) {
-            val root = runCatching { org.json.JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
-            val suggArr = root?.optJSONArray("suggestions")
-            if (suggArr != null) {
-                for (i in 0 until suggArr.length()) {
-                    val s = suggArr.optJSONObject(i) ?: continue
-                    val fromLabel = s.optString("from").ifBlank { s.optString("source") }.trim()
-                    val toLabel = s.optString("to").ifBlank { s.optString("target") }.trim()
-                    val pred = KnowledgeGraphExtractor.normalizeFreeformPredicate(s.optString("relation").ifBlank { s.optString("r") })
-                    if (fromLabel.isBlank() || toLabel.isBlank() || pred.isBlank()) continue
-                    val src = entityByNorm[KnowledgeGraphStore.normalizeForMatching(fromLabel)] ?: continue
-                    val dst = entityByNorm[KnowledgeGraphStore.normalizeForMatching(toLabel)] ?: continue
-                    if (src.id == dst.id) continue
-                    val pairKey = KnowledgeGraphStore.canonicalPairKey(src.id, dst.id)
-                    if (pairKey in existingPairs || pairKey in dismissed) continue
-                    val conf = s.optDouble("confidence", s.optDouble("c", 0.8)).toFloat().coerceIn(0.45f, 0.99f)
-                    val reason = s.optString("reason").ifBlank { s.optString("d") }.trim().take(200)
-                    suggestions.add(
-                        SuggestedGraphLink(
-                            sourceId = src.id,
-                            targetId = dst.id,
-                            relationType = GraphRelationType.RELATES_TO,
-                            confidence = conf,
-                            reason = reason,
-                            method = methodTag,
-                            predicateLabel = pred
+            val completion = completeWithConfiguredAi(
+                context = appCtx,
+                systemPrompt = systemPrompt,
+                userPrompt = catalogPrompt,
+                maxTokens = 1400
+            ) ?: break
+
+            anyUsedLlm = true
+            val (raw, methodTag) = completion
+            val emergentOps = KnowledgeGraphExtractor.parseEmergentGraphJson(raw)
+            if (!emergentOps.isEmpty()) {
+                totalNodesCreated += withContext(Dispatchers.IO) {
+                    store.upsertEmergentGraph(sourceUri = null, ops = emergentOps)
+                }
+                totalEventsSynthesized += emergentOps.nodes.size
+            }
+
+            // Parse optional free-form "suggestions" array from the same AI response and flush per window
+            val suggestions = ArrayList<SuggestedGraphLink>()
+            val cleaned = raw.trim()
+                .removePrefix("```json").removePrefix("```JSON").removePrefix("```")
+                .removeSuffix("```").trim()
+            val objStart = cleaned.indexOf('{')
+            val objEnd = cleaned.lastIndexOf('}')
+            if (objStart >= 0 && objEnd > objStart) {
+                val root = runCatching { org.json.JSONObject(cleaned.substring(objStart, objEnd + 1)) }.getOrNull()
+                val suggArr = root?.optJSONArray("suggestions")
+                if (suggArr != null) {
+                    for (i in 0 until suggArr.length()) {
+                        val s = suggArr.optJSONObject(i) ?: continue
+                        val fromLabel = s.optString("from").ifBlank { s.optString("source") }.trim()
+                        val toLabel = s.optString("to").ifBlank { s.optString("target") }.trim()
+                        val pred = KnowledgeGraphExtractor.normalizeFreeformPredicate(s.optString("relation").ifBlank { s.optString("r") })
+                        if (fromLabel.isBlank() || toLabel.isBlank() || pred.isBlank()) continue
+                        val src = entityByNorm[KnowledgeGraphStore.normalizeForMatching(fromLabel)] ?: continue
+                        val dst = entityByNorm[KnowledgeGraphStore.normalizeForMatching(toLabel)] ?: continue
+                        if (src.id == dst.id) continue
+                        val pairKey = KnowledgeGraphStore.canonicalPairKey(src.id, dst.id)
+                        if (pairKey in existingPairs || pairKey in dismissed) continue
+                        val conf = s.optDouble("confidence", s.optDouble("c", 0.8)).toFloat().coerceIn(0.45f, 0.99f)
+                        val reason = s.optString("reason").ifBlank { s.optString("d") }.trim().take(200)
+                        suggestions.add(
+                            SuggestedGraphLink(
+                                sourceId = src.id,
+                                targetId = dst.id,
+                                relationType = GraphRelationType.RELATES_TO,
+                                confidence = conf,
+                                reason = reason,
+                                method = methodTag,
+                                predicateLabel = pred
+                            )
                         )
-                    )
+                    }
+                }
+            }
+
+            if (suggestions.isNotEmpty()) {
+                totalSavedSuggestions += withContext(Dispatchers.IO) {
+                    store.upsertSuggestedLinks(suggestions)
                 }
             }
         }
 
-        val savedSuggestions = if (suggestions.isNotEmpty()) {
-            withContext(Dispatchers.IO) { store.upsertSuggestedLinks(suggestions) }
-        } else 0
+        if (!anyUsedLlm) {
+            return@withContext IntelligentConsolidationReport(0, 0, false, "AI consolidation unavailable")
+        }
 
         val msg = buildString {
             val parts = ArrayList<String>(3)
-            if (nodesCreated > 0) parts.add("$nodesCreated AI updates")
-            if (savedSuggestions > 0) parts.add("$savedSuggestions AI suggestions")
+            if (totalNodesCreated > 0) parts.add("$totalNodesCreated AI updates")
+            if (totalSavedSuggestions > 0) parts.add("$totalSavedSuggestions AI suggestions")
             if (repairedBroken > 0) parts.add("$repairedBroken repaired")
             if (parts.isEmpty()) append("Graph up to date") else append("Found ").append(parts.joinToString(" · "))
         }
         IntelligentConsolidationReport(
-            eventsSynthesized = emergentOps.nodes.size,
-            suggestionsAdded = savedSuggestions,
+            eventsSynthesized = totalEventsSynthesized,
+            suggestionsAdded = totalSavedSuggestions,
             usedLlm = true,
             message = msg
         )

@@ -165,7 +165,6 @@ internal class KnowledgeGraphQueryDao(
     }.getOrDefault(KnowledgeGraphStats(0, 0, emptyMap()))
 
     fun getAllEntities(limit: Int = 0): List<GraphEntity> = runCatching {
-        val out = ArrayList<GraphEntity>()
         val sql = if (limit > 0) {
             "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} ORDER BY timestamp_millis DESC LIMIT ?"
         } else {
@@ -173,13 +172,13 @@ internal class KnowledgeGraphQueryDao(
         }
         val args = if (limit > 0) arrayOf(limit.toString()) else emptyArray()
         readableDb().rawQuery(sql, args).use { c ->
+            val out = ArrayList<GraphEntity>(c.count.coerceAtLeast(0))
             while (c.moveToNext()) out.add(KnowledgeGraphSqlSupport.readEntity(c))
+            out
         }
-        out
     }.getOrDefault(emptyList())
 
     fun getAllRelations(limit: Int = 0): List<GraphRelation> = runCatching {
-        val out = ArrayList<GraphRelation>()
         val sql = if (limit > 0) {
             "SELECT source_id, target_id, relation_type, weight, description, updated_at, predicate_label, source_uri FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} LIMIT ?"
         } else {
@@ -187,9 +186,34 @@ internal class KnowledgeGraphQueryDao(
         }
         val args = if (limit > 0) arrayOf(limit.toString()) else emptyArray()
         readableDb().rawQuery(sql, args).use { c ->
+            val out = ArrayList<GraphRelation>(c.count.coerceAtLeast(0))
             while (c.moveToNext()) out.add(KnowledgeGraphSqlSupport.readRelation(c))
+            out
         }
-        out
+    }.getOrDefault(emptyList())
+
+    /**
+     * Uncapped lightweight 4-column projection for entity deduplication: skips loading
+     * description and source_uri strings into JVM heap while covering 100% of entities.
+     */
+    fun getAllEntityDedupStubs(): List<EntityDedupStub> = runCatching {
+        readableDb().rawQuery(
+            "SELECT id, kind, label, normalized_key FROM ${KnowledgeGraphSchema.TABLE_ENTITIES}",
+            null
+        ).use { c ->
+            val out = ArrayList<EntityDedupStub>(c.count.coerceAtLeast(0))
+            while (c.moveToNext()) {
+                out.add(
+                    EntityDedupStub(
+                        id = c.getString(0),
+                        kind = GraphNodeKind.fromWire(c.getString(1)),
+                        label = c.getString(2),
+                        normalizedKey = c.getString(3)
+                    )
+                )
+            }
+            out
+        }
     }.getOrDefault(emptyList())
 
     /**
@@ -202,7 +226,7 @@ internal class KnowledgeGraphQueryDao(
         limit: Int = 40
     ): List<GraphEntity> = runCatching {
         val db = readableDb()
-        val cap = limit.coerceIn(1, 120)
+        val cap = limit.coerceAtLeast(1)
         val out = LinkedHashMap<String, GraphEntity>(cap * 2)
         val cleanTokens = tokens.asSequence()
             .map { it.trim().lowercase(Locale.ROOT) }
@@ -405,12 +429,13 @@ internal class KnowledgeGraphQueryDao(
      * recently updated nodes + orphans (to bridge) + stubs/gaps (to elaborate) + stale nodes.
      */
     fun getConsolidationCatalog(
-        limit: Int = 60,
+        limit: Int = 0,
         staleThresholdDays: Int = 30
     ): List<GraphEntity> = runCatching {
         val db = readableDb()
-        val cap = limit.coerceIn(10, 100)
-        val out = LinkedHashMap<String, GraphEntity>(cap * 2)
+        val uncapped = limit <= 0
+        val cap = if (uncapped) Int.MAX_VALUE else limit.coerceAtLeast(1)
+        val out = LinkedHashMap<String, GraphEntity>(if (uncapped) 128 else (cap * 2).coerceAtMost(4096))
         val entTable = KnowledgeGraphSchema.TABLE_ENTITIES
         val relTable = KnowledgeGraphSchema.TABLE_RELATIONS
         val staleCutoff = System.currentTimeMillis() - staleThresholdDays.coerceAtLeast(1).toLong() * 86_400_000L
@@ -425,12 +450,12 @@ internal class KnowledgeGraphQueryDao(
             }
         }
 
-        // 1. Active recent nodes (~45%)
-        appendQuery(
-            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM $entTable WHERE LENGTH(label) BETWEEN 2 AND 100 ORDER BY updated_at DESC LIMIT ?",
-            arrayOf((cap * 45 / 100).coerceAtLeast(10).toString())
-        )
-        // 2. Isolated orphans (~25%)
+        val orphanLim = if (uncapped) Int.MAX_VALUE else (cap * 30 / 100).coerceAtLeast(5)
+        val stubLim = if (uncapped) Int.MAX_VALUE else (cap * 25 / 100).coerceAtLeast(5)
+        val staleLim = if (uncapped) Int.MAX_VALUE else (cap * 20 / 100).coerceAtLeast(5)
+        val recentLim = if (uncapped) Int.MAX_VALUE else (cap - orphanLim - stubLim - staleLim).coerceAtLeast(10)
+
+        // 1. Isolated orphans first (highest priority to bridge)
         appendQuery(
             """
             SELECT e.id, e.kind, e.label, e.normalized_key, e.description, e.source_uri, e.timestamp_millis, e.updated_at, e.kind_label
@@ -440,9 +465,9 @@ internal class KnowledgeGraphQueryDao(
             ORDER BY e.updated_at DESC
             LIMIT ?
             """.trimIndent(),
-            arrayOf((cap * 25 / 100).coerceAtLeast(5).toString())
+            arrayOf(orphanLim.toString())
         )
-        // 3. Connected stubs missing summaries (~20%)
+        // 2. Connected stubs missing summaries (knowledge gaps)
         appendQuery(
             """
             SELECT e.id, e.kind, e.label, e.normalized_key, e.description, e.source_uri, e.timestamp_millis, e.updated_at, e.kind_label
@@ -453,13 +478,18 @@ internal class KnowledgeGraphQueryDao(
             ORDER BY e.updated_at DESC
             LIMIT ?
             """.trimIndent(),
-            arrayOf((cap * 20 / 100).coerceAtLeast(5).toString())
+            arrayOf(stubLim.toString())
         )
-        // 4. Stale nodes needing refresh (remainder)
+        // 3. Stale nodes needing refresh
+        appendQuery(
+            "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM $entTable WHERE LENGTH(label) BETWEEN 2 AND 100 AND updated_at > 0 AND updated_at < ? ORDER BY updated_at ASC LIMIT ?",
+            arrayOf(staleCutoff.toString(), staleLim.toString())
+        )
+        // 4. Active recent nodes for cross-linking
         if (out.size < cap) {
             appendQuery(
-                "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM $entTable WHERE LENGTH(label) BETWEEN 2 AND 100 AND updated_at > 0 AND updated_at < ? ORDER BY updated_at ASC LIMIT ?",
-                arrayOf(staleCutoff.toString(), (cap - out.size).toString())
+                "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM $entTable WHERE LENGTH(label) BETWEEN 2 AND 100 ORDER BY updated_at DESC LIMIT ?",
+                arrayOf((if (uncapped) recentLim else (cap - out.size)).toString())
             )
         }
         out.values.toList()

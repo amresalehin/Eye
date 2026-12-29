@@ -231,9 +231,9 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         layoutJob = viewModelScope.launch(Dispatchers.Default) {
             _uiState.update { it.copy(isLoading = it.nodes.isEmpty(), isComputingLayout = true) }
             val (entities, relations, openableLocalIds, healthReport) = withContext(Dispatchers.IO) {
-                // RAM-bounded UI graph load (prevents OOM on massive vaults while SQLite holds the full graph)
-                val loadedEntities = store.getAllEntities(limit = MAX_UI_ENTITIES)
-                val loadedRelations = store.getAllRelations(limit = MAX_UI_RELATIONS)
+                // Uncapped graph load backed by pre-sized SQLite cursor reads
+                val loadedEntities = store.getAllEntities(limit = 0)
+                val loadedRelations = store.getAllRelations(limit = 0)
                 val localIds = HashSet<String>()
                 for (entity in loadedEntities) {
                     if (entity.kind != GraphNodeKind.NOTE && entity.kind != GraphNodeKind.FILE && entity.kind != GraphNodeKind.WEB_CLIP) {
@@ -250,7 +250,7 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                 LoadedGraphPayload(loadedEntities, loadedRelations, localIds, health)
             }
             val pendingSuggestions = withContext(Dispatchers.IO) {
-                store.getPendingSuggestedLinks(limit = 200)
+                store.getPendingSuggestedLinks(limit = Int.MAX_VALUE)
             }
             cachedEntities = entities
             cachedRelations = relations
@@ -1012,8 +1012,6 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
     )
 
     companion object {
-        private const val MAX_UI_ENTITIES = 12_000
-        private const val MAX_UI_RELATIONS = 40_000
         private const val PREFS_NAME = "visual_graph_prefs"
         private const val KEY_SHOW_LABELS = "show_labels"
         private const val KEY_SHOW_EDGES = "show_edges"

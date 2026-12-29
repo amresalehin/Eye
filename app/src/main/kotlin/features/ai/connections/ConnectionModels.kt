@@ -94,6 +94,14 @@ data class KnowledgeGraphStats(
  * Lightweight, SQLite-computed Knowledge Health & Gap Detection snapshot
  * (computed via indexed SQL counts without loading the graph into JVM heap).
  */
+/** Lightweight 4-column projection for uncapped, low-RAM entity deduplication. */
+data class EntityDedupStub(
+    val id: String,
+    val kind: GraphNodeKind,
+    val label: String,
+    val normalizedKey: String
+)
+
 data class GraphHealthReport(
     val totalNodes: Int,
     val totalEdges: Int,

@@ -733,18 +733,18 @@ object KnowledgeGraphExtractor {
     suspend fun deduplicateEntitiesWithEmbeddings(
         context: Context,
         similarityThreshold: Float = 0.88f,
-        maxEntitiesPerKind: Int = 5_000,
+        maxEntitiesPerKind: Int = Int.MAX_VALUE,
         beforeEachBatch: suspend () -> Unit = {},
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): Int = withContext(Dispatchers.Default) {
         val appCtx = context.applicationContext
         val store = KnowledgeGraphStore.getInstance(appCtx)
-        // RAM-efficient: compute degrees in SQLite (zero GraphRelation objects in heap) and cap entities
-        val allEntities = store.getAllEntities(limit = 10_000)
+        // Uncapped + RAM-efficient: 4-column lightweight projection + SQLite GROUP BY degree map
+        val allStubs = store.getAllEntityDedupStubs()
         val degreeById = store.getEntityDegrees()
 
         val aliasToCanonical = LinkedHashMap<String, String>()
-        val byKind = allEntities
+        val byKind = allStubs
             .filter { it.kind in DEDUPLICABLE_KINDS && it.label.trim().length >= 3 }
             .groupBy { it.kind }
         val totalEntities = byKind.values
@@ -758,14 +758,14 @@ object KnowledgeGraphExtractor {
             currentCoroutineContext().ensureActive()
             val sorted = group
                 .sortedWith(
-                    compareByDescending<GraphEntity> { degreeById[it.id] ?: 0 }
+                    compareByDescending<EntityDedupStub> { degreeById[it.id] ?: 0 }
                         .thenByDescending { it.label.length }
                 )
-                .take(maxEntitiesPerKind)
+                .let { if (maxEntitiesPerKind < it.size) it.take(maxEntitiesPerKind) else it }
 
-            // Pass 1: Fast lexical stem/punctuation normalization
-            val lexicalCanonicalByNorm = HashMap<String, GraphEntity>(sorted.size)
-            val survivors = ArrayList<GraphEntity>(sorted.size)
+            // Pass 1: Fast lexical stem/punctuation normalization across ALL entities
+            val lexicalCanonicalByNorm = HashMap<String, EntityDedupStub>(sorted.size)
+            val survivors = ArrayList<EntityDedupStub>(sorted.size)
             for ((entityIndex, entity) in sorted.withIndex()) {
                 if (entityIndex % 16 == 0) {
                     currentCoroutineContext().ensureActive()
@@ -787,36 +787,40 @@ object KnowledgeGraphExtractor {
                 }
             }
 
-            // Pass 2: Pure LLM semantic alias deduplication (Cloud LLM or On-Device GGUF)
+            // Pass 2: Streaming chunked LLM semantic alias deduplication (covers all survivors in O(40)-RAM windows)
             if (survivors.size >= 2 && ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)) {
-                val sample = survivors.take(40)
-                val prompt = buildString {
-                    appendLine("Identify duplicate or synonymous entities in the list below that refer to the exact same concept/person/place.")
-                    appendLine("Return ONLY a JSON array of [aliasIndex, canonicalIndex] integer pairs (prefer the lower index as canonical). Return [] if none.")
-                    sample.forEachIndexed { idx, ent -> appendLine("[$idx] ${ent.label}") }
-                }
-                val completion = ConnectionGraphAiEngine.completePrompt(
-                    context = appCtx,
-                    systemPrompt = "You are a strict entity deduplicator. Output ONLY a JSON array of [aliasIndex, canonicalIndex] pairs.",
-                    userPrompt = prompt,
-                    maxTokens = 400,
-                    temperature = 0.05,
-                    expectJson = true
-                )
-                if (completion != null) {
-                    val raw = completion.text
-                    val st = raw.indexOf('[')
-                    val en = raw.lastIndexOf(']')
-                    if (st >= 0 && en > st) {
-                        val arr = runCatching { JSONArray(raw.substring(st, en + 1)) }.getOrNull()
-                        if (arr != null) {
-                            for (i in 0 until arr.length()) {
-                                val pair = arr.optJSONArray(i) ?: continue
-                                if (pair.length() < 2) continue
-                                val aliasIdx = pair.optInt(0, -1)
-                                val canonIdx = pair.optInt(1, -1)
-                                if (aliasIdx in sample.indices && canonIdx in sample.indices && aliasIdx != canonIdx) {
-                                    aliasToCanonical[sample[aliasIdx].id] = sample[canonIdx].id
+                for (window in survivors.chunked(40)) {
+                    if (window.size < 2) continue
+                    currentCoroutineContext().ensureActive()
+                    beforeEachBatch()
+                    val prompt = buildString {
+                        appendLine("Identify duplicate or synonymous entities in the list below that refer to the exact same concept/person/place.")
+                        appendLine("Return ONLY a JSON array of [aliasIndex, canonicalIndex] integer pairs (prefer the lower index as canonical). Return [] if none.")
+                        window.forEachIndexed { idx, ent -> appendLine("[$idx] ${ent.label}") }
+                    }
+                    val completion = ConnectionGraphAiEngine.completePrompt(
+                        context = appCtx,
+                        systemPrompt = "You are a strict entity deduplicator. Output ONLY a JSON array of [aliasIndex, canonicalIndex] pairs.",
+                        userPrompt = prompt,
+                        maxTokens = 400,
+                        temperature = 0.05,
+                        expectJson = true
+                    )
+                    if (completion != null) {
+                        val raw = completion.text
+                        val st = raw.indexOf('[')
+                        val en = raw.lastIndexOf(']')
+                        if (st >= 0 && en > st) {
+                            val arr = runCatching { JSONArray(raw.substring(st, en + 1)) }.getOrNull()
+                            if (arr != null) {
+                                for (i in 0 until arr.length()) {
+                                    val pair = arr.optJSONArray(i) ?: continue
+                                    if (pair.length() < 2) continue
+                                    val aliasIdx = pair.optInt(0, -1)
+                                    val canonIdx = pair.optInt(1, -1)
+                                    if (aliasIdx in window.indices && canonIdx in window.indices && aliasIdx != canonIdx) {
+                                        aliasToCanonical[window[aliasIdx].id] = window[canonIdx].id
+                                    }
                                 }
                             }
                         }

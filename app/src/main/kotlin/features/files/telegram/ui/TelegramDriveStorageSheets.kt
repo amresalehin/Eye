@@ -84,6 +84,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import kotlinx.coroutines.Dispatchers
@@ -117,6 +120,7 @@ internal enum class TelegramStorageSection(val label: String) {
 internal fun TelegramMediaTimelineView(
     allFiles: List<TelegramDriveItem.File>,
     gridColumns: Int,
+    onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onOpenFile: (TelegramDriveItem.File) -> Unit,
     onLongPressFile: (TelegramDriveItem.File) -> Unit
 ) {
@@ -183,8 +187,20 @@ internal fun TelegramMediaTimelineView(
                 )
             }
         } else {
+            val mediaGridState = rememberLazyGridState()
+            val mediaSections = remember(groupedByMonth) {
+                val list = ArrayList<FastScrollSection>(groupedByMonth.size)
+                var idx = 0
+                groupedByMonth.forEach { (monthLabel, itemsInMonth) ->
+                    list += FastScrollSection(itemIndex = idx, label = monthLabel)
+                    idx += 1 + itemsInMonth.size
+                }
+                list
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(gridColumns.coerceIn(2, 4)),
+                state = mediaGridState,
+                columns = GridCells.Fixed(gridColumns.coerceIn(2, 6)),
                 flingBehavior = rememberGalleryFlingBehavior(),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 112.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -226,29 +242,13 @@ internal fun TelegramMediaTimelineView(
                                 .clickable { onOpenFile(file) },
                             contentAlignment = Alignment.Center
                         ) {
-                            val thumb = file.thumbnailPath?.takeIf { File(it).exists() }
-                            if (thumb != null) {
-                                val req = remember(thumb) {
-                                    ImageRequest.Builder(context)
-                                        .data(File(thumb))
-                                        .size(320)
-                                        .crossfade(false)
-                                        .build()
-                                }
-                                AsyncImage(
-                                    model = req,
-                                    contentDescription = file.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (file.isVideo) Icons.Outlined.Videocam else iconForTelegramFile(file),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
+                            TelegramFileThumbnail(
+                                item = file,
+                                onRequestThumbnail = onRequestThumbnail,
+                                decodeSizePx = 320,
+                                iconSize = 26.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
 
                             if (file.isVideo) {
                                 Surface(
@@ -280,6 +280,13 @@ internal fun TelegramMediaTimelineView(
                         }
                     }
                 }
+            }
+            HomeFastGridScrollbar(
+                gridState = mediaGridState,
+                thumbColor = MaterialTheme.colorScheme.primary,
+                sections = mediaSections,
+                previewSections = mediaSections
+            )
             }
         }
     }

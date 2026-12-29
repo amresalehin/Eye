@@ -1329,21 +1329,6 @@ fun FilesScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
-            // Solid Explorer-style instant 1-tap horizontal tab strip
-            if (!isSearchActive) {
-                FilesSolidTabStrip(
-                    tabs = tabs,
-                    activeTabId = activeTab.id,
-                    onSelectTab = { id ->
-                        activeTabId = id
-                        selectedPaths = emptySet()
-                    },
-                    onCloseTab = { id -> closeTab(id) },
-                    onNewTab = { openNewTab() },
-                    onOpenTelegramTab = { openTelegramDriveTab() }
-                )
-            }
-
             // Permission fallback banner
             if (!hasAllFiles) {
                 Surface(
@@ -2290,19 +2275,6 @@ fun FilesScreen(
                     isVisible = isBackActive && !showTabSwitcher,
                     explorerTabCount = tabs.size,
                     onOpenExplorerTabs = { showTabSwitcher = true },
-                    topTabStrip = {
-                        FilesSolidTabStrip(
-                            tabs = tabs,
-                            activeTabId = activeTab.id,
-                            onSelectTab = { id ->
-                                activeTabId = id
-                                selectedPaths = emptySet()
-                            },
-                            onCloseTab = { id -> closeTab(id) },
-                            onNewTab = { openNewTab() },
-                            onOpenTelegramTab = { openTelegramDriveTab() }
-                        )
-                    },
                     localClipboard = clipboard,
                     onClearLocalClipboard = { clipboard = null },
                     onOpenMediaInViewer = onOpenMediaInViewer,

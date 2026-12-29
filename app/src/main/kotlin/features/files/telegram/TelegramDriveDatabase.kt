@@ -389,6 +389,31 @@ class TelegramDriveDatabase(
     }
 
     @Synchronized
+    fun updateLocalPathByFileId(fileId: Int, localPath: String?) {
+        if (fileId <= 0) return
+        val cv = ContentValues().apply {
+            if (localPath == null) putNull("localPath") else put("localPath", localPath)
+        }
+        val rows = writableDatabase.update("drive_items", cv, "telegramFileId = ?", arrayOf(fileId.toString()))
+        if (rows > 0) notifyItemsChanged()
+    }
+
+    @Synchronized
+    fun updateThumbnailPathByFileId(fileId: Int, thumbnailPath: String?) {
+        if (fileId <= 0) return
+        val cv = ContentValues().apply {
+            if (thumbnailPath == null) putNull("thumbnailPath") else put("thumbnailPath", thumbnailPath)
+        }
+        val rows = writableDatabase.update(
+            "drive_items",
+            cv,
+            "thumbnailFileId = ? OR (telegramFileId = ? AND thumbnailFileId IS NULL AND mimeType LIKE 'image/%')",
+            arrayOf(fileId.toString(), fileId.toString())
+        )
+        if (rows > 0) notifyItemsChanged()
+    }
+
+    @Synchronized
     fun clearAllLocalPaths() {
         val cv = ContentValues().apply { putNull("localPath") }
         writableDatabase.update("drive_items", cv, null, null)

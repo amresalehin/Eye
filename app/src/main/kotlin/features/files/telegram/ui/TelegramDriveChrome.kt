@@ -76,6 +76,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
+import com.amresalehin.emre.files.explorer.FileExplorerThumbnailFetcher
+import com.amresalehin.emre.files.explorer.FilePreviewRequest
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import java.io.File
 
@@ -90,7 +98,8 @@ internal enum class TelegramSortOrder(val label: String) {
     DATE_ASC("Oldest"),
     NAME_ASC("Name A-Z"),
     NAME_DESC("Name Z-A"),
-    SIZE_DESC("Largest")
+    SIZE_DESC("Largest"),
+    SIZE_ASC("Smallest")
 }
 
 internal enum class TelegramFileFilter(val label: String) {
@@ -161,6 +170,7 @@ internal fun applyTelegramViewOptions(
         TelegramSortOrder.NAME_ASC -> files.sortedBy { it.name.lowercase() }
         TelegramSortOrder.NAME_DESC -> files.sortedByDescending { it.name.lowercase() }
         TelegramSortOrder.SIZE_DESC -> files.sortedByDescending { it.size }
+        TelegramSortOrder.SIZE_ASC -> files.sortedBy { it.size }
     }
     return sortedFolders + sortedFiles
 }
@@ -578,10 +588,113 @@ internal fun TelegramViewOptionsBottomSheet(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+internal fun TelegramFileThumbnail(
+    item: TelegramDriveItem.File,
+    onRequestThumbnail: (TelegramDriveItem.File) -> Unit,
+    decodeSizePx: Int = 256,
+    iconSize: Dp = 24.dp,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val existingThumb = remember(item.thumbnailPath) {
+        item.thumbnailPath?.takeIf { it.isNotEmpty() && File(it).exists() }
+    }
+    val existingLocal = remember(item.localPath) {
+        item.localPath?.takeIf { it.isNotEmpty() && File(it).exists() }
+    }
+    val ext = remember(item.name) {
+        item.name.substringAfterLast('.', "").lowercase()
+    }
+
+    LaunchedEffect(item.id, existingThumb, existingLocal, item.thumbnailFileId) {
+        if (existingThumb == null && existingLocal == null) {
+            onRequestThumbnail(item)
+        }
+    }
+
+    val model: Any? = remember(existingThumb, existingLocal, ext, item.createdAt, item.size, decodeSizePx, isDarkTheme) {
+        when {
+            existingThumb != null -> ImageRequest.Builder(context)
+                .data(File(existingThumb))
+                .size(decodeSizePx)
+                .crossfade(120)
+                .build()
+            existingLocal != null && (item.isImage || item.isVideo) -> ImageRequest.Builder(context)
+                .data(File(existingLocal))
+                .size(decodeSizePx)
+                .crossfade(120)
+                .build()
+            existingLocal != null && FileExplorerThumbnailFetcher.isSupportedExtension(ext) -> ImageRequest.Builder(context)
+                .data(
+                    FilePreviewRequest(
+                        path = existingLocal,
+                        extension = ext,
+                        lastModifiedMillis = item.createdAt,
+                        sizeBytes = item.size,
+                        isDarkTheme = isDarkTheme
+                    )
+                )
+                .size(decodeSizePx)
+                .crossfade(120)
+                .build()
+            else -> null
+        }
+    }
+
+    var loaded by remember(model) { mutableStateOf(false) }
+    val isApk = ext == "apk"
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        if (!loaded) {
+            Icon(
+                imageVector = iconForTelegramFile(item),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+        if (model != null) {
+            AsyncImage(
+                model = model,
+                contentDescription = item.name,
+                contentScale = if (isApk) ContentScale.Fit else ContentScale.Crop,
+                onSuccess = { loaded = true },
+                onError = { loaded = false },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (item.isVideo && loaded) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.62f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(if (decodeSizePx >= 240) 28.dp else 18.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(if (decodeSizePx >= 240) 16.dp else 12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 internal fun TelegramDriveGridCard(
     item: TelegramDriveItem,
     isSelected: Boolean,
     folderStats: TelegramFolderStats? = null,
+    onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -627,29 +740,13 @@ internal fun TelegramDriveGridCard(
                         )
                     }
                     is TelegramDriveItem.File -> {
-                        val thumb = item.thumbnailPath?.takeIf { File(it).exists() }
-                        if (thumb != null) {
-                            val req = remember(thumb) {
-                                ImageRequest.Builder(context)
-                                    .data(File(thumb))
-                                    .size(320)
-                                    .crossfade(false)
-                                    .build()
-                            }
-                            AsyncImage(
-                                model = req,
-                                contentDescription = item.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = iconForTelegramFile(item),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
+                        TelegramFileThumbnail(
+                            item = item,
+                            onRequestThumbnail = onRequestThumbnail,
+                            decodeSizePx = 320,
+                            iconSize = 32.dp,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
                 if (isSelected) {

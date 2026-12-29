@@ -70,29 +70,52 @@ class TelegramDriveRepository(
         return null
     }
 
-    private fun enqueueThumbnailDownload(fileId: Int) {
+    private fun enqueueThumbnailDownload(fileId: Int, priority: Int = 16) {
         if (fileId <= 0 || !gateway.isAvailable) return
         if (requestedThumbIds.size >= MAX_INFLIGHT_THUMBNAILS) return
         if (!requestedThumbIds.add(fileId)) return
-        gateway.send(TdApi.DownloadFile(fileId, 1, 0, 0, false)) { result ->
+        gateway.send(TdApi.DownloadFile(fileId, priority, 0, 0, false)) { result ->
             if (result is TdApi.Error) {
                 requestedThumbIds.remove(fileId)
             }
         }
     }
 
-    // ---- Auth state ----
+    /**
+     * On-demand thumbnail loader called for visible items in List/Compact/Grid/Media views.
+     * Downloads TDLib thumbnails at priority 16, and for uncompressed image documents lacking
+     * a separate TDLib thumbnail (<= 4 MB), fetches the image file itself so image thumbnails always appear.
+     */
+    fun requestThumbnail(item: TelegramDriveItem.File) {
+        if (!gateway.isAvailable || !_thumbnailAutoDownload.value) return
+        val existingThumb = item.thumbnailPath?.takeIf { File(it).exists() }
+        if (existingThumb != null) return
+        val existingLocal = item.localPath?.takeIf { File(it).exists() }
+        if (existingLocal != null) return
+        val thumbId = item.thumbnailFileId
+        if (thumbId != null && thumbId > 0) {
+            enqueueThumbnailDownload(thumbId, priority = 16)
+        } else if (item.isImage && item.telegramFileId > 0 && item.size in 1L..4_000_000L && !item.isEncrypted) {
+            enqueueThumbnailDownload(item.telegramFileId, priority = 12)
+        }
+    }
+
+    // ---- Auth state (optimistic READY when previously authorized to prevent screen flash) ----
     private val _authStep = MutableStateFlow(
-        if (gateway.isAvailable) TelegramAuthStep.INITIALIZING else TelegramAuthStep.UNAVAILABLE
+        when {
+            !gateway.isAvailable -> TelegramAuthStep.UNAVAILABLE
+            secureStore.getBoolean(KEY_WAS_AUTHORIZED, false) -> TelegramAuthStep.READY
+            else -> TelegramAuthStep.INITIALIZING
+        }
     )
     val authStep: StateFlow<TelegramAuthStep> = _authStep.asStateFlow()
 
     private val _authError = MutableStateFlow<String?>(gateway.unavailableReason)
     val authError: StateFlow<String?> = _authError.asStateFlow()
 
-    // ---- Drive & Manifest state ----
-    private var savedMessagesChatId: Long = 0L
-    private val _savedMessagesChatIdFlow = MutableStateFlow(0L)
+    // ---- Drive & Manifest state (restored synchronously to prevent blank frame on open) ----
+    private var savedMessagesChatId: Long = secureStore.getLong(KEY_SAVED_MESSAGES_CHAT_ID, 0L)
+    private val _savedMessagesChatIdFlow = MutableStateFlow(savedMessagesChatId)
     val savedMessagesChatIdFlow: StateFlow<Long> = _savedMessagesChatIdFlow.asStateFlow()
 
     private val _isSyncing = MutableStateFlow(false)
@@ -172,9 +195,13 @@ class TelegramDriveRepository(
                             if (file.local.isDownloadingCompleted || !file.local.isDownloadingActive) {
                                 requestedThumbIds.remove(file.id)
                             }
-                            if (file.local.isDownloadingCompleted && file.remote.uniqueId.isNotEmpty()) {
-                                database.updateLocalPathByUniqueId(file.remote.uniqueId, file.local.path)
-                                database.updateThumbnailPathByUniqueId(file.remote.uniqueId, file.local.path)
+                            if (file.local.isDownloadingCompleted && file.local.path.isNotEmpty()) {
+                                if (file.remote.uniqueId.isNotEmpty()) {
+                                    database.updateLocalPathByUniqueId(file.remote.uniqueId, file.local.path)
+                                    database.updateThumbnailPathByUniqueId(file.remote.uniqueId, file.local.path)
+                                }
+                                database.updateLocalPathByFileId(file.id, file.local.path)
+                                database.updateThumbnailPathByFileId(file.id, file.local.path)
                             }
                         }
                     }
@@ -201,18 +228,22 @@ class TelegramDriveRepository(
                 }
             }
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
                 _authStep.value = TelegramAuthStep.NEED_PHONE_NUMBER
             }
             is TdApi.AuthorizationStateWaitCode -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
                 _authStep.value = TelegramAuthStep.NEED_AUTH_CODE
             }
             is TdApi.AuthorizationStateWaitPassword -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
                 _authStep.value = TelegramAuthStep.NEED_PASSWORD
             }
             is TdApi.AuthorizationStateWaitRegistration -> {
                 gateway.send(TdApi.RegisterUser("Emre", "User", false))
             }
             is TdApi.AuthorizationStateReady -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, true)
                 _authError.value = null
                 _authStep.value = TelegramAuthStep.READY
                 applyCacheSettings()
@@ -221,6 +252,7 @@ class TelegramDriveRepository(
             is TdApi.AuthorizationStateLoggingOut,
             is TdApi.AuthorizationStateClosing,
             is TdApi.AuthorizationStateClosed -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
                 _authStep.value = if (hasBuiltInApiCredentials) {
                     TelegramAuthStep.NEED_PHONE_NUMBER
                 } else {
@@ -345,6 +377,20 @@ class TelegramDriveRepository(
     // ==================== Catalog Queries ====================
 
     @OptIn(FlowPreview::class)
+    fun getItemsSnapshot(
+        chatId: Long?,
+        virtualParentId: String = "0",
+        searchQuery: String = ""
+    ): List<TelegramDriveItem> {
+        val targetChat = chatId ?: savedMessagesChatId
+        val entities = when {
+            searchQuery.isNotBlank() -> database.searchGlobalSync(searchQuery)
+            targetChat != 0L -> database.getItemsSync(targetChat, virtualParentId)
+            else -> emptyList()
+        }
+        return entities.map { it.toDomain() }
+    }
+
     fun observeItems(
         chatId: Long?,
         virtualParentId: String = "0",
@@ -969,6 +1015,13 @@ class TelegramDriveRepository(
                 val thumb = content.document.thumbnail
                 if (autoThumb && thumb != null && thumb.file.local.path.isEmpty() && thumb.file.local.canBeDownloaded) {
                     enqueueThumbnailDownload(thumb.file.id)
+                } else if (
+                    autoThumb && thumb == null && !isEncrypted && mime.startsWith("image/") &&
+                    content.document.document.local.path.isEmpty() &&
+                    content.document.document.local.canBeDownloaded &&
+                    content.document.document.expectedSize in 1L..4_000_000L
+                ) {
+                    enqueueThumbnailDownload(content.document.document.id, priority = 10)
                 }
                 TelegramDriveEntity(
                     id = message.id,
@@ -995,7 +1048,9 @@ class TelegramDriveRepository(
             is TdApi.MessagePhoto -> {
                 val caption = content.caption.text
                 val isEncrypted = caption.contains("[ENC]") || isSecureFolder
-                val thumb = content.photo.sizes.firstOrNull()
+                val thumb = content.photo.sizes.firstOrNull { it.type == "m" }
+                    ?: content.photo.sizes.firstOrNull { it.type == "x" }
+                    ?: content.photo.sizes.firstOrNull()
                 val full = content.photo.sizes.lastOrNull()?.photo
                 if (autoThumb && thumb != null && thumb.photo.local.path.isEmpty() && thumb.photo.local.canBeDownloaded) {
                     enqueueThumbnailDownload(thumb.photo.id)
@@ -1067,6 +1122,10 @@ class TelegramDriveRepository(
                 } else {
                     content.audio.mimeType
                 }
+                val audioThumb = content.audio.albumCoverThumbnail
+                if (autoThumb && audioThumb != null && audioThumb.file.local.path.isEmpty() && audioThumb.file.local.canBeDownloaded) {
+                    enqueueThumbnailDownload(audioThumb.file.id)
+                }
                 TelegramDriveEntity(
                     id = message.id,
                     name = cleanName,
@@ -1075,9 +1134,12 @@ class TelegramDriveRepository(
                     telegramFileId = content.audio.audio.id,
                     parentChatId = chatId,
                     isFolder = false,
+                    thumbnailPath = audioThumb?.file?.local?.path?.takeIf { it.isNotEmpty() },
                     localPath = content.audio.audio.local.path.takeIf { it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
+                    thumbnailFileId = audioThumb?.file?.id,
                     remoteUniqueId = content.audio.audio.remote.uniqueId,
+                    thumbnailRemoteUniqueId = audioThumb?.file?.remote?.uniqueId,
                     splitGroupId = splitInfo?.groupId,
                     partIndex = splitInfo?.partIndex ?: 0,
                     totalParts = splitInfo?.totalParts ?: 1,
@@ -2854,6 +2916,8 @@ class TelegramDriveRepository(
         private const val KEY_CACHE_SIZE_LIMIT = "cache_size_limit"
         private const val KEY_CACHE_AGE_LIMIT = "cache_age_limit"
         private const val KEY_THUMBNAIL_AUTO_DOWNLOAD = "thumbnail_auto_download"
+        private const val KEY_WAS_AUTHORIZED = "tg_was_authorized"
+        private const val KEY_SAVED_MESSAGES_CHAT_ID = "tg_saved_messages_chat_id"
         private const val KEY_BACKUP_WIFI_ONLY = "backup_wifi_only"
         private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val KEY_BACKUP_DESTINATION_CHAT_ID = "backup_destination_chat_id"

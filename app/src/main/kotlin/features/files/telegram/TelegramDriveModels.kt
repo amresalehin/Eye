@@ -88,11 +88,20 @@ data class TelegramFolderStats(
     val totalBytes: Long = 0L
 )
 
+enum class TelegramChatKind(val label: String) {
+    DM("Chats"),
+    GROUP("Groups"),
+    CHANNEL("Channels")
+}
+
 data class TelegramLinkableChat(
     val chatId: Long,
     val title: String,
     val typeLabel: String,
-    val isLinked: Boolean
+    val kind: TelegramChatKind = TelegramChatKind.DM,
+    val isLinked: Boolean = false,
+    val isHidden: Boolean = false,
+    val isPinned: Boolean = false
 )
 
 data class TelegramBackedUpFile(
@@ -192,7 +201,9 @@ data class TelegramDriveManifest(
     val fileMetadataIds: Map<String, Long> = emptyMap(),
     val deletedFolderIds: Map<String, Long> = emptyMap(),
     val chatFolderColors: Map<Long, String> = emptyMap(),
-    val linkedChatIds: Set<Long> = emptySet()
+    val linkedChatIds: Set<Long> = emptySet(),
+    val hiddenChatIds: Set<Long> = emptySet(),
+    val pinnedChatIds: Set<Long> = emptySet()
 )
 
 data class VirtualFolder(
@@ -348,6 +359,14 @@ object TelegramManifestCodec {
         manifest.linkedChatIds.forEach { linkedArr.put(it) }
         root.put("linkedChatIds", linkedArr)
 
+        val hiddenArr = JSONArray()
+        manifest.hiddenChatIds.forEach { hiddenArr.put(it) }
+        root.put("hiddenChatIds", hiddenArr)
+
+        val pinnedArr = JSONArray()
+        manifest.pinnedChatIds.forEach { pinnedArr.put(it) }
+        root.put("pinnedChatIds", pinnedArr)
+
         return root.toString()
     }
 
@@ -437,6 +456,22 @@ object TelegramManifestCodec {
             }
         }
 
+        val hiddenChats = linkedSetOf<Long>()
+        root.optJSONArray("hiddenChatIds")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val id = arr.optLong(i)
+                if (id != 0L) hiddenChats.add(id)
+            }
+        }
+
+        val pinnedChats = linkedSetOf<Long>()
+        root.optJSONArray("pinnedChatIds")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val id = arr.optLong(i)
+                if (id != 0L) pinnedChats.add(id)
+            }
+        }
+
         return TelegramDriveManifest(
             version = root.optInt("version", 1),
             updatedAt = root.optLong("updatedAt", System.currentTimeMillis() / 1000L),
@@ -448,7 +483,9 @@ object TelegramManifestCodec {
             fileMetadataIds = fileMetaIds,
             deletedFolderIds = deletedIds,
             chatFolderColors = chatColors,
-            linkedChatIds = linkedChats
+            linkedChatIds = linkedChats,
+            hiddenChatIds = hiddenChats,
+            pinnedChatIds = pinnedChats
         )
     }
 
@@ -514,6 +551,8 @@ object TelegramManifestCodec {
         val mergedFileMetaIds = base.fileMetadataIds.toMutableMap().apply { putAll(other.fileMetadataIds) }
         val mergedColors = base.chatFolderColors.toMutableMap().apply { putAll(other.chatFolderColors) }
         val mergedLinked = base.linkedChatIds.toMutableSet().apply { addAll(other.linkedChatIds) }
+        val mergedHidden = base.hiddenChatIds.toMutableSet().apply { addAll(other.hiddenChatIds) }
+        val mergedPinned = base.pinnedChatIds.toMutableSet().apply { addAll(other.pinnedChatIds) }
 
         return base.copy(
             updatedAt = maxOf(base.updatedAt, other.updatedAt),
@@ -525,7 +564,9 @@ object TelegramManifestCodec {
             fileMetadataIds = mergedFileMetaIds,
             deletedFolderIds = mergedDeletedIds,
             chatFolderColors = mergedColors,
-            linkedChatIds = mergedLinked
+            linkedChatIds = mergedLinked,
+            hiddenChatIds = mergedHidden,
+            pinnedChatIds = mergedPinned
         )
     }
 

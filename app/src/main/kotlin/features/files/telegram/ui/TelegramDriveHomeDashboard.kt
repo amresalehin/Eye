@@ -1,0 +1,710 @@
+package com.amresalehin.emre.files.telegram
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import com.amresalehin.emre.files.telegram.TelegramChatKind
+import com.amresalehin.emre.files.telegram.TelegramDriveFileUtils
+import com.amresalehin.emre.files.telegram.TelegramDriveItem
+import com.amresalehin.emre.files.telegram.TelegramFileCategory
+import com.amresalehin.emre.files.telegram.TelegramLinkableChat
+import com.amresalehin.emre.gallery.albums.CollectionTile
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+
+/**
+ * Emre File Explorer Home-style landing dashboard for Telegram Drive.
+ * Uses Emre's native monochrome storage cards and [CollectionTile] grids—zero pill-row clutter.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TelegramDriveHomeDashboard(
+    allFiles: List<TelegramDriveItem.File>,
+    allFoldersCount: Int,
+    telegramChats: List<TelegramLinkableChat>,
+    isVaultUnlocked: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    onOpenSavedMessages: () -> Unit,
+    onOpenPrivateVault: () -> Unit,
+    onLockVault: () -> Unit,
+    onOpenChatKind: (TelegramChatKind) -> Unit,
+    onOpenChat: (TelegramLinkableChat) -> Unit,
+    onOpenCategory: (TelegramFileFilter) -> Unit,
+    onBackupPhone: () -> Unit,
+    onOpenFreeUpSpace: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val totalBytes = remember(allFiles) { allFiles.sumOf { it.size } }
+    val visibleChats = remember(telegramChats) { telegramChats.filterNot { it.isHidden } }
+    val dmCount = remember(visibleChats) { visibleChats.count { it.kind == TelegramChatKind.DM } }
+    val groupCount = remember(visibleChats) { visibleChats.count { it.kind == TelegramChatKind.GROUP } }
+    val channelCount = remember(visibleChats) { visibleChats.count { it.kind == TelegramChatKind.CHANNEL } }
+    val pinnedChats = remember(visibleChats) { visibleChats.filter { it.isPinned } }
+
+    val categoryCounts = remember(allFiles) {
+        val counts = mutableMapOf<TelegramFileCategory, Pair<Int, Long>>()
+        allFiles.forEach { file ->
+            val cat = TelegramDriveFileUtils.classifyFileCategory(file.name, file.mimeType)
+            val prev = counts[cat] ?: (0 to 0L)
+            counts[cat] = (prev.first + 1) to (prev.second + file.size)
+        }
+        counts
+    }
+
+    fun formatTileCount(cat: TelegramFileCategory): String {
+        val (cnt, bytes) = categoryCounts[cat] ?: (0 to 0L)
+        return if (cnt > 0) "$cnt · ${TelegramDriveFileUtils.formatSize(bytes)}" else "0 items"
+    }
+
+    val listState = rememberLazyListState()
+    val flingBehavior = rememberGalleryFlingBehavior()
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            state = listState,
+            flingBehavior = flingBehavior,
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            // 1. Storage Section (matching FilesRootDashboard)
+            item(key = "tg_home_storage_hdr") {
+                SectionLabel("Storage")
+            }
+            item(key = "tg_home_saved_messages") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    tonalElevation = 2.dp,
+                    shadowElevation = 3.5.dp,
+                    onClick = onOpenSavedMessages,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = TelegramDriveIcons.TelegramLogo,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Saved Messages",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                            )
+                            Text(
+                                text = "${allFiles.size} file${if (allFiles.size == 1) "" else "s"} · ${TelegramDriveFileUtils.formatSize(totalBytes)} · Unlimited cloud",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowRight,
+                            contentDescription = "Open Saved Messages",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            item(key = "tg_home_vault") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    onClick = onOpenPrivateVault,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isVaultUnlocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Private Vault",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (isVaultUnlocked) "Unlocked · AES-256 encrypted" else "Locked · AES-256 encrypted",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                        if (isVaultUnlocked) {
+                            TextButton(onClick = onLockVault) {
+                                Text("Lock")
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowRight,
+                                contentDescription = "Open Private Vault",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Pinned Chats Section (when user pins specific chats/channels to Home)
+            if (pinnedChats.isNotEmpty()) {
+                item(key = "tg_home_pinned_hdr") {
+                    SectionLabel("Pinned")
+                }
+                item(key = "tg_home_pinned_grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pinnedChats.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                pair.forEach { chat ->
+                                    CollectionTile(
+                                        title = chat.title,
+                                        count = chat.typeLabel,
+                                        icon = iconForChatKind(chat.kind),
+                                        iconTint = MaterialTheme.colorScheme.onSurface,
+                                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        onClick = { onOpenChat(chat) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Telegram Sources Section (Chats, Groups, Channels, Folders)
+            item(key = "tg_home_sources_hdr") {
+                SectionLabel("Telegram")
+            }
+            item(key = "tg_home_sources_grid") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Chats",
+                            count = if (dmCount > 0) "$dmCount chat${if (dmCount == 1) "" else "s"}" else "Direct messages",
+                            icon = Icons.Outlined.Person,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenChatKind(TelegramChatKind.DM) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Groups",
+                            count = if (groupCount > 0) "$groupCount group${if (groupCount == 1) "" else "s"}" else "Group chats",
+                            icon = Icons.Outlined.FolderOpen,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenChatKind(TelegramChatKind.GROUP) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Channels",
+                            count = if (channelCount > 0) "$channelCount channel${if (channelCount == 1) "" else "s"}" else "Channels",
+                            icon = Icons.Outlined.Layers,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenChatKind(TelegramChatKind.CHANNEL) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Folders",
+                            count = if (allFoldersCount > 0) "$allFoldersCount folder${if (allFoldersCount == 1) "" else "s"}" else "My folders",
+                            icon = Icons.Outlined.Folder,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenSavedMessages,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // 4. Categories Section (matching File Explorer Home tiles)
+            item(key = "tg_home_categories_hdr") {
+                SectionLabel("Categories")
+            }
+            item(key = "tg_home_categories_grid") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Photos",
+                            count = formatTileCount(TelegramFileCategory.PHOTOS),
+                            icon = Icons.Outlined.Image,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.PHOTOS) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Videos",
+                            count = formatTileCount(TelegramFileCategory.VIDEOS),
+                            icon = Icons.Outlined.Videocam,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.VIDEOS) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Audio",
+                            count = formatTileCount(TelegramFileCategory.AUDIO),
+                            icon = Icons.Outlined.Audiotrack,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.AUDIO) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Documents",
+                            count = formatTileCount(TelegramFileCategory.DOCUMENTS),
+                            icon = Icons.Outlined.Description,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.DOCUMENTS) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "APKs",
+                            count = formatTileCount(TelegramFileCategory.APKS),
+                            icon = Icons.Outlined.Apps,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.APKS) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Archives",
+                            count = formatTileCount(TelegramFileCategory.ARCHIVES),
+                            icon = Icons.Outlined.Archive,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.ARCHIVES) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // 5. Tools Section
+            item(key = "tg_home_tools_hdr") {
+                SectionLabel("Tools")
+            }
+            item(key = "tg_home_tools_grid") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CollectionTile(
+                        title = "Backup Phone",
+                        count = "One-tap sync",
+                        icon = Icons.Outlined.Refresh,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onBackupPhone,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CollectionTile(
+                        title = "Free Up Space",
+                        count = "Storage manager",
+                        icon = Icons.Outlined.CleaningServices,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        onClick = onOpenFreeUpSpace,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Folder-style list screen for Chats, Groups, or Channels.
+ * Every Telegram chat appears as a folder by default; Hide/Unlink and Pin to Home are 1-tap menu choices.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TelegramChatFolderListView(
+    kind: TelegramChatKind,
+    chats: List<TelegramLinkableChat>,
+    searchQuery: String,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    onOpenChat: (TelegramLinkableChat) -> Unit,
+    onTogglePin: (TelegramLinkableChat) -> Unit,
+    onHideChat: (TelegramLinkableChat) -> Unit,
+    onUnhideChat: (TelegramLinkableChat) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showHidden by remember(kind) { mutableStateOf(false) }
+
+    val matchingKind = remember(chats, kind) { chats.filter { it.kind == kind } }
+    val hiddenCount = remember(matchingKind) { matchingKind.count { it.isHidden } }
+    val visibleList = remember(matchingKind, showHidden, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        matchingKind
+            .filter { showHidden || !it.isHidden }
+            .filter { q.isEmpty() || it.title.lowercase().contains(q) }
+    }
+
+    val listState = rememberLazyListState()
+    val flingBehavior = rememberGalleryFlingBehavior()
+    val sections = remember(visibleList) {
+        val result = ArrayList<FastScrollSection>()
+        var last: String? = null
+        visibleList.forEachIndexed { idx, chat ->
+            val ch = chat.title.trim().firstOrNull()?.uppercaseChar() ?: '#'
+            val label = if (ch.isLetter()) ch.toString() else "#"
+            if (label != last) {
+                result += FastScrollSection(itemIndex = idx, label = label)
+                last = label
+            }
+        }
+        result
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize()
+    ) {
+        if (visibleList.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (searchQuery.isNotBlank()) {
+                            "No matching ${kind.label.lowercase()}"
+                        } else {
+                            "No ${kind.label.lowercase()} found"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (hiddenCount > 0 && !showHidden) {
+                        TextButton(onClick = { showHidden = true }) {
+                            Text("Show $hiddenCount hidden")
+                        }
+                    }
+                }
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    flingBehavior = flingBehavior,
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (hiddenCount > 0) {
+                        item(key = "hidden_toggle") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${visibleList.size} ${kind.label.lowercase()}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = if (showHidden) "Hide unlinked" else "Show $hiddenCount hidden",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { showHidden = !showHidden }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    items(visibleList, key = { "chat_${it.chatId}" }) { chat ->
+                        var menuOpen by remember { mutableStateOf(false) }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            onClick = { onOpenChat(chat) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (chat.isHidden) Icons.Outlined.VisibilityOff else iconForChatKind(chat.kind),
+                                        contentDescription = null,
+                                        tint = if (chat.isHidden) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = chat.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                        if (chat.isPinned) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Star,
+                                                contentDescription = "Pinned",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = buildString {
+                                            append(chat.typeLabel)
+                                            if (chat.isHidden) append(" · Hidden")
+                                            else if (chat.isPinned) append(" · Pinned to Home")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                Box {
+                                    IconButton(
+                                        onClick = { menuOpen = true },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MoreVert,
+                                            contentDescription = "Chat options",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismissRequest = { menuOpen = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (chat.isPinned) "Unpin from Home" else "Pin to Home") },
+                                            onClick = {
+                                                menuOpen = false
+                                                onTogglePin(chat)
+                                            }
+                                        )
+                                        if (chat.isHidden) {
+                                            DropdownMenuItem(
+                                                text = { Text("Restore / Show") },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    onUnhideChat(chat)
+                                                }
+                                            )
+                                        } else {
+                                            DropdownMenuItem(
+                                                text = { Text("Hide / Unlink") },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    onHideChat(chat)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                HomeFastScrollbar(
+                    listState = listState,
+                    topContentPadding = 6.dp,
+                    bottomContentPadding = 112.dp,
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    sections = sections,
+                    previewSections = sections
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(horizontal = 2.dp)
+    )
+}
+
+private fun iconForChatKind(kind: TelegramChatKind): ImageVector = when (kind) {
+    TelegramChatKind.DM -> Icons.Outlined.Person
+    TelegramChatKind.GROUP -> Icons.Outlined.FolderOpen
+    TelegramChatKind.CHANNEL -> Icons.Outlined.Layers
+}

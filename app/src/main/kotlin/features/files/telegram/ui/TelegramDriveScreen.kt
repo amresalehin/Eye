@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -119,10 +120,20 @@ internal enum class TelegramDriveTab(val label: String) {
     SETTINGS("Settings")
 }
 
+private enum class TelegramNavKind {
+    HOME,
+    CHAT_LIST,
+    CATEGORY,
+    FOLDER
+}
+
 private data class FolderNavNode(
     val chatId: Long?,
-    val virtualParentId: String,
-    val title: String
+    val virtualParentId: String = "0",
+    val title: String,
+    val nodeKind: TelegramNavKind = TelegramNavKind.FOLDER,
+    val chatKind: TelegramChatKind? = null,
+    val categoryFilter: TelegramFileFilter? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -153,14 +164,31 @@ internal fun TelegramDriveScreen(
     val isVaultUnlocked = sessionPassword != null
     val cloudClipboard by TelegramCloudClipboard.payload.collectAsState()
     val folderStatsMap by remember { repository.observeFolderStats() }.collectAsState(initial = emptyMap())
+    val telegramChats by repository.telegramChats.collectAsState()
+
+    LaunchedEffect(authStep) {
+        if (authStep == TelegramAuthStep.READY && telegramChats.isEmpty()) {
+            repository.refreshTelegramChats()
+        }
+    }
 
     var activeTab by remember { mutableStateOf(TelegramDriveTab.DRIVE) }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val navStack = remember {
-        mutableStateListOf(FolderNavNode(chatId = null, virtualParentId = "0", title = "Telegram Drive"))
+        mutableStateListOf(
+            FolderNavNode(
+                chatId = null,
+                virtualParentId = "0",
+                title = "Telegram Drive",
+                nodeKind = TelegramNavKind.HOME
+            )
+        )
     }
     val currentNode = navStack.last()
+    val isOnTelegramHome = activeTab == TelegramDriveTab.DRIVE &&
+        currentNode.nodeKind == TelegramNavKind.HOME &&
+        searchQuery.isBlank()
 
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showCreateMenu by remember { mutableStateOf(false) }
@@ -473,8 +501,14 @@ internal fun TelegramDriveScreen(
         }
     }
 
-    val visibleItems = remember(items, sortOrder, fileFilter) {
-        applyTelegramViewOptions(items, sortOrder, fileFilter)
+    val visibleItems = remember(items, allFiles, currentNode, sortOrder, fileFilter, searchQuery) {
+        when {
+            currentNode.nodeKind == TelegramNavKind.CATEGORY && searchQuery.isBlank() -> {
+                val catFilter = currentNode.categoryFilter ?: TelegramFileFilter.ALL
+                applyTelegramViewOptions(allFiles, sortOrder, catFilter)
+            }
+            else -> applyTelegramViewOptions(items, sortOrder, fileFilter)
+        }
     }
     val activeTransfersCount = remember(transfersMap) {
         transfersMap.values.count { !TelegramTransferStatus.isTerminal(it.status) }
@@ -568,22 +602,23 @@ internal fun TelegramDriveScreen(
                     }
                 }
 
-                // Single Emre Choice Pill Row (FileToolScrollableChoicePillRow)
                 if (activeTab == TelegramDriveTab.DRIVE) {
-                    FileToolScrollableChoicePillRow(
-                        options = TelegramFileFilter.entries.map { it.label },
-                        selectedOption = fileFilter.label,
-                        labelFor = { it },
-                        onSelect = { label ->
-                            val chosen = TelegramFileFilter.entries.firstOrNull { it.label == label }
-                                ?: TelegramFileFilter.ALL
-                            fileFilter = chosen
-                            repository.secureStore.saveString("tg_file_filter", chosen.name)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
+                    if (currentNode.nodeKind == TelegramNavKind.FOLDER) {
+                        FileToolScrollableChoicePillRow(
+                            options = TelegramFileFilter.entries.map { it.label },
+                            selectedOption = fileFilter.label,
+                            labelFor = { it },
+                            onSelect = { label ->
+                                val chosen = TelegramFileFilter.entries.firstOrNull { it.label == label }
+                                    ?: TelegramFileFilter.ALL
+                                fileFilter = chosen
+                                repository.secureStore.saveString("tg_file_filter", chosen.name)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
 
                     // Cross-Tab Paste Banner: Local File Explorer -> Telegram Drive
                     if (localClipboard != null && localClipboard.sourcePaths.isNotEmpty()) {
@@ -665,6 +700,118 @@ internal fun TelegramDriveScreen(
 
                 when (activeTab) {
                     TelegramDriveTab.DRIVE -> {
+                        when {
+                            isOnTelegramHome -> {
+                                TelegramDriveHomeDashboard(
+                                    allFiles = allFiles,
+                                    allFoldersCount = allFolders.size,
+                                    telegramChats = telegramChats,
+                                    isVaultUnlocked = isVaultUnlocked,
+                                    isRefreshing = isSyncing,
+                                    onRefresh = {
+                                        repository.fetchFiles(null)
+                                        repository.refreshTelegramChats()
+                                    },
+                                    onOpenSavedMessages = {
+                                        fileFilter = TelegramFileFilter.ALL
+                                        navStack.add(
+                                            FolderNavNode(
+                                                chatId = null,
+                                                virtualParentId = "0",
+                                                title = "Saved Messages",
+                                                nodeKind = TelegramNavKind.FOLDER
+                                            )
+                                        )
+                                        repository.fetchFiles(null)
+                                    },
+                                    onOpenPrivateVault = { openPrivateVault() },
+                                    onLockVault = {
+                                        repository.lockVault()
+                                        onMessage("Vault locked")
+                                    },
+                                    onOpenChatKind = { kind ->
+                                        navStack.add(
+                                            FolderNavNode(
+                                                chatId = null,
+                                                virtualParentId = "0",
+                                                title = kind.label,
+                                                nodeKind = TelegramNavKind.CHAT_LIST,
+                                                chatKind = kind
+                                            )
+                                        )
+                                        if (telegramChats.isEmpty()) {
+                                            repository.refreshTelegramChats()
+                                        }
+                                    },
+                                    onOpenChat = { chat ->
+                                        fileFilter = TelegramFileFilter.ALL
+                                        navStack.add(
+                                            FolderNavNode(
+                                                chatId = chat.chatId,
+                                                virtualParentId = "0",
+                                                title = chat.title,
+                                                nodeKind = TelegramNavKind.FOLDER
+                                            )
+                                        )
+                                        repository.fetchFiles(chat.chatId)
+                                    },
+                                    onOpenCategory = { filter ->
+                                        navStack.add(
+                                            FolderNavNode(
+                                                chatId = null,
+                                                virtualParentId = "0",
+                                                title = filter.label,
+                                                nodeKind = TelegramNavKind.CATEGORY,
+                                                categoryFilter = filter
+                                            )
+                                        )
+                                    },
+                                    onBackupPhone = {
+                                        repository.triggerFullPhoneBackup()
+                                        onMessage("Whole-phone backup queued")
+                                    },
+                                    onOpenFreeUpSpace = {
+                                        activeTab = TelegramDriveTab.STORAGE
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            currentNode.nodeKind == TelegramNavKind.CHAT_LIST && currentNode.chatKind != null -> {
+                                TelegramChatFolderListView(
+                                    kind = currentNode.chatKind,
+                                    chats = telegramChats,
+                                    searchQuery = searchQuery,
+                                    isRefreshing = isSyncing,
+                                    onRefresh = { repository.refreshTelegramChats() },
+                                    onOpenChat = { chat ->
+                                        fileFilter = TelegramFileFilter.ALL
+                                        searchQuery = ""
+                                        navStack.add(
+                                            FolderNavNode(
+                                                chatId = chat.chatId,
+                                                virtualParentId = "0",
+                                                title = chat.title,
+                                                nodeKind = TelegramNavKind.FOLDER
+                                            )
+                                        )
+                                        repository.fetchFiles(chat.chatId)
+                                    },
+                                    onTogglePin = { chat ->
+                                        repository.togglePinChat(chat.chatId)
+                                        onMessage(if (chat.isPinned) "Unpinned ${chat.title}" else "Pinned ${chat.title} to Home")
+                                    },
+                                    onHideChat = { chat ->
+                                        repository.hideChat(chat.chatId)
+                                        onMessage("Hidden ${chat.title}")
+                                    },
+                                    onUnhideChat = { chat ->
+                                        repository.unhideChat(chat.chatId)
+                                        onMessage("Restored ${chat.title}")
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            else -> {
                         PullToRefreshBox(
                             isRefreshing = isSyncing,
                             onRefresh = { repository.fetchFiles(currentNode.chatId) },
@@ -840,6 +987,8 @@ internal fun TelegramDriveScreen(
                                         previewSections = fastSections
                                     )
                                 }
+                            }
+                        }
                             }
                         }
                     }

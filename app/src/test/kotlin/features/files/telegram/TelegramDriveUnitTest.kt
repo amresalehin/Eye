@@ -744,4 +744,24 @@ class TelegramDriveUnitTest {
             db.close()
         }
     }
+
+    @Test
+    fun manifestCodec_roundTripsHiddenAndPinnedChats() {
+        val original = TelegramDriveManifest(
+            updatedAt = 2000L,
+            hiddenChatIds = setOf(-100111L, 555L),
+            pinnedChatIds = setOf(-100222L)
+        )
+        val encoded = TelegramManifestCodec.encodeManifest(original)
+        val decoded = TelegramManifestCodec.decodeManifest(encoded)
+        assertEquals(setOf(-100111L, 555L), decoded.hiddenChatIds)
+        assertEquals(setOf(-100222L), decoded.pinnedChatIds)
+
+        val merged = TelegramManifestCodec.mergeManifests(
+            decoded,
+            TelegramDriveManifest(updatedAt = 2005L, hiddenChatIds = setOf(777L), pinnedChatIds = setOf(-100333L))
+        )
+        assertEquals(setOf(-100111L, 555L, 777L), merged.hiddenChatIds)
+        assertEquals(setOf(-100222L, -100333L), merged.pinnedChatIds)
+    }
 }

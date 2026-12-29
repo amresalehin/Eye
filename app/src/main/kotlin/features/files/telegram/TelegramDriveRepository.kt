@@ -121,6 +121,9 @@ class TelegramDriveRepository(
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _telegramChats = MutableStateFlow<List<TelegramLinkableChat>>(emptyList())
+    val telegramChats: StateFlow<List<TelegramLinkableChat>> = _telegramChats.asStateFlow()
+
     private var currentManifest = TelegramDriveManifest()
     private var manifestMessageId: Long = 0L
 
@@ -248,6 +251,7 @@ class TelegramDriveRepository(
                 _authStep.value = TelegramAuthStep.READY
                 applyCacheSettings()
                 fetchFiles()
+                refreshTelegramChats()
             }
             is TdApi.AuthorizationStateLoggingOut,
             is TdApi.AuthorizationStateClosing,
@@ -803,13 +807,23 @@ class TelegramDriveRepository(
         }
     }
 
+    fun refreshTelegramChats() {
+        fetchLinkableChats { /* _telegramChats updated inside fetchLinkableChats */ }
+    }
+
     fun fetchLinkableChats(onResult: (List<TelegramLinkableChat>) -> Unit) {
         if (!gateway.isAvailable) {
             onResult(emptyList())
             return
         }
         scope.launch {
-            val linkedSnapshot = synchronized(manifestLock) { currentManifest.linkedChatIds }
+            val (linkedSnapshot, hiddenSnapshot, pinnedSnapshot) = synchronized(manifestLock) {
+                Triple(
+                    currentManifest.linkedChatIds,
+                    currentManifest.hiddenChatIds,
+                    currentManifest.pinnedChatIds
+                )
+            }
             val mainChats = sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), 200)) as? TdApi.Chats
             val archivedChats = sendSuspend(TdApi.GetChats(TdApi.ChatListArchive(), 100)) as? TdApi.Chats
             val allIds = linkedSetOf<Long>()
@@ -819,24 +833,89 @@ class TelegramDriveRepository(
             for (cid in allIds) {
                 val chat = sendSuspend(TdApi.GetChat(cid)) as? TdApi.Chat ?: continue
                 if (chat.title.isBlank()) continue
-                val typeLabel = when (val t = chat.type) {
-                    is TdApi.ChatTypePrivate -> "Private Chat"
-                    is TdApi.ChatTypeBasicGroup -> "Group"
-                    is TdApi.ChatTypeSupergroup -> if (t.isChannel) "Channel" else "Supergroup"
-                    is TdApi.ChatTypeSecret -> "Secret Chat"
-                    else -> "Chat"
+                val (kind, typeLabel) = when (val t = chat.type) {
+                    is TdApi.ChatTypePrivate -> TelegramChatKind.DM to "Chat"
+                    is TdApi.ChatTypeSecret -> TelegramChatKind.DM to "Secret Chat"
+                    is TdApi.ChatTypeBasicGroup -> TelegramChatKind.GROUP to "Group"
+                    is TdApi.ChatTypeSupergroup -> if (t.isChannel) {
+                        TelegramChatKind.CHANNEL to "Channel"
+                    } else {
+                        TelegramChatKind.GROUP to "Supergroup"
+                    }
+                    else -> TelegramChatKind.DM to "Chat"
                 }
                 linkable.add(
                     TelegramLinkableChat(
                         chatId = chat.id,
                         title = chat.title,
                         typeLabel = typeLabel,
-                        isLinked = chat.id in linkedSnapshot
+                        kind = kind,
+                        isLinked = chat.id in linkedSnapshot,
+                        isHidden = chat.id in hiddenSnapshot,
+                        isPinned = chat.id in pinnedSnapshot
                     )
                 )
             }
-            onResult(linkable.sortedWith(compareByDescending<TelegramLinkableChat> { it.isLinked }.thenBy { it.title.lowercase() }))
+            val sorted = linkable.sortedWith(
+                compareByDescending<TelegramLinkableChat> { it.isPinned }
+                    .thenByDescending { it.isLinked }
+                    .thenBy { it.title.lowercase() }
+            )
+            _telegramChats.value = sorted
+            onResult(sorted)
         }
+    }
+
+    fun hideChat(chatId: Long) {
+        if (chatId == 0L || chatId == savedMessagesChatId) return
+        synchronized(manifestLock) {
+            currentManifest = currentManifest.copy(
+                hiddenChatIds = currentManifest.hiddenChatIds + chatId,
+                pinnedChatIds = currentManifest.pinnedChatIds - chatId,
+                linkedChatIds = currentManifest.linkedChatIds - chatId,
+                updatedAt = System.currentTimeMillis() / 1000L
+            )
+        }
+        _telegramChats.value = _telegramChats.value.map {
+            if (it.chatId == chatId) it.copy(isHidden = true, isPinned = false, isLinked = false) else it
+        }
+        saveCloudManifest()
+    }
+
+    fun unhideChat(chatId: Long) {
+        if (chatId == 0L) return
+        synchronized(manifestLock) {
+            currentManifest = currentManifest.copy(
+                hiddenChatIds = currentManifest.hiddenChatIds - chatId,
+                updatedAt = System.currentTimeMillis() / 1000L
+            )
+        }
+        _telegramChats.value = _telegramChats.value.map {
+            if (it.chatId == chatId) it.copy(isHidden = false) else it
+        }
+        saveCloudManifest()
+    }
+
+    fun togglePinChat(chatId: Long) {
+        if (chatId == 0L || chatId == savedMessagesChatId) return
+        val nowPinned: Boolean
+        synchronized(manifestLock) {
+            val currentlyPinned = chatId in currentManifest.pinnedChatIds
+            nowPinned = !currentlyPinned
+            currentManifest = currentManifest.copy(
+                pinnedChatIds = if (nowPinned) {
+                    currentManifest.pinnedChatIds + chatId
+                } else {
+                    currentManifest.pinnedChatIds - chatId
+                },
+                hiddenChatIds = if (nowPinned) currentManifest.hiddenChatIds - chatId else currentManifest.hiddenChatIds,
+                updatedAt = System.currentTimeMillis() / 1000L
+            )
+        }
+        _telegramChats.value = _telegramChats.value.map {
+            if (it.chatId == chatId) it.copy(isPinned = nowPinned, isHidden = if (nowPinned) false else it.isHidden) else it
+        }
+        saveCloudManifest()
     }
 
     fun linkChatAsFolder(chatId: Long) {

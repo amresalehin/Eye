@@ -77,6 +77,8 @@ import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiProviderProfile
 import com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher
 import com.amresalehin.emre.ai.connections.GraphPromptSettings
+import com.amresalehin.emre.ai.connections.ConnectionGraphAiEngine
+import com.amresalehin.emre.ai.connections.GraphAiBehaviorSettings
 import com.amresalehin.emre.ai.connections.GraphPromptSlot
 import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
 import com.amresalehin.emre.ai.research.EmreResearchPromptSettings
@@ -2551,6 +2553,66 @@ internal fun AiConnectionsScreen(
             },
             testTag = "ai_graph_exact_prompt_preview"
         )
+
+        var graphAiBehavior by remember { mutableStateOf(GraphAiBehaviorSettings.load(context)) }
+        var clusterCacheFeedback by remember { mutableStateOf<String?>(null) }
+        AiSectionLabel("AI Graph")
+        AiGroupedCard {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                AiSwitchRow(
+                    title = "AI Cluster Naming",
+                    checked = graphAiBehavior.aiClusterNaming,
+                    onCheckedChange = { enabled ->
+                        graphAiBehavior = GraphAiBehaviorSettings.update(context) { it.copy(aiClusterNaming = enabled) }
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Auto-Explain Paths",
+                    checked = graphAiBehavior.aiPathExplanation,
+                    onCheckedChange = { enabled ->
+                        graphAiBehavior = GraphAiBehaviorSettings.update(context) { it.copy(aiPathExplanation = enabled) }
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "Semantic Vector Search",
+                    checked = graphAiBehavior.semanticVectorSearch,
+                    onCheckedChange = { enabled ->
+                        graphAiBehavior = GraphAiBehaviorSettings.update(context) { it.copy(semanticVectorSearch = enabled) }
+                    }
+                )
+                AiCardDivider()
+                AiSwitchRow(
+                    title = "On-Device GGUF Fallback",
+                    checked = graphAiBehavior.allowLocalGgufFallback,
+                    onCheckedChange = { enabled ->
+                        graphAiBehavior = GraphAiBehaviorSettings.update(context) { it.copy(allowLocalGgufFallback = enabled) }
+                    }
+                )
+                AiCardDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = clusterCacheFeedback ?: "Cluster Name Cache",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val cleared = ConnectionGraphAiEngine.clearClusterLabelCache(context)
+                            clusterCacheFeedback = if (cleared > 0) "Cleared $cleared cached names" else "Cache already empty"
+                        },
+                        shape = RoundedCornerShape(20.dp)
+                    ) { Text("Clear") }
+                }
+            }
+        }
 
         var graphLimits by remember { mutableStateOf(EmreLimitsStore.load(context)) }
         AiSectionLabel("Limits")

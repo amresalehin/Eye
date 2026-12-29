@@ -83,7 +83,9 @@ data class VisualGraphCluster(
     val nodeCount: Int,
     val centerX: Float,
     val centerY: Float,
-    val hullPoints: List<Pair<Float, Float>>
+    val hullPoints: List<Pair<Float, Float>>,
+    val summary: String = "",
+    val isAiLabeled: Boolean = false
 )
 
 data class VisualGraphSnapshot(

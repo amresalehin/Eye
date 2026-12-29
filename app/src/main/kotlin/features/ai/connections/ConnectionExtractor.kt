@@ -330,23 +330,17 @@ object KnowledgeGraphExtractor {
             )
         }
 
-        val remoteConfig = runCatching {
-            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.VISUAL_GRAPH)
-        }.getOrNull()
-        val cloudReady = remoteConfig != null &&
-            remoteConfig.enabled &&
-            remoteConfig.isConfigured &&
-            !LocalVlmVisionAnalyzer.isOnDeviceEndpoint(remoteConfig.baseUrl)
+        val aiReady = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
 
         var cloudAttemptedAndFailed = false
-        if (cloudReady && remoteConfig != null) {
+        if (aiReady) {
             val kgLimits = EmreLimitsStore.load(context)
             val chunks = splitIntoChunks(text, chunkSize = 2600, overlap = 240, maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc))
             val allExtracted = ArrayList<ExtractedTriple>()
             val carryoverEntities = LinkedHashSet<String>()
-            val client = AiClient()
             val cleanTitle = docTitle.trim().take(80)
             var successfulChunks = 0
+            var lastEngineTag = "cloud_llm"
             for (idx in chunks.indices) {
                 currentCoroutineContext().ensureActive()
                 beforeEachChunk()
@@ -379,22 +373,19 @@ object KnowledgeGraphExtractor {
                 } else {
                     "$customInstructions\n\nText:\n$contextualChunk"
                 }
-                val sb = StringBuilder()
-                val result = runCatching {
-                    client.streamChat(
-                        config = remoteConfig,
-                        messages = listOf(AiChatMessage(role = "user", content = prompt)),
-                        systemPrompt = tripleSystem,
-                        temperature = 0.1,
-                        maxTokens = kgLimits.kgExtractionMaxTokens,
-                        onDelta = { delta -> sb.append(delta) }
-                    )
-                }.getOrNull()
+                val completion = ConnectionGraphAiEngine.completePrompt(
+                    context = appCtx,
+                    systemPrompt = tripleSystem,
+                    userPrompt = prompt,
+                    maxTokens = kgLimits.kgExtractionMaxTokens,
+                    temperature = 0.1,
+                    expectJson = true
+                )
 
-                if (result != null && result.isSuccess) {
+                if (completion != null) {
                     successfulChunks++
-                    val raw = result.getOrNull().orEmpty().ifBlank { sb.toString() }
-                    val parsed = parseLlmJson(raw)
+                    lastEngineTag = completion.engineTag
+                    val parsed = parseLlmJson(completion.text)
                     allExtracted.addAll(parsed)
                     for (t in parsed) {
                         if (t.subject.length in 2..40) carryoverEntities.add(t.subject)
@@ -414,10 +405,11 @@ object KnowledgeGraphExtractor {
                     triples = deduped
                 )
                 if (count > 0) {
+                    val modeTag = if (lastEngineTag == "local_llm") "Local AI" else "AI"
                     return@withContext GraphEnrichResult(
                         triplesAdded = count,
                         usedLlm = true,
-                        message = "Added $count AI links (${chunks.size} chunks)",
+                        message = "Added $count $modeTag links (${chunks.size} chunks)",
                         shouldMarkEnriched = true,
                         llmFailed = false
                     )

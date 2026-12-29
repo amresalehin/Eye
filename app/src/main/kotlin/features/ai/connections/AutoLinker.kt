@@ -321,6 +321,7 @@ object IntelligentLinkEngine {
         }
 
         // On-device GGUF fallback via LlamaCppBridge
+        if (!GraphAiBehaviorSettings.load(appCtx).allowLocalGgufFallback) return null
         val localRaw = withContext(Dispatchers.IO) {
             if (!LlamaCppBridge.isAvailable()) return@withContext null
             val model = runCatching { VlmModelManager.getSelectedModel(appCtx) }.getOrNull()
@@ -607,15 +608,11 @@ object IntelligentLinkEngine {
         drafts: List<EpisodeDraft>
     ): Map<Int, SynthesizedEpisodeNarrative> {
         if (drafts.isEmpty()) return emptyMap()
-        val systemPrompt = """
-            You are Emre's personal episodic memory synthesizer.
-            Given clusters of photos, notes, files, web clips, locations, and people from a user's day, write a concise, specific, human-sounding title (3-7 words) and a 1-2 sentence narrative summary grounded strictly in the provided evidence.
-            Never invent facts not present in the snippets. Avoid generic titles like "Daily Summary" or "3 Photos & 2 Notes".
-            Return ONLY a valid JSON array of objects: [{"i":0,"title":"...","summary":"..."}].
-        """.trimIndent()
+        val systemPrompt = GraphPromptSettings.getSystemPrompt(context, GraphPromptSlot.EPISODIC_SYNTHESIS)
+        val headerInstr = GraphPromptSettings.getUserInstructions(context, GraphPromptSlot.EPISODIC_SYNTHESIS)
 
         val userPrompt = buildString {
-            appendLine("Synthesize titles and short narratives for each episode below:")
+            appendLine(headerInstr.trim())
             drafts.forEachIndexed { idx, d ->
                 appendLine("[$idx] Date: ${d.dayPretty}")
                 if (!d.anchorLabel.isNullOrBlank()) appendLine("  Location: ${d.anchorLabel}")

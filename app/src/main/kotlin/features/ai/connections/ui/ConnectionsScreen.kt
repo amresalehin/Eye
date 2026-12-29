@@ -593,7 +593,8 @@ fun ConnectionsScreen(
                 val statusBanner = when {
                     uiState.isLinkingTarget -> "Tap another node to link"
                     uiState.isPickingPathTarget -> "Tap another node to trace path"
-                    uiState.pathNodeIds.size >= 2 -> "Path · ${uiState.pathNodeIds.size - 1} hops"
+                    uiState.pathNodeIds.size >= 2 -> if (uiState.isExplainingPath) "Path · ${uiState.pathNodeIds.size - 1} hops · Explaining…" else "Path · ${uiState.pathNodeIds.size - 1} hops"
+                    uiState.semanticSearchMatchSet.isNotEmpty() && uiState.searchQuery.isNotBlank() -> "${uiState.searchMatchIds.size} matches · ${uiState.semanticSearchMatchSet.size} AI semantic"
                     !uiState.enrichStatusMessage.isNullOrBlank() -> uiState.enrichStatusMessage
                     else -> null
                 }
@@ -778,6 +779,11 @@ fun ConnectionsScreen(
                         isEnriching = uiState.isEnrichingNode,
                         isPathActive = uiState.isPickingPathTarget || uiState.pathNodeIds.size >= 2,
                         isLinking = uiState.isLinkingTarget,
+                        nodeInsight = uiState.selectedNodeInsight,
+                        isGeneratingInsight = uiState.isGeneratingNodeInsight,
+                        pathInsight = if (uiState.pathNodeIds.size >= 2) uiState.pathInsight else null,
+                        isExplainingPath = uiState.pathNodeIds.size >= 2 && uiState.isExplainingPath,
+                        onGenerateInsight = { viewModel.generateSelectedNodeInsight() },
                         onScopeChange = { viewModel.setScope(it) },
                         onToggleLink = { viewModel.startLinkFromSelected() },
                         onUnpin = { viewModel.unpinSelectedNode() },
@@ -878,18 +884,25 @@ fun ConnectionsScreen(
     }
 
     if (showSuggestionsSheet) {
-        VisualSuggestedLinksSheet(
+        EpisodicAndSuggestionsSheet(
+            nodes = uiState.nodes,
+            edges = uiState.edges,
             suggestions = uiState.suggestedLinks,
             nodeById = nodeById,
-            mediaByUri = mediaByUri,
             isDiscovering = uiState.isDiscoveringLinks,
+            resynthesizingEpisodeId = uiState.resynthesizingEpisodeId,
             onRunDiscovery = { viewModel.runIntelligentDiscovery() },
+            onResynthesizeEpisode = { eventId -> viewModel.resynthesizeEpisode(eventId) },
             onAccept = { link, overrideType -> viewModel.acceptSuggestion(link, overrideType) },
+            onAcceptBatch = { batch -> viewModel.acceptSuggestionsBatch(batch) },
             onDismissSuggestion = { viewModel.dismissSuggestion(it) },
             onFocusNode = { nodeId ->
                 showSuggestionsSheet = false
                 viewModel.setViewMode(VisualViewMode.GRAPH)
                 viewModel.selectNode(nodeId, flyTo = true)
+            },
+            onShowMessage = { msg ->
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
             },
             onClose = { showSuggestionsSheet = false }
         )
@@ -1366,6 +1379,11 @@ private fun VisualNodeInspectorCard(
     isEnriching: Boolean,
     isPathActive: Boolean,
     isLinking: Boolean,
+    nodeInsight: String?,
+    isGeneratingInsight: Boolean,
+    pathInsight: String?,
+    isExplainingPath: Boolean,
+    onGenerateInsight: () -> Unit,
     onScopeChange: (VisualGraphScope) -> Unit,
     onToggleLink: () -> Unit,
     onUnpin: () -> Unit,
@@ -1464,6 +1482,11 @@ private fun VisualNodeInspectorCard(
                 if (canOpen) {
                     VisualChoicePill(label = "Open", selected = true, onClick = onOpen)
                 }
+                VisualChoicePill(
+                    label = if (isGeneratingInsight) "Thinking…" else "AI Insight",
+                    selected = isGeneratingInsight || !nodeInsight.isNullOrBlank(),
+                    onClick = { if (!isGeneratingInsight) onGenerateInsight() }
+                )
                 VisualChoicePill(label = "Ask", selected = false, onClick = onAskEmre)
                 VisualChoicePill(label = "Link", selected = isLinking, onClick = onToggleLink)
                 VisualChoicePill(label = "Path", selected = isPathActive, onClick = onTogglePath)
@@ -1475,6 +1498,38 @@ private fun VisualNodeInspectorCard(
                         label = if (isEnriching) "Enriching…" else "Enrich",
                         selected = isEnriching,
                         onClick = { if (!isEnriching) onEnrich() }
+                    )
+                }
+            }
+
+            if (!pathInsight.isNullOrBlank() || isExplainingPath) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isExplainingPath) "Analyzing connection path with AI…" else pathInsight.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+            }
+
+            if (!nodeInsight.isNullOrBlank() || isGeneratingInsight) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isGeneratingInsight) "Synthesizing AI insight…" else nodeInsight.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                     )
                 }
             }

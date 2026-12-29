@@ -10,6 +10,8 @@ import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Compan
 import com.amresalehin.emre.ai.indexing.service.IndexingForegroundService.Companion.VISUAL_GRAPH_MODE_REBUILD
 import com.amresalehin.emre.ai.connections.GlinerOnnxNerEngine
 import com.amresalehin.emre.ai.connections.KnowledgeGraphEvents
+import com.amresalehin.emre.ai.connections.ConnectionGraphAiEngine
+import com.amresalehin.emre.ai.connections.IntelligentLinkEngine
 import com.amresalehin.emre.ai.connections.KnowledgeGraphExtractor
 import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
 import com.amresalehin.emre.core.ui.UiResponsivenessCoordinator
@@ -93,23 +95,43 @@ internal class ConnectionsIndexingRunner(
         )
         runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Preparing ${docs.size} documents", 0, docs.size, force = true)
 
+        val aiAvailable = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
         var addedTotal = 0
+        var aiDocCount = 0
         for ((index, doc) in docs.withIndex()) {
             currentCoroutineContext().ensureActive()
             runnerContext.awaitResume(TASK_VISUAL_GRAPH)
             runnerContext.awaitThermalCooldown(task = TASK_VISUAL_GRAPH, delayMs = 10_000L)
-            val text = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-                mediaStore.getDocumentFullText(doc.mediaUri, modelId = profile.knowledgeModelId)
-            }
-            if (!text.isNullOrBlank()) {
-                addedTotal += withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+            if (aiAvailable && !KnowledgeGraphExtractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)) {
+                val res = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
                     UiResponsivenessCoordinator.withBackgroundPriority {
-                        KnowledgeGraphExtractor.ingestHeuristicTriples(
-                        context = appCtx,
-                        sourceUri = doc.mediaUri,
-                        docTitle = doc.title,
-                            sourceText = text
+                        KnowledgeGraphExtractor.enrichSource(
+                            context = appCtx,
+                            sourceUri = doc.mediaUri,
+                            docTitle = doc.title,
+                            beforeEachChunk = { runnerContext.awaitResume(TASK_VISUAL_GRAPH) }
                         )
+                    }
+                }
+                addedTotal += res.triplesAdded
+                if (res.usedLlm) aiDocCount++
+                if (res.shouldMarkEnriched) {
+                    KnowledgeGraphExtractor.markSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
+                }
+            } else {
+                val text = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                    mediaStore.getDocumentFullText(doc.mediaUri, modelId = profile.knowledgeModelId)
+                }
+                if (!text.isNullOrBlank()) {
+                    addedTotal += withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                        UiResponsivenessCoordinator.withBackgroundPriority {
+                            KnowledgeGraphExtractor.ingestHeuristicTriples(
+                                context = appCtx,
+                                sourceUri = doc.mediaUri,
+                                docTitle = doc.title,
+                                sourceText = text
+                            )
+                        }
                     }
                 }
             }
@@ -139,9 +161,17 @@ internal class ConnectionsIndexingRunner(
         runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Linking similar documents…", -1, 0, force = true)
         runnerContext.awaitResume(TASK_VISUAL_GRAPH)
         val similarLinks = KnowledgeGraphExtractor.linkSemanticallySimilarDocuments(appCtx)
+        val consolidation = runCatching { IntelligentLinkEngine.runConsolidationPass(appCtx) }.getOrNull()
         KnowledgeGraphEvents.notifyChanged()
 
-        val summary = "$addedTotal extracted · $similarLinks similar"
+        val epCount = consolidation?.eventsSynthesized ?: 0
+        val sugCount = consolidation?.suggestionsAdded ?: 0
+        val summary = buildString {
+            append(if (aiDocCount > 0) "$addedTotal AI links ($aiDocCount docs)" else "$addedTotal extracted")
+            append(" · $similarLinks similar")
+            if (epCount > 0) append(" · $epCount episodes")
+            if (sugCount > 0) append(" · $sugCount suggested")
+        }
         runnerContext.updateState(
             task = TASK_VISUAL_GRAPH,
             running = true,

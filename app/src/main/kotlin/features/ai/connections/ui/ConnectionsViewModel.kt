@@ -97,6 +97,7 @@ data class VisualGraphUiState(
     val selectedRecalls: List<AssociativeRecallHit> = emptyList(),
     val suggestedLinks: List<SuggestedGraphLink> = emptyList(),
     val isDiscoveringLinks: Boolean = false,
+    val resynthesizingEpisodeId: String? = null,
     val pendingLinkTargetId: String? = null,
     val isPickingPathTarget: Boolean = false,
     val isLinkingTarget: Boolean = false,
@@ -107,7 +108,13 @@ data class VisualGraphUiState(
     val searchQuery: String = "",
     val searchMatchIds: List<String> = emptyList(),
     val searchMatchSet: Set<String> = emptySet(),
+    val semanticSearchMatchSet: Set<String> = emptySet(),
     val activeSearchIndex: Int = 0,
+    val isNamingClusters: Boolean = false,
+    val pathInsight: String? = null,
+    val isExplainingPath: Boolean = false,
+    val selectedNodeInsight: String? = null,
+    val isGeneratingNodeInsight: Boolean = false,
     val displayOptions: VisualGraphDisplayOptions = VisualGraphDisplayOptions(),
     val showEdgeLabels: Boolean = true,
     val cameraFocus: VisualGraphCameraFocus? = null,
@@ -146,6 +153,9 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
     private var recallJob: Job? = null
     private var discoveryJob: Job? = null
     private var secondaryViewJob: Job? = null
+    private var clusterLabelJob: Job? = null
+    private var pathExplainJob: Job? = null
+    private var nodeInsightJob: Job? = null
 
     @Volatile
     private var cachedOpenableLocalIds: Set<String> = emptySet()
@@ -328,6 +338,52 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                         enrichStatusMessage = "Added ${VisualKnowledgeGraphEngine.formatRelationLabel(effectiveType)} link"
                     )
                 }
+                reloadFromStore(fitAfter = false)
+            }
+        }
+    }
+
+    fun acceptSuggestionsBatch(links: List<SuggestedGraphLink>) {
+        if (links.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            var accepted = 0
+            for (link in links) {
+                if (store.acceptSuggestedLink(link.sourceId, link.targetId, overrideType = link.relationType)) {
+                    accepted++
+                }
+            }
+            val pending = store.getPendingSuggestedLinks(limit = Int.MAX_VALUE)
+            _uiState.update {
+                it.copy(
+                    suggestedLinks = pending,
+                    enrichStatusMessage = if (accepted > 0) {
+                        "Accepted $accepted high-confidence ${if (accepted == 1) "link" else "links"}"
+                    } else {
+                        "No links accepted"
+                    }
+                )
+            }
+            if (accepted > 0) {
+                reloadFromStore(fitAfter = false)
+            }
+        }
+    }
+
+    fun resynthesizeEpisode(eventId: String) {
+        if (_uiState.value.resynthesizingEpisodeId != null) return
+        viewModelScope.launch(Dispatchers.Default) {
+            _uiState.update { it.copy(resynthesizingEpisodeId = eventId) }
+            val updated = runCatching {
+                IntelligentLinkEngine.reSynthesizeSingleEpisode(appCtx, eventId)
+            }.getOrDefault(false)
+            _uiState.update {
+                it.copy(
+                    resynthesizingEpisodeId = null,
+                    enrichStatusMessage = if (updated) "Episode re-synthesized" else "Could not re-synthesize episode"
+                )
+            }
+            if (updated) {
+                reloadFromStore(fitAfter = false)
             }
         }
     }
@@ -411,7 +467,16 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun clearPath() {
-        _uiState.update { it.copy(isPickingPathTarget = false, isLinkingTarget = false, pathNodeIds = emptyList()) }
+        pathExplainJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isPickingPathTarget = false,
+                isLinkingTarget = false,
+                pathNodeIds = emptyList(),
+                pathInsight = null,
+                isExplainingPath = false
+            )
+        }
     }
 
     fun startLinkFromSelected() {
@@ -478,8 +543,13 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                 _uiState.update {
                     it.copy(
                         pathNodeIds = path,
+                        pathInsight = null,
+                        isExplainingPath = path.size >= 2,
                         enrichStatusMessage = if (path.isEmpty()) "No path found" else null
                     )
+                }
+                if (path.size >= 2) {
+                    explainPathAsync(path, current.nodes, edgesSnapshot)
                 }
             }
             return
@@ -493,9 +563,13 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                 selectedNodeId = nodeId,
                 selectedNeighbors = neighbors,
                 selectedRecalls = if (nodeId == null) emptyList() else state.selectedRecalls,
+                selectedNodeInsight = if (nodeId != state.selectedNodeId) null else state.selectedNodeInsight,
+                isGeneratingNodeInsight = if (nodeId != state.selectedNodeId) false else state.isGeneratingNodeInsight,
                 scope = nextScope,
                 isPickingPathTarget = false,
                 pathNodeIds = if (nodeId == null) emptyList() else state.pathNodeIds,
+                pathInsight = if (nodeId == null) null else state.pathInsight,
+                isExplainingPath = if (nodeId == null) false else state.isExplainingPath,
                 enrichStatusMessage = null,
                 cameraFocus = if (flyTo && nodeId != null) {
                     VisualGraphCameraFocus(nodeId = nodeId)
@@ -534,6 +608,81 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun generateSelectedNodeInsight() {
+        val state = _uiState.value
+        val node = state.selectedNodeId?.let { id -> state.nodes.firstOrNull { it.id == id } } ?: return
+        val neighbors = state.selectedNeighbors
+        val recalls = state.selectedRecalls
+        nodeInsightJob?.cancel()
+        nodeInsightJob = viewModelScope.launch(Dispatchers.Default) {
+            _uiState.update { it.copy(isGeneratingNodeInsight = true, selectedNodeInsight = null) }
+            val insight = runCatching {
+                ConnectionGraphAiEngine.synthesizeNodeInsight(appCtx, node, neighbors, recalls)
+            }.getOrNull()
+            ensureActive()
+            _uiState.update { current ->
+                if (current.selectedNodeId != node.id) {
+                    current
+                } else {
+                    current.copy(
+                        isGeneratingNodeInsight = false,
+                        selectedNodeInsight = insight ?: "Configure a cloud or local AI model in Settings to synthesize live graph insights."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun explainPathAsync(
+        pathIds: List<String>,
+        nodesSnap: List<VisualGraphNode>,
+        edgesSnap: List<VisualGraphEdge>
+    ) {
+        pathExplainJob?.cancel()
+        pathExplainJob = viewModelScope.launch(Dispatchers.Default) {
+            val nodeById = nodesSnap.associateBy { it.id }
+            val pathNodes = pathIds.mapNotNull { nodeById[it] }
+            val explanation = if (pathNodes.size >= 2) {
+                runCatching {
+                    ConnectionGraphAiEngine.explainConnectionPath(appCtx, pathNodes, edgesSnap)
+                }.getOrNull()
+            } else {
+                null
+            }
+            ensureActive()
+            _uiState.update { current ->
+                if (current.pathNodeIds == pathIds) {
+                    current.copy(pathInsight = explanation, isExplainingPath = false)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    private fun synthesizeClusterLabelsAsync(
+        clustersSnap: List<VisualGraphCluster>,
+        nodesSnap: List<VisualGraphNode>,
+        edgesSnap: List<VisualGraphEdge>
+    ) {
+        if (clustersSnap.isEmpty()) return
+        clusterLabelJob?.cancel()
+        clusterLabelJob = viewModelScope.launch(Dispatchers.Default) {
+            _uiState.update { it.copy(isNamingClusters = true) }
+            val enrichedClusters = runCatching {
+                ConnectionGraphAiEngine.synthesizeClusterLabels(appCtx, clustersSnap, nodesSnap, edgesSnap)
+            }.getOrDefault(clustersSnap)
+            ensureActive()
+            _uiState.update { current ->
+                if (current.clusters.size == clustersSnap.size) {
+                    current.copy(clusters = enrichedClusters, isNamingClusters = false)
+                } else {
+                    current.copy(isNamingClusters = false)
+                }
+            }
+        }
+    }
+
     fun buildAskEmrePromptForSelected(): String? {
         val state = _uiState.value
         val node = state.selectedNodeId?.let { id -> state.nodes.firstOrNull { it.id == id } } ?: return null
@@ -567,6 +716,7 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                 if (current.searchQuery != query) current else current.copy(
                     searchMatchIds = matches,
                     searchMatchSet = matchSet,
+                    semanticSearchMatchSet = emptySet(),
                     activeSearchIndex = 0,
                     selectedNodeId = firstId ?: current.selectedNodeId,
                     selectedNeighbors = if (firstId != null) neighbors else current.selectedNeighbors,
@@ -574,6 +724,38 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                     sortedListNodes = sortedList,
                     timelineBuckets = timeline
                 )
+            }
+
+            // Upgrade with dense semantic vector search (E5-Base / MiniLM) asynchronously
+            if (query.trim().length >= 3) {
+                val hybrid = runCatching {
+                    ConnectionGraphAiEngine.hybridSemanticSearchNodes(appCtx, nodes, query)
+                }.getOrNull()
+                ensureActive()
+                if (hybrid != null && hybrid.semanticOnlyIds.isNotEmpty()) {
+                    val mergedIds = hybrid.allMatchIds
+                    val mergedSet = mergedIds.toHashSet()
+                    val hybridFirst = mergedIds.firstOrNull()
+                    val hybridNeighbors = if (firstId == null && hybridFirst != null) {
+                        lookupNeighbors(hybridFirst)
+                    } else {
+                        null
+                    }
+                    val updatedList = if (computeSecondary) buildSortedListNodes(nodes, mergedSet) else sortedList
+                    val updatedTimeline = if (computeSecondary) buildTimelineBuckets(nodes, mergedSet) else timeline
+                    _uiState.update { current ->
+                        if (current.searchQuery != query) current else current.copy(
+                            searchMatchIds = mergedIds,
+                            searchMatchSet = mergedSet,
+                            semanticSearchMatchSet = hybrid.semanticOnlyIds,
+                            selectedNodeId = if (firstId == null && hybridFirst != null) hybridFirst else current.selectedNodeId,
+                            selectedNeighbors = hybridNeighbors ?: current.selectedNeighbors,
+                            cameraFocus = if (firstId == null && hybridFirst != null) VisualGraphCameraFocus(nodeId = hybridFirst) else current.cameraFocus,
+                            sortedListNodes = updatedList,
+                            timelineBuckets = updatedTimeline
+                        )
+                    }
+                }
             }
         }
     }
@@ -697,6 +879,9 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                     current.cameraFocus
                 }
             )
+        }
+        if (snapshot.clusters.isNotEmpty()) {
+            synthesizeClusterLabelsAsync(snapshot.clusters, snapshot.nodes, snapshot.edges)
         }
     }
 

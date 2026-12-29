@@ -121,6 +121,8 @@ import com.amresalehin.emre.files.rclone.RcloneIcons
 import com.amresalehin.emre.files.rclone.RcloneScreen
 import com.amresalehin.emre.files.telegram.TelegramDriveIcons
 import com.amresalehin.emre.files.telegram.TelegramDriveScreen
+import com.amresalehin.emre.files.telegram.TelegramAuthStep
+import com.amresalehin.emre.files.telegram.TelegramDriveGraph
 import com.amresalehin.emre.files.disktree.DiskTreeEngine
 import com.amresalehin.emre.files.disktree.DiskTreeScreen
 import com.amresalehin.emre.files.duplicates.DuplicateFinderScreen
@@ -2085,6 +2087,31 @@ fun FilesScreen(
                 onMultiProperties = {
                     if (selectedEntries.isNotEmpty()) {
                         multiPropertiesTargets = selectedEntries
+                    }
+                },
+                onUploadToTelegramDrive = {
+                    val uploadFiles = selectedEntries.filter { !it.isDirectory }
+                    if (uploadFiles.isEmpty()) {
+                        onShowMessage("Select at least one file to upload")
+                    } else {
+                        val repo = TelegramDriveGraph.get(context).driveRepository
+                        if (repo.authStep.value != TelegramAuthStep.READY) {
+                            onShowMessage("Sign in to Telegram Drive first")
+                            selectedPaths = emptySet()
+                            activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                        } else {
+                            val destChatId = repo.backupDestinationChatId.value.takeIf { it != 0L }
+                            uploadFiles.forEach { entry ->
+                                repo.uploadFile(
+                                    filePath = entry.path,
+                                    originalFileName = entry.name,
+                                    chatId = destChatId,
+                                    onError = { err -> onShowMessage(err) }
+                                )
+                            }
+                            selectedPaths = emptySet()
+                            onShowMessage("Queued ${uploadFiles.size} file${if (uploadFiles.size == 1) "" else "s"} for Telegram Drive")
+                        }
                     }
                 }
             )

@@ -154,6 +154,58 @@ object TelegramDriveFileUtils {
         onProgress(1f)
     }
 
+    /**
+     * Reassembles ordered split chunks into [targetFile].
+     * When [isEncrypted] is true, each chunk was encrypted independently on upload and is
+     * decrypted into [tempDir] before streaming into [targetFile], then all temp decrypted
+     * chunks are deleted in a finally block.
+     */
+    suspend fun assembleSplitParts(
+        partFiles: List<File>,
+        targetFile: File,
+        tempDir: File,
+        isEncrypted: Boolean,
+        password: String? = null,
+        onProgress: (Float) -> Unit = {}
+    ): File = withContext(Dispatchers.IO) {
+        require(partFiles.isNotEmpty()) { "partFiles must not be empty" }
+        tempDir.mkdirs()
+        targetFile.parentFile?.mkdirs()
+
+        val decryptedTempParts = mutableListOf<File>()
+        try {
+            val mergeInputs = if (isEncrypted) {
+                require(!password.isNullOrEmpty()) { "Master password required to decrypt split file" }
+                partFiles.mapIndexed { index, encPart ->
+                    val decPart = File(tempDir, "dec_${System.nanoTime()}_$index.tdpart")
+                    decryptedTempParts.add(decPart)
+                    TelegramFileEncryptor.decryptFile(encPart, decPart, password) { partProgress ->
+                        val overall = ((index + partProgress) / partFiles.size.toFloat()) * 0.5f
+                        onProgress(overall.coerceIn(0f, 0.5f))
+                    }
+                    decPart
+                }
+            } else {
+                partFiles
+            }
+
+            mergeFiles(mergeInputs, targetFile) { mergeProgress ->
+                val overall = if (isEncrypted) {
+                    0.5f + (mergeProgress * 0.5f)
+                } else {
+                    mergeProgress
+                }
+                onProgress(overall.coerceIn(0f, 1f))
+            }
+            targetFile
+        } catch (e: Exception) {
+            runCatching { if (targetFile.exists()) targetFile.delete() }
+            throw e
+        } finally {
+            cleanupParts(decryptedTempParts)
+        }
+    }
+
     private fun createTempPartFile(outputDir: File, originalName: String, index: Int): File {
         val safeName = originalName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         return File(outputDir, "$safeName.${index.toString().padStart(3, '0')}.tdpart")

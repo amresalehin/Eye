@@ -102,6 +102,9 @@ class TelegramDriveDatabase(
     fun observeAllFiles(): Flow<List<TelegramDriveEntity>> =
         itemsRevision.map { getAllFilesSync() }
 
+    fun observeAllFolders(): Flow<List<TelegramDriveEntity>> =
+        itemsRevision.map { getAllFoldersSync() }
+
     fun observeStarredItems(): Flow<List<TelegramDriveEntity>> =
         itemsRevision.map { getStarredItemsSync() }
 
@@ -155,6 +158,20 @@ class TelegramDriveDatabase(
             LIMIT 300
             """.trimIndent(),
             arrayOf("%$trimmed%")
+        )
+        return cursor.use { readDriveEntities(it) }
+    }
+
+    @Synchronized
+    fun getAllFoldersSync(): List<TelegramDriveEntity> {
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            """
+            SELECT * FROM drive_items
+            WHERE isFolder = 1
+            ORDER BY isVirtual ASC, name COLLATE NOCASE ASC
+            """.trimIndent(),
+            null
         )
         return cursor.use { readDriveEntities(it) }
     }

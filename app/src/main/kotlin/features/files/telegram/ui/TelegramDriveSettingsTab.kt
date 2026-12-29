@@ -13,15 +13,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Restore
@@ -73,6 +76,9 @@ internal fun TelegramDriveSettingsTab(
     val backupWifiOnly by repository.backupWifiOnly.collectAsState()
     val backupFolders by repository.backupFolders.collectAsState()
     val lastBackupTime by repository.lastBackupTime.collectAsState()
+    val backupDestinationChatId by repository.backupDestinationChatId.collectAsState()
+    val allFolders by remember { repository.observeAllFolders() }.collectAsState(initial = emptyList())
+    val channelFolders = remember(allFolders) { allFolders.filter { !it.isVirtual } }
 
     val cacheSizeLimit by repository.cacheSizeLimit.collectAsState()
     val cacheAgeLimit by repository.cacheAgeLimit.collectAsState()
@@ -85,6 +91,7 @@ internal fun TelegramDriveSettingsTab(
     var cloudBackups by remember { mutableStateOf<List<CloudBackup>>(emptyList()) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showBackupDestDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         repository.getScopedCacheStats { cacheStats = it }
@@ -228,6 +235,37 @@ internal fun TelegramDriveSettingsTab(
                     Switch(
                         checked = backupWifiOnly,
                         onCheckedChange = { repository.setBackupWifiOnly(it) }
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+                val destName = remember(backupDestinationChatId, channelFolders) {
+                    if (backupDestinationChatId == 0L) {
+                        "Saved Messages"
+                    } else {
+                        channelFolders.firstOrNull { it.telegramChatId == backupDestinationChatId }?.name
+                            ?: "Saved Messages"
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Destination", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = destName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                    }
+                    MonochromePill(
+                        label = "Change",
+                        selected = false,
+                        onClick = { showBackupDestDialog = true }
                     )
                 }
 
@@ -560,6 +598,83 @@ internal fun TelegramDriveSettingsTab(
             },
             dismissButton = {
                 TextButton(onClick = { showLogoutDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showBackupDestDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackupDestDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Backup Destination") },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item(key = "bk_saved") {
+                        val selected = backupDestinationChatId == 0L
+                        Surface(
+                            onClick = {
+                                repository.setBackupDestinationChatId(0L)
+                                showBackupDestDialog = false
+                                onMessage("Backup destination: Saved Messages")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text("Saved Messages", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    items(channelFolders, key = { "bk_${it.telegramChatId}" }) { folder ->
+                        val selected = backupDestinationChatId == folder.telegramChatId
+                        Surface(
+                            onClick = {
+                                repository.setBackupDestinationChatId(folder.telegramChatId)
+                                showBackupDestDialog = false
+                                onMessage("Backup destination: ${folder.name}")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (folder.isSecure) Icons.Outlined.Lock else Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showBackupDestDialog = false }) { Text("Cancel") }
             }
         )
     }

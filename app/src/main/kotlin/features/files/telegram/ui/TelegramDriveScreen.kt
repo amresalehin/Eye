@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
@@ -149,6 +151,7 @@ internal fun TelegramDriveScreen(
     var renameTarget by remember { mutableStateOf<TelegramDriveItem?>(null) }
     var shareTarget by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
     var deleteConfirmItems by remember { mutableStateOf<List<TelegramDriveItem>?>(null) }
+    var moveTargets by remember { mutableStateOf<List<TelegramDriveItem.File>?>(null) }
 
     val items by remember(currentNode, searchQuery, savedChatId) {
         repository.observeItems(currentNode.chatId, currentNode.virtualParentId, searchQuery)
@@ -156,6 +159,7 @@ internal fun TelegramDriveScreen(
 
     val allFiles by remember { repository.observeAllFiles() }.collectAsState(initial = emptyList())
     val starredItems by remember { repository.observeStarredItems() }.collectAsState(initial = emptyList())
+    val allFolders by remember { repository.observeAllFolders() }.collectAsState(initial = emptyList())
 
     // ---- File & Folder Launchers ----
     val uploadPickerLauncher = rememberLauncherForActivityResult(
@@ -324,6 +328,14 @@ internal fun TelegramDriveScreen(
                 actions = {
                     if (authStep == TelegramAuthStep.READY) {
                         if (selectedIds.isNotEmpty()) {
+                            val selectedFiles = items.filterIsInstance<TelegramDriveItem.File>().filter { it.id in selectedIds }
+                            if (selectedFiles.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { moveTargets = selectedFiles }
+                                ) {
+                                    Icon(Icons.Outlined.DriveFileMove, contentDescription = "Move selected")
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     val targets = items.filter { it.id in selectedIds }
@@ -522,6 +534,7 @@ internal fun TelegramDriveScreen(
                                                 }
                                             },
                                             onToggleStar = { repository.toggleStarred(item) },
+                                            onMove = if (item is TelegramDriveItem.File) { { moveTargets = listOf(item) } } else null,
                                             onRename = { renameTarget = item },
                                             onShare = {
                                                 when (item) {
@@ -654,6 +667,7 @@ internal fun TelegramDriveScreen(
                                             }
                                         },
                                         onToggleStar = { repository.toggleStarred(item) },
+                                        onMove = if (item is TelegramDriveItem.File) { { moveTargets = listOf(item) } } else null,
                                         onRename = { renameTarget = item },
                                         onShare = { if (item is TelegramDriveItem.File) shareTarget = item },
                                         onDelete = { deleteConfirmItems = listOf(item) }
@@ -858,6 +872,154 @@ internal fun TelegramDriveScreen(
             }
         )
     }
+
+    moveTargets?.let { filesToMove ->
+        MoveToFolderDialog(
+            fileCount = filesToMove.size,
+            savedChatId = savedChatId,
+            folders = allFolders,
+            onDismiss = { moveTargets = null },
+            onSelectDestination = { targetChatId, targetVirtualId ->
+                repository.moveDriveFiles(
+                    files = filesToMove,
+                    targetChatId = targetChatId,
+                    targetVirtualFolderId = targetVirtualId
+                ) { msg ->
+                    scope.launch(Dispatchers.Main) { onMessage(msg) }
+                }
+                selectedIds = emptySet()
+                moveTargets = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun MoveToFolderDialog(
+    fileCount: Int,
+    savedChatId: Long,
+    folders: List<TelegramDriveItem.Folder>,
+    onDismiss: () -> Unit,
+    onSelectDestination: (targetChatId: Long, targetVirtualId: String) -> Unit
+) {
+    val channelFolders = remember(folders) { folders.filter { !it.isVirtual } }
+    val virtualFolders = remember(folders) { folders.filter { it.isVirtual && !it.virtualId.isNullOrBlank() } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = {
+            Text(if (fileCount == 1) "Move File" else "Move $fileCount Files")
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                item(key = "dest_saved_root") {
+                    MoveDestinationRow(
+                        title = "Saved Messages",
+                        subtitle = "Root drive",
+                        isSecure = false,
+                        onClick = { onSelectDestination(savedChatId, "0") }
+                    )
+                }
+                if (channelFolders.isNotEmpty()) {
+                    item(key = "hdr_channels") {
+                        Text(
+                            text = "Channel Folders",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(channelFolders, key = { "ch_${it.telegramChatId}" }) { folder ->
+                        MoveDestinationRow(
+                            title = folder.name,
+                            subtitle = if (folder.isSecure) "Secure channel" else "Channel folder",
+                            isSecure = folder.isSecure,
+                            onClick = { onSelectDestination(folder.telegramChatId, "0") }
+                        )
+                    }
+                }
+                if (virtualFolders.isNotEmpty()) {
+                    item(key = "hdr_virtual") {
+                        Text(
+                            text = "Virtual Folders",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                        )
+                    }
+                    items(virtualFolders, key = { "vf_${it.virtualId}" }) { folder ->
+                        MoveDestinationRow(
+                            title = folder.name,
+                            subtitle = if (folder.isSecure) "Encrypted virtual folder" else "Virtual folder",
+                            isSecure = folder.isSecure,
+                            onClick = {
+                                onSelectDestination(
+                                    folder.parentChatId.takeIf { it != 0L } ?: savedChatId,
+                                    folder.virtualId ?: "0"
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun MoveDestinationRow(
+    title: String,
+    subtitle: String,
+    isSecure: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (isSecure) Icons.Outlined.Lock else Icons.Outlined.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -869,6 +1031,7 @@ private fun DriveItemRow(
     onLongClick: () -> Unit,
     onDownload: () -> Unit,
     onToggleStar: () -> Unit,
+    onMove: (() -> Unit)? = null,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
@@ -985,6 +1148,13 @@ private fun DriveItemRow(
                         text = { Text(if (item.isStarred) "Unstar" else "Star") },
                         onClick = { menuExpanded = false; onToggleStar() }
                     )
+                    if (onMove != null) {
+                        DropdownMenuItem(
+                            text = { Text("Move to…") },
+                            leadingIcon = { Icon(Icons.Outlined.DriveFileMove, contentDescription = null) },
+                            onClick = { menuExpanded = false; onMove() }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Rename") },
                         onClick = { menuExpanded = false; onRename() }

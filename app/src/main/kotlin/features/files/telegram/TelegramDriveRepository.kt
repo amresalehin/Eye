@@ -16,8 +16,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -99,6 +103,11 @@ class TelegramDriveRepository(
         secureStore.getLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, 0L)
     )
     val lastBackupTime: StateFlow<Long> = _lastBackupTime.asStateFlow()
+
+    private val _backupDestinationChatId = MutableStateFlow(
+        secureStore.getLong(KEY_BACKUP_DESTINATION_CHAT_ID, 0L)
+    )
+    val backupDestinationChatId: StateFlow<Long> = _backupDestinationChatId.asStateFlow()
 
     init {
         if (gateway.isAvailable) {
@@ -281,6 +290,9 @@ class TelegramDriveRepository(
 
     fun observeAllFiles(): Flow<List<TelegramDriveItem.File>> =
         database.observeAllFiles().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.File } }
+
+    fun observeAllFolders(): Flow<List<TelegramDriveItem.Folder>> =
+        database.observeAllFolders().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.Folder } }
 
     fun observeStarredItems(): Flow<List<TelegramDriveItem>> =
         database.observeStarredItems().map { list -> list.map { it.toDomain() } }
@@ -1312,9 +1324,14 @@ class TelegramDriveRepository(
         }
         startTransferService()
 
+        if (file.isSplit && !file.splitGroupId.isNullOrEmpty()) {
+            downloadSplitFile(file, onError, onReady)
+            return
+        }
+
         // If already cached locally, handle decryption/return directly
         val existingPath = file.localPath
-        if (!existingPath.isNullOrEmpty() && File(existingPath).exists() && !file.isSplit) {
+        if (!existingPath.isNullOrEmpty() && File(existingPath).exists()) {
             prepareLocalFileForUse(file, File(existingPath), onError, onReady)
             return
         }
@@ -1346,6 +1363,167 @@ class TelegramDriveRepository(
             }
             Log.d(TAG, "Queued download $transferKey for ${file.name}")
         }
+    }
+
+    private fun downloadSplitFile(
+        file: TelegramDriveItem.File,
+        onError: (String) -> Unit,
+        onReady: (File) -> Unit
+    ) {
+        val groupId = file.splitGroupId ?: return
+        val password = sessionVault.sessionPassword.value
+        if (file.isEncrypted && password == null) {
+            onError("Unlock Telegram Vault in Settings before downloading encrypted files.")
+            return
+        }
+
+        scope.launch {
+            val safeName = file.name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            val mergedTarget = File(
+                TelegramDriveFileUtils.scopedPreviewDir(context),
+                "split_${groupId}_$safeName"
+            )
+            if (mergedTarget.exists() && mergedTarget.length() > 0L) {
+                onReady(mergedTarget)
+                return@launch
+            }
+
+            val dbParts = database.getSplitPartsSync(groupId)
+            val orderedPartIds: List<Pair<Long, Long>> = if (dbParts.size >= file.totalParts) {
+                dbParts.map { it.parentChatId to it.id }
+            } else {
+                val masterIds = synchronized(manifestLock) {
+                    currentManifest.splitFileMasters[groupId]?.partMessageIds.orEmpty()
+                }
+                if (masterIds.size >= file.totalParts) {
+                    masterIds.map { file.parentChatId to it }
+                } else {
+                    dbParts.map { it.parentChatId to it.id }
+                }
+            }
+
+            if (orderedPartIds.isEmpty() || orderedPartIds.size < file.totalParts) {
+                onError("Split parts are still syncing (${orderedPartIds.size}/${file.totalParts}). Refresh and retry.")
+                return@launch
+            }
+
+            val totalParts = orderedPartIds.size
+            val transferId = "split_dl_${groupId}_${System.nanoTime()}"
+            transferRepository.addManualTransfer(
+                remoteUniqueId = transferId,
+                fileName = file.name,
+                isDownload = true,
+                totalSize = file.size,
+                status = "${TelegramTransferStatus.DOWNLOADING} part 1/$totalParts"
+            )
+
+            try {
+                val downloadedParts = ArrayList<File>(totalParts)
+                orderedPartIds.forEachIndexed { index, (chatId, msgId) ->
+                    transferRepository.updateTransferManual(
+                        remoteUniqueId = transferId,
+                        progress = (index.toFloat() / totalParts.toFloat()) * 0.8f,
+                        status = "${TelegramTransferStatus.DOWNLOADING} part ${index + 1}/$totalParts"
+                    )
+                    val msgObj = sendSuspend(TdApi.GetMessage(chatId, msgId))
+                    val tdFile = (msgObj as? TdApi.Message)?.let { extractTdFile(it.content) }
+                        ?: throw IllegalStateException("Part ${index + 1}/$totalParts unavailable")
+                    val localFile = ensureTdFileDownloaded(tdFile) { partProgress ->
+                        val overall = ((index + partProgress) / totalParts.toFloat()) * 0.8f
+                        transferRepository.updateTransferManual(
+                            remoteUniqueId = transferId,
+                            progress = overall.coerceIn(0f, 0.8f),
+                            status = "${TelegramTransferStatus.DOWNLOADING} part ${index + 1}/$totalParts",
+                            throttled = true
+                        )
+                    }
+                    downloadedParts.add(localFile)
+                }
+
+                transferRepository.updateTransferManual(
+                    remoteUniqueId = transferId,
+                    progress = 0.8f,
+                    status = "${TelegramTransferStatus.MERGING} 0%"
+                )
+                TelegramDriveFileUtils.assembleSplitParts(
+                    partFiles = downloadedParts,
+                    targetFile = mergedTarget,
+                    tempDir = TelegramDriveFileUtils.scopedUploadPartsDir(context),
+                    isEncrypted = file.isEncrypted,
+                    password = password
+                ) { mergeProgress ->
+                    val pct = (mergeProgress * 100).toInt().coerceIn(0, 100)
+                    transferRepository.updateTransferManual(
+                        remoteUniqueId = transferId,
+                        progress = 0.8f + (mergeProgress * 0.2f),
+                        status = "${TelegramTransferStatus.MERGING} $pct%",
+                        throttled = true
+                    )
+                }
+
+                transferRepository.updateTransferManual(
+                    remoteUniqueId = transferId,
+                    progress = 1f,
+                    status = TelegramTransferStatus.COMPLETED
+                )
+                onReady(mergedTarget)
+            } catch (e: Exception) {
+                val msg = e.message ?: "Split download failed"
+                transferRepository.updateTransferManual(
+                    remoteUniqueId = transferId,
+                    progress = 0f,
+                    status = "${TelegramTransferStatus.FAILED}: $msg"
+                )
+                onError(msg)
+            }
+        }
+    }
+
+    private suspend fun sendSuspend(function: TdApi.Function<*>): TdApi.Object? =
+        suspendCancellableCoroutine { cont ->
+            gateway.send(function) { result ->
+                if (cont.isActive) cont.resume(result)
+            }
+        }
+
+    private suspend fun ensureTdFileDownloaded(
+        tdFile: TdApi.File,
+        onProgress: (Float) -> Unit
+    ): File {
+        if (tdFile.local.isDownloadingCompleted && tdFile.local.path.isNotEmpty()) {
+            val existing = File(tdFile.local.path)
+            if (existing.exists()) {
+                onProgress(1f)
+                return existing
+            }
+        }
+
+        gateway.send(TdApi.DownloadFile(tdFile.id, 1, 0, 0, false))
+
+        val completedFile = withTimeoutOrNull(30 * 60 * 1000L) {
+            gateway.updates.first { update ->
+                if (update is TdApi.UpdateFile && update.file.id == tdFile.id) {
+                    val f = update.file
+                    val expected = f.expectedSize.takeIf { it > 0L } ?: f.size
+                    if (expected > 0L) {
+                        onProgress((f.local.downloadedSize.toFloat() / expected.toFloat()).coerceIn(0f, 1f))
+                    }
+                    f.local.isDownloadingCompleted && f.local.path.isNotEmpty()
+                } else {
+                    false
+                }
+            } as TdApi.UpdateFile
+        }?.file
+
+        val finalPath = completedFile?.local?.path
+            ?: ((sendSuspend(TdApi.GetFile(tdFile.id)) as? TdApi.File)?.local?.path)
+            ?: throw IllegalStateException("Download timed out for file #${tdFile.id}")
+        val resolved = File(finalPath)
+        if (!resolved.exists()) {
+            throw IllegalStateException("Downloaded chunk missing on disk")
+        }
+        onProgress(1f)
+        return resolved
     }
 
     private fun prepareLocalFileForUse(
@@ -1441,21 +1619,106 @@ class TelegramDriveRepository(
         }
     }
 
-    fun moveItems(fromChatId: Long, toChatId: Long, messageIds: List<Long>) {
-        if (messageIds.isEmpty() || fromChatId == toChatId) return
+    fun moveItems(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>,
+        targetVirtualFolderId: String = "0",
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (messageIds.isEmpty() || fromChatId == toChatId) {
+            onComplete(false)
+            return
+        }
         val options = TdApi.MessageSendOptions(null, false, false, false, false, 0L, false, null, 0L, 0, false)
         gateway.send(
             TdApi.ForwardMessages(toChatId, null, fromChatId, messageIds.toLongArray(), options, false, false)
         ) { result ->
             if (result is TdApi.Messages) {
+                val newMessages = result.messages.filterNotNull()
+                if (targetVirtualFolderId != "0" && newMessages.isNotEmpty()) {
+                    synchronized(manifestLock) {
+                        val mappings = currentManifest.fileMappings.toMutableMap()
+                        newMessages.forEach { msg -> mappings[msg.id.toString()] = targetVirtualFolderId }
+                        currentManifest = currentManifest.copy(
+                            fileMappings = mappings,
+                            updatedAt = System.currentTimeMillis() / 1000L
+                        )
+                    }
+                    saveCloudManifest()
+                }
                 gateway.send(TdApi.DeleteMessages(fromChatId, messageIds.toLongArray(), true)) {
                     scope.launch {
                         messageIds.forEach { id -> database.deleteItemCompletely(id, fromChatId) }
                     }
                     fetchFiles(toChatId)
+                    onComplete(true)
                 }
+            } else {
+                onComplete(false)
             }
         }
+    }
+
+    fun moveFilesToVirtualFolder(
+        files: List<TelegramDriveItem.File>,
+        targetVirtualFolderId: String
+    ) {
+        if (files.isEmpty()) return
+        val normalizedTarget = targetVirtualFolderId.ifBlank { "0" }
+        synchronized(manifestLock) {
+            val mappings = currentManifest.fileMappings.toMutableMap()
+            files.forEach { file ->
+                if (normalizedTarget == "0") {
+                    mappings.remove(file.id.toString())
+                } else {
+                    mappings[file.id.toString()] = normalizedTarget
+                }
+            }
+            currentManifest = currentManifest.copy(
+                fileMappings = mappings,
+                updatedAt = System.currentTimeMillis() / 1000L
+            )
+        }
+        scope.launch {
+            files.forEach { file ->
+                database.updateVirtualParent(file.id, normalizedTarget)
+                if (savedMessagesChatId != 0L) {
+                    sendFileMetadata(file.id, file.name, normalizedTarget, file.isEncrypted)
+                }
+            }
+            saveCloudManifest()
+        }
+    }
+
+    fun moveDriveFiles(
+        files: List<TelegramDriveItem.File>,
+        targetChatId: Long,
+        targetVirtualFolderId: String = "0",
+        onComplete: (String) -> Unit = {}
+    ) {
+        if (files.isEmpty()) return
+        val resolvedTargetChat = if (targetChatId == 0L) savedMessagesChatId else targetChatId
+        if (resolvedTargetChat == 0L) {
+            onComplete("Destination unavailable")
+            return
+        }
+        val normalizedVf = targetVirtualFolderId.ifBlank { "0" }
+        val sameChat = files.filter { it.parentChatId == resolvedTargetChat }
+        val otherChatGroups = files.filter { it.parentChatId != resolvedTargetChat }.groupBy { it.parentChatId }
+
+        if (sameChat.isNotEmpty()) {
+            moveFilesToVirtualFolder(sameChat, normalizedVf)
+        }
+        otherChatGroups.forEach { (fromChat, groupFiles) ->
+            moveItems(
+                fromChatId = fromChat,
+                toChatId = resolvedTargetChat,
+                messageIds = groupFiles.map { it.id },
+                targetVirtualFolderId = normalizedVf
+            )
+        }
+        onComplete("Moved ${files.size} file${if (files.size == 1) "" else "s"}")
     }
 
     fun permanentlyDeleteItems(items: List<TelegramDriveItem>) {
@@ -1719,6 +1982,11 @@ class TelegramDriveRepository(
         TelegramBackupScheduler.schedulePeriodicBackup(context, enabled = enabled, wifiOnly = _backupWifiOnly.value)
     }
 
+    fun setBackupDestinationChatId(chatId: Long) {
+        secureStore.saveLong(KEY_BACKUP_DESTINATION_CHAT_ID, chatId)
+        _backupDestinationChatId.value = chatId
+    }
+
     fun addBackupFolder(path: String) {
         val updated = (_backupFolders.value + path.trim()).filter { it.isNotEmpty() }.distinct()
         secureStore.saveStringList(TelegramSecureStore.KEY_BACKUP_FOLDERS, updated)
@@ -1913,6 +2181,7 @@ class TelegramDriveRepository(
         private const val KEY_THUMBNAIL_AUTO_DOWNLOAD = "thumbnail_auto_download"
         private const val KEY_BACKUP_WIFI_ONLY = "backup_wifi_only"
         private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
+        private const val KEY_BACKUP_DESTINATION_CHAT_ID = "backup_destination_chat_id"
 
         const val DEFAULT_CACHE_SIZE = 512L * 1024L * 1024L
         const val DEFAULT_CACHE_AGE = 30 * 24 * 60 * 60

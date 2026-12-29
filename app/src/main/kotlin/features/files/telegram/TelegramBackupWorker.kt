@@ -61,7 +61,8 @@ class TelegramMediaBackupWorker(
                     )
                 )
                 runCatching { setForeground(createForegroundInfo(current, total)) }
-                repo.uploadFile(file.absolutePath, file.name)
+                val destChatId = repo.backupDestinationChatId.value.takeIf { it != 0L }
+                repo.uploadFile(file.absolutePath, file.name, chatId = destChatId)
                 delay(1500L)
             }
 

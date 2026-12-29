@@ -213,4 +213,141 @@ class TelegramDriveUnitTest {
             db.close()
         }
     }
+
+    @Test
+    fun assembleSplitParts_handlesPlainAndEncryptedChunksAndCleansTemp() = runBlocking {
+        val dir = Files.createTempDirectory("tg_assemble_test").toFile()
+        try {
+            val source = File(dir, "movie_4gb_sim.bin")
+            val payload = ByteArray(180_000) { ((it * 17 + 7) % 251).toByte() }
+            source.writeBytes(payload)
+
+            val partsDir = File(dir, "parts")
+            val tempDir = File(dir, "temp")
+            val plainParts = TelegramDriveFileUtils.splitFile(partsDir, source, chunkSize = 60_000L)
+            assertEquals(3, plainParts.size)
+
+            // 1. Plain assembly
+            val plainOut = File(dir, "merged_plain.bin")
+            var lastProgress = 0f
+            TelegramDriveFileUtils.assembleSplitParts(
+                partFiles = plainParts,
+                targetFile = plainOut,
+                tempDir = tempDir,
+                isEncrypted = false
+            ) { lastProgress = it }
+            assertArrayEquals(payload, plainOut.readBytes())
+            assertEquals(1f, lastProgress, 0.01f)
+
+            // 2. Independently encrypted chunks (matches uploadFile -> uploadSinglePart behavior)
+            val password = "vault-split-password"
+            val encParts = plainParts.mapIndexed { idx, part ->
+                val enc = File(dir, "part_$idx.enc")
+                TelegramFileEncryptor.encryptFile(part, enc, password)
+                enc
+            }
+            val decOut = File(dir, "merged_dec.bin")
+            TelegramDriveFileUtils.assembleSplitParts(
+                partFiles = encParts,
+                targetFile = decOut,
+                tempDir = tempDir,
+                isEncrypted = true,
+                password = password
+            )
+            assertArrayEquals(payload, decOut.readBytes())
+            assertTrue("Temp decrypted parts must be cleaned up", tempDir.listFiles().orEmpty().isEmpty())
+
+            // 3. Wrong password fails and deletes partial target
+            val badOut = File(dir, "merged_bad.bin")
+            var failed = false
+            try {
+                TelegramDriveFileUtils.assembleSplitParts(
+                    partFiles = encParts,
+                    targetFile = badOut,
+                    tempDir = tempDir,
+                    isEncrypted = true,
+                    password = "wrong-password"
+                )
+            } catch (_: Exception) {
+                failed = true
+            }
+            assertTrue(failed)
+            assertFalse(badOut.exists())
+            assertTrue(tempDir.listFiles().orEmpty().isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun database_listsAllFoldersAndMovesFilesAcrossVirtualFolders() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_folders_${System.nanoTime()}.db")
+        try {
+            val savedId = 100L
+            db.insertItems(
+                listOf(
+                    TelegramDriveEntity(
+                        id = -1001L,
+                        name = "Work Channel",
+                        size = 0L,
+                        mimeType = "folder",
+                        telegramFileId = 0,
+                        parentChatId = savedId,
+                        isFolder = true,
+                        isVirtual = false,
+                        isSecure = false
+                    ),
+                    TelegramDriveEntity(
+                        id = -1002L,
+                        name = "Archive Channel",
+                        size = 0L,
+                        mimeType = "folder",
+                        telegramFileId = 0,
+                        parentChatId = savedId,
+                        isFolder = true,
+                        isVirtual = false,
+                        isSecure = true
+                    ),
+                    TelegramDriveEntity(
+                        id = 5001L,
+                        name = "Invoices",
+                        size = 0L,
+                        mimeType = "virtual_folder",
+                        telegramFileId = 0,
+                        parentChatId = savedId,
+                        isFolder = true,
+                        isVirtual = true,
+                        virtualId = "vf_invoices",
+                        virtualParentId = "0"
+                    ),
+                    TelegramDriveEntity(
+                        id = 9001L,
+                        name = "tax_2026.pdf",
+                        size = 1024L,
+                        mimeType = "application/pdf",
+                        telegramFileId = 55,
+                        parentChatId = savedId,
+                        isFolder = false,
+                        virtualParentId = "0"
+                    )
+                )
+            )
+
+            val folders = db.getAllFoldersSync()
+            assertEquals(3, folders.size)
+            assertEquals("Archive Channel", folders[0].name)
+            assertEquals("Work Channel", folders[1].name)
+            assertEquals("Invoices", folders[2].name)
+
+            db.updateVirtualParent(9001L, "vf_invoices")
+            val inRoot = db.getItemsSync(savedId, "0").filter { !it.isFolder }
+            val inInvoices = db.getItemsSync(savedId, "vf_invoices")
+            assertTrue(inRoot.isEmpty())
+            assertEquals(1, inInvoices.size)
+            assertEquals("tax_2026.pdf", inInvoices.first().name)
+        } finally {
+            db.close()
+        }
+    }
 }

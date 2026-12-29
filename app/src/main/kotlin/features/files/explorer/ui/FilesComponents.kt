@@ -129,6 +129,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.amresalehin.emre.files.telegram.TelegramDriveIcons
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 import com.amresalehin.emre.gallery.albums.CollectionTile
@@ -914,7 +915,8 @@ fun FilesSelectionFloatingBar(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     onInvertSelection: (() -> Unit)? = null,
-    onMultiProperties: (() -> Unit)? = null
+    onMultiProperties: (() -> Unit)? = null,
+    onUploadToTelegramDrive: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -1056,6 +1058,21 @@ fun FilesSelectionFloatingBar(
                         Icon(
                             imageVector = Icons.Outlined.Info,
                             contentDescription = "Selection properties",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (onUploadToTelegramDrive != null) {
+                    IconButton(
+                        onClick = onUploadToTelegramDrive,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("files_selection_telegram_upload_button")
+                    ) {
+                        Icon(
+                            imageVector = TelegramDriveIcons.TelegramLogo,
+                            contentDescription = "Upload to Telegram Drive",
                             modifier = Modifier.size(20.dp),
                             tint = MaterialTheme.colorScheme.onSurface
                         )

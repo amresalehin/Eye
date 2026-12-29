@@ -79,7 +79,7 @@ import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TelegramDriveHomeDashboard(
-    allFiles: List<TelegramDriveItem.File>,
+    homeSummary: TelegramHomeSummary,
     allFoldersCount: Int,
     telegramChats: List<TelegramLinkableChat>,
     isVaultUnlocked: Boolean,
@@ -95,26 +95,21 @@ internal fun TelegramDriveHomeDashboard(
     onOpenFreeUpSpace: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val totalBytes = remember(allFiles) { allFiles.sumOf { it.size } }
+    val totalFiles = homeSummary.totalFiles
+    val totalBytes = homeSummary.totalBytes
     val visibleChats = remember(telegramChats) { telegramChats.filterNot { it.isHidden } }
     val dmCount = remember(visibleChats) { visibleChats.count { it.kind == TelegramChatKind.DM } }
     val groupCount = remember(visibleChats) { visibleChats.count { it.kind == TelegramChatKind.GROUP } }
     val channelCount = remember(visibleChats) { visibleChats.count { it.kind == TelegramChatKind.CHANNEL } }
     val pinnedChats = remember(visibleChats) { visibleChats.filter { it.isPinned } }
 
-    val categoryCounts = remember(allFiles) {
-        val counts = mutableMapOf<TelegramFileCategory, Pair<Int, Long>>()
-        allFiles.forEach { file ->
-            val cat = TelegramDriveFileUtils.classifyFileCategory(file.name, file.mimeType)
-            val prev = counts[cat] ?: (0 to 0L)
-            counts[cat] = (prev.first + 1) to (prev.second + file.size)
-        }
-        counts
-    }
-
     fun formatTileCount(cat: TelegramFileCategory): String {
-        val (cnt, bytes) = categoryCounts[cat] ?: (0 to 0L)
-        return if (cnt > 0) "$cnt · ${TelegramDriveFileUtils.formatSize(bytes)}" else "0 items"
+        val stats = homeSummary.categoryCounts[cat]
+        return if (stats != null && stats.itemCount > 0) {
+            "${stats.itemCount} · ${TelegramDriveFileUtils.formatSize(stats.totalBytes)}"
+        } else {
+            "0 items"
+        }
     }
 
     val listState = rememberLazyListState()
@@ -177,7 +172,7 @@ internal fun TelegramDriveHomeDashboard(
                                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                             Text(
-                                text = "${allFiles.size} file${if (allFiles.size == 1) "" else "s"} · ${TelegramDriveFileUtils.formatSize(totalBytes)} · Unlimited cloud",
+                                text = "$totalFiles file${if (totalFiles == 1) "" else "s"} · ${TelegramDriveFileUtils.formatSize(totalBytes)} · Unlimited cloud",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

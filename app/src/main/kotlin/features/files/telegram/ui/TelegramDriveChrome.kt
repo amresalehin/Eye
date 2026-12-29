@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,6 +86,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -597,12 +599,49 @@ internal fun TelegramViewOptionsBottomSheet(
 internal val EmptyLiveThumbnailPathsFlow: StateFlow<Map<Int, String>> =
     MutableStateFlow(emptyMap())
 
+internal val EmptyLiveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> =
+    MutableStateFlow(emptyMap())
+
+@Composable
+internal fun TelegramCompactLoadingPill(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(12.dp),
+                strokeWidth = 1.6.dp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TelegramFileThumbnail(
     item: TelegramDriveItem.File,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit,
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
+    liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> = EmptyLiveFileProgressFlow,
+    onCancelThumbnail: (TelegramDriveItem.File) -> Unit = {},
     decodeSizePx: Int = 224,
     iconSize: Dp = 24.dp,
     modifier: Modifier = Modifier
@@ -633,10 +672,23 @@ internal fun TelegramFileThumbnail(
     }
     val needsAlpha = ext == "png" || ext == "webp" || ext == "gif" || ext == "apk"
 
+    val initialProgress = remember(liveFileProgressFlow, item.thumbnailFileId, item.telegramFileId) {
+        val map = liveFileProgressFlow.value
+        map[item.telegramFileId] ?: item.thumbnailFileId?.let { map[it] }
+    }
+    val liveProgress by remember(liveFileProgressFlow, item.thumbnailFileId, item.telegramFileId) {
+        liveFileProgressFlow
+            .map { map -> map[item.telegramFileId] ?: item.thumbnailFileId?.let { map[it] } }
+            .distinctUntilChanged()
+    }.collectAsState(initial = initialProgress)
+
     LaunchedEffect(item.id, existingThumb, isMiniThumb, existingLocal, item.thumbnailFileId) {
         if ((existingThumb == null || isMiniThumb) && existingLocal == null) {
             onRequestThumbnail(item)
         }
+    }
+    DisposableEffect(item.id, item.thumbnailFileId, item.telegramFileId) {
+        onDispose { onCancelThumbnail(item) }
     }
 
     // Track last loaded Coil memory key so mini -> crisp upgrade swaps smoothly with zero icon flash
@@ -745,6 +797,65 @@ internal fun TelegramFileThumbnail(
                 }
             }
         }
+        val activeProgress = liveProgress
+        if (activeProgress != null) {
+            val isFullFile = activeProgress.fileId == item.telegramFileId &&
+                (item.thumbnailFileId == null || item.thumbnailFileId != item.telegramFileId)
+            val realLabel = when {
+                activeProgress.totalBytes > 0L && activeProgress.downloadedBytes > 0L -> "${activeProgress.percent}%"
+                activeProgress.downloadedBytes > 0L -> TelegramDriveFileUtils.formatSize(activeProgress.downloadedBytes)
+                else -> null
+            }
+            if (decodeSizePx >= 200) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color.Black.copy(alpha = 0.68f),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = if (realLabel != null) 6.dp else 4.dp,
+                            vertical = 3.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(11.dp),
+                            strokeWidth = 1.5.dp,
+                            color = Color.White
+                        )
+                        if (realLabel != null) {
+                            Text(
+                                text = realLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            } else if (!hasLoadedAny || isFullFile) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.68f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .size(14.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(9.dp),
+                            strokeWidth = 1.3.dp,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -755,11 +866,12 @@ internal fun TelegramDriveGridCard(
     isSelected: Boolean,
     folderStats: TelegramFolderStats? = null,
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
+    liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> = EmptyLiveFileProgressFlow,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
+    onCancelThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val context = LocalContext.current
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (isSelected) {
@@ -805,6 +917,8 @@ internal fun TelegramDriveGridCard(
                             item = item,
                             onRequestThumbnail = onRequestThumbnail,
                             liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                            liveFileProgressFlow = liveFileProgressFlow,
+                            onCancelThumbnail = onCancelThumbnail,
                             decodeSizePx = 240,
                             iconSize = 32.dp,
                             modifier = Modifier.fillMaxSize()

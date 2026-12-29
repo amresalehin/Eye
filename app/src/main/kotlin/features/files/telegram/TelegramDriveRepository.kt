@@ -8,6 +8,9 @@ import com.amresalehin.emre.BuildConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -75,6 +78,37 @@ class TelegramDriveRepository(
     private val _liveThumbnailPaths = MutableStateFlow<Map<Int, String>>(emptyMap())
     val liveThumbnailPaths: StateFlow<Map<Int, String>> = _liveThumbnailPaths.asStateFlow()
 
+    private val _liveFileProgress = MutableStateFlow<Map<Int, TelegramLiveFileProgress>>(emptyMap())
+    val liveFileProgress: StateFlow<Map<Int, TelegramLiveFileProgress>> = _liveFileProgress.asStateFlow()
+    private val lastProgressEmitMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+
+    private fun setLiveProgress(fileId: Int, downloaded: Long, total: Long, force: Boolean = false) {
+        if (fileId <= 0) return
+        val now = System.currentTimeMillis()
+        val prev = _liveFileProgress.value[fileId]
+        val prevTime = lastProgressEmitMs[fileId] ?: 0L
+        if (!force && prev != null && (now - prevTime) < 100L && downloaded < total) {
+            val prevPct = prev.percent
+            val nextPct = if (total > 0L) ((downloaded * 100L) / total).toInt() else 0
+            if (kotlin.math.abs(nextPct - prevPct) < 2) return
+        }
+        lastProgressEmitMs[fileId] = now
+        val next = LinkedHashMap<Int, TelegramLiveFileProgress>(_liveFileProgress.value.size + 1)
+        next.putAll(_liveFileProgress.value)
+        next[fileId] = TelegramLiveFileProgress(fileId, downloaded, total)
+        _liveFileProgress.value = next
+    }
+
+    private fun clearLiveProgress(fileId: Int) {
+        lastProgressEmitMs.remove(fileId)
+        if (_liveFileProgress.value.containsKey(fileId)) {
+            val next = LinkedHashMap<Int, TelegramLiveFileProgress>(_liveFileProgress.value.size)
+            next.putAll(_liveFileProgress.value)
+            next.remove(fileId)
+            _liveFileProgress.value = next
+        }
+    }
+
     private fun persistMiniThumbnail(key: String, data: ByteArray?): String? {
         if (data == null || data.isEmpty()) return null
         return runCatching {
@@ -87,7 +121,7 @@ class TelegramDriveRepository(
         }.getOrNull()
     }
 
-    private fun enqueueThumbnailDownload(fileId: Int, priority: Int = 30) {
+    private fun enqueueThumbnailDownload(fileId: Int, priority: Int = 20, expectedTotal: Long = 0L) {
         if (fileId <= 0 || !gateway.isAvailable) return
         var evictedId: Int? = null
         val shouldStart = synchronized(thumbQueueLock) {
@@ -105,12 +139,56 @@ class TelegramDriveRepository(
             }
         }
         evictedId?.let { oldId ->
+            clearLiveProgress(oldId)
             gateway.send(TdApi.CancelDownloadFile(oldId, false))
         }
         if (!shouldStart) return
+        setLiveProgress(fileId, 0L, expectedTotal, force = true)
         gateway.send(TdApi.DownloadFile(fileId, priority, 0, 0, false)) { result ->
             if (result is TdApi.Error) {
                 synchronized(thumbQueueLock) { inflightThumbIds.remove(fileId) }
+                clearLiveProgress(fileId)
+            }
+        }
+    }
+
+    /**
+     * Cancels all pending off-view thumbnails immediately on folder/tab switch or when
+     * prioritizing a foreground media stream or tapped file download.
+     */
+    fun clearPendingThumbnails() {
+        val toCancel = synchronized(thumbQueueLock) {
+            if (inflightThumbIds.isEmpty()) return
+            val copy = inflightThumbIds.toList()
+            inflightThumbIds.clear()
+            copy
+        }
+        toCancel.forEach { oldId ->
+            clearLiveProgress(oldId)
+            if (gateway.isAvailable) {
+                gateway.send(TdApi.CancelDownloadFile(oldId, false))
+            }
+        }
+    }
+
+    /**
+     * Cancels a single item's pending thumbnail when its composable scrolls out of the viewport,
+     * freeing TDLib download slots strictly for currently visible items.
+     */
+    fun cancelThumbnail(item: TelegramDriveItem.File) {
+        val thumbId = item.thumbnailFileId
+        val candidateIds = listOfNotNull(
+            thumbId?.takeIf { it > 0 },
+            item.telegramFileId.takeIf { it > 0 && thumbId == null }
+        )
+        if (candidateIds.isEmpty()) return
+        val cancelled = synchronized(thumbQueueLock) {
+            candidateIds.filter { inflightThumbIds.remove(it) }
+        }
+        cancelled.forEach { id ->
+            clearLiveProgress(id)
+            if (gateway.isAvailable) {
+                gateway.send(TdApi.CancelDownloadFile(id, false))
             }
         }
     }
@@ -133,9 +211,9 @@ class TelegramDriveRepository(
         if (existingThumb != null) return
         if (!item.localPath.isNullOrEmpty()) return
         if (thumbId != null && thumbId > 0) {
-            enqueueThumbnailDownload(thumbId, priority = 30)
+            enqueueThumbnailDownload(thumbId, priority = 20)
         } else if (item.isImage && item.telegramFileId > 0 && item.size in 1L..4_000_000L && !item.isEncrypted) {
-            enqueueThumbnailDownload(item.telegramFileId, priority = 26)
+            enqueueThumbnailDownload(item.telegramFileId, priority = 16, expectedTotal = item.size)
         }
     }
 
@@ -162,6 +240,10 @@ class TelegramDriveRepository(
 
     private val _syncingChatIds = MutableStateFlow<Set<Long>>(emptySet())
     val syncingChatIds: StateFlow<Set<Long>> = _syncingChatIds.asStateFlow()
+
+    private val activeHistoryFetches = java.util.Collections.synchronizedSet(HashSet<Long>())
+    @Volatile private var cachedHomeSummary: TelegramHomeSummary? = null
+    @Volatile private var cachedFolderStats: Map<String, TelegramFolderStats>? = null
 
     private val _telegramChats = MutableStateFlow<List<TelegramLinkableChat>>(emptyList())
     val telegramChats: StateFlow<List<TelegramLinkableChat>> = _telegramChats.asStateFlow()
@@ -237,16 +319,20 @@ class TelegramDriveRepository(
                         is TdApi.UpdateFile -> {
                             val file = update.file
                             streamServer.notifyFileUpdate(file)
-                            if (file.local.isDownloadingCompleted || !file.local.isDownloadingActive) {
+                            if (file.local.isDownloadingActive && !file.local.isDownloadingCompleted) {
+                                val totalBytes = file.expectedSize.takeIf { it > 0L } ?: file.size
+                                setLiveProgress(file.id, file.local.downloadedSize, totalBytes)
+                            } else {
                                 synchronized(thumbQueueLock) { inflightThumbIds.remove(file.id) }
+                                clearLiveProgress(file.id)
                             }
                             if (file.local.isDownloadingCompleted && file.local.path.isNotEmpty()) {
                                 val currentLive = _liveThumbnailPaths.value
                                 if (currentLive[file.id] != file.local.path) {
-                                    val next = LinkedHashMap<Int, String>(minOf(currentLive.size + 1, 260))
+                                    val next = LinkedHashMap<Int, String>(minOf(currentLive.size + 1, 4100))
                                     next.putAll(currentLive)
                                     next[file.id] = file.local.path
-                                    while (next.size > 256) {
+                                    while (next.size > 4096) {
                                         val firstKey = next.keys.firstOrNull() ?: break
                                         next.remove(firstKey)
                                     }
@@ -473,8 +559,17 @@ class TelegramDriveRepository(
     fun getStarredItemsSnapshot(): List<TelegramDriveItem> =
         database.getStarredItemsSync().map { it.toDomain() }
 
+    fun getHomeSummarySnapshot(): TelegramHomeSummary =
+        cachedHomeSummary ?: database.getHomeSummarySync().also { cachedHomeSummary = it }
+
+    fun observeHomeSummary(): Flow<TelegramHomeSummary> =
+        database.observeHomeSummary().conflate().map { summary ->
+            cachedHomeSummary = summary
+            summary
+        }
+
     fun getFolderStatsSnapshot(): Map<String, TelegramFolderStats> =
-        database.getFolderStatsSync()
+        cachedFolderStats ?: database.getFolderStatsSync().also { cachedFolderStats = it }
 
     fun observeAllFiles(): Flow<List<TelegramDriveItem.File>> =
         database.observeAllFiles().conflate().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.File } }
@@ -504,7 +599,10 @@ class TelegramDriveRepository(
     }
 
     fun observeFolderStats(): Flow<Map<String, TelegramFolderStats>> =
-        database.observeFolderStats()
+        database.observeFolderStats().conflate().map { stats ->
+            cachedFolderStats = stats
+            stats
+        }
 
     fun observeRecentFiles(limit: Int = 60): Flow<List<TelegramDriveItem.File>> =
         database.observeRecentFiles(limit).map { list ->
@@ -802,8 +900,8 @@ class TelegramDriveRepository(
         val listsRemaining = AtomicInteger(chatLists.size)
 
         chatLists.forEach { chatList ->
-            gateway.send(TdApi.LoadChats(chatList, 200)) { _ ->
-                gateway.send(TdApi.GetChats(chatList, 1000)) { result ->
+            gateway.send(TdApi.LoadChats(chatList, 10_000)) { _ ->
+                gateway.send(TdApi.GetChats(chatList, Int.MAX_VALUE)) { result ->
                 if (result is TdApi.Chats && result.chatIds.isNotEmpty()) {
                     val chatsRemaining = AtomicInteger(result.chatIds.size)
                     result.chatIds.forEach { cid ->
@@ -898,37 +996,44 @@ class TelegramDriveRepository(
                     currentManifest.pinnedChatIds
                 )
             }
-            val mainChats = sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), 200)) as? TdApi.Chats
-            val archivedChats = sendSuspend(TdApi.GetChats(TdApi.ChatListArchive(), 100)) as? TdApi.Chats
+            sendSuspend(TdApi.LoadChats(TdApi.ChatListMain(), 10_000))
+            sendSuspend(TdApi.LoadChats(TdApi.ChatListArchive(), 10_000))
+            val mainChats = sendSuspend(TdApi.GetChats(TdApi.ChatListMain(), Int.MAX_VALUE)) as? TdApi.Chats
+            val archivedChats = sendSuspend(TdApi.GetChats(TdApi.ChatListArchive(), Int.MAX_VALUE)) as? TdApi.Chats
             val allIds = linkedSetOf<Long>()
             mainChats?.chatIds?.forEach { if (it != savedMessagesChatId) allIds.add(it) }
             archivedChats?.chatIds?.forEach { if (it != savedMessagesChatId) allIds.add(it) }
             val linkable = mutableListOf<TelegramLinkableChat>()
-            for (cid in allIds) {
-                val chat = sendSuspend(TdApi.GetChat(cid)) as? TdApi.Chat ?: continue
-                if (chat.title.isBlank()) continue
-                val (kind, typeLabel) = when (val t = chat.type) {
-                    is TdApi.ChatTypePrivate -> TelegramChatKind.DM to "Chat"
-                    is TdApi.ChatTypeSecret -> TelegramChatKind.DM to "Secret Chat"
-                    is TdApi.ChatTypeBasicGroup -> TelegramChatKind.GROUP to "Group"
-                    is TdApi.ChatTypeSupergroup -> if (t.isChannel) {
-                        TelegramChatKind.CHANNEL to "Channel"
-                    } else {
-                        TelegramChatKind.GROUP to "Supergroup"
-                    }
-                    else -> TelegramChatKind.DM to "Chat"
+            for (chunk in allIds.toList().chunked(32)) {
+                val fetched = coroutineScope {
+                    chunk.map { cid ->
+                        async {
+                            val chat = sendSuspend(TdApi.GetChat(cid)) as? TdApi.Chat ?: return@async null
+                            if (chat.title.isBlank()) return@async null
+                            val (kind, typeLabel) = when (val t = chat.type) {
+                                is TdApi.ChatTypePrivate -> TelegramChatKind.DM to "Chat"
+                                is TdApi.ChatTypeSecret -> TelegramChatKind.DM to "Secret Chat"
+                                is TdApi.ChatTypeBasicGroup -> TelegramChatKind.GROUP to "Group"
+                                is TdApi.ChatTypeSupergroup -> if (t.isChannel) {
+                                    TelegramChatKind.CHANNEL to "Channel"
+                                } else {
+                                    TelegramChatKind.GROUP to "Supergroup"
+                                }
+                                else -> TelegramChatKind.DM to "Chat"
+                            }
+                            TelegramLinkableChat(
+                                chatId = chat.id,
+                                title = chat.title,
+                                typeLabel = typeLabel,
+                                kind = kind,
+                                isLinked = chat.id in linkedSnapshot,
+                                isHidden = chat.id in hiddenSnapshot,
+                                isPinned = chat.id in pinnedSnapshot
+                            )
+                        }
+                    }.awaitAll()
                 }
-                linkable.add(
-                    TelegramLinkableChat(
-                        chatId = chat.id,
-                        title = chat.title,
-                        typeLabel = typeLabel,
-                        kind = kind,
-                        isLinked = chat.id in linkedSnapshot,
-                        isHidden = chat.id in hiddenSnapshot,
-                        isPinned = chat.id in pinnedSnapshot
-                    )
-                )
+                fetched.forEach { if (it != null) linkable.add(it) }
             }
             val sorted = linkable.sortedWith(
                 compareByDescending<TelegramLinkableChat> { it.isPinned }
@@ -1115,8 +1220,13 @@ class TelegramDriveRepository(
     }
 
     private fun loadAllDriveItems(chatId: Long, onComplete: () -> Unit = {}) {
+        if (!activeHistoryFetches.add(chatId)) {
+            onComplete()
+            return
+        }
         _syncingChatIds.value = _syncingChatIds.value + chatId
         fetchHistoryRecursively(chatId, 0L, mutableListOf()) {
+            activeHistoryFetches.remove(chatId)
             _syncingChatIds.value = _syncingChatIds.value - chatId
             onComplete()
         }
@@ -1150,8 +1260,9 @@ class TelegramDriveRepository(
                 scope.launch { database.insertItemsPreservingStarred(entities) }
             }
 
-            if (fetchedIds.size < 15_000) {
-                fetchHistoryRecursively(chatId, result.messages.last().id, fetchedIds, onComplete)
+            val nextFromId = result.messages.last().id
+            if (nextFromId != fromMessageId) {
+                fetchHistoryRecursively(chatId, nextFromId, fetchedIds, onComplete)
             } else {
                 scope.launch {
                     database.deleteFilesByChatNotInList(chatId, fetchedIds)
@@ -2015,13 +2126,16 @@ class TelegramDriveRepository(
         }
         val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
         val prefetchLimit = if (file.isImage) 0L else 1024L * 1024L
+        clearPendingThumbnails()
         if (file.telegramFileId > 0 && file.size > 0L) {
+            streamServer.cancelOtherStreams(file.telegramFileId)
             val streamUrl = streamServer.registerTdlibStream(
                 fileId = file.telegramFileId,
                 totalSize = file.size,
                 mimeType = effectiveMime,
                 fileName = file.name
             )
+            setLiveProgress(file.telegramFileId, 0L, file.size, force = true)
             gateway.send(TdApi.DownloadFile(file.telegramFileId, 32, 0L, prefetchLimit, false))
             onReady(streamUrl)
             return
@@ -2039,12 +2153,14 @@ class TelegramDriveRepository(
             val totalSize = tdFile.expectedSize.takeIf { it > 0L }
                 ?: tdFile.size.takeIf { it > 0L }
                 ?: file.size
+            streamServer.cancelOtherStreams(tdFile.id)
             val streamUrl = streamServer.registerTdlibStream(
                 fileId = tdFile.id,
                 totalSize = totalSize,
                 mimeType = effectiveMime,
                 fileName = file.name
             )
+            setLiveProgress(tdFile.id, tdFile.local.downloadedSize, totalSize, force = true)
             gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, prefetchLimit, false))
             onReady(streamUrl)
         }
@@ -2075,13 +2191,17 @@ class TelegramDriveRepository(
             return
         }
 
+        clearPendingThumbnails()
         fun enqueueAtTopPriority(tdFileId: Int, remoteUniqueId: String, expectedSize: Long) {
+            val targetTotal = expectedSize.takeIf { it > 0L } ?: file.size
+            setLiveProgress(tdFileId, 0L, targetTotal, force = true)
             val transferKey = transferRepository.enqueueTransfer(
                 fileId = tdFileId,
                 remoteUniqueId = remoteUniqueId,
                 fileName = file.name,
                 isDownload = true,
-                totalSize = expectedSize.takeIf { it > 0L } ?: file.size
+                totalSize = targetTotal,
+                prioritize = true
             ) {
                 // Priority 32 ensures user-tapped files always preempt background thumbnails
                 gateway.send(TdApi.DownloadFile(tdFileId, 32, 0, 0, false))
@@ -3103,7 +3223,7 @@ class TelegramDriveRepository(
 
     companion object {
         private const val TAG = "TelegramDriveRepo"
-        private const val MAX_INFLIGHT_THUMBNAILS = 16
+        private const val MAX_INFLIGHT_THUMBNAILS = 24
         private const val STORAGE_SWEEP_INTERVAL_MS = 5L * 60L * 1000L
         const val MANIFEST_PREFIX = "#TELEDRIVE_MANIFEST"
         const val MANIFEST_BACKUP_PREFIX = "#TELEDRIVE_MANIFEST_BACKUP_"

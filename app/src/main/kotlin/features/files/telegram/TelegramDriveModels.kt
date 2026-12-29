@@ -1,5 +1,6 @@
 package com.amresalehin.emre.files.telegram
 
+import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,6 +11,7 @@ import org.json.JSONObject
  * `#TELEDRIVE_FILE_DATA`, and `#TELEDRIVE_MANIFEST_BACKUP_` schemas without requiring
  * the kotlinx-serialization compiler plugin.
  */
+@Immutable
 sealed class TelegramDriveItem {
     abstract val id: Long
     abstract val parentChatId: Long
@@ -17,6 +19,7 @@ sealed class TelegramDriveItem {
     abstract val isStarred: Boolean
     abstract val createdAt: Long
 
+    @Immutable
     data class File(
         override val id: Long,
         override val parentChatId: Long,
@@ -42,6 +45,7 @@ sealed class TelegramDriveItem {
         val isMedia: Boolean get() = isImage || isVideo
     }
 
+    @Immutable
     data class Folder(
         override val id: Long,
         override val parentChatId: Long,
@@ -83,6 +87,26 @@ enum class TelegramFileCategory(val key: String, val label: String) {
     OTHER("other", "Other")
 }
 
+@Immutable
+data class TelegramLiveFileProgress(
+    val fileId: Int,
+    val downloadedBytes: Long,
+    val totalBytes: Long
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+    val percent: Int
+        get() = (fraction * 100f).toInt().coerceIn(0, 100)
+}
+
+@Immutable
+data class TelegramHomeSummary(
+    val totalFiles: Int = 0,
+    val totalBytes: Long = 0L,
+    val categoryCounts: Map<TelegramFileCategory, TelegramFolderStats> = emptyMap()
+)
+
+@Immutable
 data class TelegramFolderStats(
     val itemCount: Int = 0,
     val totalBytes: Long = 0L
@@ -94,6 +118,7 @@ enum class TelegramChatKind(val label: String) {
     CHANNEL("Channels")
 }
 
+@Immutable
 data class TelegramLinkableChat(
     val chatId: Long,
     val title: String,
@@ -104,6 +129,7 @@ data class TelegramLinkableChat(
     val isPinned: Boolean = false
 )
 
+@Immutable
 data class TelegramBackedUpFile(
     val fileHash: String,
     val localPath: String,
@@ -113,6 +139,7 @@ data class TelegramBackedUpFile(
     val backedUpAt: Long
 )
 
+@Immutable
 data class TelegramDuplicateGroup(
     val key: String,
     val displayName: String,
@@ -122,6 +149,7 @@ data class TelegramDuplicateGroup(
     val reclaimableBytes: Long get() = fileSize * (items.size - 1).coerceAtLeast(0)
 }
 
+@Immutable
 data class TelegramZipEntryInfo(
     val name: String,
     val size: Long,

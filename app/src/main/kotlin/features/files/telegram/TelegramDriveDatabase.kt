@@ -27,6 +27,9 @@ class TelegramDriveDatabase(
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.enableWriteAheadLogging()
+        runCatching { db.rawQuery("PRAGMA synchronous = NORMAL", null).use {} }
+        runCatching { db.rawQuery("PRAGMA temp_store = MEMORY", null).use {} }
+        runCatching { db.rawQuery("PRAGMA cache_size = -4000", null).use {} }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -146,6 +149,9 @@ class TelegramDriveDatabase(
     fun observeFolderStats(): Flow<Map<String, TelegramFolderStats>> =
         itemsRevision.map { getFolderStatsSync() }.flowOn(Dispatchers.IO)
 
+    fun observeHomeSummary(): Flow<TelegramHomeSummary> =
+        itemsRevision.map { getHomeSummarySync() }.flowOn(Dispatchers.IO)
+
     fun observeRecentFiles(limit: Int = 60): Flow<List<TelegramDriveEntity>> =
         itemsRevision.map { getRecentFilesSync(limit) }.flowOn(Dispatchers.IO)
 
@@ -196,7 +202,6 @@ class TelegramDriveDatabase(
             SELECT * FROM drive_items
             WHERE name LIKE ? AND (splitGroupId IS NULL OR partIndex = 0)
             ORDER BY isFolder DESC, createdAt DESC
-            LIMIT 300
             """.trimIndent(),
             arrayOf("%$trimmed%")
         )
@@ -290,15 +295,33 @@ class TelegramDriveDatabase(
     fun insertItemsPreservingStarred(items: List<TelegramDriveEntity>) {
         if (items.isEmpty()) return
         val db = writableDatabase
+        val existingByChat = hashMapOf<Long, MutableMap<Long, Triple<Boolean, String?, String?>>>()
+        val chatIds = items.mapTo(LinkedHashSet()) { it.parentChatId }
+        for (cid in chatIds) {
+            val map = HashMap<Long, Triple<Boolean, String?, String?>>()
+            db.rawQuery(
+                "SELECT id, isStarred, localPath, thumbnailPath FROM drive_items WHERE parentChatId = ?",
+                arrayOf(cid.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    map[c.getLong(0)] = Triple(
+                        c.getInt(1) != 0,
+                        if (c.isNull(2)) null else c.getString(2),
+                        if (c.isNull(3)) null else c.getString(3)
+                    )
+                }
+            }
+            existingByChat[cid] = map
+        }
         db.beginTransaction()
         try {
             items.forEach { entity ->
-                val existing = getItemById(entity.id, entity.parentChatId)
+                val existing = existingByChat[entity.parentChatId]?.get(entity.id)
                 val merged = if (existing != null) {
                     entity.copy(
-                        isStarred = existing.isStarred,
-                        localPath = entity.localPath ?: existing.localPath,
-                        thumbnailPath = entity.thumbnailPath ?: existing.thumbnailPath
+                        isStarred = existing.first,
+                        localPath = entity.localPath ?: existing.second,
+                        thumbnailPath = entity.thumbnailPath ?: existing.third
                     )
                 } else {
                     entity
@@ -563,33 +586,105 @@ class TelegramDriveDatabase(
     }
 
     @Synchronized
+    fun getHomeSummarySync(): TelegramHomeSummary {
+        val db = readableDatabase
+        var totalFiles = 0
+        var totalBytes = 0L
+        val counts = HashMap<TelegramFileCategory, Int>()
+        val bytes = HashMap<TelegramFileCategory, Long>()
+        db.rawQuery(
+            """
+            SELECT name, mimeType, size FROM drive_items
+            WHERE isFolder = 0 AND (splitGroupId IS NULL OR partIndex = 0)
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(0) ?: ""
+                val mime = c.getString(1) ?: ""
+                val sz = c.getLong(2)
+                totalFiles++
+                totalBytes += sz
+                val cat = TelegramDriveFileUtils.classifyFileCategory(name, mime)
+                counts[cat] = (counts[cat] ?: 0) + 1
+                bytes[cat] = (bytes[cat] ?: 0L) + sz
+            }
+        }
+        val map = HashMap<TelegramFileCategory, TelegramFolderStats>(counts.size)
+        counts.forEach { (cat, cnt) ->
+            map[cat] = TelegramFolderStats(itemCount = cnt, totalBytes = bytes[cat] ?: 0L)
+        }
+        return TelegramHomeSummary(
+            totalFiles = totalFiles,
+            totalBytes = totalBytes,
+            categoryCounts = map
+        )
+    }
+
+    @Synchronized
     fun getFolderStatsSync(): Map<String, TelegramFolderStats> {
-        val allFolders = getAllFoldersSync()
-        val allFiles = getAllFilesSync()
+        val db = readableDatabase
         val result = hashMapOf<String, TelegramFolderStats>()
 
-        // Channel / chat folders: key = "chat:<chatId>"
-        val filesByChat = allFiles.groupBy { it.parentChatId }
-        filesByChat.forEach { (chatId, list) ->
-            result["chat:$chatId"] = TelegramFolderStats(
-                itemCount = list.size,
-                totalBytes = list.sumOf { it.size }
-            )
+        // Channel / chat folders: SQL GROUP BY (zero file objects loaded into RAM)
+        db.rawQuery(
+            """
+            SELECT parentChatId, COUNT(*), COALESCE(SUM(size), 0)
+            FROM drive_items
+            WHERE isFolder = 0 AND (splitGroupId IS NULL OR partIndex = 0)
+            GROUP BY parentChatId
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                result["chat:${c.getLong(0)}"] = TelegramFolderStats(
+                    itemCount = c.getInt(1),
+                    totalBytes = c.getLong(2)
+                )
+            }
         }
 
-        // Virtual folders: recursive rollup, key = "vf:<virtualId>"
-        val childVirtualFolders = allFolders.filter { it.isVirtual && !it.virtualId.isNullOrBlank() }
-            .groupBy { it.virtualParentId }
-        val filesByVirtualParent = allFiles.groupBy { it.virtualParentId }
+        // Virtual folders: SQL GROUP BY direct files + lightweight recursive folder rollup
+        val directVirtual = hashMapOf<String, TelegramFolderStats>()
+        db.rawQuery(
+            """
+            SELECT virtualParentId, COUNT(*), COALESCE(SUM(size), 0)
+            FROM drive_items
+            WHERE isFolder = 0 AND virtualParentId != '0' AND (splitGroupId IS NULL OR partIndex = 0)
+            GROUP BY virtualParentId
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val vp = c.getString(0) ?: continue
+                directVirtual[vp] = TelegramFolderStats(
+                    itemCount = c.getInt(1),
+                    totalBytes = c.getLong(2)
+                )
+            }
+        }
+
+        val virtualFolders = mutableListOf<Pair<String, String>>()
+        db.rawQuery(
+            "SELECT virtualId, virtualParentId FROM drive_items WHERE isFolder = 1 AND isVirtual = 1 AND virtualId IS NOT NULL",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val vid = c.getString(0)
+                if (!vid.isNullOrBlank()) {
+                    virtualFolders.add(vid to (c.getString(1) ?: "0"))
+                }
+            }
+        }
+        val childVirtualFolders = virtualFolders.groupBy({ it.second }, { it.first })
         val memo = hashMapOf<String, TelegramFolderStats>()
         fun computeVirtual(vId: String, visiting: MutableSet<String>): TelegramFolderStats {
             memo[vId]?.let { return it }
             if (!visiting.add(vId)) return TelegramFolderStats()
-            val directFiles = filesByVirtualParent[vId].orEmpty()
-            var count = directFiles.size
-            var bytes = directFiles.sumOf { it.size }
-            childVirtualFolders[vId].orEmpty().forEach { sub ->
-                val subId = sub.virtualId ?: return@forEach
+            val direct = directVirtual[vId]
+            var count = direct?.itemCount ?: 0
+            var bytes = direct?.totalBytes ?: 0L
+            childVirtualFolders[vId].orEmpty().forEach { subId ->
                 val subStats = computeVirtual(subId, visiting)
                 count += 1 + subStats.itemCount
                 bytes += subStats.totalBytes
@@ -597,8 +692,7 @@ class TelegramDriveDatabase(
             visiting.remove(vId)
             return TelegramFolderStats(count, bytes).also { memo[vId] = it }
         }
-        allFolders.filter { it.isVirtual && !it.virtualId.isNullOrBlank() }.forEach { folder ->
-            val vId = folder.virtualId ?: return@forEach
+        virtualFolders.forEach { (vId, _) ->
             result["vf:$vId"] = computeVirtual(vId, hashSetOf())
         }
         return result

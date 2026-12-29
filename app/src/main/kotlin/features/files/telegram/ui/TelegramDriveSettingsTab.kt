@@ -528,7 +528,7 @@ internal fun TelegramDriveSettingsTab(
                 if (cloudBackups.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     val fmt = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
-                    cloudBackups.take(5).forEach { backup ->
+                    cloudBackups.forEach { backup ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

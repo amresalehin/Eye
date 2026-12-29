@@ -135,6 +135,7 @@ class TelegramTransferRepository(
         isDownload: Boolean,
         totalSize: Long,
         localPath: String? = null,
+        prioritize: Boolean = false,
         block: suspend () -> Unit
     ): String {
         val key = if (remoteUniqueId.isNotEmpty()) remoteUniqueId else "temp_${System.nanoTime()}_$fileId"
@@ -156,7 +157,7 @@ class TelegramTransferRepository(
                 )
             )
             transferBlocks[key] = block
-            queue.addLast(PendingTransfer(key, block))
+            if (prioritize) queue.addFirst(PendingTransfer(key, block)) else queue.addLast(PendingTransfer(key, block))
             processQueueLocked()
         }
         return key

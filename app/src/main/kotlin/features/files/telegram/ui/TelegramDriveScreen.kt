@@ -256,6 +256,12 @@ internal fun TelegramDriveScreen(
     val driveGridState = nodeGridStates.getOrPut(currentNode) { LazyGridState() }
     val starredListState = rememberLazyListState()
     val flingBehavior = rememberGalleryFlingBehavior()
+    val requestThumbCallback = remember(repository) { { f: TelegramDriveItem.File -> repository.requestThumbnail(f) } }
+    val cancelThumbCallback = remember(repository) { { f: TelegramDriveItem.File -> repository.cancelThumbnail(f) } }
+
+    LaunchedEffect(activeTab, currentNode) {
+        repository.clearPendingThumbnails()
+    }
 
     var createFolderMode by remember { mutableStateOf<String?>(null) }
     var uploadFolderMode by remember { mutableStateOf("folder") }
@@ -279,9 +285,22 @@ internal fun TelegramDriveScreen(
     }
     val items = itemsState.value
 
+    val needsHomeSummary = activeTab == TelegramDriveTab.DRIVE &&
+        currentNode.nodeKind == TelegramNavKind.HOME &&
+        searchQuery.isBlank()
+    val homeSummaryState = remember(needsHomeSummary) {
+        mutableStateOf(if (needsHomeSummary) repository.getHomeSummarySnapshot() else TelegramHomeSummary())
+    }
+    LaunchedEffect(needsHomeSummary) {
+        if (needsHomeSummary) {
+            repository.observeHomeSummary().collect { homeSummaryState.value = it }
+        }
+    }
+    val homeSummary = homeSummaryState.value
+
     val needsAllFiles = activeTab == TelegramDriveTab.MEDIA ||
         (activeTab == TelegramDriveTab.DRIVE &&
-            (currentNode.nodeKind == TelegramNavKind.HOME || currentNode.nodeKind == TelegramNavKind.CATEGORY) &&
+            currentNode.nodeKind == TelegramNavKind.CATEGORY &&
             searchQuery.isBlank())
     val needsStarred = activeTab == TelegramDriveTab.STARRED
     val needsAllFolders = moveTargets != null || copyTargets != null ||
@@ -604,6 +623,9 @@ internal fun TelegramDriveScreen(
     val activeTransfersCount = remember(transfersMap) {
         transfersMap.values.count { !TelegramTransferStatus.isTerminal(it.status) }
     }
+    val primaryActiveTransfer = remember(transfersMap) {
+        transfersMap.values.firstOrNull { !TelegramTransferStatus.isTerminal(it.status) }
+    }
     val topBarTitle = when (activeTab) {
         TelegramDriveTab.DRIVE -> currentNode.title
         else -> activeTab.label
@@ -711,6 +733,32 @@ internal fun TelegramDriveScreen(
                         )
                     }
 
+                    // Compact rotating loading pill with real live transfer / folder sync data
+                    val compactStatusText = when {
+                        primaryActiveTransfer != null -> {
+                            val pct = (primaryActiveTransfer.progress * 100f).toInt().coerceIn(0, 100)
+                            val done = TelegramDriveFileUtils.formatSize(primaryActiveTransfer.downloadedSize)
+                            val total = TelegramDriveFileUtils.formatSize(primaryActiveTransfer.totalSize)
+                            if (primaryActiveTransfer.totalSize > 0L) {
+                                "$pct% · $done / $total · ${primaryActiveTransfer.fileName}"
+                            } else {
+                                "$done · ${primaryActiveTransfer.fileName}"
+                            }
+                        }
+                        isCurrentFolderSyncing && currentNode.nodeKind != TelegramNavKind.HOME && visibleItems.isNotEmpty() ->
+                            "Syncing · ${visibleItems.size} items"
+                        else -> null
+                    }
+                    if (compactStatusText != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            TelegramCompactLoadingPill(text = compactStatusText)
+                        }
+                    }
+
                     // Cross-Tab Paste Banner: Local File Explorer -> Telegram Drive
                     if (localClipboard != null && localClipboard.sourcePaths.isNotEmpty()) {
                         CrossTabPasteBanner(
@@ -794,7 +842,7 @@ internal fun TelegramDriveScreen(
                         when {
                             isOnTelegramHome -> {
                                 TelegramDriveHomeDashboard(
-                                    allFiles = allFiles,
+                                    homeSummary = homeSummary,
                                     allFoldersCount = allFolders.size,
                                     telegramChats = telegramChats,
                                     isVaultUnlocked = isVaultUnlocked,
@@ -911,7 +959,18 @@ internal fun TelegramDriveScreen(
                         ) {
                             if (visibleItems.isEmpty()) {
                                 if (isSortingVisibleItems || (isCurrentFolderSyncing && searchQuery.isBlank())) {
-                                    Box(modifier = Modifier.fillMaxSize())
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        TelegramCompactLoadingPill(
+                                            text = if (isSortingVisibleItems) {
+                                                "Sorting ${rawSourceItems.size} items…"
+                                            } else {
+                                                "Syncing ${currentNode.title}…"
+                                            }
+                                        )
+                                    }
                                 } else {
                                     EmptyCenterNotice(
                                         text = if (searchQuery.isNotBlank()) "No matching files" else "Folder is empty"
@@ -945,7 +1004,9 @@ internal fun TelegramDriveScreen(
                                                 isSelected = item.id in selectedIds,
                                                 folderStats = stats,
                                                 liveThumbnailPathsFlow = repository.liveThumbnailPaths,
-                                                onRequestThumbnail = { repository.requestThumbnail(it) },
+                                                liveFileProgressFlow = repository.liveFileProgress,
+                                                onRequestThumbnail = requestThumbCallback,
+                                                onCancelThumbnail = cancelThumbCallback,
                                                 onClick = {
                                                 if (selectedIds.isNotEmpty()) {
                                                     selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
@@ -996,7 +1057,9 @@ internal fun TelegramDriveScreen(
                                                 compact = viewMode == TelegramViewMode.COMPACT,
                                                 selected = item.id in selectedIds,
                                                 liveThumbnailPathsFlow = repository.liveThumbnailPaths,
-                                                onRequestThumbnail = { repository.requestThumbnail(it) },
+                                                liveFileProgressFlow = repository.liveFileProgress,
+                                                onRequestThumbnail = requestThumbCallback,
+                                                onCancelThumbnail = cancelThumbCallback,
                                             onClick = {
                                                 if (selectedIds.isNotEmpty()) {
                                                     selectedIds = if (item.id in selectedIds) {
@@ -1097,7 +1160,9 @@ internal fun TelegramDriveScreen(
                             allFiles = allFiles,
                             gridColumns = gridColumns,
                             liveThumbnailPathsFlow = repository.liveThumbnailPaths,
-                                                onRequestThumbnail = { repository.requestThumbnail(it) },
+                            liveFileProgressFlow = repository.liveFileProgress,
+                            onRequestThumbnail = requestThumbCallback,
+                            onCancelThumbnail = cancelThumbCallback,
                             onOpenFile = { openCloudFileInEmre(it) },
                             onLongPressFile = { propertiesTarget = it }
                         )
@@ -1123,7 +1188,9 @@ internal fun TelegramDriveScreen(
                                             item = item,
                                             selected = false,
                                             liveThumbnailPathsFlow = repository.liveThumbnailPaths,
-                                                onRequestThumbnail = { repository.requestThumbnail(it) },
+                                            liveFileProgressFlow = repository.liveFileProgress,
+                                            onRequestThumbnail = requestThumbCallback,
+                                            onCancelThumbnail = cancelThumbCallback,
                                         onClick = {
                                             if (item is TelegramDriveItem.File) {
                                                 openCloudFileInEmre(item)
@@ -1949,7 +2016,9 @@ private fun DriveItemRow(
     selected: Boolean,
     compact: Boolean = false,
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
+    liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> = EmptyLiveFileProgressFlow,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
+    onCancelThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onDownload: () -> Unit,
@@ -2007,6 +2076,8 @@ private fun DriveItemRow(
                         item = item,
                         onRequestThumbnail = onRequestThumbnail,
                         liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                        liveFileProgressFlow = liveFileProgressFlow,
+                        onCancelThumbnail = onCancelThumbnail,
                         decodeSizePx = 128,
                         iconSize = 22.dp,
                         modifier = Modifier.fillMaxSize()
@@ -2248,6 +2319,11 @@ private fun copyTextToClipboard(context: Context, text: String) {
 }
 
 
+private val TG_MONTH_SHORT = arrayOf(
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+)
+
 private fun buildTelegramFastScrollSections(
     items: List<TelegramDriveItem>,
     sortOrder: TelegramSortOrder
@@ -2255,7 +2331,10 @@ private fun buildTelegramFastScrollSections(
     if (items.isEmpty()) return emptyList()
     val sections = ArrayList<FastScrollSection>()
     var lastLabel: String? = null
-    val monthFmt = java.text.SimpleDateFormat("MMM yyyy", java.util.Locale.getDefault())
+    val cal = if (sortOrder == TelegramSortOrder.DATE_DESC || sortOrder == TelegramSortOrder.DATE_ASC) {
+        java.util.Calendar.getInstance()
+    } else null
+    var lastYearMonth = Int.MIN_VALUE
     items.forEachIndexed { idx, item ->
         val label = when (sortOrder) {
             TelegramSortOrder.NAME_ASC, TelegramSortOrder.NAME_DESC -> {
@@ -2263,7 +2342,21 @@ private fun buildTelegramFastScrollSections(
                 if (ch.isLetter()) ch.toString() else "#"
             }
             TelegramSortOrder.DATE_DESC, TelegramSortOrder.DATE_ASC -> {
-                if (item.createdAt > 0L) monthFmt.format(java.util.Date(item.createdAt)) else "Earlier"
+                val ts = item.createdAt
+                if (ts > 0L && cal != null) {
+                    cal.timeInMillis = ts
+                    val y = cal.get(java.util.Calendar.YEAR)
+                    val m = cal.get(java.util.Calendar.MONTH)
+                    val ym = y * 12 + m
+                    if (ym == lastYearMonth && lastLabel != null) {
+                        lastLabel!!
+                    } else {
+                        lastYearMonth = ym
+                        "${TG_MONTH_SHORT[m.coerceIn(0, 11)]} $y"
+                    }
+                } else {
+                    "Earlier"
+                }
             }
             TelegramSortOrder.SIZE_DESC, TelegramSortOrder.SIZE_ASC -> {
                 val bytes = (item as? TelegramDriveItem.File)?.size ?: 0L

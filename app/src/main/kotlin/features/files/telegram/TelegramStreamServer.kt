@@ -98,6 +98,16 @@ class TelegramStreamServer(
         }
     }
 
+    fun cancelOtherStreams(keepFileId: Int) {
+        val gw = gateway ?: return
+        val staleIds = activeStreamCounts.keys.filter { it != keepFileId }
+        staleIds.forEach { oldId ->
+            activeStreamCounts.remove(oldId)
+            latestTdFiles.remove(oldId)
+            gw.send(TdApi.CancelDownloadFile(oldId, false))
+        }
+    }
+
     fun registerTdlibStream(
         fileId: Int,
         totalSize: Long,

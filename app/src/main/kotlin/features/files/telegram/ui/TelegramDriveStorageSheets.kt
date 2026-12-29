@@ -122,7 +122,9 @@ internal fun TelegramMediaTimelineView(
     allFiles: List<TelegramDriveItem.File>,
     gridColumns: Int,
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
+    liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> = EmptyLiveFileProgressFlow,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
+    onCancelThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onOpenFile: (TelegramDriveItem.File) -> Unit,
     onLongPressFile: (TelegramDriveItem.File) -> Unit
 ) {
@@ -248,6 +250,8 @@ internal fun TelegramMediaTimelineView(
                                 item = file,
                                 onRequestThumbnail = onRequestThumbnail,
                                 liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                liveFileProgressFlow = liveFileProgressFlow,
+                                onCancelThumbnail = onCancelThumbnail,
                                 decodeSizePx = 224,
                                 iconSize = 26.dp,
                                 modifier = Modifier.fillMaxSize()
@@ -797,7 +801,7 @@ internal fun TelegramStorageTabView(
                         }
                     }
 
-                    items(reclaimableFiles.take(80), key = { it.fileHash }) { entry ->
+                    items(reclaimableFiles, key = { it.fileHash }) { entry ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,

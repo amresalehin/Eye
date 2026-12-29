@@ -544,7 +544,7 @@ object TelegramDriveFileUtils {
         return ext == "zip" || mimeType.equals("application/zip", ignoreCase = true)
     }
 
-    fun listZipEntries(zipFile: File, maxEntries: Int = 500): List<TelegramZipEntryInfo> {
+    fun listZipEntries(zipFile: File, maxEntries: Int = Int.MAX_VALUE): List<TelegramZipEntryInfo> {
         if (!zipFile.exists() || !zipFile.isFile) return emptyList()
         val entries = mutableListOf<TelegramZipEntryInfo>()
         runCatching {

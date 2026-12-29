@@ -1,74 +1,31 @@
 package com.amresalehin.emre.bookmarks
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CleaningServices
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.amresalehin.emre.ai.settings.AiExactPromptPreviewCard
 import com.amresalehin.emre.ai.settings.AiFeatureProviderSelector
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiProviderProfile
 import com.amresalehin.emre.core.preferences.PreferencesRepository
-import com.amresalehin.emre.core.ui.EmreTextField
-import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
-import java.util.Locale
 
+/**
+ * Top-level Bookmarks Settings tab coordinator.
+ * Reusable primitives live in [BookmarksSettingsComponents.kt] and individual cards in [BookmarksSettingsSections.kt].
+ */
 @Composable
 internal fun BookmarksSettingsTab(
     settings: WebClipperSettings,
@@ -87,15 +44,6 @@ internal fun BookmarksSettingsTab(
     onExportBookmarksClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    var bookmarkSystemPromptInput by remember(settings.aiEnrichmentSystemPrompt) {
-        mutableStateOf(settings.aiEnrichmentSystemPrompt)
-    }
-    var bookmarkPromptInput by remember(settings.aiEnrichmentPrompt) {
-        mutableStateOf(settings.aiEnrichmentPrompt)
-    }
-    var bookmarkPromptSaveMessage by remember { mutableStateOf<String?>(null) }
     var tuningExpanded by remember { mutableStateOf(false) }
     var promptExpanded by remember { mutableStateOf(false) }
 
@@ -105,51 +53,7 @@ internal fun BookmarksSettingsTab(
             .background(MaterialTheme.colorScheme.background)
             .testTag("bookmarks_settings_screen")
     ) {
-        // Emre floating circular back button + centered title pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                onClick = onBack,
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            ) {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.size(44.dp))
-        }
+        BookmarksSettingsTopBar(onBack = onBack)
 
         Column(
             modifier = Modifier
@@ -159,73 +63,10 @@ internal fun BookmarksSettingsTab(
                 .padding(bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 0. Search Mode (separated 18.dp card + borderless monochrome choice pills)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("bookmarks_settings_search_mode_pill")
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SettingsSectionHeader("Search Mode")
-                    BookmarkPillSwitchTrack {
-                        BookmarkSearchMode.entries.forEach { mode ->
-                            val selected = settings.searchMode == mode
-                            BookmarkPillSwitchItem(
-                                selected = selected,
-                                onClick = {
-                                    WebClipperEngine.updateSettings(context) { it.copy(searchMode = mode) }
-                                },
-                                modifier = Modifier.testTag("bookmarks_settings_search_mode_${mode.key}")
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            BookmarksSearchModeCard(context = context, settings = settings)
 
-            // 1. Duplicate URLs (separated 18.dp card + borderless monochrome choice pills)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SettingsSectionHeader("Duplicate URLs")
-                    FileToolScrollableChoicePillRow(
-                        options = DuplicateClipPolicy.entries,
-                        selectedOption = settings.duplicatePolicy,
-                        labelFor = { it.label },
-                        onSelect = { policy ->
-                            WebClipperEngine.updateSettings(context) { it.copy(duplicatePolicy = policy) }
-                        }
-                    )
-                }
-            }
+            BookmarksDuplicatePolicyCard(context = context, settings = settings)
 
-            // Bookmark-specific AI provider and enrichment controls.
             AiFeatureProviderSelector(
                 slot = AiFeatureSlot.BOOKMARKS,
                 configuredProviders = configuredAiProviders,
@@ -234,85 +75,8 @@ internal fun BookmarksSettingsTab(
                 prefs = aiPreferences
             )
 
-            // 2. Capture & Reading Toggles (grouped 18.dp card)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Box(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 4.dp)) {
-                        SettingsSectionHeader("Capture & Reading")
-                    }
-                    SettingsToggleRow(
-                        title = "Cache images offline",
-                        checked = settings.downloadImagesOffline,
-                        onCheckedChange = { enabled ->
-                            WebClipperEngine.updateSettings(context) { it.copy(downloadImagesOffline = enabled) }
-                        }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                    )
-                    SettingsToggleRow(
-                        title = "Auto-archive when read",
-                        checked = settings.autoArchiveOnRead,
-                        onCheckedChange = { enabled ->
-                            WebClipperEngine.updateSettings(context) { it.copy(autoArchiveOnRead = enabled) }
-                        }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                    )
-                    SettingsToggleRow(
-                        title = "Offline archive (.mht)",
-                        checked = settings.saveOfflineArchive,
-                        onCheckedChange = { enabled ->
-                            WebClipperEngine.updateSettings(context) { it.copy(saveOfflineArchive = enabled) }
-                        }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                    )
-                    SettingsToggleRow(
-                        title = "Auto AI enrichment",
-                        checked = settings.autoAiEnrichment,
-                        onCheckedChange = { enabled ->
-                            WebClipperEngine.updateSettings(context) { it.copy(autoAiEnrichment = enabled) }
-                        }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                    )
-                    SettingsToggleRow(
-                        title = "Include existing tags",
-                        checked = settings.aiEnrichmentIncludeExistingTags,
-                        onCheckedChange = { enabled ->
-                            WebClipperEngine.updateSettings(context) {
-                                it.copy(aiEnrichmentIncludeExistingTags = enabled)
-                            }
-                        }
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                    )
-                    SettingsToggleRow(
-                        title = "Use in-app browser cookies",
-                        checked = settings.useBrowserCookies,
-                        onCheckedChange = { enabled ->
-                            WebClipperEngine.updateSettings(context) { it.copy(useBrowserCookies = enabled) }
-                        }
-                    )
-                }
-            }
+            BookmarksCaptureTogglesCard(context = context, settings = settings)
 
-            // 3a. AI Request Tuning (collapsible 18.dp card)
             CollapsibleSettingsCard(
                 title = "AI Request Tuning",
                 summary = if (settings.aiEnrichmentMaxTokens > 0) "${settings.aiEnrichmentMaxTokens} tok" else "Default",
@@ -327,431 +91,26 @@ internal fun BookmarksSettingsTab(
                 )
             }
 
-            // 3b. AI Enhancement Prompt (collapsible 18.dp card)
-            val isPromptCustomized = settings.aiEnrichmentSystemPrompt != DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT ||
-                settings.aiEnrichmentPrompt != DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT ||
-                settings.aiEnrichmentFinalPromptOverride.isNotBlank()
-            CollapsibleSettingsCard(
-                title = "AI Enhancement Prompt",
-                summary = if (isPromptCustomized) "Custom" else "Default",
+            BookmarksAiPromptSection(
+                context = context,
+                settings = settings,
                 expanded = promptExpanded,
                 onToggle = { promptExpanded = !promptExpanded }
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    EmreTextField(
-                        value = bookmarkSystemPromptInput,
-                        onValueChange = {
-                            bookmarkSystemPromptInput = it
-                            bookmarkPromptSaveMessage = null
-                        },
-                        label = { Text("System prompt") },
-                        minLines = 2,
-                        maxLines = 6,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("bookmark_ai_enrichment_system_prompt_input")
-                    )
-                    EmreTextField(
-                        value = bookmarkPromptInput,
-                        onValueChange = {
-                            bookmarkPromptInput = it
-                            bookmarkPromptSaveMessage = null
-                        },
-                        label = { Text("User prompt template") },
-                        minLines = 4,
-                        maxLines = 10,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("bookmark_ai_enrichment_prompt_input")
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        TextButton(
-                            onClick = {
-                                keyboardController?.hide()
-                                WebClipperEngine.updateSettings(context) {
-                                    it.copy(
-                                        aiEnrichmentSystemPrompt = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
-                                        aiEnrichmentPrompt = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
-                                    )
-                                }
-                                bookmarkSystemPromptInput = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
-                                bookmarkPromptInput = DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
-                                bookmarkPromptSaveMessage = "Default restored"
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("bookmark_ai_enrichment_prompt_reset")
-                        ) { Text("Reset") }
-                        Button(
-                            onClick = {
-                                keyboardController?.hide()
-                                val savedSystem = bookmarkSystemPromptInput.trim().ifBlank {
-                                    DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
-                                }
-                                val saved = bookmarkPromptInput.trim().ifBlank {
-                                    DEFAULT_BOOKMARK_AI_ENRICHMENT_PROMPT
-                                }
-                                WebClipperEngine.updateSettings(context) {
-                                    it.copy(
-                                        aiEnrichmentSystemPrompt = savedSystem,
-                                        aiEnrichmentPrompt = saved
-                                    )
-                                }
-                                bookmarkSystemPromptInput = savedSystem
-                                bookmarkPromptInput = saved
-                                bookmarkPromptSaveMessage = "Saved"
-                            },
-                            enabled = bookmarkPromptInput.trim() != settings.aiEnrichmentPrompt.trim() ||
-                                bookmarkSystemPromptInput.trim() != settings.aiEnrichmentSystemPrompt.trim(),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("bookmark_ai_enrichment_prompt_save")
-                        ) { Text("Save") }
-                    }
-                    bookmarkPromptSaveMessage?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("bookmark_ai_enrichment_prompt_feedback")
-                        )
-                    }
-                    val (_, defaultSheetPreviewUser) = remember(settings, bookmarkSystemPromptInput, bookmarkPromptInput) {
-                        WebClipperEngine.previewAiEnrichmentRequest(
-                            settings = settings,
-                            systemPromptOverride = bookmarkSystemPromptInput,
-                            userPromptOverride = bookmarkPromptInput,
-                            finalPromptOverride = ""
-                        )
-                    }
-                    val (previewSys, previewUser) = remember(settings, bookmarkSystemPromptInput, bookmarkPromptInput) {
-                        WebClipperEngine.previewAiEnrichmentRequest(
-                            settings = settings,
-                            systemPromptOverride = bookmarkSystemPromptInput,
-                            userPromptOverride = bookmarkPromptInput
-                        )
-                    }
-                    AiExactPromptPreviewCard(
-                        title = "Prompt Preview",
-                        systemPromptText = previewSys,
-                        promptLabel = "Final user prompt",
-                        promptText = previewUser,
-                        isCustomOverride = settings.aiEnrichmentFinalPromptOverride.isNotBlank(),
-                        onSave = { sys, finalPrompt ->
-                            val savedSystem = sys?.trim().orEmpty().ifBlank {
-                                DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
-                            }
-                            val trimmedFinal = finalPrompt.trim()
-                            val overrideToSave = if (trimmedFinal == defaultSheetPreviewUser.trim()) "" else trimmedFinal
-                            WebClipperEngine.updateSettings(context) {
-                                it.copy(
-                                    aiEnrichmentSystemPrompt = savedSystem,
-                                    aiEnrichmentFinalPromptOverride = overrideToSave
-                                )
-                            }
-                            bookmarkSystemPromptInput = savedSystem
-                        },
-                        onReset = {
-                            WebClipperEngine.updateSettings(context) {
-                                it.copy(
-                                    aiEnrichmentSystemPrompt = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT,
-                                    aiEnrichmentFinalPromptOverride = ""
-                                )
-                            }
-                            bookmarkSystemPromptInput = DEFAULT_BOOKMARK_ENRICHMENT_SYSTEM_PROMPT
-                        },
-                        testTag = "bookmark_sheet_exact_prompt_preview"
-                    )
-                }
-            }
-
-            // 4c. Auto-Rules (grouped 18.dp card)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            SettingsSectionHeader("Auto-Rules (${settings.rules.size})")
-                        }
-                        TextButton(onClick = onAddRuleClick) {
-                            Text("Add", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    if (settings.rules.isEmpty()) {
-                        Text(
-                            text = "No auto-rules yet",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                        )
-                    } else {
-                        settings.rules.forEachIndexed { index, rule ->
-                            val conditions = buildList {
-                                add(rule.trigger.label)
-                                if (rule.urlContains.isNotBlank()) add("URL: ${rule.urlContains}")
-                                if (rule.titleContains.isNotBlank()) add("Title: ${rule.titleContains}")
-                                if (rule.hasTag.isNotBlank()) add(rule.hasTag)
-                                rule.clipTypeFilter?.let { add(it.uppercase(Locale.ROOT)) }
-                            }.joinToString(" · ")
-                            val listName = rule.addToListId?.let { id ->
-                                WebClipperEngine.formatListDisplayPath(settings.lists, id).takeIf { it.isNotBlank() }
-                            }
-                            val actions = buildList {
-                                if (rule.addTags.isNotEmpty()) add(rule.addTags.joinToString(" "))
-                                listName?.let { add("List: $it") }
-                                if (rule.autoPin) add("Pin")
-                                if (rule.autoArchive) add("Archive")
-                                if (rule.saveOfflineArchive) add("Offline MHT")
-                            }.joinToString(" • ")
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = conditions,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (actions.isNotBlank()) {
-                                        Text(
-                                            text = actions,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { onEditRuleClick(rule) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = "Edit rule",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onDeleteRuleClick(rule) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Delete,
-                                        contentDescription = "Delete rule",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            if (index < settings.rules.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 5. Library Tools (2-per-row Emre-Style tile grid)
-            val tools = listOf(
-                Triple("Import (.html)", Icons.Outlined.FolderOpen, onImportBookmarksClick),
-                Triple("Export (.html)", Icons.Outlined.Description, onExportBookmarksClick),
-                Triple("Export Highlights", Icons.Outlined.AutoAwesome, onExportHighlightsClick),
-                Triple("Tidy Up Tags", Icons.Outlined.CleaningServices, onTidyTagsClick),
-                Triple("Retry Failed", Icons.Outlined.Refresh, onRetryFailedClick)
             )
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SettingsSectionHeader("Library Tools")
-                tools.chunked(2).forEach { pair ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Max),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        pair.forEach { (label, icon, action) ->
-                            LibraryToolTile(
-                                title = label,
-                                icon = icon,
-                                onClick = action,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
-@Composable
-private fun CollapsibleSettingsCard(
-    title: String,
-    summary: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    val chevronRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        label = "settingsCardChevron"
-    )
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggle)
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Collapse" else "Expand",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .rotate(chevronRotation)
-                )
-            }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                ) {
-                    content()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SettingsSectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-}
-
-@Composable
-internal fun SettingsToggleRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun LibraryToolTile(
-    title: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-        modifier = modifier.clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
+            BookmarksAutoRulesCard(
+                settings = settings,
+                onAddRuleClick = onAddRuleClick,
+                onEditRuleClick = onEditRuleClick,
+                onDeleteRuleClick = onDeleteRuleClick
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2
+
+            BookmarksLibraryToolsSection(
+                onImportBookmarksClick = onImportBookmarksClick,
+                onExportBookmarksClick = onExportBookmarksClick,
+                onExportHighlightsClick = onExportHighlightsClick,
+                onTidyTagsClick = onTidyTagsClick,
+                onRetryFailedClick = onRetryFailedClick
             )
         }
     }

@@ -17,121 +17,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-
-enum class VisualViewMode(val label: String) {
-    GRAPH("Graph"),
-    LIST("List"),
-    TIMELINE("Timeline")
-}
-
-data class VisualGraphDisplayOptions(
-    val showLabels: Boolean = true,
-    val showEdges: Boolean = true,
-    val showEdgeLabels: Boolean = true,
-    val showClusters: Boolean = true,
-    val showThumbnails: Boolean = true,
-    val showGrid: Boolean = true,
-    val showMiniMap: Boolean = true,
-    val showFilters: Boolean = true
-) {
-    val isAllVisible: Boolean
-        get() = showLabels && showEdges && showEdgeLabels && showClusters &&
-            showThumbnails && showGrid && showMiniMap && showFilters
-
-    companion object {
-        val MINIMAL = VisualGraphDisplayOptions(
-            showLabels = true,
-            showEdges = true,
-            showEdgeLabels = false,
-            showClusters = false,
-            showThumbnails = false,
-            showGrid = false,
-            showMiniMap = false,
-            showFilters = false
-        )
-    }
-}
-
-data class VisualGraphNeighbor(
-    val node: VisualGraphNode,
-    val relationType: GraphRelationType,
-    val isOutgoing: Boolean,
-    val description: String = "",
-    val weight: Float = 1f,
-    val predicateLabel: String = ""
-)
-
-data class VisualGraphCameraFocus(
-    val nodeId: String?,
-    val fitAll: Boolean = false,
-    val nonce: Long = System.nanoTime()
-)
-
-data class VisualTimelineBucket(
-    val label: String,
-    val nodes: List<VisualGraphNode>
-)
-
-data class VisualGraphUiState(
-    val isLoading: Boolean = true,
-    val isComputingLayout: Boolean = false,
-    val viewMode: VisualViewMode = VisualViewMode.GRAPH,
-    val layout: VisualGraphLayout = VisualGraphLayout.CENTERED,
-    val scope: VisualGraphScope = VisualGraphScope.ALL,
-    val linkFilter: VisualLinkFilter = VisualLinkFilter.SIGNAL,
-    /** Empty set means all kinds are visible. */
-    val enabledKinds: Set<GraphNodeKind> = emptySet(),
-    val selectedFolder: String? = null,
-    val availableFolders: List<Pair<String, Int>> = emptyList(),
-    val nodes: List<VisualGraphNode> = emptyList(),
-    val edges: List<VisualGraphEdge> = emptyList(),
-    val clusters: List<VisualGraphCluster> = emptyList(),
-    val bounds: VisualGraphBounds = VisualGraphBounds(-100f, 100f, -100f, 100f),
-    val totalEntityCount: Int = 0,
-    val totalRelationCount: Int = 0,
-    val kindCounts: Map<GraphNodeKind, Int> = emptyMap(),
-    val selectedNodeId: String? = null,
-    val selectedNeighbors: List<VisualGraphNeighbor> = emptyList(),
-    val selectedRecalls: List<AssociativeRecallHit> = emptyList(),
-    val suggestedLinks: List<SuggestedGraphLink> = emptyList(),
-    val isDiscoveringLinks: Boolean = false,
-    val resynthesizingEpisodeId: String? = null,
-    val pendingLinkTargetId: String? = null,
-    val isPickingPathTarget: Boolean = false,
-    val isLinkingTarget: Boolean = false,
-    val pinnedCount: Int = 0,
-    val pathNodeIds: List<String> = emptyList(),
-    val isEnrichingNode: Boolean = false,
-    val enrichStatusMessage: String? = null,
-    val searchQuery: String = "",
-    val searchMatchIds: List<String> = emptyList(),
-    val searchMatchSet: Set<String> = emptySet(),
-    val semanticSearchMatchSet: Set<String> = emptySet(),
-    val activeSearchIndex: Int = 0,
-    val isNamingClusters: Boolean = false,
-    val pathInsight: String? = null,
-    val isExplainingPath: Boolean = false,
-    val selectedNodeInsight: String? = null,
-    val isGeneratingNodeInsight: Boolean = false,
-    val displayOptions: VisualGraphDisplayOptions = VisualGraphDisplayOptions(),
-    val showEdgeLabels: Boolean = true,
-    val cameraFocus: VisualGraphCameraFocus? = null,
-    val sortedListNodes: List<VisualGraphNode> = emptyList(),
-    val timelineBuckets: List<VisualTimelineBucket> = emptyList(),
-    val openableLocalNodeIds: Set<String> = emptySet(),
-    val graphHealth: GraphHealthReport? = null
-)
 
 class ConnectionsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appCtx = application.applicationContext
     private val store = KnowledgeGraphStore.getInstance(appCtx)
-    private val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val prefs = appCtx.getSharedPreferences(ConnectionsGraphProjection.PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val initialDisplayOptions = loadDisplayOptions()
+    private val initialDisplayOptions = ConnectionsGraphProjection.loadDisplayOptions(prefs)
 
     private val _uiState = MutableStateFlow(
         VisualGraphUiState(
@@ -179,34 +73,11 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun loadDisplayOptions(): VisualGraphDisplayOptions = VisualGraphDisplayOptions(
-        showLabels = prefs.getBoolean(KEY_SHOW_LABELS, true),
-        showEdges = prefs.getBoolean(KEY_SHOW_EDGES, true),
-        showEdgeLabels = prefs.getBoolean(KEY_SHOW_EDGE_LABELS, true),
-        showClusters = prefs.getBoolean(KEY_SHOW_CLUSTERS, true),
-        showThumbnails = prefs.getBoolean(KEY_SHOW_THUMBNAILS, true),
-        showGrid = prefs.getBoolean(KEY_SHOW_GRID, true),
-        showMiniMap = prefs.getBoolean(KEY_SHOW_MINIMAP, true),
-        showFilters = prefs.getBoolean(KEY_SHOW_FILTERS, true)
-    )
-
-    private fun persistDisplayOptions(opts: VisualGraphDisplayOptions) {
-        prefs.edit()
-            .putBoolean(KEY_SHOW_LABELS, opts.showLabels)
-            .putBoolean(KEY_SHOW_EDGES, opts.showEdges)
-            .putBoolean(KEY_SHOW_EDGE_LABELS, opts.showEdgeLabels)
-            .putBoolean(KEY_SHOW_CLUSTERS, opts.showClusters)
-            .putBoolean(KEY_SHOW_THUMBNAILS, opts.showThumbnails)
-            .putBoolean(KEY_SHOW_GRID, opts.showGrid)
-            .putBoolean(KEY_SHOW_MINIMAP, opts.showMiniMap)
-            .putBoolean(KEY_SHOW_FILTERS, opts.showFilters)
-            .apply()
-    }
 
     fun updateDisplayOptions(transform: (VisualGraphDisplayOptions) -> VisualGraphDisplayOptions) {
         val next = transform(_uiState.value.displayOptions)
         if (next == _uiState.value.displayOptions) return
-        persistDisplayOptions(next)
+        ConnectionsGraphProjection.persistDisplayOptions(prefs, next)
         _uiState.update {
             it.copy(
                 displayOptions = next,
@@ -217,7 +88,7 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setDisplayOptions(options: VisualGraphDisplayOptions) {
         if (options == _uiState.value.displayOptions) return
-        persistDisplayOptions(options)
+        ConnectionsGraphProjection.persistDisplayOptions(prefs, options)
         _uiState.update {
             it.copy(
                 displayOptions = options,
@@ -301,8 +172,8 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         val nodesSnap = state.nodes
         val matchSetSnap = state.searchMatchSet
         secondaryViewJob = viewModelScope.launch(Dispatchers.Default) {
-            val sortedList = buildSortedListNodes(nodesSnap, matchSetSnap)
-            val timeline = buildTimelineBuckets(nodesSnap, matchSetSnap)
+            val sortedList = ConnectionsGraphProjection.buildSortedListNodes(nodesSnap, matchSetSnap)
+            val timeline = ConnectionsGraphProjection.buildTimelineBuckets(nodesSnap, matchSetSnap)
             ensureActive()
             secondaryViewsDirty = false
             _uiState.update { current ->
@@ -741,8 +612,8 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
             }
             val matchSet = if (matches.isEmpty()) emptySet() else matches.toHashSet()
             val computeSecondary = state.viewMode != VisualViewMode.GRAPH
-            val sortedList = if (computeSecondary) buildSortedListNodes(nodes, matchSet) else state.sortedListNodes
-            val timeline = if (computeSecondary) buildTimelineBuckets(nodes, matchSet) else state.timelineBuckets
+            val sortedList = if (computeSecondary) ConnectionsGraphProjection.buildSortedListNodes(nodes, matchSet) else state.sortedListNodes
+            val timeline = if (computeSecondary) ConnectionsGraphProjection.buildTimelineBuckets(nodes, matchSet) else state.timelineBuckets
             secondaryViewsDirty = !computeSecondary
             ensureActive()
             _uiState.update { current ->
@@ -774,8 +645,8 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
                     } else {
                         null
                     }
-                    val updatedList = if (computeSecondary) buildSortedListNodes(nodes, mergedSet) else sortedList
-                    val updatedTimeline = if (computeSecondary) buildTimelineBuckets(nodes, mergedSet) else timeline
+                    val updatedList = if (computeSecondary) ConnectionsGraphProjection.buildSortedListNodes(nodes, mergedSet) else sortedList
+                    val updatedTimeline = if (computeSecondary) ConnectionsGraphProjection.buildTimelineBuckets(nodes, mergedSet) else timeline
                     _uiState.update { current ->
                         if (current.searchQuery != query) current else current.copy(
                             searchMatchIds = mergedIds,
@@ -868,7 +739,7 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         kotlin.coroutines.coroutineContext.ensureActive()
         val indexById = HashMap<String, Int>(snapshot.nodes.size * 2)
         for (i in snapshot.nodes.indices) indexById[snapshot.nodes[i].id] = i
-        val adjacency = buildNeighborIndex(snapshot.nodes, snapshot.edges)
+        val adjacency = ConnectionsGraphProjection.buildNeighborIndex(snapshot.nodes, snapshot.edges)
         cachedNodeIndexById = indexById
         cachedNeighborsById = adjacency
         val validSelected = state.selectedNodeId?.takeIf { it in indexById }
@@ -881,8 +752,8 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         val safeSearchIdx = if (matches.isEmpty()) 0 else state.activeSearchIndex.coerceIn(0, matches.lastIndex)
         val matchSet = if (matches.isEmpty()) emptySet() else matches.toHashSet()
         val computeSecondary = state.viewMode != VisualViewMode.GRAPH
-        val sortedList = if (computeSecondary) buildSortedListNodes(snapshot.nodes, matchSet) else emptyList()
-        val timeline = if (computeSecondary) buildTimelineBuckets(snapshot.nodes, matchSet) else emptyList()
+        val sortedList = if (computeSecondary) ConnectionsGraphProjection.buildSortedListNodes(snapshot.nodes, matchSet) else emptyList()
+        val timeline = if (computeSecondary) ConnectionsGraphProjection.buildTimelineBuckets(snapshot.nodes, matchSet) else emptyList()
         secondaryViewsDirty = !computeSecondary
         val openableLocalIds = cachedOpenableLocalIds
         _uiState.update { current ->
@@ -946,80 +817,4 @@ class ConnectionsViewModel(application: Application) : AndroidViewModel(applicat
         return cachedNeighborsById[nodeId].orEmpty()
     }
 
-    private fun buildNeighborIndex(
-        nodes: List<VisualGraphNode>,
-        edges: List<VisualGraphEdge>
-    ): Map<String, List<VisualGraphNeighbor>> {
-        if (nodes.isEmpty() || edges.isEmpty()) return emptyMap()
-        val nodeById = HashMap<String, VisualGraphNode>(nodes.size * 2)
-        for (n in nodes) nodeById[n.id] = n
-        val raw = HashMap<String, ArrayList<VisualGraphNeighbor>>(nodes.size)
-        val seen = HashSet<String>(edges.size * 2)
-        for (edge in edges) {
-            val src = nodeById[edge.sourceId] ?: continue
-            val dst = nodeById[edge.targetId] ?: continue
-            val wire = edge.relationType.wire
-            if (seen.add("${edge.sourceId}|${edge.targetId}|$wire")) {
-                raw.getOrPut(edge.sourceId) { ArrayList() }
-                    .add(VisualGraphNeighbor(dst, edge.relationType, true, edge.description, edge.weight))
-            }
-            if (seen.add("${edge.targetId}|${edge.sourceId}|$wire")) {
-                raw.getOrPut(edge.targetId) { ArrayList() }
-                    .add(VisualGraphNeighbor(src, edge.relationType, false, edge.description, edge.weight))
-            }
-        }
-        for (list in raw.values) {
-            if (list.size > 1) list.sortByDescending { it.node.degree }
-        }
-        return raw
-    }
-
-    private fun buildSortedListNodes(
-        nodes: List<VisualGraphNode>,
-        searchMatchIds: Set<String>
-    ): List<VisualGraphNode> {
-        val base = if (searchMatchIds.isEmpty()) nodes else nodes.filter { it.id in searchMatchIds }
-        return base.sortedWith(
-            compareByDescending<VisualGraphNode> { it.degree }
-                .thenBy { it.label.lowercase(Locale.ROOT) }
-        )
-    }
-
-    private fun buildTimelineBuckets(
-        nodes: List<VisualGraphNode>,
-        searchMatchIds: Set<String>
-    ): List<VisualTimelineBucket> {
-        val base = if (searchMatchIds.isEmpty()) nodes else nodes.filter { it.id in searchMatchIds }
-        val sorted = base.sortedByDescending { it.timestampMillis }
-        val monthFormat = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-        val map = LinkedHashMap<String, MutableList<VisualGraphNode>>()
-        for (node in sorted) {
-            val bucket = if (node.timestampMillis > 0L) {
-                monthFormat.format(Date(node.timestampMillis))
-            } else {
-                "Undated"
-            }
-            map.getOrPut(bucket) { ArrayList() }.add(node)
-        }
-        return map.entries.map { VisualTimelineBucket(label = it.key, nodes = it.value) }
-    }
-
-    private data class LoadedGraphPayload(
-        val entities: List<GraphEntity>,
-        val relations: List<GraphRelation>,
-        val openableLocalIds: Set<String>,
-        val health: GraphHealthReport
-    )
-
-    companion object {
-        private const val PREFS_NAME = "visual_graph_prefs"
-        private const val KEY_SHOW_LABELS = "show_labels"
-        private const val KEY_SHOW_EDGES = "show_edges"
-        private const val KEY_SHOW_EDGE_LABELS = "show_edge_labels"
-        private const val KEY_SHOW_CLUSTERS = "show_clusters"
-        private const val KEY_SHOW_THUMBNAILS = "show_thumbnails"
-        private const val KEY_SHOW_GRID = "show_grid"
-        private const val KEY_SHOW_MINIMAP = "show_minimap"
-        private const val KEY_SHOW_FILTERS = "show_filters"
-    }
 }

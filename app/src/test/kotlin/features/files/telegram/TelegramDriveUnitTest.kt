@@ -14,6 +14,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.file.Files
 
 @RunWith(RobolectricTestRunner::class)
@@ -346,6 +348,179 @@ class TelegramDriveUnitTest {
             assertTrue(inRoot.isEmpty())
             assertEquals(1, inInvoices.size)
             assertEquals("tax_2026.pdf", inInvoices.first().name)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun streamServer_servesHeadGetAndHttpByteRanges() {
+        val dir = Files.createTempDirectory("tg_stream_test").toFile()
+        val server = TelegramStreamServer(gateway = null)
+        try {
+            val payload = ByteArray(150_000) { ((it * 29 + 13) % 251).toByte() }
+            val mediaFile = File(dir, "clip_4k.mp4").apply { writeBytes(payload) }
+
+            val urlStr = server.registerLocalFile(mediaFile, "video/mp4", "clip_4k.mp4")
+            assertTrue(urlStr.startsWith("http://127.0.0.1:"))
+
+            // 1. HEAD request
+            val headConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            assertEquals(200, headConn.responseCode)
+            assertEquals("bytes", headConn.getHeaderField("Accept-Ranges"))
+            assertEquals(payload.size.toString(), headConn.getHeaderField("Content-Length"))
+            assertEquals("video/mp4", headConn.getHeaderField("Content-Type"))
+            headConn.disconnect()
+
+            // 2. Partial Range GET (bytes=1000-2999)
+            val rangeConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Range", "bytes=1000-2999")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            assertEquals(206, rangeConn.responseCode)
+            assertEquals("bytes 1000-2999/${payload.size}", rangeConn.getHeaderField("Content-Range"))
+            val slice = rangeConn.inputStream.use { it.readBytes() }
+            assertEquals(2000, slice.size)
+            assertArrayEquals(payload.copyOfRange(1000, 3000), slice)
+            rangeConn.disconnect()
+
+            // 3. Suffix Range GET (bytes=-512)
+            val suffixConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Range", "bytes=-512")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            assertEquals(206, suffixConn.responseCode)
+            val tail = suffixConn.inputStream.use { it.readBytes() }
+            assertEquals(512, tail.size)
+            assertArrayEquals(payload.copyOfRange(payload.size - 512, payload.size), tail)
+            suffixConn.disconnect()
+
+            // 4. Out-of-bounds Range -> 416
+            val oobConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Range", "bytes=999999-")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
+            assertEquals(416, oobConn.responseCode)
+            oobConn.disconnect()
+        } finally {
+            server.stop()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backupLedger_deduplicatesByQuickFileHashAcrossRenamesAndTimestampShifts() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_dedup_${System.nanoTime()}.db")
+        val dir = Files.createTempDirectory("tg_dedup_test").toFile()
+        try {
+            val content = ByteArray(200_000) { ((it * 7 + 3) % 251).toByte() }
+            val original = File(dir, "IMG_0001.jpg").apply { writeBytes(content) }
+            val renamedCopy = File(dir, "IMG_0001_copy.jpg").apply {
+                writeBytes(content)
+                setLastModified(original.lastModified() + 60_000L)
+            }
+            val modifiedTail = File(dir, "IMG_0001_edited.jpg").apply {
+                val mutated = content.copyOf()
+                mutated[mutated.lastIndex] = (mutated[mutated.lastIndex].toInt() xor 0xFF).toByte()
+                writeBytes(mutated)
+            }
+
+            val hashOriginal = TelegramDriveFileUtils.computeQuickFileHash(original)
+            val hashRenamed = TelegramDriveFileUtils.computeQuickFileHash(renamedCopy)
+            val hashModified = TelegramDriveFileUtils.computeQuickFileHash(modifiedTail)
+
+            assertEquals(64, hashOriginal.length)
+            assertEquals(hashOriginal, hashRenamed)
+            assertFalse("Tail modification must produce a different hash", hashOriginal == hashModified)
+
+            assertFalse(db.isFileBackedUpSync(hashOriginal))
+            db.markFileBackedUp(hashOriginal, original.absolutePath, original.name, original.length(), -1001L)
+            assertTrue(db.isFileBackedUpSync(hashOriginal))
+            assertTrue(db.isFileBackedUpSync(hashRenamed))
+            assertFalse(db.isFileBackedUpSync(hashModified))
+            assertEquals(1, db.getBackedUpFileCountSync())
+
+            db.clearBackupLedger()
+            assertEquals(0, db.getBackedUpFileCountSync())
+            assertFalse(db.isFileBackedUpSync(hashOriginal))
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transferRepository_pausesResumesAndRetriesFailedTransfers() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_transfers_${System.nanoTime()}.db")
+        val store = TelegramSecureStore(context)
+        val fakeGateway = object : TelegramGateway {
+            override val isAvailable: Boolean = true
+            override val unavailableReason: String? = null
+            override val updates = kotlinx.coroutines.flow.MutableSharedFlow<org.drinkless.tdlib.TdApi.Object>()
+            override val fileUpdates = kotlinx.coroutines.flow.MutableSharedFlow<org.drinkless.tdlib.TdApi.UpdateFile>()
+            override fun send(
+                function: org.drinkless.tdlib.TdApi.Function<out org.drinkless.tdlib.TdApi.Object>,
+                resultHandler: (org.drinkless.tdlib.TdApi.Object) -> Unit
+            ) {}
+        }
+        val repo = TelegramTransferRepository(context, fakeGateway, store, db)
+        try {
+            // Seed a downloading transfer and pause -> resume it
+            db.insertTransfer(
+                TelegramTransferInfo(
+                    fileId = 42,
+                    remoteUniqueId = "dl_42",
+                    fileName = "lecture.mp4",
+                    progress = 0.4f,
+                    isDownload = true,
+                    status = TelegramTransferStatus.DOWNLOADING,
+                    totalSize = 10_000L,
+                    downloadedSize = 4_000L
+                )
+            )
+            assertTrue(repo.pauseTransfer("dl_42"))
+            val paused = db.getTransferByUniqueId("dl_42")
+            assertEquals(TelegramTransferStatus.PAUSED, paused?.status)
+            assertEquals(4_000L, paused?.downloadedSize)
+
+            assertTrue(repo.resumeTransfer("dl_42"))
+            val resumed = db.getTransferByUniqueId("dl_42")
+            assertTrue(
+                resumed?.status == TelegramTransferStatus.QUEUED ||
+                    resumed?.status == TelegramTransferStatus.DOWNLOADING
+            )
+
+            // Seed a failed download and retryAllFailed()
+            db.insertTransfer(
+                TelegramTransferInfo(
+                    fileId = 99,
+                    remoteUniqueId = "dl_99",
+                    fileName = "notes.pdf",
+                    progress = 0.1f,
+                    isDownload = true,
+                    status = "${TelegramTransferStatus.FAILED}: Network timeout",
+                    totalSize = 5_000L,
+                    downloadedSize = 500L
+                )
+            )
+            assertEquals(1, repo.retryAllFailed())
+            val retried = db.getTransferByUniqueId("dl_99")
+            assertTrue(
+                retried?.status == TelegramTransferStatus.QUEUED ||
+                    retried?.status == TelegramTransferStatus.DOWNLOADING
+            )
         } finally {
             db.close()
         }

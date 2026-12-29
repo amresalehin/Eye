@@ -43,7 +43,8 @@ class TelegramDriveRepository(
     val masterPassword: TelegramMasterPassword,
     val sessionVault: TelegramSessionVault,
     private val database: TelegramDriveDatabase,
-    val transferRepository: TelegramTransferRepository
+    val transferRepository: TelegramTransferRepository,
+    val streamServer: TelegramStreamServer = TelegramStreamServer(gateway)
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manifestLock = Any()
@@ -1310,6 +1311,43 @@ class TelegramDriveRepository(
                 currentManifest = currentManifest.copy(splitFileMasters = masters)
             }
             saveCloudManifest()
+        }
+    }
+
+    /**
+     * Registers a progressive loopback HTTP/1.1 Range stream for an unencrypted single-part
+     * Telegram video or audio file so Emre's ViewerScreen can play and seek immediately.
+     */
+    fun prepareStreamUrl(
+        file: TelegramDriveItem.File,
+        onError: (String) -> Unit = {},
+        onReady: (String) -> Unit
+    ) {
+        if (file.isEncrypted || file.isSplit) {
+            onError("Encrypted or multi-part files must be downloaded before playback.")
+            return
+        }
+        gateway.send(TdApi.GetMessage(file.parentChatId, file.id)) { result ->
+            if (result !is TdApi.Message) {
+                onError("Failed to fetch stream metadata from Telegram.")
+                return@send
+            }
+            val tdFile = extractTdFile(result.content)
+            if (tdFile == null || tdFile.id == 0) {
+                onError("Streamable attachment unavailable.")
+                return@send
+            }
+            val totalSize = tdFile.expectedSize.takeIf { it > 0L }
+                ?: tdFile.size.takeIf { it > 0L }
+                ?: file.size
+            val streamUrl = streamServer.registerTdlibStream(
+                fileId = tdFile.id,
+                totalSize = totalSize,
+                mimeType = file.mimeType,
+                fileName = file.name
+            )
+            gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, 1024L * 1024L, false))
+            onReady(streamUrl)
         }
     }
 

@@ -169,9 +169,17 @@ object TelegramTransferStatus {
     const val MERGING = "Merging"
     const val DOWNLOADING = "Downloading"
     const val UPLOADING = "Uploading"
+    const val PAUSED = "Paused"
     const val COMPLETED = "Completed"
     const val FAILED = "Failed"
     const val CANCELLED = "Cancelled"
+
+    fun isPaused(status: String): Boolean = status == PAUSED
+
+    fun isFailed(status: String): Boolean =
+        status == FAILED ||
+            status.startsWith("$FAILED:") ||
+            status == CANCELLED
 
     fun isTerminal(status: String): Boolean =
         status == COMPLETED ||

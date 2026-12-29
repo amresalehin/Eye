@@ -42,6 +42,7 @@ class TelegramTransferRepository(
     private val queue = ArrayDeque<PendingTransfer>()
     private var activeTransferId: String? = null
     private val completionDeferreds = mutableMapOf<String, CompletableDeferred<Unit>>()
+    private val transferBlocks = mutableMapOf<String, suspend () -> Unit>()
     private val idMigrationMap = mutableMapOf<String, String>()
     private val lastUpdateMs = mutableMapOf<String, Long>()
     private val lastProgress = mutableMapOf<String, Float>()
@@ -85,6 +86,9 @@ class TelegramTransferRepository(
 
         val status = when {
             effectivelyCompleted -> TelegramTransferStatus.COMPLETED
+            entity.status == TelegramTransferStatus.PAUSED &&
+                !file.local.isDownloadingActive &&
+                !file.remote.isUploadingActive -> TelegramTransferStatus.PAUSED
             isDownload && file.local.isDownloadingActive -> TelegramTransferStatus.DOWNLOADING
             !isDownload && (file.remote.isUploadingActive || file.remote.uploadedSize > 0L) -> TelegramTransferStatus.UPLOADING
             isDownload && !file.local.canBeDownloaded && !file.local.isDownloadingCompleted -> TelegramTransferStatus.FAILED
@@ -151,6 +155,7 @@ class TelegramTransferRepository(
                     localPath = localPath
                 )
             )
+            transferBlocks[key] = block
             queue.addLast(PendingTransfer(key, block))
             processQueueLocked()
         }
@@ -224,6 +229,7 @@ class TelegramTransferRepository(
                 activeTransferId = newUniqueId
             }
             completionDeferreds.remove(oldId)?.let { completionDeferreds[newUniqueId] = it }
+            transferBlocks.remove(oldId)?.let { transferBlocks[newUniqueId] = it }
         }
         database.migrateTransferUniqueId(oldId, newUniqueId, newFileId, localPath)
     }
@@ -268,7 +274,86 @@ class TelegramTransferRepository(
     }
 
     fun removeTransfer(remoteUniqueId: String) {
+        synchronized(lock) { transferBlocks.remove(remoteUniqueId) }
         database.deleteTransfer(remoteUniqueId)
+    }
+
+    fun pauseTransfer(uniqueId: String): Boolean {
+        val entity = database.getTransferByUniqueId(uniqueId) ?: return false
+        if (TelegramTransferStatus.isTerminal(entity.status) || TelegramTransferStatus.isPaused(entity.status)) {
+            return false
+        }
+        synchronized(lock) {
+            val idx = queue.indexOfFirst { it.remoteUniqueId == uniqueId }
+            if (idx >= 0) {
+                queue.removeAt(idx)
+            }
+            completionDeferreds[uniqueId]?.complete(Unit)
+        }
+        if (entity.fileId != 0 && entity.isDownload) {
+            // onlyIfPending = false stops active TDLib download while keeping partial bytes on disk
+            gateway.send(TdApi.CancelDownloadFile(entity.fileId, false))
+        }
+        database.updateTransferProgress(
+            uniqueId,
+            entity.progress,
+            TelegramTransferStatus.PAUSED,
+            entity.downloadedSize
+        )
+        synchronized(lock) {
+            if (activeTransferId == uniqueId) {
+                activeTransferId = null
+                processQueueLocked()
+            }
+        }
+        return true
+    }
+
+    fun resumeTransfer(uniqueId: String): Boolean {
+        val entity = database.getTransferByUniqueId(uniqueId) ?: return false
+        if (!TelegramTransferStatus.isPaused(entity.status)) return false
+        return requeueTransfer(entity, resetProgress = false)
+    }
+
+    fun retryTransfer(uniqueId: String): Boolean {
+        val entity = database.getTransferByUniqueId(uniqueId) ?: return false
+        if (!TelegramTransferStatus.isFailed(entity.status)) return false
+        return requeueTransfer(entity, resetProgress = true)
+    }
+
+    fun retryAllFailed(): Int {
+        val failed = database.getAllTransfersSync().filter { TelegramTransferStatus.isFailed(it.status) }
+        var count = 0
+        failed.forEach { info ->
+            if (retryTransfer(info.remoteUniqueId)) count++
+        }
+        return count
+    }
+
+    private fun requeueTransfer(entity: TelegramTransferInfo, resetProgress: Boolean): Boolean {
+        val key = entity.remoteUniqueId
+        val block: (suspend () -> Unit) = synchronized(lock) {
+            transferBlocks[key]
+        } ?: if (entity.isDownload && entity.fileId != 0) {
+            {
+                gateway.send(TdApi.DownloadFile(entity.fileId, 1, 0, 0, false))
+                waitForCompletion(key)
+            }
+        } else {
+            return false
+        }
+
+        val nextProgress = if (resetProgress) 0f else entity.progress
+        val nextBytes = if (resetProgress) 0L else entity.downloadedSize
+        database.updateTransferProgress(key, nextProgress, TelegramTransferStatus.QUEUED, nextBytes)
+        synchronized(lock) {
+            if (activeTransferId != key && queue.none { it.remoteUniqueId == key }) {
+                transferBlocks[key] = block
+                queue.addLast(PendingTransfer(key, block))
+                processQueueLocked()
+            }
+        }
+        return true
     }
 
     fun cancelTransfer(uniqueId: String) {
@@ -311,7 +396,7 @@ class TelegramTransferRepository(
     suspend fun waitForCompletion(remoteUniqueId: String) {
         val currentTarget = synchronized(lock) { idMigrationMap[remoteUniqueId] ?: remoteUniqueId }
         val existing = transfers.value[currentTarget]
-        if (existing != null && TelegramTransferStatus.isTerminal(existing.status)) return
+        if (existing != null && (TelegramTransferStatus.isTerminal(existing.status) || TelegramTransferStatus.isPaused(existing.status))) return
 
         val deferred = synchronized(lock) {
             val target = idMigrationMap[remoteUniqueId] ?: remoteUniqueId

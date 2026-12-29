@@ -8,6 +8,9 @@ import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.log10
@@ -209,6 +212,37 @@ object TelegramDriveFileUtils {
     private fun createTempPartFile(outputDir: File, originalName: String, index: Int): File {
         val safeName = originalName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         return File(outputDir, "$safeName.${index.toString().padStart(3, '0')}.tdpart")
+    }
+
+    /**
+     * Computes a fast O(1) partial SHA-256 fingerprint (file length + first 64 KiB + last 64 KiB)
+     * for auto-backup deduplication without reading multi-GB files in full.
+     */
+    fun computeQuickFileHash(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val length = file.length()
+        digest.update(ByteBuffer.allocate(8).putLong(length).array())
+        if (length > 0L && file.exists()) {
+            val sampleSize = 64 * 1024
+            val buffer = ByteArray(sampleSize)
+            RandomAccessFile(file, "r").use { raf ->
+                val headToRead = minOf(length, sampleSize.toLong()).toInt()
+                val headRead = raf.read(buffer, 0, headToRead)
+                if (headRead > 0) {
+                    digest.update(buffer, 0, headRead)
+                }
+                if (length > sampleSize.toLong()) {
+                    val tailOffset = maxOf(sampleSize.toLong(), length - sampleSize.toLong())
+                    val tailToRead = (length - tailOffset).toInt()
+                    raf.seek(tailOffset)
+                    val tailRead = raf.read(buffer, 0, tailToRead)
+                    if (tailRead > 0) {
+                        digest.update(buffer, 0, tailRead)
+                    }
+                }
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     fun generateSplitGroupId(): String = UUID.randomUUID().toString().substring(0, 8)

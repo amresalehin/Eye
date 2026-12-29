@@ -14,6 +14,7 @@ class TelegramDriveGraph private constructor(context: Context) {
     val masterPassword: TelegramMasterPassword = TelegramMasterPassword(secureStore)
     val sessionVault: TelegramSessionVault = TelegramSessionVault()
     val database: TelegramDriveDatabase = TelegramDriveDatabase(appContext)
+    val streamServer: TelegramStreamServer = TelegramStreamServer(gateway)
     val transferRepository: TelegramTransferRepository = TelegramTransferRepository(
         context = appContext,
         gateway = gateway,
@@ -27,7 +28,8 @@ class TelegramDriveGraph private constructor(context: Context) {
         masterPassword = masterPassword,
         sessionVault = sessionVault,
         database = database,
-        transferRepository = transferRepository
+        transferRepository = transferRepository,
+        streamServer = streamServer
     )
 
     companion object {

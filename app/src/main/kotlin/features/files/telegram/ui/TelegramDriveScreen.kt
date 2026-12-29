@@ -50,7 +50,9 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
@@ -250,6 +252,37 @@ internal fun TelegramDriveScreen(
     }
 
     fun openCloudFileInEmre(file: TelegramDriveItem.File) {
+        val hasLocalCache = !file.localPath.isNullOrEmpty() && File(file.localPath).exists()
+        val canStream = !hasLocalCache && !file.isEncrypted && !file.isSplit &&
+            (file.isVideo || (file.isAudio && file.size > 5L * 1024L * 1024L))
+        if (canStream) {
+            onMessage("Streaming ${file.name}...")
+            repository.prepareStreamUrl(
+                file = file,
+                onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } },
+                onReady = { streamUrl ->
+                    scope.launch(Dispatchers.Main) {
+                        val streamItem = MediaItem(
+                            id = file.id,
+                            uri = streamUrl,
+                            name = file.name,
+                            mimeType = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) },
+                            dateAddedSeconds = (file.createdAt / 1000L).coerceAtLeast(0L),
+                            dateTakenMillis = file.createdAt.coerceAtLeast(0L),
+                            sizeBytes = file.size,
+                            width = 0,
+                            height = 0,
+                            relativePath = "Telegram Drive",
+                            isVideo = true,
+                            dateModifiedSeconds = (file.createdAt / 1000L).coerceAtLeast(0L)
+                        )
+                        onOpenMediaInViewer(streamItem, listOf(streamItem))
+                    }
+                }
+            )
+            return
+        }
+
         onMessage("Preparing ${file.name}...")
         repository.downloadFile(
             file = file,
@@ -679,14 +712,28 @@ internal fun TelegramDriveScreen(
 
                     TelegramDriveTab.TRANSFERS -> {
                         val list = transfersMap.values.sortedByDescending { it.createdAt }
+                        val hasFailed = list.any { TelegramTransferStatus.isFailed(it.status) }
                         Column(Modifier.fillMaxSize()) {
                             if (list.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.End
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                                 ) {
+                                    if (hasFailed) {
+                                        MonochromePill(
+                                            label = "Retry Failed",
+                                            selected = false,
+                                            onClick = {
+                                                val retried = transferRepo.retryAllFailed()
+                                                onMessage(
+                                                    if (retried > 0) "Retrying $retried transfer(s)"
+                                                    else "No retryable transfers"
+                                                )
+                                            }
+                                        )
+                                    }
                                     MonochromePill(
                                         label = "Clear Completed",
                                         selected = false,
@@ -705,6 +752,17 @@ internal fun TelegramDriveScreen(
                                     items(list, key = { it.remoteUniqueId }) { transfer ->
                                         TransferItemCard(
                                             transfer = transfer,
+                                            onPause = { transferRepo.pauseTransfer(transfer.remoteUniqueId) },
+                                            onResume = {
+                                                if (!transferRepo.resumeTransfer(transfer.remoteUniqueId)) {
+                                                    onMessage("Cannot resume this transfer")
+                                                }
+                                            },
+                                            onRetry = {
+                                                if (!transferRepo.retryTransfer(transfer.remoteUniqueId)) {
+                                                    onMessage("Cannot retry this transfer")
+                                                }
+                                            },
                                             onCancel = { transferRepo.cancelTransfer(transfer.remoteUniqueId) }
                                         )
                                     }
@@ -1177,8 +1235,15 @@ private fun DriveItemRow(
 @Composable
 private fun TransferItemCard(
     transfer: TelegramTransferInfo,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val isTerminal = TelegramTransferStatus.isTerminal(transfer.status)
+    val isPaused = TelegramTransferStatus.isPaused(transfer.status)
+    val isFailed = TelegramTransferStatus.isFailed(transfer.status)
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1200,9 +1265,26 @@ private fun TransferItemCard(
                         .weight(1f)
                         .basicMarquee(iterations = Int.MAX_VALUE)
                 )
-                if (!TelegramTransferStatus.isTerminal(transfer.status)) {
-                    IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (!isTerminal && !isPaused) {
+                        IconButton(onClick = onPause, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Outlined.Pause, contentDescription = "Pause", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (isPaused) {
+                        IconButton(onClick = onResume, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = "Resume", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (isFailed) {
+                        IconButton(onClick = onRetry, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Retry", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (!isTerminal) {
+                        IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }

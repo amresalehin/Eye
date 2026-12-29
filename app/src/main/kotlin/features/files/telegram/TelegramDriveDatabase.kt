@@ -77,10 +77,28 @@ class TelegramDriveDatabase(
             )
             """.trimIndent()
         )
+        createBackupLedgerTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Initial v1 schema
+        if (oldVersion < 2) {
+            createBackupLedgerTable(db)
+        }
+    }
+
+    private fun createBackupLedgerTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS backed_up_files (
+                fileHash TEXT PRIMARY KEY NOT NULL,
+                localPath TEXT NOT NULL,
+                fileName TEXT NOT NULL,
+                fileSize INTEGER NOT NULL DEFAULT 0,
+                chatId INTEGER NOT NULL DEFAULT 0,
+                backedUpAt INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
     }
 
     private fun notifyItemsChanged() {
@@ -681,8 +699,56 @@ class TelegramDriveDatabase(
         put("createdAt", createdAt)
     }
 
+    // ---- Auto-Backup Deduplication Ledger ----
+
+    @Synchronized
+    fun isFileBackedUpSync(fileHash: String): Boolean {
+        if (fileHash.isBlank()) return false
+        val cursor = readableDatabase.rawQuery(
+            "SELECT 1 FROM backed_up_files WHERE fileHash = ? LIMIT 1",
+            arrayOf(fileHash)
+        )
+        return cursor.use { it.moveToFirst() }
+    }
+
+    @Synchronized
+    fun markFileBackedUp(
+        fileHash: String,
+        localPath: String,
+        fileName: String,
+        fileSize: Long,
+        chatId: Long
+    ) {
+        if (fileHash.isBlank()) return
+        val cv = ContentValues().apply {
+            put("fileHash", fileHash)
+            put("localPath", localPath)
+            put("fileName", fileName)
+            put("fileSize", fileSize)
+            put("chatId", chatId)
+            put("backedUpAt", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(
+            "backed_up_files",
+            null,
+            cv,
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    @Synchronized
+    fun getBackedUpFileCountSync(): Int {
+        val cursor = readableDatabase.rawQuery("SELECT COUNT(*) FROM backed_up_files", null)
+        return cursor.use { if (it.moveToFirst()) it.getInt(0) else 0 }
+    }
+
+    @Synchronized
+    fun clearBackupLedger() {
+        writableDatabase.delete("backed_up_files", null, null)
+    }
+
     companion object {
         private const val DB_NAME = "emre_telegram_drive.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

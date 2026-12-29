@@ -264,6 +264,26 @@ fun FilesScreen(
     // Search state (unified single source of truth via FileSearchFilter + persisted recent searches)
     var isSearchActive by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var telegramSearchMatches by remember {
+        mutableStateOf<List<com.amresalehin.emre.files.telegram.TelegramDriveItem>>(emptyList())
+    }
+    LaunchedEffect(isSearchActive, searchQuery) {
+        val trimmed = searchQuery.trim()
+        if (!isSearchActive || trimmed.length < 2) {
+            telegramSearchMatches = emptyList()
+        } else {
+            telegramSearchMatches = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.amresalehin.emre.files.telegram.TelegramDriveGraph
+                        .get(context.applicationContext)
+                        .database
+                        .searchGlobalSync(trimmed)
+                        .take(10)
+                        .map { it.toDomain() }
+                }.getOrDefault(emptyList())
+            }
+        }
+    }
     var searchFilter by remember { mutableStateOf(FileSearchFilter()) }
     var recentSearches by remember { mutableStateOf(FilesPreferencesStore.loadRecentSearches(context)) }
     var contentSnippets by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -1838,7 +1858,17 @@ fun FilesScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(if (isCompact) 3.dp else 6.dp)
                         ) {
-                            if (isCurrentContentLoaded && !isLoading && !isContentSearching && displayEntries.isEmpty()) {
+                            if (isSearchActive && telegramSearchMatches.isNotEmpty()) {
+                                item(key = "telegram_search_matches", contentType = "telegram_search") {
+                                    TelegramCloudSearchCard(
+                                        matches = telegramSearchMatches,
+                                        onOpenTelegramDrive = {
+                                            activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                                        }
+                                    )
+                                }
+                            }
+                            if (isCurrentContentLoaded && !isLoading && !isContentSearching && displayEntries.isEmpty() && telegramSearchMatches.isEmpty()) {
                                 item(key = "empty_state") {
                                     FilesEmptyState(title = emptyTitle, subtitle = emptySubtitle)
                                 }
@@ -1910,7 +1940,21 @@ fun FilesScreen(
                             horizontalArrangement = Arrangement.spacedBy(gridSpacing),
                             verticalArrangement = Arrangement.spacedBy(gridSpacing)
                         ) {
-                            if (isCurrentContentLoaded && !isLoading && !isContentSearching && displayEntries.isEmpty()) {
+                            if (isSearchActive && telegramSearchMatches.isNotEmpty()) {
+                                item(
+                                    key = "telegram_search_matches_grid",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = "telegram_search"
+                                ) {
+                                    TelegramCloudSearchCard(
+                                        matches = telegramSearchMatches,
+                                        onOpenTelegramDrive = {
+                                            activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                                        }
+                                    )
+                                }
+                            }
+                            if (isCurrentContentLoaded && !isLoading && !isContentSearching && displayEntries.isEmpty() && telegramSearchMatches.isEmpty()) {
                                 item(
                                     key = "empty_state_grid",
                                     span = { GridItemSpan(maxLineSpan) }
@@ -4502,5 +4546,102 @@ private fun FilesEmptyState(title: String, subtitle: String) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+
+@Composable
+private fun TelegramCloudSearchCard(
+    matches: List<com.amresalehin.emre.files.telegram.TelegramDriveItem>,
+    onOpenTelegramDrive: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = com.amresalehin.emre.files.telegram.TelegramDriveIcons.TelegramLogo,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Telegram Drive (${matches.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = "Open Drive",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenTelegramDrive)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+            matches.take(5).forEach { item ->
+                val subtitle = when (item) {
+                    is com.amresalehin.emre.files.telegram.TelegramDriveItem.File ->
+                        com.amresalehin.emre.files.telegram.TelegramDriveFileUtils.formatSize(item.size)
+                    is com.amresalehin.emre.files.telegram.TelegramDriveItem.Folder ->
+                        if (item.isVirtual) "Virtual Folder" else "Cloud Folder"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenTelegramDrive)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = if (item is com.amresalehin.emre.files.telegram.TelegramDriveItem.Folder) {
+                            Icons.Outlined.Folder
+                        } else {
+                            Icons.Outlined.Description
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .weight(1f)
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }

@@ -38,7 +38,9 @@ class TelegramMediaBackupWorker(
         try {
             runCatching { setForeground(createForegroundInfo(0, 0)) }
 
-            val repo = TelegramDriveGraph.get(applicationContext).driveRepository
+            val graph = TelegramDriveGraph.get(applicationContext)
+            val repo = graph.driveRepository
+            val db = graph.database
             val folders = repo.secureStore.getStringList(TelegramSecureStore.KEY_BACKUP_FOLDERS)
             if (folders.isEmpty()) return@withContext Result.success()
 
@@ -46,12 +48,17 @@ class TelegramMediaBackupWorker(
                 TelegramSecureStore.KEY_LAST_BACKUP_TIME,
                 repo.secureStore.getLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, 0L)
             )
-            val newFiles = scanNewFiles(lastBackupTime, folders)
-            if (newFiles.isEmpty()) return@withContext Result.success()
+            val candidates = scanNewFiles(lastBackupTime, folders)
+            val pendingFiles = candidates.mapNotNull { file ->
+                val hash = runCatching { TelegramDriveFileUtils.computeQuickFileHash(file) }.getOrNull()
+                    ?: return@mapNotNull null
+                if (db.isFileBackedUpSync(hash)) null else (file to hash)
+            }
+            if (pendingFiles.isEmpty()) return@withContext Result.success()
 
-            newFiles.forEachIndexed { index, file ->
+            pendingFiles.forEachIndexed { index, (file, fileHash) ->
                 val current = index + 1
-                val total = newFiles.size
+                val total = pendingFiles.size
                 setProgress(
                     workDataOf(
                         "progress" to (index.toFloat() / total.toFloat()),
@@ -63,6 +70,13 @@ class TelegramMediaBackupWorker(
                 runCatching { setForeground(createForegroundInfo(current, total)) }
                 val destChatId = repo.backupDestinationChatId.value.takeIf { it != 0L }
                 repo.uploadFile(file.absolutePath, file.name, chatId = destChatId)
+                db.markFileBackedUp(
+                    fileHash = fileHash,
+                    localPath = file.absolutePath,
+                    fileName = file.name,
+                    fileSize = file.length(),
+                    chatId = destChatId ?: 0L
+                )
                 delay(1500L)
             }
 

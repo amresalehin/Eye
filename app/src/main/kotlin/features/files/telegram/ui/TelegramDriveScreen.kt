@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -68,7 +70,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -161,12 +163,17 @@ internal fun TelegramDriveScreen(
     val authStep by repository.authStep.collectAsState()
     val authError by repository.authError.collectAsState()
     val isSyncing by repository.isSyncing.collectAsState()
+    val syncingChatIds by repository.syncingChatIds.collectAsState()
     val transfersMap by transferRepo.transfers.collectAsState()
     val savedChatId by repository.savedMessagesChatIdFlow.collectAsState()
     val sessionPassword by repository.sessionVault.sessionPassword.collectAsState()
     val isVaultUnlocked = sessionPassword != null
     val cloudClipboard by TelegramCloudClipboard.payload.collectAsState()
-    val folderStatsMap by remember { repository.observeFolderStats() }.collectAsState(initial = emptyMap())
+    val folderStatsState = remember { mutableStateOf(repository.getFolderStatsSnapshot()) }
+    LaunchedEffect(Unit) {
+        repository.observeFolderStats().collect { folderStatsState.value = it }
+    }
+    val folderStatsMap = folderStatsState.value
     val telegramChats by repository.telegramChats.collectAsState()
 
     LaunchedEffect(authStep) {
@@ -238,8 +245,15 @@ internal fun TelegramDriveScreen(
     var showFolderSizes by remember {
         mutableStateOf(repository.secureStore.getBoolean("tg_show_folder_sizes", true))
     }
-    val driveListState = rememberLazyListState()
-    val driveGridState = rememberLazyGridState()
+    val nodeListStates = remember { mutableMapOf<FolderNavNode, LazyListState>() }
+    val nodeGridStates = remember { mutableMapOf<FolderNavNode, LazyGridState>() }
+    LaunchedEffect(navStack.size) {
+        val activeNodes = navStack.toSet()
+        nodeListStates.keys.retainAll(activeNodes)
+        nodeGridStates.keys.retainAll(activeNodes)
+    }
+    val driveListState = nodeListStates.getOrPut(currentNode) { LazyListState() }
+    val driveGridState = nodeGridStates.getOrPut(currentNode) { LazyGridState() }
     val starredListState = rememberLazyListState()
     val flingBehavior = rememberGalleryFlingBehavior()
 
@@ -254,12 +268,16 @@ internal fun TelegramDriveScreen(
     var propertiesTarget by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
     var zipInspectTarget by remember { mutableStateOf<Pair<File, String>?>(null) }
 
-    val initialItems = remember(currentNode, searchQuery, savedChatId) {
-        repository.getItemsSnapshot(currentNode.chatId, currentNode.virtualParentId, searchQuery)
+    val itemsState = remember(currentNode, searchQuery, savedChatId) {
+        mutableStateOf(
+            repository.getItemsSnapshot(currentNode.chatId, currentNode.virtualParentId, searchQuery)
+        )
     }
-    val items by remember(currentNode, searchQuery, savedChatId) {
+    LaunchedEffect(currentNode, searchQuery, savedChatId) {
         repository.observeItems(currentNode.chatId, currentNode.virtualParentId, searchQuery)
-    }.collectAsState(initial = initialItems)
+            .collect { itemsState.value = it }
+    }
+    val items = itemsState.value
 
     val needsAllFiles = activeTab == TelegramDriveTab.MEDIA ||
         (activeTab == TelegramDriveTab.DRIVE &&
@@ -269,15 +287,35 @@ internal fun TelegramDriveScreen(
     val needsAllFolders = moveTargets != null || copyTargets != null ||
         (activeTab == TelegramDriveTab.DRIVE && currentNode.nodeKind == TelegramNavKind.HOME)
 
-    val allFiles by remember(needsAllFiles) {
-        if (needsAllFiles) repository.observeAllFiles() else flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-    val starredItems by remember(needsStarred) {
-        if (needsStarred) repository.observeStarredItems() else flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-    val allFolders by remember(needsAllFolders) {
-        if (needsAllFolders) repository.observeAllFolders() else flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
+    val allFilesState = remember(needsAllFiles) {
+        mutableStateOf(if (needsAllFiles) repository.getAllFilesSnapshot() else emptyList())
+    }
+    LaunchedEffect(needsAllFiles) {
+        if (needsAllFiles) {
+            repository.observeAllFiles().collect { allFilesState.value = it }
+        }
+    }
+    val allFiles = allFilesState.value
+
+    val starredItemsState = remember(needsStarred) {
+        mutableStateOf(if (needsStarred) repository.getStarredItemsSnapshot() else emptyList())
+    }
+    LaunchedEffect(needsStarred) {
+        if (needsStarred) {
+            repository.observeStarredItems().collect { starredItemsState.value = it }
+        }
+    }
+    val starredItems = starredItemsState.value
+
+    val allFoldersState = remember(needsAllFolders) {
+        mutableStateOf(if (needsAllFolders) repository.getAllFoldersSnapshot() else emptyList())
+    }
+    LaunchedEffect(needsAllFolders) {
+        if (needsAllFolders) {
+            repository.observeAllFolders().collect { allFoldersState.value = it }
+        }
+    }
+    val allFolders = allFoldersState.value
 
     // ---- File & Folder Launchers ----
     val uploadPickerLauncher = rememberLauncherForActivityResult(
@@ -544,27 +582,25 @@ internal fun TelegramDriveScreen(
         fileFilter
     }
     val syncVisibleItems = remember(rawSourceItems, sortOrder, effectiveFilter) {
-        if (rawSourceItems.size <= 250) {
+        if (rawSourceItems.size <= 1500) {
             applyTelegramViewOptions(rawSourceItems, sortOrder, effectiveFilter)
         } else {
             null
         }
     }
-    val asyncVisibleItems by produceState<List<TelegramDriveItem>>(
-        initialValue = syncVisibleItems ?: emptyList(),
-        key1 = rawSourceItems,
-        key2 = sortOrder,
-        key3 = effectiveFilter
-    ) {
-        if (syncVisibleItems != null) {
-            value = syncVisibleItems
-        } else {
-            value = withContext(Dispatchers.Default) {
+    val asyncVisibleState = remember(rawSourceItems, sortOrder, effectiveFilter) {
+        mutableStateOf<List<TelegramDriveItem>?>(syncVisibleItems)
+    }
+    LaunchedEffect(rawSourceItems, sortOrder, effectiveFilter) {
+        if (syncVisibleItems == null) {
+            asyncVisibleState.value = withContext(Dispatchers.Default) {
                 applyTelegramViewOptions(rawSourceItems, sortOrder, effectiveFilter)
             }
         }
     }
-    val visibleItems = syncVisibleItems ?: asyncVisibleItems
+    val isSortingVisibleItems = syncVisibleItems == null && asyncVisibleState.value == null
+    val visibleItems = syncVisibleItems ?: asyncVisibleState.value.orEmpty()
+    val isCurrentFolderSyncing = isSyncing || ((currentNode.chatId ?: savedChatId) in syncingChatIds)
     val activeTransfersCount = remember(transfersMap) {
         transfersMap.values.count { !TelegramTransferStatus.isTerminal(it.status) }
     }
@@ -867,15 +903,20 @@ internal fun TelegramDriveScreen(
                                 )
                             }
                             else -> {
+                        key(currentNode) {
                         PullToRefreshBox(
-                            isRefreshing = isSyncing,
+                            isRefreshing = isCurrentFolderSyncing,
                             onRefresh = { repository.fetchFiles(currentNode.chatId) },
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (visibleItems.isEmpty()) {
-                                EmptyCenterNotice(
-                                    text = if (searchQuery.isNotBlank()) "No matching files" else "Folder is empty"
-                                )
+                                if (isSortingVisibleItems || (isCurrentFolderSyncing && searchQuery.isBlank())) {
+                                    Box(modifier = Modifier.fillMaxSize())
+                                } else {
+                                    EmptyCenterNotice(
+                                        text = if (searchQuery.isNotBlank()) "No matching files" else "Folder is empty"
+                                    )
+                                }
                             } else if (viewMode == TelegramViewMode.GRID) {
                                 val fastSections = remember(visibleItems, sortOrder) {
                                     buildTelegramFastScrollSections(visibleItems, sortOrder)
@@ -1045,6 +1086,7 @@ internal fun TelegramDriveScreen(
                                     )
                                 }
                             }
+                        }
                         }
                             }
                         }

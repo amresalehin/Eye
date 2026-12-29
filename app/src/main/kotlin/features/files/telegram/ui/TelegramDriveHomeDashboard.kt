@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -480,7 +481,7 @@ internal fun TelegramChatFolderListView(
             .filter { q.isEmpty() || it.title.lowercase().contains(q) }
     }
 
-    val listState = rememberLazyListState()
+    val listState = remember(kind) { LazyListState() }
     val flingBehavior = rememberGalleryFlingBehavior()
     val sections = remember(visibleList) {
         val result = ArrayList<FastScrollSection>()
@@ -502,28 +503,32 @@ internal fun TelegramChatFolderListView(
         modifier = modifier.fillMaxSize()
     ) {
         if (visibleList.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            if (isRefreshing && searchQuery.isBlank() && hiddenCount == 0) {
+                Box(modifier = Modifier.fillMaxSize())
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (searchQuery.isNotBlank()) {
-                            "No matching ${kind.label.lowercase()}"
-                        } else {
-                            "No ${kind.label.lowercase()} found"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (hiddenCount > 0 && !showHidden) {
-                        TextButton(onClick = { showHidden = true }) {
-                            Text("Show $hiddenCount hidden")
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (searchQuery.isNotBlank()) {
+                                "No matching ${kind.label.lowercase()}"
+                            } else {
+                                "No ${kind.label.lowercase()} found"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (hiddenCount > 0 && !showHidden) {
+                            TextButton(onClick = { showHidden = true }) {
+                                Text("Show $hiddenCount hidden")
+                            }
                         }
                     }
                 }

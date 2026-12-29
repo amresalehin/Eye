@@ -160,6 +160,9 @@ class TelegramDriveRepository(
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
+    private val _syncingChatIds = MutableStateFlow<Set<Long>>(emptySet())
+    val syncingChatIds: StateFlow<Set<Long>> = _syncingChatIds.asStateFlow()
+
     private val _telegramChats = MutableStateFlow<List<TelegramLinkableChat>>(emptyList())
     val telegramChats: StateFlow<List<TelegramLinkableChat>> = _telegramChats.asStateFlow()
 
@@ -461,6 +464,18 @@ class TelegramDriveRepository(
             .map { entities -> entities.map { it.toDomain() } }
     }
 
+    fun getAllFilesSnapshot(): List<TelegramDriveItem.File> =
+        database.getAllFilesSync().mapNotNull { it.toDomain() as? TelegramDriveItem.File }
+
+    fun getAllFoldersSnapshot(): List<TelegramDriveItem.Folder> =
+        database.getAllFoldersSync().mapNotNull { it.toDomain() as? TelegramDriveItem.Folder }
+
+    fun getStarredItemsSnapshot(): List<TelegramDriveItem> =
+        database.getStarredItemsSync().map { it.toDomain() }
+
+    fun getFolderStatsSnapshot(): Map<String, TelegramFolderStats> =
+        database.getFolderStatsSync()
+
     fun observeAllFiles(): Flow<List<TelegramDriveItem.File>> =
         database.observeAllFiles().conflate().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.File } }
 
@@ -516,22 +531,31 @@ class TelegramDriveRepository(
             gateway.send(TdApi.GetMe()) { result ->
                 if (result is TdApi.User) {
                     savedMessagesChatId = result.id
+                    secureStore.saveLong(KEY_SAVED_MESSAGES_CHAT_ID, result.id)
                     _savedMessagesChatIdFlow.value = result.id
                     fetchCloudManifest {
                         syncFolders {
-                            loadAllDriveItems(savedMessagesChatId)
-                            _isSyncing.value = false
+                            loadAllDriveItems(savedMessagesChatId) {
+                                _isSyncing.value = false
+                            }
                         }
                     }
                 } else {
                     _isSyncing.value = false
                 }
             }
+        } else if (chatId != null && chatId != savedMessagesChatId) {
+            // Fast-path: opening a specific chat/group/channel subfolder fetches its history immediately
+            // without waiting on a full manifest + 1000-chat folder rescan.
+            loadAllDriveItems(targetChatId) {
+                _isSyncing.value = false
+            }
         } else {
             fetchCloudManifest {
                 syncFolders {
-                    loadAllDriveItems(targetChatId)
-                    _isSyncing.value = false
+                    loadAllDriveItems(targetChatId) {
+                        _isSyncing.value = false
+                    }
                 }
             }
         }
@@ -1090,15 +1114,30 @@ class TelegramDriveRepository(
         sessionVault.lock()
     }
 
-    private fun loadAllDriveItems(chatId: Long) {
-        fetchHistoryRecursively(chatId, 0L, mutableListOf())
+    private fun loadAllDriveItems(chatId: Long, onComplete: () -> Unit = {}) {
+        _syncingChatIds.value = _syncingChatIds.value + chatId
+        fetchHistoryRecursively(chatId, 0L, mutableListOf()) {
+            _syncingChatIds.value = _syncingChatIds.value - chatId
+            onComplete()
+        }
     }
 
-    private fun fetchHistoryRecursively(chatId: Long, fromMessageId: Long, fetchedIds: MutableList<Long>) {
+    private fun fetchHistoryRecursively(
+        chatId: Long,
+        fromMessageId: Long,
+        fetchedIds: MutableList<Long>,
+        onComplete: () -> Unit
+    ) {
         gateway.send(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) { result ->
-            if (result !is TdApi.Messages) return@send
+            if (result !is TdApi.Messages) {
+                onComplete()
+                return@send
+            }
             if (result.messages.isEmpty()) {
-                scope.launch { database.deleteFilesByChatNotInList(chatId, fetchedIds) }
+                scope.launch {
+                    database.deleteFilesByChatNotInList(chatId, fetchedIds)
+                    onComplete()
+                }
                 return@send
             }
 
@@ -1112,9 +1151,12 @@ class TelegramDriveRepository(
             }
 
             if (fetchedIds.size < 15_000) {
-                fetchHistoryRecursively(chatId, result.messages.last().id, fetchedIds)
+                fetchHistoryRecursively(chatId, result.messages.last().id, fetchedIds, onComplete)
             } else {
-                scope.launch { database.deleteFilesByChatNotInList(chatId, fetchedIds) }
+                scope.launch {
+                    database.deleteFilesByChatNotInList(chatId, fetchedIds)
+                    onComplete()
+                }
             }
         }
     }

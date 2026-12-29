@@ -1,12 +1,17 @@
 package com.amresalehin.emre.bookmarks
 
 import android.content.Context
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,15 +29,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -40,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -100,7 +108,7 @@ internal fun HighlightFeedCard(highlight: ClipHighlight, onClick: () -> Unit) {
         else -> 0.38f
     }
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         onClick = onClick,
@@ -166,7 +174,7 @@ internal fun WebClipBookmarkListRow(
     val isPartial = clip.clipStatus.equals("partial", ignoreCase = true)
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             width = if (isSelected) 1.75.dp else 1.dp,
@@ -174,7 +182,7 @@ internal fun WebClipBookmarkListRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -333,7 +341,7 @@ internal fun WebClipBookmarkCard(
     val isPending = clip.clipStatus.equals("pending", ignoreCase = true)
     val isPartial = clip.clipStatus.equals("partial", ignoreCase = true)
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             width = if (isSelected) 1.75.dp else 1.dp,
@@ -341,7 +349,7 @@ internal fun WebClipBookmarkCard(
         ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -539,12 +547,30 @@ internal fun BookmarksBottomNavigationBar(
         ) {
             items.forEach { (tab, label, icons) ->
                 val selected = activeTab == tab
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (isPressed) 0.94f else 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessHigh
+                    ),
+                    label = "bookmarksNavItemScale"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
                         .clip(RoundedCornerShape(20.dp))
-                        .clickable { onSelectTab(tab) }
-                        .padding(vertical = 4.dp)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true, radius = 32.dp),
+                            onClick = { onSelectTab(tab) }
+                        )
                         .testTag("bookmarks_bottom_nav_${label.lowercase(Locale.ROOT)}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -561,7 +587,7 @@ internal fun BookmarksBottomNavigationBar(
                             },
                             modifier = Modifier
                                 .height(30.dp)
-                                .width(if (selected) 56.dp else 36.dp)
+                                .width(if (selected) 52.dp else 36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -572,7 +598,7 @@ internal fun BookmarksBottomNavigationBar(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
@@ -580,7 +606,7 @@ internal fun BookmarksBottomNavigationBar(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {

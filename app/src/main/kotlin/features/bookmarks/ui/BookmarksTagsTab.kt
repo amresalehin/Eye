@@ -1,5 +1,10 @@
 package com.amresalehin.emre.bookmarks
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -21,23 +26,24 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.amresalehin.emre.core.ui.rememberAutoHideFilterRow
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.notes.TagSourceFilter
 import java.io.File
@@ -97,6 +104,12 @@ internal fun BookmarksTagsTab(
 ) {
     val context = LocalContext.current
     var showTagsSortMenu by remember { mutableStateOf(false) }
+    val tagsListState = rememberLazyListState()
+    val showTagsFilterRow = rememberAutoHideFilterRow(
+        listState = tagsListState,
+        enabled = !tagsGridMode,
+        resetKey = Pair(tagsSourceFilter, tagsGridMode)
+    )
 
     val tagTreeRoots = remember(clips, tagsSourceFilter, tagsSortOrder) {
         buildBookmarkTagTree(clips, tagsSourceFilter, tagsSortOrder)
@@ -266,70 +279,72 @@ internal fun BookmarksTagsTab(
             }
         }
 
-        // Source Filter Pills (All / Custom / AI) + Expand/Collapse All
-        CenteredScrollablePillRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            spacing = 8.dp
+        // Source Filter Pills (All / Custom / AI) + Expand/Collapse All — auto-hides on scroll down
+        AnimatedVisibility(
+            visible = showTagsFilterRow,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
         ) {
-            TagSourceFilter.entries.forEach { filter ->
-                val selected = tagsSourceFilter == filter
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                    ),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .clickable { onSourceFilterChange(filter) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+            CenteredScrollablePillRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                spacing = 8.dp,
+                outlinedRow = false
+            ) {
+                TagSourceFilter.entries.forEach { filter ->
+                    val selected = tagsSourceFilter == filter
+                    Surface(
+                        shape = CircleShape,
+                        color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .clickable { onSourceFilterChange(filter) }
                     ) {
-                        if (filter == TagSourceFilter.AI) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (filter == TagSourceFilter.AI) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Text(
-                            text = filter.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                        )
                     }
                 }
-            }
-            if (allBranchPaths.isNotEmpty()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            onExpandedTagPathsChange(if (allExpanded) emptySet() else allBranchPaths)
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
+                if (allBranchPaths.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                onExpandedTagPathsChange(if (allExpanded) emptySet() else allBranchPaths)
+                            }
                     ) {
-                        Text(
-                            text = if (allExpanded) "Collapse all" else "Expand all",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (allExpanded) "Collapse all" else "Expand all",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -507,6 +522,7 @@ internal fun BookmarksTagsTab(
                 }
             ) {
                 LazyColumn(
+                    state = tagsListState,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
@@ -517,13 +533,13 @@ internal fun BookmarksTagsTab(
                         val tagHaptic = LocalHapticFeedback.current
                         var nodeMenuExpanded by remember { mutableStateOf(false) }
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(start = (node.depth * 18).dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(18.dp))
                                 .combinedClickable(
                                     onClick = { onSelectTag(node.fullPath) },
                                     onLongClick = {
@@ -553,7 +569,7 @@ internal fun BookmarksTagsTab(
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowDown else Icons.Outlined.KeyboardArrowRight,
+                                            imageVector = if (isExpanded) Icons.Outlined.KeyboardArrowDown else Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                             contentDescription = if (isExpanded) "Collapse" else "Expand",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp)

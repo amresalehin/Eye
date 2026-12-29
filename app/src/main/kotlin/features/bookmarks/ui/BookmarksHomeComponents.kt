@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
@@ -31,13 +33,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -490,7 +492,8 @@ internal fun BookmarksFilterPillRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp),
-        spacing = 8.dp
+        spacing = 8.dp,
+        outlinedRow = false
     ) {
         activeTagFilter?.takeIf { selected ->
             tagFilterPills.none { it.first.equals(selected, ignoreCase = true) }
@@ -499,12 +502,12 @@ internal fun BookmarksFilterPillRow(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.inverseSurface,
                 modifier = Modifier
-                    .height(32.dp)
+                    .height(34.dp)
                     .clip(CircleShape)
                     .clickable { onSelectTagFilter(null) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -528,18 +531,14 @@ internal fun BookmarksFilterPillRow(
             val selected = activeFilter == label
             Surface(
                 shape = CircleShape,
-                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                ),
+                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
-                    .height(32.dp)
+                    .height(34.dp)
                     .clip(CircleShape)
                     .clickable { onSelectFilter(label) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -565,18 +564,14 @@ internal fun BookmarksFilterPillRow(
             val selected = activeTagFilter.equals(tag, ignoreCase = true)
             Surface(
                 shape = CircleShape,
-                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                ),
+                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
-                    .height(32.dp)
+                    .height(34.dp)
                     .clip(CircleShape)
                     .clickable { onSelectTagFilter(if (selected) null else tag) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -604,8 +599,8 @@ internal fun BookmarksFailedBanner(
     onRetryAll: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier
             .fillMaxWidth()
@@ -638,6 +633,7 @@ internal fun BookmarksFailedBanner(
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ColumnScope.BookmarksHomeFeed(
+    listState: LazyListState = rememberLazyListState(),
     isPullRefreshing: Boolean,
     onPullRefresh: () -> Unit,
     isInHighlightsView: Boolean,
@@ -686,6 +682,7 @@ internal fun ColumnScope.BookmarksHomeFeed(
                 EmptyBookmarksPlaceholder(title = "No highlights")
             } else {
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
@@ -709,6 +706,7 @@ internal fun ColumnScope.BookmarksHomeFeed(
             )
         } else if (layoutMode == BookmarkLayoutMode.LIST) {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
@@ -735,6 +733,7 @@ internal fun ColumnScope.BookmarksHomeFeed(
             // match in total outline height regardless of title, snippet, or tag length.
             val gridRows = remember(displayedResults) { displayedResults.chunked(2) }
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
@@ -785,12 +784,14 @@ internal fun ColumnScope.BookmarksHomeFeed(
                     val decoded = withContext(Dispatchers.IO) {
                         buildMap<String, Float> {
                             localThumbs.forEach { path ->
-                                runCatching {
+                                try {
                                     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                     BitmapFactory.decodeFile(path, opts)
                                     if (opts.outWidth > 0 && opts.outHeight > 0) {
                                         put(path, (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.55f, 2.2f))
                                     }
+                                } catch (_: Throwable) {
+                                    // Ignore unreadable thumbnails
                                 }
                             }
                         }

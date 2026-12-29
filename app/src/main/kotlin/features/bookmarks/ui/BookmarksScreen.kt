@@ -4,7 +4,13 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.core.preferences.AiConfig
 import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.PreferencesRepository
+import com.amresalehin.emre.core.ui.rememberAutoHideFilterRow
 import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
 import com.amresalehin.emre.notes.TagSourceFilter
 import kotlinx.coroutines.Dispatchers
@@ -421,15 +428,27 @@ fun WebClipBookmarksScreen(
                 onSortClick = { showSortSheet = true }
             )
 
+            val homeListState = rememberLazyListState()
+            val showHomeFilterRow = rememberAutoHideFilterRow(
+                listState = homeListState,
+                enabled = layoutMode != BookmarkLayoutMode.MOSAIC,
+                resetKey = Triple(activeFilter, activeTagFilter, layoutMode)
+            )
             if (clips.isNotEmpty() || trashedClips.isNotEmpty() || activeTagFilter != null) {
-                BookmarksFilterPillRow(
-                    filterPills = filterPills,
-                    tagFilterPills = tagFilterPills,
-                    activeFilter = activeFilter,
-                    activeTagFilter = activeTagFilter,
-                    onSelectFilter = { activeFilter = it },
-                    onSelectTagFilter = { activeTagFilter = it }
-                )
+                AnimatedVisibility(
+                    visible = showHomeFilterRow,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    BookmarksFilterPillRow(
+                        filterPills = filterPills,
+                        tagFilterPills = tagFilterPills,
+                        activeFilter = activeFilter,
+                        activeTagFilter = activeTagFilter,
+                        onSelectFilter = { activeFilter = it },
+                        onSelectTagFilter = { activeTagFilter = it }
+                    )
+                }
             }
 
             if (activeFilter == "Failed" && displayedResults.isNotEmpty()) {
@@ -440,6 +459,7 @@ fun WebClipBookmarksScreen(
             }
 
             BookmarksHomeFeed(
+                listState = homeListState,
                 isPullRefreshing = isPullRefreshing,
                 onPullRefresh = { refreshClips(fromPull = true) },
                 isInHighlightsView = isInHighlightsView,

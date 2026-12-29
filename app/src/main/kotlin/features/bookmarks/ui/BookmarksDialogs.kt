@@ -15,16 +15,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewAgenda
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -81,7 +82,8 @@ internal fun AddBookmarkDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CenteredScrollablePillRow(
                     modifier = Modifier.fillMaxWidth(),
-                    spacing = 6.dp
+                    spacing = 6.dp,
+                    outlinedRow = false
                 ) {
                     listOf("URL", "Note", "Image", "PDF").forEach { tab ->
                         val selected = captureTab == tab
@@ -248,19 +250,21 @@ internal fun BookmarksViewAndSortSheet(
     onSortOrderSelected: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val sortOptions = listOf("Relevance", "Newest", "Oldest", "Unread First", "Shortest Read", "Longest Read", "Title A–Z")
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "View & Sort",
@@ -269,81 +273,89 @@ internal fun BookmarksViewAndSortSheet(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            // Layout toggle
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Layout",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Layout section card (borderless CircleShape choice pills)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    listOf(
-                        Triple(BookmarkLayoutMode.LIST, "List", Icons.Filled.ViewAgenda),
-                        Triple(BookmarkLayoutMode.GRID, "Grid", Icons.Filled.GridView),
-                        Triple(BookmarkLayoutMode.MOSAIC, "Mosaic", Icons.Filled.AutoAwesomeMosaic)
-                    ).forEach { (modeOption, label, icon) ->
-                        val selected = layoutMode == modeOption
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            ),
-                            onClick = { onLayoutModeChange(modeOption) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "Layout",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CenteredScrollablePillRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        spacing = 8.dp,
+                        outlinedRow = false
+                    ) {
+                        listOf(
+                            Triple(BookmarkLayoutMode.LIST, "List", Icons.Filled.ViewAgenda),
+                            Triple(BookmarkLayoutMode.GRID, "Grid", Icons.Filled.GridView),
+                            Triple(BookmarkLayoutMode.MOSAIC, "Mosaic", Icons.Outlined.AutoAwesomeMosaic)
+                        ).forEach { (modeOption, label, icon) ->
+                            val selected = layoutMode == modeOption
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                onClick = { onLayoutModeChange(modeOption) }
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Sort options
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "Sort by",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                listOf("Relevance", "Newest", "Oldest", "Unread First", "Shortest Read", "Longest Read", "Title A–Z").forEach { option ->
-                    val selected = sortOrder == option
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(
-                            1.dp,
-                            if (selected) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-                        ),
-                        onClick = {
-                            onSortOrderSelected(option)
-                            onDismiss()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+            // Sort section card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Sort by",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 6.dp)
+                    )
+                    sortOptions.forEachIndexed { index, option ->
+                        val selected = sortOrder == option
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickable {
+                                    onSortOrderSelected(option)
+                                    onDismiss()
+                                }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -362,6 +374,12 @@ internal fun BookmarksViewAndSortSheet(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+                        }
+                        if (index < sortOptions.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                            )
                         }
                     }
                 }
@@ -466,7 +484,8 @@ internal fun EditBookmarkListDialog(
                     Text("Parent (optional)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     CenteredScrollablePillRow(
                         modifier = Modifier.fillMaxWidth(),
-                        spacing = 6.dp
+                        spacing = 6.dp,
+                        outlinedRow = false
                     ) {
                         listOf<Pair<String?, String>>(null to "Root")
                             .plus(existingLists.map { it.id to WebClipperEngine.formatListDisplayPath(existingLists, it.id) })
@@ -639,7 +658,8 @@ internal fun EditAutoRuleDialog(
             ) {
                 CenteredScrollablePillRow(
                     modifier = Modifier.fillMaxWidth(),
-                    spacing = 6.dp
+                    spacing = 6.dp,
+                    outlinedRow = false
                 ) {
                     WebClipRuleTrigger.entries.forEach { trig ->
                         val selected = selectedTrigger == trig
@@ -680,7 +700,8 @@ internal fun EditAutoRuleDialog(
                 )
                 CenteredScrollablePillRow(
                     modifier = Modifier.fillMaxWidth(),
-                    spacing = 6.dp
+                    spacing = 6.dp,
+                    outlinedRow = false
                 ) {
                     listOf<Pair<String?, String>>(null to "Any type", "link" to "Link", "note" to "Note", "image" to "Image", "pdf" to "PDF").forEach { (typeVal, label) ->
                         val selected = clipTypeFilter == typeVal
@@ -708,7 +729,8 @@ internal fun EditAutoRuleDialog(
                 if (existingLists.isNotEmpty()) {
                     CenteredScrollablePillRow(
                         modifier = Modifier.fillMaxWidth(),
-                        spacing = 6.dp
+                        spacing = 6.dp,
+                        outlinedRow = false
                     ) {
                         listOf<Pair<String?, String>>(null to "No list")
                             .plus(existingLists.map { it.id to WebClipperEngine.formatListDisplayPath(existingLists, it.id) })

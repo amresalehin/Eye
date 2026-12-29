@@ -12,8 +12,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -38,16 +38,19 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -72,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import java.io.File
 
 internal enum class TelegramViewMode(val label: String) {
@@ -91,9 +96,14 @@ internal enum class TelegramSortOrder(val label: String) {
 internal enum class TelegramFileFilter(val label: String) {
     ALL("All"),
     FOLDERS("Folders"),
-    MEDIA("Media"),
+    PHOTOS("Photos"),
+    VIDEOS("Videos"),
+    AUDIO("Audio"),
     DOCUMENTS("Docs"),
-    ENCRYPTED("Encrypted")
+    APKS("APKs"),
+    ARCHIVES("Archives"),
+    RECENT("Recent"),
+    ENCRYPTED("Vault")
 }
 
 internal fun applyTelegramViewOptions(
@@ -104,8 +114,34 @@ internal fun applyTelegramViewOptions(
     val filtered = when (filter) {
         TelegramFileFilter.ALL -> items
         TelegramFileFilter.FOLDERS -> items.filterIsInstance<TelegramDriveItem.Folder>()
-        TelegramFileFilter.MEDIA -> items.filter { it is TelegramDriveItem.File && it.isMedia }
-        TelegramFileFilter.DOCUMENTS -> items.filter { it is TelegramDriveItem.File && !it.isMedia }
+        TelegramFileFilter.PHOTOS -> items.filter {
+            it is TelegramDriveItem.File &&
+                TelegramDriveFileUtils.classifyFileCategory(it.name, it.mimeType) == TelegramFileCategory.PHOTOS
+        }
+        TelegramFileFilter.VIDEOS -> items.filter {
+            it is TelegramDriveItem.File &&
+                TelegramDriveFileUtils.classifyFileCategory(it.name, it.mimeType) == TelegramFileCategory.VIDEOS
+        }
+        TelegramFileFilter.AUDIO -> items.filter {
+            it is TelegramDriveItem.File &&
+                TelegramDriveFileUtils.classifyFileCategory(it.name, it.mimeType) == TelegramFileCategory.AUDIO
+        }
+        TelegramFileFilter.DOCUMENTS -> items.filter {
+            it is TelegramDriveItem.File &&
+                TelegramDriveFileUtils.classifyFileCategory(it.name, it.mimeType) == TelegramFileCategory.DOCUMENTS
+        }
+        TelegramFileFilter.APKS -> items.filter {
+            it is TelegramDriveItem.File &&
+                TelegramDriveFileUtils.classifyFileCategory(it.name, it.mimeType) == TelegramFileCategory.APKS
+        }
+        TelegramFileFilter.ARCHIVES -> items.filter {
+            it is TelegramDriveItem.File &&
+                TelegramDriveFileUtils.classifyFileCategory(it.name, it.mimeType) == TelegramFileCategory.ARCHIVES
+        }
+        TelegramFileFilter.RECENT -> {
+            val cutoff = System.currentTimeMillis() - 14L * 24L * 60L * 60L * 1000L
+            items.filter { it is TelegramDriveItem.File && it.createdAt >= cutoff }
+        }
         TelegramFileFilter.ENCRYPTED -> items.filter {
             (it is TelegramDriveItem.File && it.isEncrypted) ||
                 (it is TelegramDriveItem.Folder && it.isSecure)
@@ -129,6 +165,24 @@ internal fun applyTelegramViewOptions(
     return sortedFolders + sortedFiles
 }
 
+internal fun iconForTelegramFile(file: TelegramDriveItem.File): ImageVector {
+    return when (TelegramDriveFileUtils.classifyFileCategory(file.name, file.mimeType)) {
+        TelegramFileCategory.PHOTOS -> Icons.Outlined.Image
+        TelegramFileCategory.VIDEOS -> Icons.Outlined.Videocam
+        TelegramFileCategory.AUDIO -> Icons.Outlined.Audiotrack
+        TelegramFileCategory.APKS -> Icons.Outlined.Apps
+        TelegramFileCategory.ARCHIVES -> Icons.Outlined.Archive
+        TelegramFileCategory.DOCUMENTS -> if (file.mimeType.equals("application/pdf", ignoreCase = true) ||
+            file.name.endsWith(".pdf", ignoreCase = true)
+        ) {
+            Icons.Outlined.PictureAsPdf
+        } else {
+            Icons.Outlined.Description
+        }
+        TelegramFileCategory.OTHER -> Icons.Outlined.Description
+    }
+}
+
 @Composable
 internal fun TelegramFloatingTopBar(
     title: String,
@@ -141,10 +195,14 @@ internal fun TelegramFloatingTopBar(
     onSearchQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onNavigateBack: () -> Unit,
+    onSelectAll: () -> Unit,
+    onStarSelected: () -> Unit,
     onMoveSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     onOpenViewOptions: () -> Unit,
     onSync: () -> Unit,
+    explorerTabCount: Int? = null,
+    onOpenExplorerTabs: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -214,12 +272,18 @@ internal fun TelegramFloatingTopBar(
                         modifier = Modifier
                             .weight(1f)
                             .padding(horizontal = 4.dp)
-                            .basicMarquee()
+                            .basicMarquee(iterations = Int.MAX_VALUE)
                     )
                 }
 
                 if (isReady) {
                     if (selectedCount > 0) {
+                        IconButton(onClick = onSelectAll) {
+                            Icon(Icons.Outlined.SelectAll, contentDescription = "Select all")
+                        }
+                        IconButton(onClick = onStarSelected) {
+                            Icon(Icons.Outlined.Star, contentDescription = "Star selected")
+                        }
                         if (canMoveSelected) {
                             IconButton(onClick = onMoveSelected) {
                                 Icon(Icons.Outlined.DriveFileMove, contentDescription = "Move selected")
@@ -237,7 +301,7 @@ internal fun TelegramFloatingTopBar(
                                 )
                             }
                         }
-                        if (activeTab == TelegramDriveTab.DRIVE || activeTab == TelegramDriveTab.MEDIA || activeTab == TelegramDriveTab.STARRED) {
+                        if (activeTab == TelegramDriveTab.DRIVE || activeTab == TelegramDriveTab.STARRED) {
                             IconButton(onClick = onOpenViewOptions) {
                                 Icon(Icons.Outlined.Tune, contentDescription = "View options")
                             }
@@ -246,6 +310,37 @@ internal fun TelegramFloatingTopBar(
                             IconButton(onClick = onSync) {
                                 Icon(Icons.Outlined.Refresh, contentDescription = "Sync")
                             }
+                        }
+                    }
+                }
+
+                if (selectedCount == 0 && explorerTabCount != null && onOpenExplorerTabs != null) {
+                    Surface(
+                        onClick = onOpenExplorerTabs,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .height(34.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Layers,
+                                contentDescription = "Tabs",
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = explorerTabCount.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -291,7 +386,7 @@ internal fun TelegramFloatingNavigationBar(
                         TelegramDriveTab.DRIVE -> Icons.Outlined.Folder
                         TelegramDriveTab.MEDIA -> Icons.Outlined.PhotoLibrary
                         TelegramDriveTab.STARRED -> Icons.Outlined.Star
-                        TelegramDriveTab.TRANSFERS -> Icons.Outlined.SwapVert
+                        TelegramDriveTab.STORAGE -> Icons.Outlined.Storage
                         TelegramDriveTab.SETTINGS -> Icons.Outlined.Settings
                     }
                     val interactionSource = remember { MutableInteractionSource() }
@@ -306,11 +401,7 @@ internal fun TelegramFloatingNavigationBar(
                         onClick = { onSelectTab(tab) },
                         interactionSource = interactionSource,
                         shape = CircleShape,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0f)
-                        },
+                        color = Color.Transparent,
                         modifier = Modifier
                             .height(52.dp)
                             .weight(1f)
@@ -320,15 +411,17 @@ internal fun TelegramFloatingNavigationBar(
                                 scaleY = scale
                             }
                     ) {
-                        Box(
+                        Column(
                             modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
+                            Surface(
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                modifier = Modifier.size(width = 52.dp, height = 30.dp)
                             ) {
-                                Box {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = tab.label,
@@ -337,30 +430,33 @@ internal fun TelegramFloatingNavigationBar(
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    if (tab == TelegramDriveTab.TRANSFERS && activeTransfersCount > 0) {
+                                    if (tab == TelegramDriveTab.STORAGE && activeTransfersCount > 0) {
                                         Surface(
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.inverseSurface,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .size(8.dp)
+                                                .padding(top = 3.dp, end = 8.dp)
+                                                .size(7.dp)
                                         ) {}
                                     }
                                 }
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -369,7 +465,7 @@ internal fun TelegramFloatingNavigationBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TelegramViewOptionsBottomSheet(
     viewMode: TelegramViewMode,
@@ -386,165 +482,123 @@ internal fun TelegramViewOptionsBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "View options",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
             )
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Layout",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    TelegramViewMode.entries.forEach { mode ->
-                        ViewOptionPill(
-                            label = mode.label,
-                            selected = viewMode == mode,
-                            onClick = { onSelectViewMode(mode) }
-                        )
-                    }
-                }
-            }
-
-            if (viewMode == TelegramViewMode.GRID) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Grid columns",
+                        text = "Layout",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(2, 3, 4).forEach { cols ->
-                            ViewOptionPill(
-                                label = "$cols columns",
-                                selected = gridColumns == cols,
-                                onClick = { onSelectGridColumns(cols) }
-                            )
-                        }
-                    }
-                }
-            }
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramViewMode.entries,
+                        selectedOption = viewMode,
+                        labelFor = { it.label },
+                        onSelect = onSelectViewMode
+                    )
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Sort by",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TelegramSortOrder.entries.forEach { order ->
-                        ViewOptionPill(
-                            label = order.label,
-                            selected = sortOrder == order,
-                            onClick = { onSelectSortOrder(order) }
+                    if (viewMode == TelegramViewMode.GRID) {
+                        Text(
+                            text = "Columns",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FileToolScrollableChoicePillRow(
+                            options = listOf(2, 3, 4),
+                            selectedOption = gridColumns,
+                            labelFor = { "$it" },
+                            onSelect = onSelectGridColumns
                         )
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Filter",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    TelegramFileFilter.entries.forEach { f ->
-                        ViewOptionPill(
-                            label = f.label,
-                            selected = filter == f,
-                            onClick = { onSelectFilter(f) }
-                        )
-                    }
+                    Text(
+                        text = "Sort",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramSortOrder.entries,
+                        selectedOption = sortOrder,
+                        labelFor = { it.label },
+                        onSelect = onSelectSortOrder
+                    )
+
+                    Text(
+                        text = "Type",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramFileFilter.entries,
+                        selectedOption = filter,
+                        labelFor = { it.label },
+                        onSelect = onSelectFilter
+                    )
                 }
             }
         }
     }
 }
 
-@Composable
-private fun ViewOptionPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = if (selected) {
-            MaterialTheme.colorScheme.inverseSurface
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-        },
-        border = BorderStroke(
-            1.dp,
-            if (selected) {
-                MaterialTheme.colorScheme.inverseSurface
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            }
-        )
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) {
-                MaterialTheme.colorScheme.inverseOnSurface
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-        )
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun DriveGridCard(
+internal fun TelegramDriveGridCard(
     item: TelegramDriveItem,
-    selected: Boolean,
+    isSelected: Boolean,
+    folderStats: TelegramFolderStats? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val context = LocalContext.current
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
         border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.onSurface
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
             }
         ),
         modifier = Modifier
@@ -552,49 +606,53 @@ internal fun DriveGridCard(
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(8.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.15f)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center
             ) {
-                val thumbPath = (item as? TelegramDriveItem.File)?.thumbnailPath
-                if (!thumbPath.isNullOrEmpty()) {
-                    val req = remember(thumbPath) {
-                        ImageRequest.Builder(context)
-                            .data(File(thumbPath))
-                            .size(256)
-                            .crossfade(120)
-                            .build()
+                when (item) {
+                    is TelegramDriveItem.Folder -> {
+                        val colorAccent = item.colorKey?.let { TelegramFolderColor.fromKey(it) }
+                            ?.takeIf { it != TelegramFolderColor.DEFAULT }
+                        Icon(
+                            imageVector = if (item.isSecure) Icons.Outlined.Lock else Icons.Outlined.Folder,
+                            contentDescription = null,
+                            tint = colorAccent?.let { Color(it.argb) } ?: MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(34.dp)
+                        )
                     }
-                    AsyncImage(
-                        model = req,
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    val icon = when (item) {
-                        is TelegramDriveItem.Folder -> if (item.isSecure) Icons.Outlined.Lock else Icons.Outlined.Folder
-                        is TelegramDriveItem.File -> when {
-                            item.isImage -> Icons.Outlined.Image
-                            item.isVideo -> Icons.Outlined.Videocam
-                            item.isAudio -> Icons.Outlined.Audiotrack
-                            item.mimeType == "application/pdf" -> Icons.Outlined.PictureAsPdf
-                            else -> Icons.Outlined.Description
+                    is TelegramDriveItem.File -> {
+                        val thumb = item.thumbnailPath?.takeIf { File(it).exists() }
+                        if (thumb != null) {
+                            val req = remember(thumb) {
+                                ImageRequest.Builder(context)
+                                    .data(File(thumb))
+                                    .size(320)
+                                    .crossfade(false)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = req,
+                                contentDescription = item.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = iconForTelegramFile(item),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(32.dp)
+                            )
                         }
                     }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(30.dp)
-                    )
                 }
-
-                if (selected) {
+                if (isSelected) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.inverseSurface,
@@ -606,37 +664,49 @@ internal fun DriveGridCard(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Outlined.Check,
-                                contentDescription = null,
+                                contentDescription = "Selected",
                                 tint = MaterialTheme.colorScheme.inverseOnSurface,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
                     }
                 }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = item.name,
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val subtitle = when (item) {
-                    is TelegramDriveItem.Folder -> if (item.isVirtual) "Folder" else "Channel"
-                    is TelegramDriveItem.File -> TelegramDriveFileUtils.formatSize(item.size)
+                if (item.isStarred && !isSelected) {
+                    Icon(
+                        imageVector = Icons.Outlined.Star,
+                        contentDescription = "Starred",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(15.dp)
+                    )
                 }
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+            )
+            val subtitle = when (item) {
+                is TelegramDriveItem.Folder -> when {
+                    folderStats != null && folderStats.itemCount > 0 ->
+                        "${folderStats.itemCount} · ${TelegramDriveFileUtils.formatSize(folderStats.totalBytes)}"
+                    item.isSecure -> "Vault"
+                    item.isVirtual -> "Folder"
+                    else -> "Channel"
+                }
+                is TelegramDriveItem.File -> TelegramDriveFileUtils.formatSize(item.size)
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

@@ -1,7 +1,13 @@
 package com.amresalehin.emre.files.telegram
 
 import android.content.Context
+import android.os.Environment
 import android.webkit.MimeTypeMap
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -485,5 +491,188 @@ object TelegramDriveFileUtils {
         } else {
             newName
         }
+    }
+
+    // ---- All-Type Storage Manager Helpers (Classification, Archives, Duplicates, Presets) ----
+
+    private val APK_EXTENSIONS = setOf("apk", "xapk", "apks", "apkm", "aab")
+    private val ARCHIVE_EXTENSIONS = setOf("zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst", "lz4", "iso")
+    private val PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "bmp", "svg", "dng", "raw", "tiff", "tif")
+    private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "flv", "wmv", "3gp", "ts", "mts")
+    private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff", "alac")
+    private val DOC_EXTENSIONS = setOf(
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+        "txt", "md", "rtf", "csv", "tsv", "json", "xml", "yaml", "yml", "html", "htm",
+        "epub", "mobi", "djvu", "log", "ini", "conf", "kt", "java", "py", "js", "ts", "c", "cpp", "rs", "go", "sh"
+    )
+
+    fun classifyFileCategory(fileName: String, mimeType: String): TelegramFileCategory {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        val mime = mimeType.lowercase(Locale.US)
+        return when {
+            ext in APK_EXTENSIONS || mime == "application/vnd.android.package-archive" ->
+                TelegramFileCategory.APKS
+            ext in ARCHIVE_EXTENSIONS ||
+                mime.contains("zip") ||
+                mime.contains("tar") ||
+                mime.contains("7z") ||
+                mime.contains("rar") ||
+                mime.contains("gzip") ||
+                mime.contains("compressed") ->
+                TelegramFileCategory.ARCHIVES
+            mime.startsWith("image/") || ext in PHOTO_EXTENSIONS ->
+                TelegramFileCategory.PHOTOS
+            mime.startsWith("video/") || ext in VIDEO_EXTENSIONS ->
+                TelegramFileCategory.VIDEOS
+            mime.startsWith("audio/") || ext in AUDIO_EXTENSIONS ->
+                TelegramFileCategory.AUDIO
+            mime == "application/pdf" ||
+                mime.startsWith("text/") ||
+                mime.contains("document") ||
+                mime.contains("sheet") ||
+                mime.contains("presentation") ||
+                mime.contains("msword") ||
+                mime.contains("epub") ||
+                ext in DOC_EXTENSIONS ->
+                TelegramFileCategory.DOCUMENTS
+            else -> TelegramFileCategory.OTHER
+        }
+    }
+
+    fun isZipArchive(fileName: String, mimeType: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return ext == "zip" || mimeType.equals("application/zip", ignoreCase = true)
+    }
+
+    fun listZipEntries(zipFile: File, maxEntries: Int = 500): List<TelegramZipEntryInfo> {
+        if (!zipFile.exists() || !zipFile.isFile) return emptyList()
+        val entries = mutableListOf<TelegramZipEntryInfo>()
+        runCatching {
+            ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null && entries.size < maxEntries) {
+                    entries.add(
+                        TelegramZipEntryInfo(
+                            name = entry.name,
+                            size = entry.size.coerceAtLeast(0L),
+                            compressedSize = entry.compressedSize.coerceAtLeast(0L),
+                            isDirectory = entry.isDirectory
+                        )
+                    )
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+        return entries
+    }
+
+    fun extractZipArchive(zipFile: File, destDir: File): List<File> {
+        if (!zipFile.exists() || !zipFile.isFile) return emptyList()
+        destDir.mkdirs()
+        val canonicalDest = destDir.canonicalPath
+        val extracted = mutableListOf<File>()
+        val buffer = ByteArray(64 * 1024)
+        ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val outFile = File(destDir, entry.name)
+                val canonicalOut = outFile.canonicalPath
+                if (!canonicalOut.startsWith(canonicalDest + File.separator) && canonicalOut != canonicalDest) {
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                    continue
+                }
+                if (entry.isDirectory) {
+                    outFile.mkdirs()
+                } else {
+                    outFile.parentFile?.mkdirs()
+                    BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                        var read = zis.read(buffer)
+                        while (read != -1) {
+                            bos.write(buffer, 0, read)
+                            read = zis.read(buffer)
+                        }
+                    }
+                    extracted.add(outFile)
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return extracted
+    }
+
+    fun createZipArchive(sourceFiles: List<Pair<File, String>>, outputZip: File): File {
+        outputZip.parentFile?.mkdirs()
+        val buffer = ByteArray(64 * 1024)
+        val usedNames = hashSetOf<String>()
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(outputZip))).use { zos ->
+            sourceFiles.forEach { (file, rawEntryName) ->
+                if (!file.exists() || !file.isFile) return@forEach
+                var entryName = rawEntryName.trimStart('/', '\\').ifBlank { file.name }
+                var suffix = 1
+                while (!usedNames.add(entryName)) {
+                    val dot = rawEntryName.lastIndexOf('.')
+                    entryName = if (dot > 0) {
+                        "${rawEntryName.substring(0, dot)}_$suffix${rawEntryName.substring(dot)}"
+                    } else {
+                        "${rawEntryName}_$suffix"
+                    }
+                    suffix++
+                }
+                zos.putNextEntry(ZipEntry(entryName))
+                BufferedInputStream(FileInputStream(file)).use { bis ->
+                    var read = bis.read(buffer)
+                    while (read != -1) {
+                        zos.write(buffer, 0, read)
+                        read = bis.read(buffer)
+                    }
+                }
+                zos.closeEntry()
+            }
+        }
+        return outputZip
+    }
+
+    fun findCloudDuplicates(files: List<TelegramDriveItem.File>): List<TelegramDuplicateGroup> {
+        val grouped = linkedMapOf<String, MutableList<TelegramDriveItem.File>>()
+        files.forEach { file ->
+            val key = if (file.remoteUniqueId.isNotBlank()) {
+                "uid:${file.remoteUniqueId}"
+            } else {
+                "sig:${file.name.lowercase(Locale.US)}:${file.size}"
+            }
+            grouped.getOrPut(key) { mutableListOf() }.add(file)
+        }
+        return grouped.entries
+            .filter { it.value.size >= 2 }
+            .map { (key, list) ->
+                val sorted = list.sortedBy { it.createdAt }
+                TelegramDuplicateGroup(
+                    key = key,
+                    displayName = sorted.first().name,
+                    fileSize = sorted.first().size,
+                    items = sorted
+                )
+            }
+            .sortedByDescending { it.reclaimableBytes }
+    }
+
+    fun defaultPhoneBackupFolders(): List<Pair<String, String>> {
+        val ext = runCatching { Environment.getExternalStorageDirectory() }.getOrNull() ?: return emptyList()
+        val candidates = listOf(
+            "Camera" to File(ext, "DCIM/Camera"),
+            "Screenshots" to File(ext, "Pictures/Screenshots"),
+            "Downloads" to File(ext, "Download"),
+            "Documents" to File(ext, "Documents"),
+            "Pictures" to File(ext, "Pictures"),
+            "Movies" to File(ext, "Movies"),
+            "Music" to File(ext, "Music"),
+            "WhatsApp Media" to File(ext, "Android/media/com.whatsapp/WhatsApp/Media")
+        )
+        return candidates
+            .filter { (_, dir) -> dir.exists() && dir.isDirectory }
+            .map { (label, dir) -> label to dir.absolutePath }
     }
 }

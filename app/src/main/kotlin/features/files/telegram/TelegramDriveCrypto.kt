@@ -185,6 +185,7 @@ class TelegramSecureStore(context: Context) {
         const val KEY_DOWNLOAD_URI = "download_uri"
         const val KEY_BACKUP_FOLDERS = "backup_folders"
         const val KEY_LAST_BACKUP_TIME = "last_backup_time"
+        const val KEY_FREE_UP_SPACE_AFTER_UPLOAD = "free_up_space_after_upload"
     }
 }
 

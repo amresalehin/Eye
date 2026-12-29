@@ -55,6 +55,7 @@ class TelegramDriveDatabase(
                 virtualParentId TEXT NOT NULL DEFAULT '0',
                 isSecure INTEGER NOT NULL DEFAULT 0,
                 isEncrypted INTEGER NOT NULL DEFAULT 0,
+                colorKey TEXT,
                 PRIMARY KEY (id, parentChatId)
             )
             """.trimIndent()
@@ -85,6 +86,9 @@ class TelegramDriveDatabase(
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             createBackupLedgerTable(db)
+        }
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE drive_items ADD COLUMN colorKey TEXT") }
         }
     }
 
@@ -130,6 +134,15 @@ class TelegramDriveDatabase(
 
     fun observeCloudFileTypeStats(): Flow<List<CloudFileTypeStat>> =
         itemsRevision.map { getCloudFileTypeStatsSync() }.flowOn(Dispatchers.IO)
+
+    fun observeFolderStats(): Flow<Map<String, TelegramFolderStats>> =
+        itemsRevision.map { getFolderStatsSync() }.flowOn(Dispatchers.IO)
+
+    fun observeRecentFiles(limit: Int = 60): Flow<List<TelegramDriveEntity>> =
+        itemsRevision.map { getRecentFilesSync(limit) }.flowOn(Dispatchers.IO)
+
+    fun observeBackedUpFileCount(): Flow<Int> =
+        itemsRevision.map { getBackedUpFileCountSync() }.flowOn(Dispatchers.IO)
 
     @Synchronized
     fun getItemsSync(chatId: Long, virtualParentId: String = "0"): List<TelegramDriveEntity> {
@@ -449,39 +462,87 @@ class TelegramDriveDatabase(
 
     @Synchronized
     fun getCloudFileTypeStatsSync(): List<CloudFileTypeStat> {
+        val files = getAllFilesSync()
+        val totals = linkedMapOf<TelegramFileCategory, Pair<Long, Int>>()
+        files.forEach { entity ->
+            val cat = TelegramDriveFileUtils.classifyFileCategory(entity.name, entity.mimeType)
+            val prev = totals[cat] ?: (0L to 0)
+            totals[cat] = (prev.first + entity.size) to (prev.second + 1)
+        }
+        return totals.entries
+            .map { (cat, pair) -> CloudFileTypeStat(cat.label, pair.first, pair.second) }
+            .sortedByDescending { it.totalSize }
+    }
+
+    @Synchronized
+    fun getRecentFilesSync(limit: Int = 60): List<TelegramDriveEntity> {
         val db = readableDatabase
         val cursor = db.rawQuery(
             """
-            SELECT
-                CASE
-                    WHEN mimeType LIKE 'image/%' THEN 'Photos'
-                    WHEN mimeType LIKE 'video/%' THEN 'Videos'
-                    WHEN mimeType LIKE 'audio/%' THEN 'Audio'
-                    WHEN mimeType LIKE 'application/pdf' OR mimeType LIKE 'text/%' OR mimeType LIKE 'application/msword%' OR mimeType LIKE 'application/vnd.%' THEN 'Documents'
-                    ELSE 'Other'
-                END AS category,
-                SUM(size) AS totalSize,
-                COUNT(*) AS itemCount
-            FROM drive_items
+            SELECT * FROM drive_items
             WHERE isFolder = 0 AND (splitGroupId IS NULL OR partIndex = 0)
-            GROUP BY category
-            ORDER BY totalSize DESC
+            ORDER BY createdAt DESC
+            LIMIT ?
             """.trimIndent(),
-            null
+            arrayOf(limit.coerceAtLeast(1).toString())
         )
-        val result = mutableListOf<CloudFileTypeStat>()
-        cursor.use { c ->
-            while (c.moveToNext()) {
-                result.add(
-                    CloudFileTypeStat(
-                        category = c.getString(0),
-                        totalSize = c.getLong(1),
-                        count = c.getInt(2)
-                    )
-                )
+        return cursor.use { readDriveEntities(it) }
+    }
+
+    @Synchronized
+    fun getFolderStatsSync(): Map<String, TelegramFolderStats> {
+        val allFolders = getAllFoldersSync()
+        val allFiles = getAllFilesSync()
+        val result = hashMapOf<String, TelegramFolderStats>()
+
+        // Channel / chat folders: key = "chat:<chatId>"
+        val filesByChat = allFiles.groupBy { it.parentChatId }
+        filesByChat.forEach { (chatId, list) ->
+            result["chat:$chatId"] = TelegramFolderStats(
+                itemCount = list.size,
+                totalBytes = list.sumOf { it.size }
+            )
+        }
+
+        // Virtual folders: recursive rollup, key = "vf:<virtualId>"
+        val childVirtualFolders = allFolders.filter { it.isVirtual && !it.virtualId.isNullOrBlank() }
+            .groupBy { it.virtualParentId }
+        val filesByVirtualParent = allFiles.groupBy { it.virtualParentId }
+        val memo = hashMapOf<String, TelegramFolderStats>()
+        fun computeVirtual(vId: String, visiting: MutableSet<String>): TelegramFolderStats {
+            memo[vId]?.let { return it }
+            if (!visiting.add(vId)) return TelegramFolderStats()
+            val directFiles = filesByVirtualParent[vId].orEmpty()
+            var count = directFiles.size
+            var bytes = directFiles.sumOf { it.size }
+            childVirtualFolders[vId].orEmpty().forEach { sub ->
+                val subId = sub.virtualId ?: return@forEach
+                val subStats = computeVirtual(subId, visiting)
+                count += 1 + subStats.itemCount
+                bytes += subStats.totalBytes
             }
+            visiting.remove(vId)
+            return TelegramFolderStats(count, bytes).also { memo[vId] = it }
+        }
+        allFolders.filter { it.isVirtual && !it.virtualId.isNullOrBlank() }.forEach { folder ->
+            val vId = folder.virtualId ?: return@forEach
+            result["vf:$vId"] = computeVirtual(vId, hashSetOf())
         }
         return result
+    }
+
+    @Synchronized
+    fun updateFolderColor(id: Long, parentChatId: Long, colorKey: String?) {
+        val cv = ContentValues().apply {
+            if (colorKey.isNullOrBlank()) putNull("colorKey") else put("colorKey", colorKey)
+        }
+        writableDatabase.update(
+            "drive_items",
+            cv,
+            "id = ? AND parentChatId = ? AND isFolder = 1",
+            arrayOf(id.toString(), parentChatId.toString())
+        )
+        notifyItemsChanged()
     }
 
     // ---- Transfers ----
@@ -637,7 +698,8 @@ class TelegramDriveDatabase(
         virtualId = c.getStringOrNull("virtualId"),
         virtualParentId = c.getStringOrNull("virtualParentId") ?: "0",
         isSecure = c.getInt(c.getColumnIndexOrThrow("isSecure")) != 0,
-        isEncrypted = c.getInt(c.getColumnIndexOrThrow("isEncrypted")) != 0
+        isEncrypted = c.getInt(c.getColumnIndexOrThrow("isEncrypted")) != 0,
+        colorKey = runCatching { c.getStringOrNull("colorKey") }.getOrNull()
     )
 
     private fun readTransfer(c: Cursor): TelegramTransferInfo = TelegramTransferInfo(
@@ -686,6 +748,7 @@ class TelegramDriveDatabase(
         put("virtualParentId", virtualParentId)
         put("isSecure", if (isSecure) 1 else 0)
         put("isEncrypted", if (isEncrypted) 1 else 0)
+        if (colorKey != null) put("colorKey", colorKey) else putNull("colorKey")
     }
 
     private fun TelegramTransferInfo.toContentValues(): ContentValues = ContentValues().apply {
@@ -745,24 +808,55 @@ class TelegramDriveDatabase(
     }
 
     @Synchronized
-    fun clearBackupLedger() {
-        writableDatabase.delete("backed_up_files", null, null)
+    fun getAllBackedUpFilesSync(): List<TelegramBackedUpFile> {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT fileHash, localPath, fileName, fileSize, chatId, backedUpAt FROM backed_up_files ORDER BY backedUpAt DESC",
+            null
+        )
+        val out = mutableListOf<TelegramBackedUpFile>()
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    TelegramBackedUpFile(
+                        fileHash = c.getString(0),
+                        localPath = c.getString(1),
+                        fileName = c.getString(2),
+                        fileSize = c.getLong(3),
+                        chatId = c.getLong(4),
+                        backedUpAt = c.getLong(5)
+                    )
+                )
+            }
+        }
+        return out
     }
 
-    
+    @Synchronized
+    fun deleteBackedUpEntry(fileHash: String) {
+        writableDatabase.delete("backed_up_files", "fileHash = ?", arrayOf(fileHash))
+        notifyItemsChanged()
+    }
+
+    @Synchronized
+    fun clearBackupLedger() {
+        writableDatabase.delete("backed_up_files", null, null)
+        notifyItemsChanged()
+    }
+
     /**
      * Keeps transfer history bounded so completed/failed rows do not accumulate indefinitely.
      */
+    @Synchronized
     fun pruneOldTransfers(keepLatest: Int = 100) {
         val safeKeep = keepLatest.coerceAtLeast(10)
         runCatching {
             writableDatabase.execSQL(
                 """
-                DELETE FROM telegram_transfers
+                DELETE FROM transfers
                 WHERE status NOT IN ('Downloading', 'Uploading', 'Queued', 'Preparing', 'Encrypting', 'Splitting', 'Merging', 'Paused')
-                  AND remote_unique_id NOT IN (
-                      SELECT remote_unique_id FROM telegram_transfers
-                      ORDER BY updated_at DESC
+                  AND remoteUniqueId NOT IN (
+                      SELECT remoteUniqueId FROM transfers
+                      ORDER BY createdAt DESC
                       LIMIT ?
                   )
                 """.trimIndent(),
@@ -785,6 +879,6 @@ class TelegramDriveDatabase(
 
     companion object {
         private const val DB_NAME = "emre_telegram_drive.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

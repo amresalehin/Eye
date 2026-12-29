@@ -497,6 +497,7 @@ fun FilesTabSwitcherSheet(
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
+    onNewTelegramTab: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -536,16 +537,34 @@ fun FilesTabSwitcherSheet(
                 }
             }
 
-            FilledTonalButton(
-                onClick = onNewTab,
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-                    .testTag("files_new_tab_button")
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Outlined.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("New tab")
+                FilledTonalButton(
+                    onClick = onNewTab,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("files_new_tab_button")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("New tab", maxLines = 1)
+                }
+                if (onNewTelegramTab != null) {
+                    FilledTonalButton(
+                        onClick = onNewTelegramTab,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("files_new_telegram_tab_button")
+                    ) {
+                        Icon(TelegramDriveIcons.TelegramLogo, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Telegram Drive", maxLines = 1)
+                    }
+                }
             }
 
             LazyVerticalGrid(
@@ -560,22 +579,21 @@ fun FilesTabSwitcherSheet(
             ) {
                 items(tabs, key = { it.id }) { tab ->
                     val isActive = tab.id == activeTabId
-                    val tabIcon = when (tab.activeCategory) {
-                        FileCategory.IMAGES -> Icons.Default.Image
-                        FileCategory.VIDEOS -> Icons.Default.Videocam
-                        FileCategory.AUDIO -> Icons.Default.Audiotrack
-                        FileCategory.DOCUMENTS -> Icons.Default.Description
-                        FileCategory.ARCHIVES -> Icons.Outlined.Archive
-                        FileCategory.APKS -> Icons.Default.Apps
-                        FileCategory.LARGE_FILES -> Icons.Default.Storage
-                        FileCategory.RECENT -> Icons.Default.History
-                        else -> if (tab.isOnLanding || tab.currentPath == tab.volumeRoot) {
-                            Icons.Default.Storage
-                        } else {
-                            Icons.Outlined.Folder
-                        }
+                    val tabIcon = when {
+                        tab.isTelegramDrive -> TelegramDriveIcons.TelegramLogo
+                        tab.activeCategory == FileCategory.IMAGES -> Icons.Default.Image
+                        tab.activeCategory == FileCategory.VIDEOS -> Icons.Default.Videocam
+                        tab.activeCategory == FileCategory.AUDIO -> Icons.Default.Audiotrack
+                        tab.activeCategory == FileCategory.DOCUMENTS -> Icons.Default.Description
+                        tab.activeCategory == FileCategory.ARCHIVES -> Icons.Outlined.Archive
+                        tab.activeCategory == FileCategory.APKS -> Icons.Default.Apps
+                        tab.activeCategory == FileCategory.LARGE_FILES -> Icons.Default.Storage
+                        tab.activeCategory == FileCategory.RECENT -> Icons.Default.History
+                        tab.isOnLanding || tab.currentPath == tab.volumeRoot -> Icons.Default.Storage
+                        else -> Icons.Outlined.Folder
                     }
                     val tabSubtitle = when {
+                        tab.isTelegramDrive -> "Cloud storage"
                         tab.activeCategory != null -> "Category"
                         tab.isOnLanding -> "Home"
                         tab.currentPath == tab.volumeRoot -> tab.volumeRoot
@@ -1137,5 +1155,147 @@ fun FileExtensionBadge(
             softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp).basicMarquee(iterations = Int.MAX_VALUE)
         )
+    }
+}
+
+
+@Composable
+fun FilesSolidTabStrip(
+    tabs: List<FileExplorerTab>,
+    activeTabId: String,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onNewTab: () -> Unit,
+    onOpenTelegramTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val hasTelegramTab = tabs.any { it.isTelegramDrive }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEach { tab ->
+            val selected = tab.id == activeTabId
+            Surface(
+                onClick = { onSelectTab(tab.id) },
+                shape = CircleShape,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.inverseSurface
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+                border = if (selected) {
+                    null
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                },
+                modifier = Modifier.height(32.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(
+                        start = 10.dp,
+                        end = if (selected && tabs.size > 1) 4.dp else 12.dp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (tab.isTelegramDrive) {
+                            TelegramDriveIcons.TelegramLogo
+                        } else if (tab.isOnLanding) {
+                            Icons.Default.Storage
+                        } else {
+                            Icons.Outlined.Folder
+                        },
+                        contentDescription = null,
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.inverseOnSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = tab.displayTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.inverseOnSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        modifier = Modifier
+                            .width(androidx.compose.ui.unit.Dp.Unspecified)
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                    )
+                    if (selected && tabs.size > 1) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clickable { onCloseTab(tab.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close tab",
+                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!hasTelegramTab) {
+            Surface(
+                onClick = onOpenTelegramTab,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier.height(32.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = TelegramDriveIcons.TelegramLogo,
+                        contentDescription = "Open Telegram Drive tab",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Telegram",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Surface(
+            onClick = onNewTab,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            modifier = Modifier.size(32.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = "New tab",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }

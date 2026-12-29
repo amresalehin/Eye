@@ -122,6 +122,7 @@ import com.amresalehin.emre.files.rclone.RcloneScreen
 import com.amresalehin.emre.files.telegram.TelegramDriveIcons
 import com.amresalehin.emre.files.telegram.TelegramDriveScreen
 import com.amresalehin.emre.files.telegram.TelegramAuthStep
+import com.amresalehin.emre.files.telegram.TelegramCloudClipboard
 import com.amresalehin.emre.files.telegram.TelegramDriveGraph
 import com.amresalehin.emre.files.disktree.DiskTreeEngine
 import com.amresalehin.emre.files.disktree.DiskTreeScreen
@@ -452,6 +453,7 @@ fun FilesScreen(
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var lastSelectedAnchorPath by remember { mutableStateOf<String?>(null) }
     var clipboard by remember { mutableStateOf<FileClipboard?>(null) }
+    val telegramCloudClipboard by TelegramCloudClipboard.payload.collectAsState()
 
     // Background Transfer Engine state
     val transferState by FileTransferManager.state.collectAsState()
@@ -1111,13 +1113,33 @@ fun FilesScreen(
         showTabSwitcher = false
     }
 
+    fun openTelegramDriveTab() {
+        val existing = tabs.firstOrNull { it.isTelegramDrive }
+        if (existing != null) {
+            activeTabId = existing.id
+        } else {
+            val newId = "tab_tg_${UUID.randomUUID().toString().take(8)}"
+            tabs = tabs + FileExplorerTab(
+                id = newId,
+                volumeRoot = activeVolumeRoot,
+                currentPath = activeVolumeRoot,
+                isOnLanding = false,
+                isTelegramDrive = true
+            )
+            activeTabId = newId
+        }
+        selectedPaths = emptySet()
+        showTabSwitcher = false
+    }
+
     fun closeTab(id: String) {
         if (tabs.size <= 1) {
             updateActiveTab {
                 it.copy(
                     currentPath = it.volumeRoot,
                     activeCategory = null,
-                    isOnLanding = true
+                    isOnLanding = true,
+                    isTelegramDrive = false
                 )
             }
             selectedPaths = emptySet()
@@ -1307,6 +1329,21 @@ fun FilesScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
 
+            // Solid Explorer-style instant 1-tap horizontal tab strip
+            if (!isSearchActive) {
+                FilesSolidTabStrip(
+                    tabs = tabs,
+                    activeTabId = activeTab.id,
+                    onSelectTab = { id ->
+                        activeTabId = id
+                        selectedPaths = emptySet()
+                    },
+                    onCloseTab = { id -> closeTab(id) },
+                    onNewTab = { openNewTab() },
+                    onOpenTelegramTab = { openTelegramDriveTab() }
+                )
+            }
+
             // Permission fallback banner
             if (!hasAllFiles) {
                 Surface(
@@ -1493,6 +1530,86 @@ fun FilesScreen(
                     },
                     onCancel = { clipboard = null }
                 )
+            }
+
+            // Cross-Tab Cloud -> Local paste banner (Telegram Drive -> Local folder)
+            val activeCloudClip = telegramCloudClipboard
+            if (activeCloudClip != null && activeCloudClip.files.isNotEmpty() && !isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = TelegramDriveIcons.TelegramLogo,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (activeCloudClip.isCut) {
+                                "Move ${activeCloudClip.files.size} cloud item(s) to $currentFolderName"
+                            } else {
+                                "Paste ${activeCloudClip.files.size} cloud item(s) to $currentFolderName"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .weight(1f)
+                                .basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                val destDir = File(currentPath)
+                                val files = activeCloudClip.files
+                                val isCut = activeCloudClip.isCut
+                                TelegramCloudClipboard.clear()
+                                val repo = TelegramDriveGraph.get(context).driveRepository
+                                onShowMessage("Downloading ${files.size} cloud item(s) to $currentFolderName…")
+                                var done = 0
+                                files.forEach { cloudFile ->
+                                    repo.downloadFileToDirectory(
+                                        file = cloudFile,
+                                        destDir = destDir,
+                                        deleteCloudAfter = isCut
+                                    ) { result ->
+                                        scope.launch(Dispatchers.Main) {
+                                            result.onSuccess { saved ->
+                                                done++
+                                                triggerRefresh(listOf(saved.absolutePath))
+                                                if (done == files.size) {
+                                                    onShowMessage("Saved ${files.size} item(s) to $currentFolderName")
+                                                }
+                                            }.onFailure { err ->
+                                                onShowMessage(err.message ?: "Download failed")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text("Paste")
+                        }
+                        IconButton(
+                            onClick = { TelegramCloudClipboard.clear() },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
 
             // Pull-to-refresh container wrapping Landing, List, and Grid views with fast scrollbars
@@ -1804,7 +1921,7 @@ fun FilesScreen(
                                         activeToolScreen = FileExplorerToolScreen.RCLONE
                                     },
                                     onOpenTelegramDrive = {
-                                        activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                                        openTelegramDriveTab()
                                     },
                                     onOpenBatchOrganizer = onOpenBatchOrganizer,
                                     onOpenDateFixer = onOpenDateFixer,
@@ -1863,7 +1980,7 @@ fun FilesScreen(
                                     TelegramCloudSearchCard(
                                         matches = telegramSearchMatches,
                                         onOpenTelegramDrive = {
-                                            activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                                            openTelegramDriveTab()
                                         }
                                     )
                                 }
@@ -1949,7 +2066,7 @@ fun FilesScreen(
                                     TelegramCloudSearchCard(
                                         matches = telegramSearchMatches,
                                         onOpenTelegramDrive = {
-                                            activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                                            openTelegramDriveTab()
                                         }
                                     )
                                 }
@@ -2142,7 +2259,7 @@ fun FilesScreen(
                         if (repo.authStep.value != TelegramAuthStep.READY) {
                             onShowMessage("Sign in to Telegram Drive first")
                             selectedPaths = emptySet()
-                            activeToolScreen = FileExplorerToolScreen.TELEGRAM_DRIVE
+                            openTelegramDriveTab()
                         } else {
                             val destChatId = repo.backupDestinationChatId.value.takeIf { it != 0L }
                             uploadFiles.forEach { entry ->
@@ -2159,6 +2276,48 @@ fun FilesScreen(
                     }
                 }
             )
+        }
+
+        // Embedded Telegram Drive Tab (Solid Explorer-style seamless tab switching + cross-tab copy/cut/paste)
+        if (activeTab.isTelegramDrive && activeToolScreen == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(3f)
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                TelegramDriveScreen(
+                    isVisible = isBackActive && !showTabSwitcher,
+                    explorerTabCount = tabs.size,
+                    onOpenExplorerTabs = { showTabSwitcher = true },
+                    topTabStrip = {
+                        FilesSolidTabStrip(
+                            tabs = tabs,
+                            activeTabId = activeTab.id,
+                            onSelectTab = { id ->
+                                activeTabId = id
+                                selectedPaths = emptySet()
+                            },
+                            onCloseTab = { id -> closeTab(id) },
+                            onNewTab = { openNewTab() },
+                            onOpenTelegramTab = { openTelegramDriveTab() }
+                        )
+                    },
+                    localClipboard = clipboard,
+                    onClearLocalClipboard = { clipboard = null },
+                    onOpenMediaInViewer = onOpenMediaInViewer,
+                    onOpenFileInViewer = onOpenFileInViewer,
+                    onMessage = onShowMessage,
+                    onBack = {
+                        val localTab = tabs.firstOrNull { !it.isTelegramDrive }
+                        if (localTab != null) {
+                            activeTabId = localTab.id
+                        } else {
+                            closeTab(activeTab.id)
+                        }
+                    }
+                )
+            }
         }
 
         // Dedicated full-screen tool screens (Duplicate, Bin, SAF, App Manager, Convert, Tree, Rclone)
@@ -2468,6 +2627,7 @@ fun FilesScreen(
             },
             onCloseTab = { id -> closeTab(id) },
             onNewTab = { openNewTab() },
+            onNewTelegramTab = { openTelegramDriveTab() },
             onDismiss = { showTabSwitcher = false }
         )
     }

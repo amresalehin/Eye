@@ -20,15 +20,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,26 +38,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.FolderCopy
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,14 +59,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -86,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -93,14 +83,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.ui.EmreTextField
+import com.amresalehin.emre.files.explorer.ClipboardOperation
+import com.amresalehin.emre.files.explorer.FileClipboard
 import com.amresalehin.emre.files.explorer.FileEntry
 import com.amresalehin.emre.files.explorer.FileExplorerEngine
 import com.amresalehin.emre.files.explorer.FileExplorerHardening
 import com.amresalehin.emre.files.explorer.FileOpenStrategy
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.files.explorer.FileViewerMode
+import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,9 +102,9 @@ import java.io.FileOutputStream
 
 internal enum class TelegramDriveTab(val label: String) {
     DRIVE("Drive"),
-    MEDIA("Media"),
+    MEDIA("Gallery"),
     STARRED("Starred"),
-    TRANSFERS("Transfers"),
+    STORAGE("Storage"),
     SETTINGS("Settings")
 }
 
@@ -125,6 +118,11 @@ private data class FolderNavNode(
 @Composable
 internal fun TelegramDriveScreen(
     isVisible: Boolean = true,
+    explorerTabCount: Int? = null,
+    onOpenExplorerTabs: (() -> Unit)? = null,
+    topTabStrip: (@Composable () -> Unit)? = null,
+    localClipboard: FileClipboard? = null,
+    onClearLocalClipboard: (() -> Unit)? = null,
     onOpenMediaInViewer: (MediaItem, List<MediaItem>) -> Unit,
     onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
     onMessage: (String) -> Unit,
@@ -141,6 +139,10 @@ internal fun TelegramDriveScreen(
     val isSyncing by repository.isSyncing.collectAsState()
     val transfersMap by transferRepo.transfers.collectAsState()
     val savedChatId by repository.savedMessagesChatIdFlow.collectAsState()
+    val sessionPassword by repository.sessionVault.sessionPassword.collectAsState()
+    val isVaultUnlocked = sessionPassword != null
+    val cloudClipboard by TelegramCloudClipboard.payload.collectAsState()
+    val folderStatsMap by remember { repository.observeFolderStats() }.collectAsState(initial = emptyMap())
 
     var activeTab by remember { mutableStateOf(TelegramDriveTab.DRIVE) }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -153,6 +155,11 @@ internal fun TelegramDriveScreen(
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showCreateMenu by remember { mutableStateOf(false) }
     var showViewOptionsSheet by remember { mutableStateOf(false) }
+    var showLinkChatsSheet by remember { mutableStateOf(false) }
+    var showVaultUnlockDialog by remember { mutableStateOf(false) }
+    var pendingVaultOpen by remember { mutableStateOf(false) }
+    var pendingSecureFolder by remember { mutableStateOf<TelegramDriveItem.Folder?>(null) }
+
     var viewMode by remember {
         mutableStateOf(
             runCatching {
@@ -178,11 +185,17 @@ internal fun TelegramDriveScreen(
         )
     }
     val flingBehavior = rememberGalleryFlingBehavior()
-    var createFolderMode by remember { mutableStateOf<String?>(null) } // "channel", "virtual", "secure"
+
+    var createFolderMode by remember { mutableStateOf<String?>(null) }
+    var uploadFolderMode by remember { mutableStateOf("folder") }
     var renameTarget by remember { mutableStateOf<TelegramDriveItem?>(null) }
     var shareTarget by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
     var deleteConfirmItems by remember { mutableStateOf<List<TelegramDriveItem>?>(null) }
     var moveTargets by remember { mutableStateOf<List<TelegramDriveItem.File>?>(null) }
+    var copyTargets by remember { mutableStateOf<List<TelegramDriveItem.File>?>(null) }
+    var colorTargetFolder by remember { mutableStateOf<TelegramDriveItem.Folder?>(null) }
+    var propertiesTarget by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
+    var zipInspectTarget by remember { mutableStateOf<Pair<File, String>?>(null) }
 
     val items by remember(currentNode, searchQuery, savedChatId) {
         repository.observeItems(currentNode.chatId, currentNode.virtualParentId, searchQuery)
@@ -214,6 +227,25 @@ internal fun TelegramDriveScreen(
                 withContext(Dispatchers.Main) {
                     onMessage("Queued ${uris.size} upload${if (uris.size == 1) "" else "s"}")
                 }
+            }
+        }
+    }
+
+    val uploadFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val resolved = resolveTreeUriToPath(uri)
+            if (resolved != null) {
+                repository.uploadLocalFolder(
+                    folderPath = resolved,
+                    targetChatId = currentNode.chatId,
+                    targetVirtualParentId = currentNode.virtualParentId,
+                    compressAsZip = uploadFolderMode == "zip",
+                    onStatus = { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
+                )
+            } else {
+                onMessage("Could not resolve local folder path")
             }
         }
     }
@@ -281,12 +313,76 @@ internal fun TelegramDriveScreen(
         }
     }
 
+    fun navigateIntoFolder(folder: TelegramDriveItem.Folder) {
+        if (folder.isSecure && !isVaultUnlocked) {
+            pendingSecureFolder = folder
+            pendingVaultOpen = false
+            showVaultUnlockDialog = true
+            return
+        }
+        if (folder.isVirtual) {
+            navStack.add(
+                FolderNavNode(
+                    chatId = currentNode.chatId,
+                    virtualParentId = folder.virtualId ?: "0",
+                    title = folder.name
+                )
+            )
+        } else {
+            navStack.add(
+                FolderNavNode(
+                    chatId = folder.telegramChatId,
+                    virtualParentId = "0",
+                    title = folder.name
+                )
+            )
+            repository.fetchFiles(folder.telegramChatId)
+        }
+    }
+
+    fun openPrivateVault() {
+        if (!isVaultUnlocked) {
+            pendingVaultOpen = true
+            pendingSecureFolder = null
+            showVaultUnlockDialog = true
+            return
+        }
+        val vaultFolder = repository.ensureVaultFolder()
+        activeTab = TelegramDriveTab.DRIVE
+        while (navStack.size > 1) navStack.removeAt(navStack.lastIndex)
+        navStack.add(
+            FolderNavNode(
+                chatId = null,
+                virtualParentId = vaultFolder.virtualId ?: "0",
+                title = vaultFolder.name
+            )
+        )
+    }
+
+    fun inspectZipCloudFile(file: TelegramDriveItem.File) {
+        onMessage("Downloading archive…")
+        repository.downloadFile(
+            file = file,
+            onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } },
+            onReady = { localFile ->
+                scope.launch(Dispatchers.Main) {
+                    zipInspectTarget = localFile to file.name
+                }
+            }
+        )
+    }
+
     fun openCloudFileInEmre(file: TelegramDriveItem.File) {
+        if (file.isEncrypted && !isVaultUnlocked) {
+            showVaultUnlockDialog = true
+            onMessage("Unlock Private Vault to open encrypted files")
+            return
+        }
         val hasLocalCache = !file.localPath.isNullOrEmpty() && File(file.localPath).exists()
         val canStream = !hasLocalCache && !file.isEncrypted && !file.isSplit &&
             (file.isVideo || (file.isAudio && file.size > 5L * 1024L * 1024L))
         if (canStream) {
-            onMessage("Streaming ${file.name}...")
+            onMessage("Streaming ${file.name}…")
             repository.prepareStreamUrl(
                 file = file,
                 onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } },
@@ -303,7 +399,7 @@ internal fun TelegramDriveScreen(
                             width = 0,
                             height = 0,
                             relativePath = "Telegram Drive",
-                            isVideo = true,
+                            isVideo = file.isVideo,
                             dateModifiedSeconds = (file.createdAt / 1000L).coerceAtLeast(0L)
                         )
                         onOpenMediaInViewer(streamItem, listOf(streamItem))
@@ -313,7 +409,7 @@ internal fun TelegramDriveScreen(
             return
         }
 
-        onMessage("Preparing ${file.name}...")
+        onMessage("Preparing ${file.name}…")
         repository.downloadFile(
             file = file,
             onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } },
@@ -365,20 +461,25 @@ internal fun TelegramDriveScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         if (authStep != TelegramAuthStep.READY) {
-            TelegramDriveAuthView(
-                step = authStep,
-                error = authError,
-                onSaveApi = { id, hash -> repository.saveApiCredentials(id, hash) },
-                onSubmitPhone = { repository.submitPhoneNumber(it) },
-                onSubmitCode = { repository.submitAuthCode(it) },
-                onSubmitPassword = { repository.submitTwoFactorPassword(it) },
-                onResetApi = { repository.clearApiCredentials() },
-                showResetApi = !repository.hasBuiltInApiCredentials,
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .padding(top = 72.dp)
-            )
+            ) {
+                topTabStrip?.invoke()
+                TelegramDriveAuthView(
+                    step = authStep,
+                    error = authError,
+                    onSaveApi = { id, hash -> repository.saveApiCredentials(id, hash) },
+                    onSubmitPhone = { repository.submitPhoneNumber(it) },
+                    onSubmitCode = { repository.submitAuthCode(it) },
+                    onSubmitPassword = { repository.submitTwoFactorPassword(it) },
+                    onResetApi = { repository.clearApiCredentials() },
+                    showResetApi = !repository.hasBuiltInApiCredentials,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             Column(
                 modifier = Modifier
@@ -386,6 +487,10 @@ internal fun TelegramDriveScreen(
                     .statusBarsPadding()
                     .padding(top = 72.dp)
             ) {
+                // Solid Explorer-style horizontal tab strip (when embedded as a File Explorer tab)
+                topTabStrip?.invoke()
+
+                // Breadcrumbs inside folders
                 if (activeTab == TelegramDriveTab.DRIVE && navStack.size > 1) {
                     Row(
                         modifier = Modifier
@@ -410,6 +515,142 @@ internal fun TelegramDriveScreen(
                                 }
                             )
                         }
+                    }
+                }
+
+                // Category Choice Pill Row (Emre choice pill row design)
+                if (activeTab == TelegramDriveTab.DRIVE) {
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramFileFilter.entries.map { it.label },
+                        selectedOption = fileFilter.label,
+                        labelFor = { it },
+                        onSelect = { label ->
+                            val chosen = TelegramFileFilter.entries.firstOrNull { it.label == label }
+                                ?: TelegramFileFilter.ALL
+                            fileFilter = chosen
+                            repository.secureStore.saveString("tg_file_filter", chosen.name)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    )
+
+                    // Quick Action Strip at Root (Vault / Link Chat / Backup)
+                    if (navStack.size == 1 && searchQuery.isBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MonochromePill(
+                                label = if (isVaultUnlocked) "Vault (Unlocked)" else "Vault",
+                                selected = isVaultUnlocked,
+                                onClick = { openPrivateVault() }
+                            )
+                            if (isVaultUnlocked) {
+                                MonochromePill(
+                                    label = "Lock",
+                                    selected = false,
+                                    onClick = {
+                                        repository.lockVault()
+                                        onMessage("Vault locked")
+                                    }
+                                )
+                            }
+                            MonochromePill(
+                                label = "Link Chat",
+                                selected = false,
+                                onClick = { showLinkChatsSheet = true }
+                            )
+                            MonochromePill(
+                                label = "Backup Phone",
+                                selected = false,
+                                onClick = {
+                                    repository.triggerFullPhoneBackup()
+                                    onMessage("Whole-phone backup queued")
+                                }
+                            )
+                        }
+                    }
+
+                    // Cross-Tab Paste Banner: Local File Explorer -> Telegram Drive
+                    if (localClipboard != null && localClipboard.sourcePaths.isNotEmpty()) {
+                        CrossTabPasteBanner(
+                            title = if (localClipboard.operation == ClipboardOperation.MOVE) {
+                                "Move ${localClipboard.sourcePaths.size} local item(s) to ${currentNode.title}"
+                            } else {
+                                "Paste ${localClipboard.sourcePaths.size} local item(s) to ${currentNode.title}"
+                            },
+                            onPaste = {
+                                val paths = localClipboard.sourcePaths
+                                val isMove = localClipboard.operation == ClipboardOperation.MOVE
+                                onClearLocalClipboard?.invoke()
+                                scope.launch(Dispatchers.IO) {
+                                    var queued = 0
+                                    paths.forEach { path ->
+                                        val f = File(path)
+                                        if (f.isDirectory) {
+                                            repository.uploadLocalFolder(
+                                                folderPath = f.absolutePath,
+                                                targetChatId = currentNode.chatId,
+                                                targetVirtualParentId = currentNode.virtualParentId,
+                                                deleteAfterUpload = isMove,
+                                                onStatus = { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
+                                            )
+                                            queued++
+                                        } else if (f.isFile) {
+                                            repository.uploadFile(
+                                                filePath = f.absolutePath,
+                                                originalFileName = f.name,
+                                                chatId = currentNode.chatId,
+                                                virtualFolderId = currentNode.virtualParentId.takeIf { it != "0" },
+                                                deleteSourceAfter = isMove,
+                                                onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } }
+                                            )
+                                            queued++
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        onMessage("Uploading $queued item(s) to ${currentNode.title}")
+                                    }
+                                }
+                            },
+                            onCancel = { onClearLocalClipboard?.invoke() }
+                        )
+                    }
+
+                    // Cross-Tab Paste Banner: Telegram Drive -> Telegram Drive folder
+                    val activeCloudClip = cloudClipboard
+                    if (activeCloudClip != null && activeCloudClip.files.isNotEmpty()) {
+                        CrossTabPasteBanner(
+                            title = if (activeCloudClip.isCut) {
+                                "Move ${activeCloudClip.files.size} cloud item(s) to ${currentNode.title}"
+                            } else {
+                                "Copy ${activeCloudClip.files.size} cloud item(s) to ${currentNode.title}"
+                            },
+                            onPaste = {
+                                val targetChat = currentNode.chatId ?: savedChatId
+                                val targetVirtual = currentNode.virtualParentId
+                                if (activeCloudClip.isCut) {
+                                    repository.moveDriveFiles(
+                                        files = activeCloudClip.files,
+                                        targetChatId = targetChat,
+                                        targetVirtualFolderId = targetVirtual
+                                    ) { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
+                                } else {
+                                    repository.copyItemsToFolder(
+                                        files = activeCloudClip.files,
+                                        destChatId = targetChat,
+                                        destVirtualParentId = targetVirtual
+                                    ) { count -> scope.launch(Dispatchers.Main) { onMessage("Copied $count item(s)") } }
+                                }
+                                TelegramCloudClipboard.clear()
+                            },
+                            onCancel = { TelegramCloudClipboard.clear() }
+                        )
                     }
                 }
 
@@ -438,34 +679,20 @@ internal fun TelegramDriveScreen(
                                         key = { "${it.parentChatId}_${it.id}" },
                                         contentType = { if (it is TelegramDriveItem.Folder) "folder" else "file" }
                                     ) { item ->
-                                        DriveGridCard(
+                                        val stats = if (item is TelegramDriveItem.Folder) {
+                                            val key = if (item.isVirtual) item.virtualId?.let { "vf:$it" } else "chat:${item.telegramChatId}"
+                                            key?.let { folderStatsMap[it] }
+                                        } else null
+                                        TelegramDriveGridCard(
                                             item = item,
-                                            selected = item.id in selectedIds,
+                                            isSelected = item.id in selectedIds,
+                                            folderStats = stats,
                                             onClick = {
                                                 if (selectedIds.isNotEmpty()) {
                                                     selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
                                                 } else {
                                                     when (item) {
-                                                        is TelegramDriveItem.Folder -> {
-                                                            if (item.isVirtual) {
-                                                                navStack.add(
-                                                                    FolderNavNode(
-                                                                        chatId = currentNode.chatId,
-                                                                        virtualParentId = item.virtualId ?: "0",
-                                                                        title = item.name
-                                                                    )
-                                                                )
-                                                            } else {
-                                                                navStack.add(
-                                                                    FolderNavNode(
-                                                                        chatId = item.telegramChatId,
-                                                                        virtualParentId = "0",
-                                                                        title = item.name
-                                                                    )
-                                                                )
-                                                                repository.fetchFiles(item.telegramChatId)
-                                                            }
-                                                        }
+                                                        is TelegramDriveItem.Folder -> navigateIntoFolder(item)
                                                         is TelegramDriveItem.File -> openCloudFileInEmre(item)
                                                     }
                                                 }
@@ -488,8 +715,13 @@ internal fun TelegramDriveScreen(
                                         key = { "${it.parentChatId}_${it.id}" },
                                         contentType = { if (it is TelegramDriveItem.Folder) "folder" else "file" }
                                     ) { item ->
+                                        val stats = if (item is TelegramDriveItem.Folder) {
+                                            val key = if (item.isVirtual) item.virtualId?.let { "vf:$it" } else "chat:${item.telegramChatId}"
+                                            key?.let { folderStatsMap[it] }
+                                        } else null
                                         DriveItemRow(
                                             item = item,
+                                            folderStats = stats,
                                             compact = viewMode == TelegramViewMode.COMPACT,
                                             selected = item.id in selectedIds,
                                             onClick = {
@@ -501,26 +733,7 @@ internal fun TelegramDriveScreen(
                                                     }
                                                 } else {
                                                     when (item) {
-                                                        is TelegramDriveItem.Folder -> {
-                                                            if (item.isVirtual && item.virtualId != null) {
-                                                                navStack.add(
-                                                                    FolderNavNode(
-                                                                        chatId = currentNode.chatId,
-                                                                        virtualParentId = item.virtualId,
-                                                                        title = item.name
-                                                                    )
-                                                                )
-                                                            } else {
-                                                                navStack.add(
-                                                                    FolderNavNode(
-                                                                        chatId = item.telegramChatId,
-                                                                        virtualParentId = "0",
-                                                                        title = item.name
-                                                                    )
-                                                                )
-                                                                repository.fetchFiles(item.telegramChatId)
-                                                            }
-                                                        }
+                                                        is TelegramDriveItem.Folder -> navigateIntoFolder(item)
                                                         is TelegramDriveItem.File -> openCloudFileInEmre(item)
                                                     }
                                                 }
@@ -545,7 +758,25 @@ internal fun TelegramDriveScreen(
                                                 }
                                             },
                                             onToggleStar = { repository.toggleStarred(item) },
+                                            onCopyClipboard = if (item is TelegramDriveItem.File) {
+                                                {
+                                                    TelegramCloudClipboard.set(isCut = false, files = listOf(item))
+                                                    onMessage("Copied ${item.name} — switch tab or folder to paste")
+                                                }
+                                            } else null,
+                                            onCutClipboard = if (item is TelegramDriveItem.File) {
+                                                {
+                                                    TelegramCloudClipboard.set(isCut = true, files = listOf(item))
+                                                    onMessage("Cut ${item.name} — switch tab or folder to paste")
+                                                }
+                                            } else null,
+                                            onCopyToFolder = if (item is TelegramDriveItem.File) { { copyTargets = listOf(item) } } else null,
                                             onMove = if (item is TelegramDriveItem.File) { { moveTargets = listOf(item) } } else null,
+                                            onFolderColor = if (item is TelegramDriveItem.Folder) { { colorTargetFolder = item } } else null,
+                                            onInspectZip = if (item is TelegramDriveItem.File && TelegramDriveFileUtils.isZipArchive(item.name, item.mimeType)) {
+                                                { inspectZipCloudFile(item) }
+                                            } else null,
+                                            onProperties = if (item is TelegramDriveItem.File) { { propertiesTarget = item } } else null,
                                             onRename = { renameTarget = item },
                                             onShare = {
                                                 when (item) {
@@ -577,74 +808,12 @@ internal fun TelegramDriveScreen(
                     }
 
                     TelegramDriveTab.MEDIA -> {
-                        val mediaFiles = remember(allFiles) { allFiles.filter { it.isMedia } }
-                        if (mediaFiles.isEmpty()) {
-                            EmptyCenterNotice("No photos or videos synced")
-                        } else {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(gridColumns),
-                                flingBehavior = flingBehavior,
-                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 112.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(mediaFiles, key = { "${it.parentChatId}_${it.id}" }, contentType = { "media" }) { file ->
-                                    Surface(
-                                        onClick = { openCloudFileInEmre(file) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        modifier = Modifier.aspectRatio(1f)
-                                    ) {
-                                        Box(Modifier.fillMaxSize()) {
-                                            val previewSource = file.thumbnailPath ?: file.localPath
-                                            if (!previewSource.isNullOrEmpty()) {
-                                                val imgReq = remember(previewSource) {
-                                                    ImageRequest.Builder(context)
-                                                        .data(File(previewSource))
-                                                        .size(256)
-                                                        .crossfade(120)
-                                                        .build()
-                                                }
-                                                AsyncImage(
-                                                    model = imgReq,
-                                                    contentDescription = file.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                Icon(
-                                                    imageVector = if (file.isVideo) Icons.Outlined.Videocam else Icons.Outlined.Image,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier
-                                                        .align(Alignment.Center)
-                                                        .size(28.dp)
-                                                )
-                                            }
-                                            if (file.isVideo || file.isEncrypted) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.75f),
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .padding(6.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (file.isEncrypted) Icons.Outlined.Lock else Icons.Outlined.Videocam,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
-                                                        modifier = Modifier
-                                                            .padding(4.dp)
-                                                            .size(14.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        TelegramMediaTimelineView(
+                            allFiles = allFiles,
+                            gridColumns = gridColumns,
+                            onOpenFile = { openCloudFileInEmre(it) },
+                            onLongPressFile = { propertiesTarget = it }
+                        )
                     }
 
                     TelegramDriveTab.STARRED -> {
@@ -653,6 +822,7 @@ internal fun TelegramDriveScreen(
                         } else {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
+                                flingBehavior = flingBehavior,
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -665,13 +835,7 @@ internal fun TelegramDriveScreen(
                                                 openCloudFileInEmre(item)
                                             } else if (item is TelegramDriveItem.Folder) {
                                                 activeTab = TelegramDriveTab.DRIVE
-                                                navStack.add(
-                                                    FolderNavNode(
-                                                        chatId = if (item.isVirtual) currentNode.chatId else item.telegramChatId,
-                                                        virtualParentId = if (item.isVirtual) item.virtualId ?: "0" else "0",
-                                                        title = item.name
-                                                    )
-                                                )
+                                                navigateIntoFolder(item)
                                             }
                                         },
                                         onLongClick = {},
@@ -686,7 +850,20 @@ internal fun TelegramDriveScreen(
                                             }
                                         },
                                         onToggleStar = { repository.toggleStarred(item) },
+                                        onCopyClipboard = if (item is TelegramDriveItem.File) {
+                                            {
+                                                TelegramCloudClipboard.set(isCut = false, files = listOf(item))
+                                                onMessage("Copied ${item.name}")
+                                            }
+                                        } else null,
+                                        onCutClipboard = if (item is TelegramDriveItem.File) {
+                                            {
+                                                TelegramCloudClipboard.set(isCut = true, files = listOf(item))
+                                                onMessage("Cut ${item.name}")
+                                            }
+                                        } else null,
                                         onMove = if (item is TelegramDriveItem.File) { { moveTargets = listOf(item) } } else null,
+                                        onProperties = if (item is TelegramDriveItem.File) { { propertiesTarget = item } } else null,
                                         onRename = { renameTarget = item },
                                         onShare = { if (item is TelegramDriveItem.File) shareTarget = item },
                                         onDelete = { deleteConfirmItems = listOf(item) }
@@ -696,65 +873,20 @@ internal fun TelegramDriveScreen(
                         }
                     }
 
-                    TelegramDriveTab.TRANSFERS -> {
-                        val list = transfersMap.values.sortedByDescending { it.createdAt }
-                        val hasFailed = list.any { TelegramTransferStatus.isFailed(it.status) }
-                        Column(Modifier.fillMaxSize()) {
-                            if (list.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                                ) {
-                                    if (hasFailed) {
-                                        MonochromePill(
-                                            label = "Retry Failed",
-                                            selected = false,
-                                            onClick = {
-                                                val retried = transferRepo.retryAllFailed()
-                                                onMessage(
-                                                    if (retried > 0) "Retrying $retried transfer(s)"
-                                                    else "No retryable transfers"
-                                                )
-                                            }
-                                        )
-                                    }
-                                    MonochromePill(
-                                        label = "Clear Completed",
-                                        selected = false,
-                                        onClick = { transferRepo.clearCompleted() }
-                                    )
-                                }
-                            }
-                            if (list.isEmpty()) {
-                                EmptyCenterNotice("No transfers")
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(list, key = { it.remoteUniqueId }) { transfer ->
-                                        TransferItemCard(
-                                            transfer = transfer,
-                                            onPause = { transferRepo.pauseTransfer(transfer.remoteUniqueId) },
-                                            onResume = {
-                                                if (!transferRepo.resumeTransfer(transfer.remoteUniqueId)) {
-                                                    onMessage("Cannot resume this transfer")
-                                                }
-                                            },
-                                            onRetry = {
-                                                if (!transferRepo.retryTransfer(transfer.remoteUniqueId)) {
-                                                    onMessage("Cannot retry this transfer")
-                                                }
-                                            },
-                                            onCancel = { transferRepo.cancelTransfer(transfer.remoteUniqueId) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    TelegramDriveTab.STORAGE -> {
+                        TelegramStorageTabView(
+                            repository = repository,
+                            transferRepository = transferRepo,
+                            transfers = transfersMap.values.sortedByDescending { it.createdAt },
+                            onJumpToCategory = { filter ->
+                                fileFilter = filter
+                                repository.secureStore.saveString("tg_file_filter", filter.name)
+                                activeTab = TelegramDriveTab.DRIVE
+                            },
+                            onOpenFile = { openCloudFileInEmre(it) },
+                            onPickBackupFolder = { backupFolderLauncher.launch(null) },
+                            onMessage = onMessage
+                        )
                     }
 
                     TelegramDriveTab.SETTINGS -> {
@@ -796,6 +928,19 @@ internal fun TelegramDriveScreen(
                     else -> onBack()
                 }
             },
+            onSelectAll = {
+                selectedIds = if (selectedIds.size == visibleItems.size) {
+                    emptySet()
+                } else {
+                    visibleItems.map { it.id }.toSet()
+                }
+            },
+            onStarSelected = {
+                val chosen = items.filter { it.id in selectedIds }
+                chosen.forEach { repository.toggleStarred(it) }
+                selectedIds = emptySet()
+                onMessage("Updated starred status for ${chosen.size} item(s)")
+            },
             onMoveSelected = {
                 moveTargets = items.filterIsInstance<TelegramDriveItem.File>().filter { it.id in selectedIds }
             },
@@ -804,6 +949,8 @@ internal fun TelegramDriveScreen(
             },
             onOpenViewOptions = { showViewOptionsSheet = true },
             onSync = { repository.fetchFiles(currentNode.chatId) },
+            explorerTabCount = explorerTabCount,
+            onOpenExplorerTabs = onOpenExplorerTabs,
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
@@ -835,6 +982,22 @@ internal fun TelegramDriveScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Upload folder") },
+                            onClick = {
+                                showCreateMenu = false
+                                uploadFolderMode = "folder"
+                                uploadFolderLauncher.launch(null)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Compress folder & upload ZIP") },
+                            onClick = {
+                                showCreateMenu = false
+                                uploadFolderMode = "zip"
+                                uploadFolderLauncher.launch(null)
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("New virtual folder") },
                             onClick = {
                                 showCreateMenu = false
@@ -855,6 +1018,52 @@ internal fun TelegramDriveScreen(
                                 createFolderMode = "secure"
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text("Link existing Telegram chat") },
+                            onClick = {
+                                showCreateMenu = false
+                                showLinkChatsSheet = true
+                            }
+                        )
+                    }
+                }
+            } else if (activeTab == TelegramDriveTab.DRIVE && selectedIds.isNotEmpty()) {
+                val selectedFiles = items.filterIsInstance<TelegramDriveItem.File>().filter { it.id in selectedIds }
+                if (selectedFiles.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 94.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    TelegramCloudClipboard.set(isCut = false, files = selectedFiles)
+                                    selectedIds = emptySet()
+                                    onMessage("Copied ${selectedFiles.size} cloud item(s) — switch tab or folder to paste")
+                                }
+                            ) {
+                                Text("Copy", color = MaterialTheme.colorScheme.inverseOnSurface)
+                            }
+                            TextButton(
+                                onClick = {
+                                    TelegramCloudClipboard.set(isCut = true, files = selectedFiles)
+                                    selectedIds = emptySet()
+                                    onMessage("Cut ${selectedFiles.size} cloud item(s) — switch tab or folder to paste")
+                                }
+                            ) {
+                                Text("Cut", color = MaterialTheme.colorScheme.inverseOnSurface)
+                            }
+                        }
                     }
                 }
             }
@@ -868,6 +1077,7 @@ internal fun TelegramDriveScreen(
         }
     }
 
+    // ---- Sheets & Dialogs ----
     if (showViewOptionsSheet) {
         TelegramViewOptionsBottomSheet(
             viewMode = viewMode,
@@ -894,7 +1104,130 @@ internal fun TelegramDriveScreen(
         )
     }
 
-    // ---- Dialogs ----
+    if (showLinkChatsSheet) {
+        TelegramLinkChatsSheet(
+            repository = repository,
+            onDismiss = { showLinkChatsSheet = false },
+            onMessage = onMessage
+        )
+    }
+
+    colorTargetFolder?.let { folder ->
+        TelegramFolderColorSheet(
+            folder = folder,
+            onSelectColor = { chosen ->
+                repository.setFolderColor(folder, chosen.key)
+                colorTargetFolder = null
+                onMessage("Folder color set to ${chosen.label}")
+            },
+            onDismiss = { colorTargetFolder = null }
+        )
+    }
+
+    propertiesTarget?.let { file ->
+        TelegramFilePropertiesSheet(
+            file = file,
+            onOpen = {
+                propertiesTarget = null
+                openCloudFileInEmre(file)
+            },
+            onDownload = {
+                propertiesTarget = null
+                repository.saveFileToDownloads(file) { res ->
+                    scope.launch(Dispatchers.Main) {
+                        res.onSuccess { onMessage("Saved to $it") }
+                            .onFailure { onMessage(it.message ?: "Download failed") }
+                    }
+                }
+            },
+            onInspectZip = if (TelegramDriveFileUtils.isZipArchive(file.name, file.mimeType)) {
+                {
+                    propertiesTarget = null
+                    inspectZipCloudFile(file)
+                }
+            } else null,
+            onCopyToFolder = {
+                propertiesTarget = null
+                copyTargets = listOf(file)
+            },
+            onMove = {
+                propertiesTarget = null
+                moveTargets = listOf(file)
+            },
+            onRename = {
+                propertiesTarget = null
+                renameTarget = file
+            },
+            onShare = {
+                propertiesTarget = null
+                shareTarget = file
+            },
+            onToggleStar = {
+                repository.toggleStarred(file)
+                propertiesTarget = null
+            },
+            onDelete = {
+                propertiesTarget = null
+                deleteConfirmItems = listOf(file)
+            },
+            onDismiss = { propertiesTarget = null }
+        )
+    }
+
+    zipInspectTarget?.let { (zipFile, displayName) ->
+        TelegramZipInspectorSheet(
+            zipFile = zipFile,
+            displayName = displayName,
+            onDismiss = { zipInspectTarget = null },
+            onMessage = onMessage
+        )
+    }
+
+    if (showVaultUnlockDialog) {
+        TelegramVaultUnlockDialog(
+            masterPassword = repository.masterPassword,
+            sessionVault = repository.sessionVault,
+            onUnlocked = {
+                showVaultUnlockDialog = false
+                onMessage("Vault unlocked")
+                val targetFolder = pendingSecureFolder
+                val openVault = pendingVaultOpen
+                pendingSecureFolder = null
+                pendingVaultOpen = false
+                if (targetFolder != null) {
+                    if (targetFolder.isVirtual) {
+                        navStack.add(
+                            FolderNavNode(
+                                chatId = currentNode.chatId,
+                                virtualParentId = targetFolder.virtualId ?: "0",
+                                title = targetFolder.name
+                            )
+                        )
+                    } else {
+                        navStack.add(
+                            FolderNavNode(
+                                chatId = targetFolder.telegramChatId,
+                                virtualParentId = "0",
+                                title = targetFolder.name
+                            )
+                        )
+                        repository.fetchFiles(targetFolder.telegramChatId)
+                    }
+                } else if (openVault) {
+                    val vaultFolder = repository.ensureVaultFolder()
+                    activeTab = TelegramDriveTab.DRIVE
+                    while (navStack.size > 1) navStack.removeAt(navStack.lastIndex)
+                    navStack.add(FolderNavNode(chatId = null, virtualParentId = vaultFolder.virtualId ?: "0", title = vaultFolder.name))
+                }
+            },
+            onDismiss = {
+                showVaultUnlockDialog = false
+                pendingSecureFolder = null
+                pendingVaultOpen = false
+            }
+        )
+    }
+
     createFolderMode?.let { mode ->
         var folderName by remember(mode) { mutableStateOf("") }
         val title = when (mode) {
@@ -1041,7 +1374,7 @@ internal fun TelegramDriveScreen(
 
     moveTargets?.let { filesToMove ->
         MoveToFolderDialog(
-            fileCount = filesToMove.size,
+            title = if (filesToMove.size == 1) "Move File" else "Move ${filesToMove.size} Files",
             savedChatId = savedChatId,
             folders = allFolders,
             onDismiss = { moveTargets = null },
@@ -1058,11 +1391,69 @@ internal fun TelegramDriveScreen(
             }
         )
     }
+
+    copyTargets?.let { filesToCopy ->
+        MoveToFolderDialog(
+            title = if (filesToCopy.size == 1) "Copy File" else "Copy ${filesToCopy.size} Files",
+            savedChatId = savedChatId,
+            folders = allFolders,
+            onDismiss = { copyTargets = null },
+            onSelectDestination = { targetChatId, targetVirtualId ->
+                repository.copyItemsToFolder(
+                    files = filesToCopy,
+                    destChatId = targetChatId,
+                    destVirtualParentId = targetVirtualId
+                ) { count ->
+                    scope.launch(Dispatchers.Main) { onMessage("Copied $count item(s)") }
+                }
+                selectedIds = emptySet()
+                copyTargets = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun CrossTabPasteBanner(
+    title: String,
+    onPaste: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier
+                    .weight(1f)
+                    .basicMarquee(iterations = Int.MAX_VALUE)
+            )
+            MonochromePill(label = "Paste", selected = true, onClick = onPaste)
+            IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
+            }
+        }
+    }
 }
 
 @Composable
 private fun MoveToFolderDialog(
-    fileCount: Int,
+    title: String,
     savedChatId: Long,
     folders: List<TelegramDriveItem.Folder>,
     onDismiss: () -> Unit,
@@ -1074,9 +1465,7 @@ private fun MoveToFolderDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = {
-            Text(if (fileCount == 1) "Move File" else "Move $fileCount Files")
-        },
+        title = { Text(title) },
         text = {
             LazyColumn(
                 modifier = Modifier
@@ -1192,13 +1581,20 @@ private fun MoveDestinationRow(
 @Composable
 private fun DriveItemRow(
     item: TelegramDriveItem,
+    folderStats: TelegramFolderStats? = null,
     selected: Boolean,
     compact: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onDownload: () -> Unit,
     onToggleStar: () -> Unit,
+    onCopyClipboard: (() -> Unit)? = null,
+    onCutClipboard: (() -> Unit)? = null,
+    onCopyToFolder: (() -> Unit)? = null,
     onMove: (() -> Unit)? = null,
+    onFolderColor: (() -> Unit)? = null,
+    onInspectZip: (() -> Unit)? = null,
+    onProperties: (() -> Unit)? = null,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
@@ -1258,15 +1654,15 @@ private fun DriveItemRow(
                 } else {
                     val icon = when (item) {
                         is TelegramDriveItem.Folder -> if (item.isSecure) Icons.Outlined.Lock else Icons.Outlined.Folder
-                        is TelegramDriveItem.File -> when {
-                            item.isImage -> Icons.Outlined.Image
-                            item.isVideo -> Icons.Outlined.Videocam
-                            item.isAudio -> Icons.Outlined.Audiotrack
-                            item.mimeType == "application/pdf" -> Icons.Outlined.PictureAsPdf
-                            else -> Icons.Outlined.Description
-                        }
+                        is TelegramDriveItem.File -> iconForTelegramFile(item)
                     }
-                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+                    val tint = if (item is TelegramDriveItem.Folder && item.colorKey != "default") {
+                        val c = TelegramFolderColor.fromKey(item.colorKey)
+                        if (c.argb != 0L) Color(c.argb) else MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    Icon(icon, contentDescription = null, tint = tint)
                 }
             }
 
@@ -1282,7 +1678,12 @@ private fun DriveItemRow(
                 )
                 val subtitle = when (item) {
                     is TelegramDriveItem.Folder -> buildString {
-                        append(if (item.isVirtual) "Virtual folder" else "Channel folder")
+                        if (folderStats != null && folderStats.itemCount > 0) {
+                            append("${folderStats.itemCount} item${if (folderStats.itemCount == 1) "" else "s"}")
+                            append(" · ${TelegramDriveFileUtils.formatSize(folderStats.totalBytes)}")
+                        } else {
+                            append(if (item.isVirtual) "Virtual folder" else "Channel folder")
+                        }
                         if (item.isSecure) append(" · Encrypted")
                     }
                     is TelegramDriveItem.File -> buildString {
@@ -1315,6 +1716,13 @@ private fun DriveItemRow(
                     Icon(Icons.Outlined.MoreVert, contentDescription = "More")
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    if (onInspectZip != null) {
+                        DropdownMenuItem(
+                            text = { Text("Inspect archive") },
+                            leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                            onClick = { menuExpanded = false; onInspectZip() }
+                        )
+                    }
                     DropdownMenuItem(
                         text = { Text("Save to Downloads") },
                         onClick = { menuExpanded = false; onDownload() }
@@ -1323,11 +1731,45 @@ private fun DriveItemRow(
                         text = { Text(if (item.isStarred) "Unstar" else "Star") },
                         onClick = { menuExpanded = false; onToggleStar() }
                     )
+                    if (onCopyClipboard != null) {
+                        DropdownMenuItem(
+                            text = { Text("Copy") },
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                            onClick = { menuExpanded = false; onCopyClipboard() }
+                        )
+                    }
+                    if (onCutClipboard != null) {
+                        DropdownMenuItem(
+                            text = { Text("Cut") },
+                            leadingIcon = { Icon(Icons.Outlined.DriveFileMove, contentDescription = null) },
+                            onClick = { menuExpanded = false; onCutClipboard() }
+                        )
+                    }
+                    if (onCopyToFolder != null) {
+                        DropdownMenuItem(
+                            text = { Text("Copy to folder…") },
+                            leadingIcon = { Icon(Icons.Outlined.FolderCopy, contentDescription = null) },
+                            onClick = { menuExpanded = false; onCopyToFolder() }
+                        )
+                    }
                     if (onMove != null) {
                         DropdownMenuItem(
                             text = { Text("Move to…") },
                             leadingIcon = { Icon(Icons.Outlined.DriveFileMove, contentDescription = null) },
                             onClick = { menuExpanded = false; onMove() }
+                        )
+                    }
+                    if (onFolderColor != null) {
+                        DropdownMenuItem(
+                            text = { Text("Folder color") },
+                            onClick = { menuExpanded = false; onFolderColor() }
+                        )
+                    }
+                    if (onProperties != null) {
+                        DropdownMenuItem(
+                            text = { Text("Properties") },
+                            leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                            onClick = { menuExpanded = false; onProperties() }
                         )
                     }
                     DropdownMenuItem(
@@ -1344,91 +1786,6 @@ private fun DriveItemRow(
                         onClick = { menuExpanded = false; onDelete() }
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TransferItemCard(
-    transfer: TelegramTransferInfo,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onRetry: () -> Unit,
-    onCancel: () -> Unit
-) {
-    val isTerminal = TelegramTransferStatus.isTerminal(transfer.status)
-    val isPaused = TelegramTransferStatus.isPaused(transfer.status)
-    val isFailed = TelegramTransferStatus.isFailed(transfer.status)
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = transfer.fileName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .weight(1f)
-                        .basicMarquee(iterations = Int.MAX_VALUE)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (!isTerminal && !isPaused) {
-                        IconButton(onClick = onPause, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Outlined.Pause, contentDescription = "Pause", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (isPaused) {
-                        IconButton(onClick = onResume, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Outlined.PlayArrow, contentDescription = "Resume", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (isFailed) {
-                        IconButton(onClick = onRetry, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Retry", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (!isTerminal) {
-                        IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Cancel", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = transfer.status,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "${(transfer.progress * 100).toInt()}% · ${TelegramDriveFileUtils.formatSize(transfer.totalSize)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (!TelegramTransferStatus.isTerminal(transfer.status)) {
-                LinearProgressIndicator(
-                    progress = { transfer.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                )
             }
         }
     }

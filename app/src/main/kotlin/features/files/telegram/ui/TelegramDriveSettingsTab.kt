@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.amresalehin.emre.core.ui.EmreTextField
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +75,7 @@ internal fun TelegramDriveSettingsTab(
 
     val autoBackupEnabled by repository.autoBackupEnabled.collectAsState()
     val backupWifiOnly by repository.backupWifiOnly.collectAsState()
+    val freeUpAfterUpload by repository.freeUpSpaceAfterUpload.collectAsState()
     val backupFolders by repository.backupFolders.collectAsState()
     val lastBackupTime by repository.lastBackupTime.collectAsState()
     val backupDestinationChatId by repository.backupDestinationChatId.collectAsState()
@@ -238,6 +240,18 @@ internal fun TelegramDriveSettingsTab(
                     )
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Free up space after upload", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = freeUpAfterUpload,
+                        onCheckedChange = { repository.setFreeUpSpaceAfterUpload(it) }
+                    )
+                }
+
                 Spacer(Modifier.height(6.dp))
                 val destName = remember(backupDestinationChatId, channelFolders) {
                     if (backupDestinationChatId == 0L) {
@@ -307,11 +321,14 @@ internal fun TelegramDriveSettingsTab(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     MonochromePill(label = "Add Folder", selected = false, onClick = onPickBackupFolder)
                     MonochromePill(
                         label = "Backup Now",
-                        selected = true,
+                        selected = false,
                         onClick = {
                             if (backupFolders.isEmpty()) {
                                 onMessage("Add at least one folder first")
@@ -319,6 +336,14 @@ internal fun TelegramDriveSettingsTab(
                                 repository.triggerManualBackup()
                                 onMessage("Backup started")
                             }
+                        }
+                    )
+                    MonochromePill(
+                        label = "Backup Whole Phone",
+                        selected = true,
+                        onClick = {
+                            repository.triggerFullPhoneBackup()
+                            onMessage("Whole-phone backup queued")
                         }
                     )
                 }
@@ -408,34 +433,36 @@ internal fun TelegramDriveSettingsTab(
                 Spacer(Modifier.height(8.dp))
                 Text("Size limit", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TelegramDriveRepository.CACHE_SIZE_OPTIONS.forEach { (bytes, label) ->
-                        MonochromePill(
-                            label = label,
-                            selected = cacheSizeLimit == bytes,
-                            onClick = { repository.setCacheSizeLimit(bytes) }
-                        )
-                    }
-                }
+                val currentSizeLabel = TelegramDriveRepository.CACHE_SIZE_OPTIONS
+                    .firstOrNull { it.first == cacheSizeLimit }?.second
+                    ?: TelegramDriveRepository.CACHE_SIZE_OPTIONS.first().second
+                FileToolScrollableChoicePillRow(
+                    options = TelegramDriveRepository.CACHE_SIZE_OPTIONS.map { it.second },
+                    selectedOption = currentSizeLabel,
+                    labelFor = { it },
+                    onSelect = { label ->
+                        TelegramDriveRepository.CACHE_SIZE_OPTIONS.firstOrNull { it.second == label }
+                            ?.let { repository.setCacheSizeLimit(it.first) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(Modifier.height(10.dp))
                 Text("Retention", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TelegramDriveRepository.CACHE_AGE_OPTIONS.forEach { (secs, label) ->
-                        MonochromePill(
-                            label = label,
-                            selected = cacheAgeLimit == secs,
-                            onClick = { repository.setCacheAgeLimit(secs) }
-                        )
-                    }
-                }
+                val currentAgeLabel = TelegramDriveRepository.CACHE_AGE_OPTIONS
+                    .firstOrNull { it.first == cacheAgeLimit }?.second
+                    ?: TelegramDriveRepository.CACHE_AGE_OPTIONS.first().second
+                FileToolScrollableChoicePillRow(
+                    options = TelegramDriveRepository.CACHE_AGE_OPTIONS.map { it.second },
+                    selectedOption = currentAgeLabel,
+                    labelFor = { it },
+                    onSelect = { label ->
+                        TelegramDriveRepository.CACHE_AGE_OPTIONS.firstOrNull { it.second == label }
+                            ?.let { repository.setCacheAgeLimit(it.first) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(Modifier.height(12.dp))
                 FlowRow(

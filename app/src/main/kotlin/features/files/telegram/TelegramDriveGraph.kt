@@ -1,6 +1,27 @@
 package com.amresalehin.emre.files.telegram
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class TelegramCloudClipboardPayload(
+    val isCut: Boolean,
+    val files: List<TelegramDriveItem.File>
+)
+
+object TelegramCloudClipboard {
+    private val _payload = MutableStateFlow<TelegramCloudClipboardPayload?>(null)
+    val payload: StateFlow<TelegramCloudClipboardPayload?> = _payload.asStateFlow()
+
+    fun set(files: List<TelegramDriveItem.File>, isCut: Boolean) {
+        _payload.value = if (files.isEmpty()) null else TelegramCloudClipboardPayload(isCut, files)
+    }
+
+    fun clear() {
+        _payload.value = null
+    }
+}
 
 /**
  * Lightweight, thread-safe dependency container for Emre Telegram Drive.

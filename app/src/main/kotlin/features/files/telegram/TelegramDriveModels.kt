@@ -51,9 +51,73 @@ sealed class TelegramDriveItem {
         val isVirtual: Boolean = false,
         val virtualId: String? = null,
         val virtualParentId: String = "0",
-        val isSecure: Boolean = false
+        val isSecure: Boolean = false,
+        val colorKey: String? = null
     ) : TelegramDriveItem()
 }
+
+enum class TelegramFolderColor(val key: String, val label: String, val argb: Long) {
+    DEFAULT("default", "Default", 0xFF6B7280L),
+    COBALT("cobalt", "Cobalt", 0xFF2563EBL),
+    EMERALD("emerald", "Emerald", 0xFF059669L),
+    AMBER("amber", "Amber", 0xFFD97706L),
+    ROSE("rose", "Rose", 0xFFE11D48L),
+    VIOLET("violet", "Violet", 0xFF7C3AEDL),
+    TEAL("teal", "Teal", 0xFF0D9488L),
+    SLATE("slate", "Slate", 0xFF475569L);
+
+    companion object {
+        fun fromKey(key: String?): TelegramFolderColor =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: DEFAULT
+    }
+}
+
+enum class TelegramFileCategory(val key: String, val label: String) {
+    PHOTOS("photos", "Photos"),
+    VIDEOS("videos", "Videos"),
+    AUDIO("audio", "Audio"),
+    DOCUMENTS("documents", "Documents"),
+    APKS("apks", "APKs"),
+    ARCHIVES("archives", "Archives"),
+    OTHER("other", "Other")
+}
+
+data class TelegramFolderStats(
+    val itemCount: Int = 0,
+    val totalBytes: Long = 0L
+)
+
+data class TelegramLinkableChat(
+    val chatId: Long,
+    val title: String,
+    val typeLabel: String,
+    val isLinked: Boolean
+)
+
+data class TelegramBackedUpFile(
+    val fileHash: String,
+    val localPath: String,
+    val fileName: String,
+    val fileSize: Long,
+    val chatId: Long,
+    val backedUpAt: Long
+)
+
+data class TelegramDuplicateGroup(
+    val key: String,
+    val displayName: String,
+    val fileSize: Long,
+    val items: List<TelegramDriveItem.File>
+) {
+    val reclaimableBytes: Long get() = fileSize * (items.size - 1).coerceAtLeast(0)
+}
+
+data class TelegramZipEntryInfo(
+    val name: String,
+    val size: Long,
+    val compressedSize: Long,
+    val isDirectory: Boolean
+)
 
 data class TelegramDriveEntity(
     val id: Long,
@@ -77,7 +141,8 @@ data class TelegramDriveEntity(
     val virtualId: String? = null,
     val virtualParentId: String = "0",
     val isSecure: Boolean = false,
-    val isEncrypted: Boolean = false
+    val isEncrypted: Boolean = false,
+    val colorKey: String? = null
 ) {
     fun toDomain(): TelegramDriveItem = if (isFolder) {
         TelegramDriveItem.Folder(
@@ -90,7 +155,8 @@ data class TelegramDriveEntity(
             isVirtual = isVirtual,
             virtualId = virtualId,
             virtualParentId = virtualParentId,
-            isSecure = isSecure
+            isSecure = isSecure,
+            colorKey = colorKey
         )
     } else {
         TelegramDriveItem.File(
@@ -122,7 +188,9 @@ data class TelegramDriveManifest(
     val splitFileMasters: Map<String, SplitFileMaster> = emptyMap(),
     val folderMetadataIds: Map<String, Long> = emptyMap(),
     val fileMetadataIds: Map<String, Long> = emptyMap(),
-    val deletedFolderIds: Map<String, Long> = emptyMap()
+    val deletedFolderIds: Map<String, Long> = emptyMap(),
+    val chatFolderColors: Map<Long, String> = emptyMap(),
+    val linkedChatIds: Set<Long> = emptySet()
 )
 
 data class VirtualFolder(
@@ -131,7 +199,8 @@ data class VirtualFolder(
     val parentId: String = "0",
     val createdAt: Long = System.currentTimeMillis() / 1000L,
     val type: String = "virtual_folder",
-    val isSecure: Boolean = false
+    val isSecure: Boolean = false,
+    val colorKey: String? = null
 )
 
 data class SplitFileMaster(
@@ -269,6 +338,14 @@ object TelegramManifestCodec {
         manifest.deletedFolderIds.forEach { (k, v) -> deletedObj.put(k, v) }
         root.put("deletedFolderIds", deletedObj)
 
+        val colorsObj = JSONObject()
+        manifest.chatFolderColors.forEach { (k, v) -> colorsObj.put(k.toString(), v) }
+        root.put("chatFolderColors", colorsObj)
+
+        val linkedArr = JSONArray()
+        manifest.linkedChatIds.forEach { linkedArr.put(it) }
+        root.put("linkedChatIds", linkedArr)
+
         return root.toString()
     }
 
@@ -339,6 +416,25 @@ object TelegramManifestCodec {
             }
         }
 
+        val chatColors = linkedMapOf<Long, String>()
+        root.optJSONObject("chatFolderColors")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val chatId = key.toLongOrNull() ?: continue
+                val color = obj.optString(key, "").takeIf { it.isNotBlank() } ?: continue
+                chatColors[chatId] = color
+            }
+        }
+
+        val linkedChats = linkedSetOf<Long>()
+        root.optJSONArray("linkedChatIds")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val id = arr.optLong(i)
+                if (id != 0L) linkedChats.add(id)
+            }
+        }
+
         return TelegramDriveManifest(
             version = root.optInt("version", 1),
             updatedAt = root.optLong("updatedAt", System.currentTimeMillis() / 1000L),
@@ -348,7 +444,9 @@ object TelegramManifestCodec {
             splitFileMasters = splitMasters,
             folderMetadataIds = folderMetaIds,
             fileMetadataIds = fileMetaIds,
-            deletedFolderIds = deletedIds
+            deletedFolderIds = deletedIds,
+            chatFolderColors = chatColors,
+            linkedChatIds = linkedChats
         )
     }
 
@@ -412,6 +510,8 @@ object TelegramManifestCodec {
         val mergedSplitMasters = base.splitFileMasters.toMutableMap().apply { putAll(other.splitFileMasters) }
         val mergedFolderMetaIds = base.folderMetadataIds.toMutableMap().apply { putAll(other.folderMetadataIds) }
         val mergedFileMetaIds = base.fileMetadataIds.toMutableMap().apply { putAll(other.fileMetadataIds) }
+        val mergedColors = base.chatFolderColors.toMutableMap().apply { putAll(other.chatFolderColors) }
+        val mergedLinked = base.linkedChatIds.toMutableSet().apply { addAll(other.linkedChatIds) }
 
         return base.copy(
             updatedAt = maxOf(base.updatedAt, other.updatedAt),
@@ -421,7 +521,9 @@ object TelegramManifestCodec {
             splitFileMasters = mergedSplitMasters,
             folderMetadataIds = mergedFolderMetaIds,
             fileMetadataIds = mergedFileMetaIds,
-            deletedFolderIds = mergedDeletedIds
+            deletedFolderIds = mergedDeletedIds,
+            chatFolderColors = mergedColors,
+            linkedChatIds = mergedLinked
         )
     }
 
@@ -432,6 +534,7 @@ object TelegramManifestCodec {
         put("createdAt", vf.createdAt)
         put("type", vf.type)
         put("isSecure", vf.isSecure)
+        if (!vf.colorKey.isNullOrBlank()) put("colorKey", vf.colorKey)
     }
 
     private fun decodeVirtualFolderJson(obj: JSONObject, fallbackId: String = ""): VirtualFolder =
@@ -441,7 +544,8 @@ object TelegramManifestCodec {
             parentId = obj.optString("parentId", "0").ifEmpty { "0" },
             createdAt = obj.optLong("createdAt", System.currentTimeMillis() / 1000L),
             type = obj.optString("type", "virtual_folder"),
-            isSecure = obj.optBoolean("isSecure", false)
+            isSecure = obj.optBoolean("isSecure", false),
+            colorKey = obj.optString("colorKey", "").takeIf { it.isNotBlank() }
         )
 
     private fun encodeSplitMasterJson(master: SplitFileMaster): JSONObject = JSONObject().apply {

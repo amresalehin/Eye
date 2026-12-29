@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
@@ -20,15 +21,10 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-/**
- * WorkManager background auto-backup worker that scans selected local folders
- * (MediaStore + recursive non-media files) and uploads new/modified files to Telegram Drive.
- */
 class TelegramMediaBackupWorker(
     context: Context,
     workerParams: WorkerParameters
@@ -41,13 +37,23 @@ class TelegramMediaBackupWorker(
             val graph = TelegramDriveGraph.get(applicationContext)
             val repo = graph.driveRepository
             val db = graph.database
-            val folders = repo.secureStore.getStringList(TelegramSecureStore.KEY_BACKUP_FOLDERS)
+            val isFullPhone = inputData.getBoolean(EXTRA_FULL_PHONE_BACKUP, false)
+
+            val folders = if (isFullPhone) {
+                TelegramDriveFileUtils.defaultPhoneBackupFolders().map { it.second }.distinct()
+            } else {
+                repo.secureStore.getStringList(TelegramSecureStore.KEY_BACKUP_FOLDERS)
+            }
             if (folders.isEmpty()) return@withContext Result.success()
 
-            val lastBackupTime = inputData.getLong(
-                TelegramSecureStore.KEY_LAST_BACKUP_TIME,
-                repo.secureStore.getLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, 0L)
-            )
+            val lastBackupTime = if (isFullPhone) {
+                0L
+            } else {
+                inputData.getLong(
+                    TelegramSecureStore.KEY_LAST_BACKUP_TIME,
+                    repo.secureStore.getLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, 0L)
+                )
+            }
             val candidates = scanNewFiles(lastBackupTime, folders)
             val pendingFiles = candidates.mapNotNull { file ->
                 val hash = runCatching { TelegramDriveFileUtils.computeQuickFileHash(file) }.getOrNull()
@@ -55,6 +61,10 @@ class TelegramMediaBackupWorker(
                 if (db.isFileBackedUpSync(hash)) null else (file to hash)
             }
             if (pendingFiles.isEmpty()) return@withContext Result.success()
+
+            val destChatId = repo.backupDestinationChatId.value.takeIf { it != 0L }
+            val freeUpAfter = repo.freeUpSpaceAfterUpload.value
+            val extRoot = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
 
             pendingFiles.forEachIndexed { index, (file, fileHash) ->
                 val current = index + 1
@@ -68,16 +78,43 @@ class TelegramMediaBackupWorker(
                     )
                 )
                 runCatching { setForeground(createForegroundInfo(current, total)) }
-                val destChatId = repo.backupDestinationChatId.value.takeIf { it != 0L }
-                repo.uploadFile(file.absolutePath, file.name, chatId = destChatId)
-                db.markFileBackedUp(
-                    fileHash = fileHash,
-                    localPath = file.absolutePath,
-                    fileName = file.name,
-                    fileSize = file.length(),
-                    chatId = destChatId ?: 0L
+
+                val virtualFolderId = if (destChatId == null || destChatId == repo.getSavedMessagesChatId()) {
+                    val segments = buildList {
+                        add("Phone Backup")
+                        val relParent = if (extRoot != null) {
+                            file.parentFile?.relativeToOrNull(extRoot)?.path
+                        } else {
+                            file.parentFile?.name
+                        }
+                        relParent?.split('/', '\\')
+                            ?.filter { it.isNotBlank() && it != "." }
+                            ?.forEach { add(it) }
+                    }
+                    repo.ensureVirtualFolderPath(segments, rootParentId = "0")
+                } else {
+                    null
+                }
+
+                val uploaded = repo.uploadFileAndAwait(
+                    filePath = file.absolutePath,
+                    originalFileName = file.name,
+                    chatId = destChatId,
+                    virtualFolderId = virtualFolderId,
+                    deleteSourceAfter = false
                 )
-                delay(1500L)
+                if (uploaded) {
+                    db.markFileBackedUp(
+                        fileHash = fileHash,
+                        localPath = file.absolutePath,
+                        fileName = file.name,
+                        fileSize = file.length(),
+                        chatId = destChatId ?: repo.getSavedMessagesChatId()
+                    )
+                    if (freeUpAfter) {
+                        runCatching { file.delete() }
+                    }
+                }
             }
 
             repo.recordBackupCompleted(System.currentTimeMillis())
@@ -124,7 +161,6 @@ class TelegramMediaBackupWorker(
     private fun scanNewFiles(sinceTimestamp: Long, folders: List<String>): List<File> {
         val found = linkedMapOf<String, File>()
 
-        // 1. Fast MediaStore scan for gallery/media folders
         @Suppress("DEPRECATION")
         val projection = arrayOf(MediaStore.MediaColumns.DATA)
         val selection = "${MediaStore.MediaColumns.DATE_MODIFIED} > ?"
@@ -152,7 +188,6 @@ class TelegramMediaBackupWorker(
             }
         }
 
-        // 2. Recursive filesystem scan for non-media documents & nested directories
         folders.forEach { folderPath ->
             val root = File(folderPath)
             if (root.exists() && root.isDirectory) {
@@ -169,7 +204,7 @@ class TelegramMediaBackupWorker(
             if (child.name.startsWith(".")) continue
             if (child.isDirectory) {
                 scanRecursive(child, sinceTimestamp, out)
-            } else if (child.isFile && child.lastModified() > sinceTimestamp) {
+            } else if (child.isFile && (sinceTimestamp <= 0L || child.lastModified() > sinceTimestamp)) {
                 out[child.absolutePath] = child
             }
         }
@@ -178,12 +213,14 @@ class TelegramMediaBackupWorker(
     companion object {
         private const val NOTIFICATION_ID = 4102
         private const val CHANNEL_ID = "emre_telegram_backup"
+        const val EXTRA_FULL_PHONE_BACKUP = "full_phone_backup"
     }
 }
 
 object TelegramBackupScheduler {
     private const val PERIODIC_WORK_NAME = "emre_telegram_media_backup"
     private const val MANUAL_WORK_NAME = "emre_telegram_manual_backup"
+    private const val FULL_PHONE_WORK_NAME = "emre_telegram_full_phone_backup"
 
     fun schedulePeriodicBackup(context: Context, enabled: Boolean, wifiOnly: Boolean) {
         val wm = WorkManager.getInstance(context.applicationContext)
@@ -220,5 +257,22 @@ object TelegramBackupScheduler {
             .setConstraints(constraints)
             .build()
         wm.enqueueUniqueWork(MANUAL_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    fun triggerFullPhoneBackup(context: Context, wifiOnly: Boolean) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<TelegramMediaBackupWorker>()
+            .setInputData(
+                Data.Builder()
+                    .putBoolean(TelegramMediaBackupWorker.EXTRA_FULL_PHONE_BACKUP, true)
+                    .putLong(TelegramSecureStore.KEY_LAST_BACKUP_TIME, 0L)
+                    .build()
+            )
+            .setConstraints(constraints)
+            .build()
+        wm.enqueueUniqueWork(FULL_PHONE_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
     }
 }

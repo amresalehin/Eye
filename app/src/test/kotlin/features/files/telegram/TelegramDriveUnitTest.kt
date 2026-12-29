@@ -566,4 +566,182 @@ class TelegramDriveUnitTest {
         }
     }
 
+
+    @Test
+    fun classifyFileCategory_coversAllTelefyTypes() {
+        assertEquals(TelegramFileCategory.PHOTOS, TelegramDriveFileUtils.classifyFileCategory("IMG_001.JPG", "image/jpeg"))
+        assertEquals(TelegramFileCategory.VIDEOS, TelegramDriveFileUtils.classifyFileCategory("clip.mp4", "video/mp4"))
+        assertEquals(TelegramFileCategory.AUDIO, TelegramDriveFileUtils.classifyFileCategory("track.flac", "audio/flac"))
+        assertEquals(TelegramFileCategory.DOCUMENTS, TelegramDriveFileUtils.classifyFileCategory("notes.pdf", "application/pdf"))
+        assertEquals(TelegramFileCategory.APKS, TelegramDriveFileUtils.classifyFileCategory("app-release.apk", "application/vnd.android.package-archive"))
+        assertEquals(TelegramFileCategory.ARCHIVES, TelegramDriveFileUtils.classifyFileCategory("backup.zip", "application/zip"))
+        assertEquals(TelegramFileCategory.ARCHIVES, TelegramDriveFileUtils.classifyFileCategory("bundle.7z", "application/octet-stream"))
+        assertEquals(TelegramFileCategory.OTHER, TelegramDriveFileUtils.classifyFileCategory("data.bin", "application/octet-stream"))
+        assertTrue(TelegramDriveFileUtils.isZipArchive("bundle.zip", "application/zip"))
+        assertFalse(TelegramDriveFileUtils.isZipArchive("notes.pdf", "application/pdf"))
+    }
+
+    @Test
+    fun zipArchive_createListExtractAndBlocksZipSlip() {
+        val dir = Files.createTempDirectory("tg_zip_test").toFile()
+        try {
+            val f1 = File(dir, "hello.txt").apply { writeText("hello world") }
+            val subDir = File(dir, "nested").apply { mkdirs() }
+            val f2 = File(subDir, "data.json").apply { writeText("ok=true") }
+            val zipOut = File(dir, "bundle.zip")
+
+            TelegramDriveFileUtils.createZipArchive(
+                listOf(f1 to "hello.txt", f2 to "nested/data.json"),
+                zipOut
+            )
+            assertTrue(zipOut.exists() && zipOut.length() > 0L)
+
+            val entries = TelegramDriveFileUtils.listZipEntries(zipOut)
+            assertEquals(2, entries.size)
+            assertTrue(entries.any { it.name == "hello.txt" })
+            assertTrue(entries.any { it.name == "nested/data.json" })
+
+            val extractDir = File(dir, "extracted")
+            val extracted = TelegramDriveFileUtils.extractZipArchive(zipOut, extractDir)
+            assertEquals(2, extracted.size)
+            assertEquals("hello world", File(extractDir, "hello.txt").readText())
+            assertEquals("ok=true", File(extractDir, "nested/data.json").readText())
+
+            // ZipSlip guard: craft a zip with "../escape.txt" and ensure it cannot write outside target dir
+            val traversalZip = File(dir, "traversal.zip")
+            java.util.zip.ZipOutputStream(traversalZip.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("../escape.txt"))
+                zos.write("blocked".toByteArray())
+                zos.closeEntry()
+                zos.putNextEntry(java.util.zip.ZipEntry("safe.txt"))
+                zos.write("ok".toByteArray())
+                zos.closeEntry()
+            }
+            val safeDir = File(dir, "safe_out")
+            val safeExtracted = TelegramDriveFileUtils.extractZipArchive(traversalZip, safeDir)
+            assertFalse("ZipSlip file must not be written outside destDir", File(dir, "escape.txt").exists())
+            assertEquals(1, safeExtracted.size)
+            assertEquals("ok", File(safeDir, "safe.txt").readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cloudDuplicates_groupsMatchingNameAndSize() {
+        val a1 = TelegramDriveItem.File(id = 1L, parentChatId = 10L, name = "photo.jpg", size = 5000L, mimeType = "image/jpeg", telegramFileId = 101, createdAt = 100L)
+        val a2 = TelegramDriveItem.File(id = 2L, parentChatId = 20L, name = "photo.jpg", size = 5000L, mimeType = "image/jpeg", telegramFileId = 102, createdAt = 200L)
+        val unique = TelegramDriveItem.File(id = 3L, parentChatId = 10L, name = "unique.pdf", size = 9000L, mimeType = "application/pdf", telegramFileId = 103, createdAt = 300L)
+
+        val groups = TelegramDriveFileUtils.findCloudDuplicates(listOf(a1, a2, unique))
+        assertEquals(1, groups.size)
+        assertEquals("photo.jpg", groups.first().displayName)
+        assertEquals(2, groups.first().items.size)
+        assertEquals(5000L, groups.first().reclaimableBytes)
+    }
+
+    @Test
+    fun manifestCodec_roundTripsFolderColorsAndLinkedChats() {
+        val vf = VirtualFolder(id = "vf_col", name = "Work", parentId = "0", createdAt = 100L, colorKey = "slate")
+        val manifest = TelegramDriveManifest(
+            version = 1,
+            updatedAt = 500L,
+            virtualFolders = mapOf("vf_col" to vf),
+            chatFolderColors = mapOf(-100555L to "amber"),
+            linkedChatIds = setOf(-100555L, -100777L)
+        )
+        val encoded = TelegramManifestCodec.encodeManifest(manifest)
+        val decoded = TelegramManifestCodec.decodeManifest(encoded)
+        assertEquals("slate", decoded.virtualFolders["vf_col"]?.colorKey)
+        assertEquals("amber", decoded.chatFolderColors[-100555L])
+        assertEquals(setOf(-100555L, -100777L), decoded.linkedChatIds)
+    }
+
+    @Test
+    fun database_v3_folderStatsColorsAndPruneTransfers() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_v3_${System.nanoTime()}.db")
+        try {
+            val savedChatId = 1000L
+            val parentFolder = TelegramDriveEntity(
+                id = 10L,
+                name = "Projects",
+                size = 0L,
+                mimeType = "folder",
+                telegramFileId = 0,
+                parentChatId = savedChatId,
+                isFolder = true,
+                isVirtual = true,
+                virtualId = "vf_parent",
+                virtualParentId = "0",
+                colorKey = "slate"
+            )
+            val childFolder = TelegramDriveEntity(
+                id = 11L,
+                name = "2026",
+                size = 0L,
+                mimeType = "folder",
+                telegramFileId = 0,
+                parentChatId = savedChatId,
+                isFolder = true,
+                isVirtual = true,
+                virtualId = "vf_child",
+                virtualParentId = "vf_parent"
+            )
+            val f1 = TelegramDriveEntity(
+                id = 101L,
+                name = "spec.pdf",
+                size = 1500L,
+                mimeType = "application/pdf",
+                telegramFileId = 1,
+                parentChatId = savedChatId,
+                isFolder = false,
+                virtualParentId = "vf_parent"
+            )
+            val f2 = TelegramDriveEntity(
+                id = 102L,
+                name = "app.apk",
+                size = 3500L,
+                mimeType = "application/vnd.android.package-archive",
+                telegramFileId = 2,
+                parentChatId = savedChatId,
+                isFolder = false,
+                virtualParentId = "vf_child"
+            )
+            db.insertItems(listOf(parentFolder, childFolder, f1, f2))
+
+            val stats = db.getFolderStatsSync()
+            assertEquals(1, stats["vf:vf_child"]?.itemCount)
+            assertEquals(3500L, stats["vf:vf_child"]?.totalBytes)
+            assertEquals(3, stats["vf:vf_parent"]?.itemCount)
+            assertEquals(5000L, stats["vf:vf_parent"]?.totalBytes)
+
+            db.updateFolderColor(10L, savedChatId, "sage")
+            assertEquals("sage", db.getItemById(10L, savedChatId)?.colorKey)
+
+            val typeStats = db.getCloudFileTypeStatsSync().associateBy { it.category }
+            assertEquals(3500L, typeStats["APKs"]?.totalSize)
+            assertEquals(1500L, typeStats["Documents"]?.totalSize)
+
+            // Regression check for pruneOldTransfers()
+            for (i in 1..15) {
+                db.insertTransfer(
+                    TelegramTransferInfo(
+                        fileId = i,
+                        remoteUniqueId = "done_$i",
+                        fileName = "f$i.bin",
+                        progress = 1f,
+                        isDownload = false,
+                        status = TelegramTransferStatus.COMPLETED,
+                        totalSize = 100L,
+                        createdAt = i.toLong() * 1000L
+                    )
+                )
+            }
+            db.pruneOldTransfers(keepLatest = 10)
+            assertEquals(10, db.getAllTransfersSync().size)
+        } finally {
+            db.close()
+        }
+    }
 }

@@ -12,10 +12,12 @@ data class FileExplorerTab(
     val volumeRoot: String,
     val currentPath: String,
     val activeCategory: FileCategory? = null,
-    val isOnLanding: Boolean = true
+    val isOnLanding: Boolean = true,
+    val isTelegramDrive: Boolean = false
 ) {
     val displayTitle: String
         get() = when {
+            isTelegramDrive -> "Telegram Drive"
             activeCategory != null -> activeCategory.label
             isOnLanding -> "Files"
             SafStorageBridge.isSafPath(currentPath) -> {
@@ -211,6 +213,7 @@ object FilesPreferencesStore {
                     put("currentPath", tab.currentPath)
                     put("activeCategory", tab.activeCategory?.name ?: "")
                     put("isOnLanding", tab.isOnLanding)
+                    put("isTelegramDrive", tab.isTelegramDrive)
                 }
             )
         }
@@ -238,13 +241,15 @@ object FilesPreferencesStore {
                         val catName = obj.optString("activeCategory")
                         val category = FileCategory.entries.firstOrNull { it.name == catName }
                         val isOnLanding = obj.optBoolean("isOnLanding", true)
+                        val isTelegramDrive = obj.optBoolean("isTelegramDrive", false)
                         add(
                             FileExplorerTab(
                                 id = id,
                                 volumeRoot = volRoot,
                                 currentPath = curPath,
                                 activeCategory = category,
-                                isOnLanding = isOnLanding
+                                isOnLanding = isOnLanding,
+                                isTelegramDrive = isTelegramDrive
                             )
                         )
                     }

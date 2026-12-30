@@ -1564,13 +1564,13 @@ class TelegramDriveRepository(
                 TelegramDriveEntity(
                     id = message.id,
                     name = cleanName,
-                    size = content.document.document.expectedSize,
+                    size = content.document.document.size.takeIf { it > 0L } ?: content.document.document.expectedSize,
                     mimeType = mime,
                     telegramFileId = content.document.document.id,
                     parentChatId = chatId,
                     isFolder = false,
                     thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.document.minithumbnail?.data),
-                    localPath = content.document.document.local.path.takeIf { it.isNotEmpty() },
+                    localPath = content.document.document.local.path.takeIf { content.document.document.local.isDownloadingCompleted && it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.file?.id,
                     remoteUniqueId = content.document.document.remote.uniqueId,
@@ -1593,13 +1593,13 @@ class TelegramDriveRepository(
                 TelegramDriveEntity(
                     id = message.id,
                     name = "Photo_${message.id}.jpg",
-                    size = full?.expectedSize ?: 0L,
+                    size = full?.size?.takeIf { it > 0L } ?: full?.expectedSize ?: 0L,
                     mimeType = "image/jpeg",
                     telegramFileId = full?.id ?: 0,
                     parentChatId = chatId,
                     isFolder = false,
                     thumbnailPath = thumb?.photo?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.photo.minithumbnail?.data),
-                    localPath = full?.local?.path?.takeIf { it.isNotEmpty() },
+                    localPath = full?.local?.path?.takeIf { full.local.isDownloadingCompleted && it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.photo?.id,
                     remoteUniqueId = full?.remote?.uniqueId,
@@ -1624,13 +1624,13 @@ class TelegramDriveRepository(
                 TelegramDriveEntity(
                     id = message.id,
                     name = cleanName,
-                    size = content.video.video.expectedSize,
+                    size = content.video.video.size.takeIf { it > 0L } ?: content.video.video.expectedSize,
                     mimeType = mime,
                     telegramFileId = content.video.video.id,
                     parentChatId = chatId,
                     isFolder = false,
                     thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.video.minithumbnail?.data),
-                    localPath = content.video.video.local.path.takeIf { it.isNotEmpty() },
+                    localPath = content.video.video.local.path.takeIf { content.video.video.local.isDownloadingCompleted && it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.file?.id,
                     remoteUniqueId = content.video.video.remote.uniqueId,
@@ -1658,13 +1658,13 @@ class TelegramDriveRepository(
                 TelegramDriveEntity(
                     id = message.id,
                     name = cleanName,
-                    size = content.audio.audio.expectedSize,
+                    size = content.audio.audio.size.takeIf { it > 0L } ?: content.audio.audio.expectedSize,
                     mimeType = mime,
                     telegramFileId = content.audio.audio.id,
                     parentChatId = chatId,
                     isFolder = false,
                     thumbnailPath = audioThumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.audio.albumCoverMinithumbnail?.data),
-                    localPath = content.audio.audio.local.path.takeIf { it.isNotEmpty() },
+                    localPath = content.audio.audio.local.path.takeIf { content.audio.audio.local.isDownloadingCompleted && it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = audioThumb?.file?.id,
                     remoteUniqueId = content.audio.audio.remote.uniqueId,
@@ -1684,13 +1684,13 @@ class TelegramDriveRepository(
                 TelegramDriveEntity(
                     id = message.id,
                     name = "Animation_${message.id}.mp4",
-                    size = content.animation.animation.expectedSize,
+                    size = content.animation.animation.size.takeIf { it > 0L } ?: content.animation.animation.expectedSize,
                     mimeType = "video/mp4",
                     telegramFileId = content.animation.animation.id,
                     parentChatId = chatId,
                     isFolder = false,
                     thumbnailPath = thumb?.file?.local?.path?.takeIf { it.isNotEmpty() } ?: persistMiniThumbnail("${chatId}_${message.id}", content.animation.minithumbnail?.data),
-                    localPath = content.animation.animation.local.path.takeIf { it.isNotEmpty() },
+                    localPath = content.animation.animation.local.path.takeIf { content.animation.animation.local.isDownloadingCompleted && it.isNotEmpty() },
                     createdAt = message.date.toLong() * 1000L,
                     thumbnailFileId = thumb?.file?.id,
                     remoteUniqueId = content.animation.animation.remote.uniqueId,
@@ -1703,12 +1703,12 @@ class TelegramDriveRepository(
             is TdApi.MessageVoiceNote -> TelegramDriveEntity(
                 id = message.id,
                 name = "Voice_${message.id}.ogg",
-                size = content.voiceNote.voice.expectedSize,
+                size = content.voiceNote.voice.size.takeIf { it > 0L } ?: content.voiceNote.voice.expectedSize,
                 mimeType = "audio/ogg",
                 telegramFileId = content.voiceNote.voice.id,
                 parentChatId = chatId,
                 isFolder = false,
-                localPath = content.voiceNote.voice.local.path.takeIf { it.isNotEmpty() },
+                localPath = content.voiceNote.voice.local.path.takeIf { content.voiceNote.voice.local.isDownloadingCompleted && it.isNotEmpty() },
                 createdAt = message.date.toLong() * 1000L,
                 remoteUniqueId = content.voiceNote.voice.remote.uniqueId,
                 virtualParentId = "0",
@@ -1718,12 +1718,12 @@ class TelegramDriveRepository(
             is TdApi.MessageVideoNote -> TelegramDriveEntity(
                 id = message.id,
                 name = "VideoNote_${message.id}.mp4",
-                size = content.videoNote.video.expectedSize,
+                size = content.videoNote.video.size.takeIf { it > 0L } ?: content.videoNote.video.expectedSize,
                 mimeType = "video/mp4",
                 telegramFileId = content.videoNote.video.id,
                 parentChatId = chatId,
                 isFolder = false,
-                localPath = content.videoNote.video.local.path.takeIf { it.isNotEmpty() },
+                localPath = content.videoNote.video.local.path.takeIf { content.videoNote.video.local.isDownloadingCompleted && it.isNotEmpty() },
                 createdAt = message.date.toLong() * 1000L,
                 remoteUniqueId = content.videoNote.video.remote.uniqueId,
                 virtualParentId = "0",
@@ -2427,14 +2427,15 @@ class TelegramDriveRepository(
     fun registerLazyStreamUrl(file: TelegramDriveItem.File): String? {
         if (file.isEncrypted || file.isSplit) return null
         val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
-        val localPath = _liveThumbnailPaths.value[file.telegramFileId]
-            ?.takeIf { it.isNotEmpty() }
-            ?: file.localPath?.takeIf { it.isNotEmpty() }
-        val localFile = localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+        val verifiedPath = _liveThumbnailPaths.value[file.telegramFileId]?.takeIf { it.isNotEmpty() }
+        val localFile = verifiedPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            ?: file.localPath?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { f ->
+                f.exists() && f.length() > 0L && (file.size <= 0L || f.length() >= (file.size * 90L) / 100L)
+            }
         if (localFile != null) {
             return streamServer.registerLocalFile(localFile, effectiveMime, file.name)
         }
-        if (file.telegramFileId > 0 && file.size > 0L) {
+        if (file.telegramFileId > 0) {
             return streamServer.registerTdlibStream(
                 fileId = file.telegramFileId,
                 totalSize = file.size,
@@ -2491,7 +2492,7 @@ class TelegramDriveRepository(
             return
         }
         clearPendingThumbnails()
-        if (file.telegramFileId > 0 && file.size > 0L) {
+        if (file.telegramFileId > 0) {
             streamServer.cancelOtherStreams(file.telegramFileId)
             val streamUrl = streamServer.registerTdlibStream(
                 fileId = file.telegramFileId,
@@ -2503,7 +2504,7 @@ class TelegramDriveRepository(
                 priority = 32
             )
             // Single non-conflicting priority-32 download: continuous EOF for images & files <= 16 MiB, 2 MiB fast-start head for larger video
-            val prefetchLimit = if (file.isImage || file.size <= 16L * 1024L * 1024L) 0L else 2L * 1024L * 1024L
+            val prefetchLimit = if (file.isImage || file.size <= 16L * 1024L * 1024L) 0L else 1L * 1024L * 1024L
             setLiveProgress(file.telegramFileId, 0L, file.size, force = true)
             gateway.send(TdApi.DownloadFile(file.telegramFileId, 32, 0L, prefetchLimit, false)) { res ->
                 when (res) {
@@ -2557,7 +2558,7 @@ class TelegramDriveRepository(
                 messageId = file.id,
                 priority = 32
             )
-            val prefetchLimit = if (file.isImage || totalSize <= 16L * 1024L * 1024L) 0L else 2L * 1024L * 1024L
+            val prefetchLimit = if (file.isImage || totalSize <= 16L * 1024L * 1024L) 0L else 1L * 1024L * 1024L
             setLiveProgress(tdFile.id, tdFile.local.downloadedSize, totalSize, force = true)
             if (!tdFile.local.isDownloadingCompleted) {
                 gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, prefetchLimit, false)) { res ->
@@ -2616,11 +2617,13 @@ class TelegramDriveRepository(
         }
 
         // If already cached locally (in DB or live in-memory map), return immediately
-        val existingPath = _liveThumbnailPaths.value[file.telegramFileId]
-            ?.takeIf { it.isNotEmpty() }
-            ?: file.localPath
-        if (!existingPath.isNullOrEmpty() && File(existingPath).exists()) {
-            prepareLocalFileForUse(file, File(existingPath), onError, onReady)
+        val verifiedCompleted = _liveThumbnailPaths.value[file.telegramFileId]
+            ?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            ?: file.localPath?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { f ->
+                f.exists() && f.length() > 0L && (file.size <= 0L || f.length() >= (file.size * 90L) / 100L)
+            }
+        if (verifiedCompleted != null) {
+            prepareLocalFileForUse(file, verifiedCompleted, onError, onReady)
             return
         }
 
@@ -2628,74 +2631,74 @@ class TelegramDriveRepository(
         fun enqueueAtTopPriority(tdFileId: Int, remoteUniqueId: String, expectedSize: Long) {
             val targetTotal = expectedSize.takeIf { it > 0L } ?: file.size
             setLiveProgress(tdFileId, 0L, targetTotal, force = true)
-            val waitKey = remoteUniqueId.ifEmpty { tdFileId.toString() }
-            val transferKey = transferRepository.enqueueTransfer(
-                fileId = tdFileId,
-                remoteUniqueId = remoteUniqueId,
+            val transferKey = remoteUniqueId.ifEmpty { "dl_${tdFileId}_${System.nanoTime()}" }
+            transferRepository.addManualTransfer(
+                remoteUniqueId = transferKey,
                 fileName = file.name,
                 isDownload = true,
                 totalSize = targetTotal,
-                prioritize = true
-            ) {
-                val activeKey = remoteUniqueId.ifEmpty { waitKey }
+                status = TelegramTransferStatus.DOWNLOADING
+            )
+            // Run user-tapped file downloads immediately on IO with TDLib synchronous=true
+            // so they never stall behind the serial background downloadQueue or hit waitForCompletion races.
+            scope.launch(Dispatchers.IO) {
                 var resolvedFileId = tdFileId
-                var immediatePath: String? = null
+                var completedPath: String? = null
                 var downloadError: String? = null
 
-                // Priority 32 ensures user-tapped files always preempt background thumbnails
-                val firstRes = sendSuspend(TdApi.DownloadFile(tdFileId, 32, 0, 0, false))
+                val firstRes = sendSuspend(TdApi.DownloadFile(tdFileId, 32, 0L, 0L, true), timeoutMs = 180_000L)
                 when (firstRes) {
                     is TdApi.File -> {
                         if (firstRes.local.isDownloadingCompleted && firstRes.local.path.isNotEmpty()) {
-                            immediatePath = firstRes.local.path
+                            completedPath = firstRes.local.path
                             publishCompletedFile(firstRes)
-                            transferRepository.updateTransferManual(activeKey, 1f, TelegramTransferStatus.COMPLETED)
+                        } else if (firstRes.local.path.isNotEmpty() && File(firstRes.local.path).exists()) {
+                            completedPath = firstRes.local.path
+                        } else {
+                            downloadError = "Download incomplete"
                         }
                     }
                     is TdApi.Error -> {
-                        // Refresh expired Telegram file reference via GetMessage and retry once
+                        // Self-heal expired Telegram file reference via GetMessage and retry once
                         val refreshedMsg = sendSuspend(TdApi.GetMessage(file.parentChatId, file.id)) as? TdApi.Message
                         val refreshedFile = refreshedMsg?.let { extractTdFile(it.content) }
                         if (refreshedFile != null && refreshedFile.id > 0) {
                             resolvedFileId = refreshedFile.id
-                            val retryRes = sendSuspend(TdApi.DownloadFile(resolvedFileId, 32, 0, 0, false))
+                            val retryRes = sendSuspend(TdApi.DownloadFile(resolvedFileId, 32, 0L, 0L, true), timeoutMs = 180_000L)
                             if (retryRes is TdApi.File && retryRes.local.isDownloadingCompleted && retryRes.local.path.isNotEmpty()) {
-                                immediatePath = retryRes.local.path
+                                completedPath = retryRes.local.path
                                 publishCompletedFile(retryRes)
-                                transferRepository.updateTransferManual(activeKey, 1f, TelegramTransferStatus.COMPLETED)
                             } else if (retryRes is TdApi.Error) {
                                 downloadError = retryRes.message
+                            } else {
+                                downloadError = "Download failed"
                             }
                         } else {
                             downloadError = firstRes.message
                         }
                     }
+                    else -> {
+                        downloadError = "Download timed out"
+                    }
                 }
 
-                if (downloadError != null) {
-                    clearLiveProgress(resolvedFileId)
-                    transferRepository.updateTransferManual(activeKey, 0f, "${TelegramTransferStatus.FAILED}: $downloadError")
-                    onError(downloadError)
-                    return@enqueueTransfer
-                }
-
-                if (immediatePath == null) {
-                    transferRepository.waitForCompletion(activeKey)
-                }
-
-                val liveFile = immediatePath?.let(::File)?.takeIf { it.exists() }
-                    ?: _liveThumbnailPaths.value[resolvedFileId]?.let(::File)?.takeIf { it.exists() }
-                val downloaded = liveFile
-                    ?: database.getItemById(file.id, file.parentChatId)?.localPath?.let(::File)?.takeIf { it.exists() }
+                clearLiveProgress(resolvedFileId)
+                val downloaded = completedPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                    ?: _liveThumbnailPaths.value[resolvedFileId]?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
                     ?: (sendSuspend(TdApi.GetFile(resolvedFileId)) as? TdApi.File)
-                        ?.local?.path?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.exists() }
+                        ?.takeIf { it.local.isDownloadingCompleted && it.local.path.isNotEmpty() }
+                        ?.local?.path?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+
                 if (downloaded != null) {
+                    transferRepository.updateTransferManual(transferKey, 1f, TelegramTransferStatus.COMPLETED)
                     prepareLocalFileForUse(file, downloaded, onError, onReady)
                 } else {
-                    onError("Could not download ${file.name}")
+                    val err = downloadError ?: "Could not download ${file.name}"
+                    transferRepository.updateTransferManual(transferKey, 0f, "${TelegramTransferStatus.FAILED}: $err")
+                    onError(err)
                 }
             }
-            Log.d(TAG, "Queued priority-32 download $transferKey for ${file.name}")
+            Log.d(TAG, "Started immediate priority-32 download $transferKey for ${file.name}")
         }
 
         if (file.telegramFileId > 0) {

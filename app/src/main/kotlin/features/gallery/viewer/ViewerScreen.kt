@@ -2414,7 +2414,9 @@ private fun ZoomableMediaItem(
                                 )
                             }
                         } else {
-                            if (!isGif || !isGifPlaybackReady) {
+                            val isLoopbackVideoStream = isVideo &&
+                                item.uri.startsWith("http://127.0.0.1:", ignoreCase = true)
+                            if (!isLoopbackVideoStream && (!isGif || !isGifPlaybackReady)) {
                                 AsyncImage(
                                     model = imageRequest,
                                     contentDescription = item.name,

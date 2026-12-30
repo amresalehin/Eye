@@ -629,10 +629,13 @@ internal fun TelegramDriveScreen(
             onShare = { target -> shareTarget = target },
             onDelete = { target -> deleteConfirmItems = listOf(target) }
         )
-        val liveLocalPath = repository.liveThumbnailPaths.value[file.telegramFileId]
+        val verifiedCompletedPath = repository.liveThumbnailPaths.value[file.telegramFileId]
             ?.takeIf { it.isNotEmpty() }
-            ?: file.localPath?.takeIf { it.isNotEmpty() }
-        val cachedLocalFile = liveLocalPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+        val dbLocalPath = file.localPath?.takeIf { it.isNotEmpty() }
+        val cachedLocalFile = verifiedCompletedPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            ?: dbLocalPath?.let(::File)?.takeIf { f ->
+                f.exists() && f.length() > 0L && (file.size <= 0L || f.length() >= (file.size * 90L) / 100L)
+            }
         if (cachedLocalFile != null && !file.isEncrypted && !file.isSplit) {
             if (canStream && siblingMedia.size > 1) {
                 val localUrl = repository.registerLazyStreamUrl(file)
@@ -1399,7 +1402,7 @@ internal fun TelegramDriveScreen(
             isReady = authStep == TelegramAuthStep.READY,
             activeTab = activeTab,
             selectedCount = selectedIds.size,
-            canMoveSelected = items.filterIsInstance<TelegramDriveItem.File>().any { it.id in selectedIds },
+            canMoveSelected = visibleItems.filterIsInstance<TelegramDriveItem.File>().any { it.id in selectedIds },
             searchExpanded = searchExpanded,
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
@@ -1427,16 +1430,16 @@ internal fun TelegramDriveScreen(
                 }
             },
             onStarSelected = {
-                val chosen = items.filter { it.id in selectedIds }
+                val chosen = visibleItems.filter { it.id in selectedIds }
                 chosen.forEach { repository.toggleStarred(it) }
                 selectedIds = emptySet()
                 onMessage("Updated starred status for ${chosen.size} item(s)")
             },
             onMoveSelected = {
-                moveTargets = items.filterIsInstance<TelegramDriveItem.File>().filter { it.id in selectedIds }
+                moveTargets = visibleItems.filterIsInstance<TelegramDriveItem.File>().filter { it.id in selectedIds }
             },
             onDeleteSelected = {
-                deleteConfirmItems = items.filter { it.id in selectedIds }
+                deleteConfirmItems = visibleItems.filter { it.id in selectedIds }
             },
             onOpenViewOptions = { showViewOptionsSheet = true },
             onSync = {
@@ -1569,7 +1572,7 @@ internal fun TelegramDriveScreen(
                     }
                 }
             } else if (activeTab == TelegramDriveTab.DRIVE && selectedIds.isNotEmpty()) {
-                val selectedFiles = items.filterIsInstance<TelegramDriveItem.File>().filter { it.id in selectedIds }
+                val selectedFiles = visibleItems.filterIsInstance<TelegramDriveItem.File>().filter { it.id in selectedIds }
                 if (selectedFiles.isNotEmpty()) {
                     Surface(
                         shape = CircleShape,

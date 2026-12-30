@@ -7,7 +7,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class AiAlbumCreatorEngineTest {
 
     private fun fakeMedia(
@@ -96,13 +101,23 @@ class AiAlbumCreatorEngineTest {
         val b = fakeMedia("content://b", 200L)
         val c = fakeMedia("content://c", 300L)
 
+        // b appears in both lists (1/62 + 1/61), a is rank 0 (1/61), c is rank 1 (1/62)
         val fused = AiAlbumCreatorEngine.fuseRankedResults(
             listOf(
                 listOf(a, b),
                 listOf(b, c)
             )
         )
-        assertEquals(listOf("content://b", "content://c", "content://a"), fused.map { it.uri })
+        assertEquals(listOf("content://b", "content://a", "content://c"), fused.map { it.uri })
+
+        // When single-query items tie on rank (both rank 0 -> 1/61), newer timestamp wins
+        val tied = AiAlbumCreatorEngine.fuseRankedResults(
+            listOf(
+                listOf(a, b),
+                listOf(c, b)
+            )
+        )
+        assertEquals(listOf("content://b", "content://c", "content://a"), tied.map { it.uri })
     }
 
     @Test

@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -75,7 +76,9 @@ fun CollectionBrowserSearchBar(
     modifier: Modifier = Modifier,
     optionsIcon: ImageVector = Icons.Outlined.Tune,
     onAdd: (() -> Unit)? = null,
-    addDescription: String = "Add photos"
+    addDescription: String = "Add photos",
+    onAiCreate: (() -> Unit)? = null,
+    aiCreateDescription: String = "AI create album"
 ) {
     val textColor = MaterialTheme.colorScheme.onSurface
     val secondaryColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -166,6 +169,11 @@ fun CollectionBrowserSearchBar(
             }
             IconButton(onClick = onOpenViewOptions, modifier = Modifier.size(40.dp).testTag("collection_media_view_options")) {
                 Icon(optionsIcon, contentDescription = "View, sort and group options", tint = textColor, modifier = Modifier.size(20.dp))
+            }
+            if (onAiCreate != null) {
+                IconButton(onClick = onAiCreate, modifier = Modifier.size(40.dp).testTag("collection_media_ai_create")) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = aiCreateDescription, tint = textColor, modifier = Modifier.size(20.dp))
+                }
             }
             if (onAdd != null) {
                 IconButton(onClick = onAdd, modifier = Modifier.size(40.dp).testTag("collection_media_add")) {

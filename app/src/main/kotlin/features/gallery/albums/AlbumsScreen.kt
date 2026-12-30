@@ -101,6 +101,7 @@ fun AlbumsScreen(
     onOpenFolder: (String) -> Unit,
     onOpen: (MediaItem) -> Unit,
     onCreateAlbumClick: (parentPreset: String) -> Unit,
+    onAiCreateAlbumClick: ((parentPreset: String) -> Unit)? = null,
     onDeleteAlbum: (String) -> Unit,
     onRenameAlbum: (String, String) -> Unit,
     onOpenPerson: ((String) -> Unit)? = null,
@@ -771,6 +772,29 @@ fun AlbumsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (onAiCreateAlbumClick != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(24.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clickable { onAiCreateAlbumClick("") }
+                                        .testTag("albums_ai_create_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AutoAwesome,
+                                            contentDescription = "AI create album",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             Surface(
                                 shape = RoundedCornerShape(24.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,

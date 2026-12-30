@@ -14,7 +14,13 @@ interface MediaCollectionsPreferencesContract {
     val customTagsMap: Flow<Map<String, Set<String>>>
     val customPeopleMap: Flow<Map<String, Set<String>>>
     suspend fun saveCustomAlbums(albums: List<CustomAlbum>)
-    suspend fun createCustomAlbum(name: String, parentPath: String = "") : CustomAlbum
+    suspend fun createCustomAlbum(
+        name: String,
+        parentPath: String = "",
+        aiDescription: String = "",
+        autoSync: Boolean = false
+    ) : CustomAlbum
+    suspend fun updateCustomAlbumSmartRule(albumId: String, aiDescription: String, autoSync: Boolean)
     suspend fun deleteCustomAlbum(albumId: String)
     suspend fun renameCustomAlbum(albumId: String, newName: String)
     suspend fun addMediaToCustomAlbum(albumId: String, uri: String)
@@ -58,7 +64,13 @@ internal class MediaCollectionsPreferencesAdapter(
     override val customTagsMap: Flow<Map<String, Set<String>>> get() = mediaPrefs.customTagsMap
     override val customPeopleMap: Flow<Map<String, Set<String>>> get() = mediaPrefs.customPeopleMap
     override suspend fun saveCustomAlbums(albums: List<CustomAlbum>) = mediaPrefs.saveCustomAlbums(albums)
-    override suspend fun createCustomAlbum(name: String, parentPath: String) : CustomAlbum = mediaPrefs.createCustomAlbum(name, parentPath)
+    override suspend fun createCustomAlbum(
+        name: String,
+        parentPath: String,
+        aiDescription: String,
+        autoSync: Boolean
+    ) : CustomAlbum = mediaPrefs.createCustomAlbum(name, parentPath, aiDescription, autoSync)
+    override suspend fun updateCustomAlbumSmartRule(albumId: String, aiDescription: String, autoSync: Boolean) = mediaPrefs.updateCustomAlbumSmartRule(albumId, aiDescription, autoSync)
     override suspend fun deleteCustomAlbum(albumId: String) = mediaPrefs.deleteCustomAlbum(albumId)
     override suspend fun renameCustomAlbum(albumId: String, newName: String) = mediaPrefs.renameCustomAlbum(albumId, newName)
     override suspend fun addMediaToCustomAlbum(albumId: String, uri: String) = mediaPrefs.addMediaToCustomAlbum(albumId, uri)

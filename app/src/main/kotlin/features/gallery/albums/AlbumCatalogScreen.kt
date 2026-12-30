@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
@@ -78,6 +79,7 @@ fun AlbumCatalogScreen(
     onRefresh: (() -> Unit)? = null,
     onBack: () -> Unit,
     onCreateAlbum: (String) -> Unit,
+    onAiCreateAlbum: ((String) -> Unit)? = null,
     onOpenAlbum: (CustomAlbum) -> Unit,
     onRenameAlbum: ((String, String) -> Unit)? = null,
     onDeleteAlbum: ((String) -> Unit)? = null,
@@ -351,6 +353,8 @@ fun AlbumCatalogScreen(
                 optionsIcon = Icons.Outlined.MoreVert,
                 onAdd = { onCreateAlbum("") },
                 addDescription = "New album",
+                onAiCreate = onAiCreateAlbum?.let { cb -> { cb("") } },
+                aiCreateDescription = "AI create album",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("album_catalogue_search_bar")
             )
@@ -397,10 +401,19 @@ fun AlbumCatalogScreen(
                             textAlign = TextAlign.Center
                         )
                         Spacer(Modifier.height(18.dp))
-                        Button(onClick = { onCreateAlbum("") }) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Create album")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (onAiCreateAlbum != null) {
+                                OutlinedButton(onClick = { onAiCreateAlbum("") }) {
+                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("AI create")
+                                }
+                            }
+                            Button(onClick = { onCreateAlbum("") }) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Create album")
+                            }
                         }
                     }
                 }

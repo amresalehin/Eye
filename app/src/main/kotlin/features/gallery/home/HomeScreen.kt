@@ -339,6 +339,7 @@ fun HomeScreen(
     bottomContentPadding: Dp,
     onClearAlbumFilter: () -> Unit = {},
     onAddPhotosToAlbum: (() -> Unit)? = null,
+    onAiSyncAlbum: (() -> Unit)? = null,
     collectionMediaType: String? = null,
     collectionLoading: Boolean = false,
     collectionListView: Boolean = false,
@@ -1857,7 +1858,9 @@ fun HomeScreen(
                     onBack = onClearAlbumFilter,
                     onOpenViewOptions = { showCollectionViewOptions = true },
                     focusRequester = collectionSearchFocusRequester,
-                    onAdd = if (collectionMediaType == "album") onAddPhotosToAlbum else null
+                    onAdd = if (collectionMediaType == "album") onAddPhotosToAlbum else null,
+                    onAiCreate = if (collectionMediaType == "album") onAiSyncAlbum else null,
+                    aiCreateDescription = "Smart match album"
                 )
                 AnimatedVisibility(
                     visible = showCollectionFilterRow,

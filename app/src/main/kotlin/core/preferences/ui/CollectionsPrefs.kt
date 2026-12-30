@@ -204,8 +204,10 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                         uris.add(urisArray.getString(j))
                     }
                 }
+                val aiDescription = obj.optString("aiDescription", "")
+                val autoSync = obj.optBoolean("autoSync", false)
                 if (id.isNotEmpty() && name.isNotEmpty()) {
-                    list.add(CustomAlbum(id, name, parentPath, uris))
+                    list.add(CustomAlbum(id, name, parentPath, uris, aiDescription, autoSync))
                 }
             }
             list
@@ -226,6 +228,12 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                 urisArr.put(uri)
             }
             obj.put("mediaUris", urisArr)
+            if (album.aiDescription.isNotBlank()) {
+                obj.put("aiDescription", album.aiDescription)
+            }
+            if (album.autoSync) {
+                obj.put("autoSync", true)
+            }
             array.put(obj)
         }
         return array.toString()
@@ -291,22 +299,32 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         }
     }
 
-    suspend fun createCustomAlbum(name: String, parentPath: String = ""): CustomAlbum {
+    suspend fun createCustomAlbum(
+        name: String,
+        parentPath: String = "",
+        aiDescription: String = "",
+        autoSync: Boolean = false
+    ): CustomAlbum {
         val trimmedName = name.trim()
         val trimmedParent = parentPath.trim()
+        val trimmedDesc = aiDescription.trim()
         if (trimmedName.isEmpty()) {
             return CustomAlbum(
                 id = "",
                 name = "",
                 parentPath = trimmedParent,
-                mediaUris = emptySet()
+                mediaUris = emptySet(),
+                aiDescription = trimmedDesc,
+                autoSync = autoSync
             )
         }
         var resultAlbum = CustomAlbum(
             id = UUID.randomUUID().toString(),
             name = trimmedName,
             parentPath = trimmedParent,
-            mediaUris = emptySet()
+            mediaUris = emptySet(),
+            aiDescription = trimmedDesc,
+            autoSync = autoSync
         )
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
@@ -319,6 +337,27 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
             }
         }
         return resultAlbum
+    }
+
+    suspend fun updateCustomAlbumSmartRule(
+        albumId: String,
+        aiDescription: String,
+        autoSync: Boolean
+    ) {
+        val trimmedDesc = aiDescription.trim()
+        context.galleryDataStore.edit { prefs ->
+            val current = parseCustomAlbums(prefs[customAlbumsKey])
+            val updated = current.map { album ->
+                if (album.id == albumId) {
+                    album.copy(aiDescription = trimmedDesc, autoSync = autoSync)
+                } else {
+                    album
+                }
+            }
+            if (updated != current) {
+                prefs[customAlbumsKey] = encodeCustomAlbums(updated)
+            }
+        }
     }
 
     suspend fun deleteCustomAlbum(albumId: String) {

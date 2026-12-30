@@ -678,6 +678,7 @@ fun EmreDestinationHost(
                 onRefresh = { viewModel.refreshMedia(userInitiated = true) },
                 onBack = onBack,
                 onCreateAlbum = { parentPath -> modalState.openCreateAlbum(parentPath) },
+                onAiCreateAlbum = { parentPath -> modalState.openAiAlbumCreator(parentPath) },
                 onOpenAlbum = { album -> viewModel.openCollection(album.id, Destination.ALBUM_CATALOG) },
                 onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) },
                 onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
@@ -816,6 +817,7 @@ private fun PersistentAlbumsHost(
             hiddenFolders = generalPrefs.hiddenFolders,
             listState = scrollStates.albumsListState,
             onCreateAlbumClick = { parentPreset -> modalState.openCreateAlbum(parentPreset) },
+            onAiCreateAlbumClick = { parentPreset -> modalState.openAiAlbumCreator(parentPreset) },
             onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
             onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) }
         )
@@ -1122,6 +1124,9 @@ private fun CollectionMediaHost(
                 onClearAlbumFilter = onBack,
                 onAddPhotosToAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
                     { modalState.showAddPhotosPickerForAlbum = activeCustomAlbum }
+                } else null,
+                onAiSyncAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
+                    { modalState.openAiAlbumSync(activeCustomAlbum) }
                 } else null,
                 onMoveToBin = { uris -> actions.moveToDeviceTrash(media.filter { it.uri in uris }) },
                 onMoveToLocked = { uris ->

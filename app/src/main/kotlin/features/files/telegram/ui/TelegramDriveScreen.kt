@@ -212,6 +212,7 @@ private fun TelegramDriveAccountScreen(
     val transferRepo = graph.transferRepository
 
     val authStep by repository.authStep.collectAsState()
+    val authDetails by repository.authDetails.collectAsState()
     val authError by repository.authError.collectAsState()
     val isSyncing by repository.isSyncing.collectAsState()
     val syncingChatIds by repository.syncingChatIds.collectAsState()
@@ -819,13 +820,33 @@ private fun TelegramDriveAccountScreen(
                 val hasOtherAccount = accounts.size > 1 && accounts.any { it.id != activeAccountId }
                 TelegramDriveAuthView(
                     step = authStep,
+                    details = authDetails,
                     error = authError,
                     onSaveApi = { id, hash -> repository.saveApiCredentials(id, hash) },
                     onSubmitPhone = { repository.submitPhoneNumber(it) },
+                    onRequestQrLogin = { repository.requestQrLogin() },
+                    onSwitchToPhoneLogin = { repository.switchToPhoneLogin() },
                     onSubmitCode = { repository.submitAuthCode(it) },
+                    onResendCode = { repository.resendAuthCode() },
+                    onEditPhoneNumber = { repository.editPhoneNumber() },
+                    onSubmitEmailAddress = { repository.submitEmailAddress(it) },
+                    onSubmitEmailCode = { repository.submitEmailCode(it) },
+                    onResendEmailCode = { repository.resendEmailCode() },
                     onSubmitPassword = { repository.submitTwoFactorPassword(it) },
+                    onRequestPasswordRecovery = { cb ->
+                        repository.requestPasswordRecovery { ok, msg ->
+                            scope.launch(Dispatchers.Main) { cb(ok, msg) }
+                        }
+                    },
+                    onRecoverPassword = { code, newPwd, newHint ->
+                        repository.recoverTwoFactorPassword(code, newPwd, newHint)
+                    },
+                    onSubmitRegistration = { first, last ->
+                        repository.submitRegistration(first, last)
+                    },
                     onResetApi = { repository.clearApiCredentials() },
-                    showResetApi = !repository.hasBuiltInApiCredentials,
+                    onOpenCustomApi = { repository.openCustomApiCredentials() },
+                    showResetApi = true,
                     canCancelAddAccount = hasOtherAccount,
                     onCancelAddAccount = if (hasOtherAccount) {
                         { TelegramDriveGraph.cancelAddAccount(context, activeAccountId) }

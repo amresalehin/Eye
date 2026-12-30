@@ -294,6 +294,9 @@ class TelegramDriveRepository(
     private val _authError = MutableStateFlow<String?>(gateway.unavailableReason)
     val authError: StateFlow<String?> = _authError.asStateFlow()
 
+    private val _authDetails = MutableStateFlow(TelegramAuthDetails())
+    val authDetails: StateFlow<TelegramAuthDetails> = _authDetails.asStateFlow()
+
     // ---- Drive & Manifest state (restored synchronously to prevent blank frame on open) ----
     private var savedMessagesChatId: Long = secureStore.getLong(KEY_SAVED_MESSAGES_CHAT_ID, 0L)
     private val _savedMessagesChatIdFlow = MutableStateFlow(savedMessagesChatId)
@@ -451,25 +454,73 @@ class TelegramDriveRepository(
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
                 TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
+                _authDetails.update { it.copy(isSubmitting = false, qrLink = "") }
                 _authStep.value = TelegramAuthStep.NEED_PHONE_NUMBER
+            }
+            is TdApi.AuthorizationStateWaitOtherDeviceConfirmation -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
+                _authError.value = null
+                _authDetails.update { it.copy(qrLink = state.link, isSubmitting = false) }
+                _authStep.value = TelegramAuthStep.NEED_QR_CONFIRMATION
+            }
+            is TdApi.AuthorizationStateWaitEmailAddress -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
+                _authDetails.update { it.copy(isSubmitting = false) }
+                _authStep.value = TelegramAuthStep.NEED_EMAIL_ADDRESS
+            }
+            is TdApi.AuthorizationStateWaitEmailCode -> {
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
+                _authDetails.update {
+                    it.copy(
+                        emailAddressPattern = state.codeInfo.emailAddressPattern,
+                        isSubmitting = false
+                    )
+                }
+                _authStep.value = TelegramAuthStep.NEED_EMAIL_CODE
             }
             is TdApi.AuthorizationStateWaitCode -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
                 TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
+                val info = state.codeInfo
+                _authDetails.update {
+                    it.copy(
+                        phoneNumber = info.phoneNumber.ifBlank { it.phoneNumber },
+                        codeTypeLabel = describeAuthCodeType(info.type),
+                        nextCodeTypeLabel = info.nextType?.let { next -> describeAuthCodeType(next) },
+                        codeLength = extractAuthCodeLength(info.type),
+                        resendTimeoutSeconds = info.timeout.coerceAtLeast(0),
+                        isSubmitting = false
+                    )
+                }
                 _authStep.value = TelegramAuthStep.NEED_AUTH_CODE
             }
             is TdApi.AuthorizationStateWaitPassword -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
                 TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
+                _authDetails.update {
+                    it.copy(
+                        passwordHint = state.passwordHint.orEmpty(),
+                        hasRecoveryEmail = state.hasRecoveryEmailAddress,
+                        recoveryEmailPattern = state.recoveryEmailAddressPattern.orEmpty(),
+                        isSubmitting = false
+                    )
+                }
                 _authStep.value = TelegramAuthStep.NEED_PASSWORD
             }
             is TdApi.AuthorizationStateWaitRegistration -> {
-                gateway.send(TdApi.RegisterUser("Emre", "User", false))
+                secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
+                _authDetails.update { it.copy(isSubmitting = false) }
+                _authStep.value = TelegramAuthStep.NEED_REGISTRATION
             }
             is TdApi.AuthorizationStateReady -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, true)
                 TelegramDriveGraph.markAccountAuthorizedState(context, accountId, true)
                 _authError.value = null
+                _authDetails.value = TelegramAuthDetails()
                 _authStep.value = TelegramAuthStep.READY
                 refreshAccountProfileMetadata()
                 applyCacheSettings()
@@ -543,6 +594,25 @@ class TelegramDriveRepository(
         }
     }
 
+    private fun describeAuthCodeType(type: TdApi.AuthenticationCodeType): String = when (type) {
+        is TdApi.AuthenticationCodeTypeTelegramMessage -> "Telegram app"
+        is TdApi.AuthenticationCodeTypeSms -> "SMS"
+        is TdApi.AuthenticationCodeTypeCall -> "Phone call"
+        is TdApi.AuthenticationCodeTypeFlashCall -> "Flash call"
+        is TdApi.AuthenticationCodeTypeMissedCall -> "Missed call"
+        is TdApi.AuthenticationCodeTypeFragment -> "Fragment"
+        else -> "Telegram"
+    }
+
+    private fun extractAuthCodeLength(type: TdApi.AuthenticationCodeType): Int = when (type) {
+        is TdApi.AuthenticationCodeTypeTelegramMessage -> type.length
+        is TdApi.AuthenticationCodeTypeSms -> type.length
+        is TdApi.AuthenticationCodeTypeCall -> type.length
+        is TdApi.AuthenticationCodeTypeMissedCall -> type.length
+        is TdApi.AuthenticationCodeTypeFragment -> type.length
+        else -> 5
+    }
+
     fun submitPhoneNumber(phoneNumber: String) {
         val cleaned = phoneNumber.trim()
         if (cleaned.length < 6) {
@@ -550,7 +620,88 @@ class TelegramDriveRepository(
             return
         }
         _authError.value = null
+        _authDetails.update { it.copy(phoneNumber = cleaned, isSubmitting = true) }
         gateway.send(TdApi.SetAuthenticationPhoneNumber(cleaned, null)) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    fun requestQrLogin() {
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
+        val otherUserIds = TelegramDriveGraph.accountsFlow(context).value
+            .filter { it.id != accountId && it.isAuthorized && it.userId > 0L }
+            .map { it.userId }
+            .toLongArray()
+        gateway.send(TdApi.RequestQrCodeAuthentication(otherUserIds)) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    fun switchToPhoneLogin() {
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = false, qrLink = "") }
+        _authStep.value = TelegramAuthStep.NEED_PHONE_NUMBER
+    }
+
+    fun editPhoneNumber() {
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = false) }
+        _authStep.value = TelegramAuthStep.NEED_PHONE_NUMBER
+    }
+
+    fun resendAuthCode() {
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
+        gateway.send(TdApi.ResendAuthenticationCode()) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+            }
+            _authDetails.update { it.copy(isSubmitting = false) }
+        }
+    }
+
+    fun submitEmailAddress(email: String) {
+        val cleaned = email.trim()
+        if (cleaned.isEmpty() || !cleaned.contains("@")) {
+            _authError.value = "Enter a valid email address."
+            return
+        }
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
+        gateway.send(TdApi.SetAuthenticationEmailAddress(cleaned)) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    fun submitEmailCode(code: String) {
+        val cleaned = code.trim()
+        if (cleaned.isEmpty()) {
+            _authError.value = "Enter the email verification code."
+            return
+        }
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
+        gateway.send(TdApi.CheckAuthenticationEmailCode(TdApi.EmailAddressAuthenticationCode(cleaned))) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    fun resendEmailCode() {
+        _authError.value = null
+        gateway.send(TdApi.ResendEmailAddressVerificationCode()) { result ->
             if (result is TdApi.Error) _authError.value = result.message
         }
     }
@@ -562,16 +713,71 @@ class TelegramDriveRepository(
             return
         }
         _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
         gateway.send(TdApi.CheckAuthenticationCode(cleaned)) { result ->
-            if (result is TdApi.Error) _authError.value = result.message
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
         }
     }
 
     fun submitTwoFactorPassword(password: String) {
         _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
         gateway.send(TdApi.CheckAuthenticationPassword(password)) { result ->
-            if (result is TdApi.Error) _authError.value = result.message
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
         }
+    }
+
+    fun requestPasswordRecovery(onResult: (Boolean, String?) -> Unit) {
+        _authError.value = null
+        gateway.send(TdApi.RequestAuthenticationPasswordRecovery()) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                onResult(false, result.message)
+            } else {
+                val pattern = _authDetails.value.recoveryEmailPattern.ifBlank { "your recovery email" }
+                onResult(true, "Recovery code sent to $pattern.")
+            }
+        }
+    }
+
+    fun recoverTwoFactorPassword(recoveryCode: String, newPassword: String, newHint: String) {
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
+        gateway.send(
+            TdApi.RecoverAuthenticationPassword(recoveryCode.trim(), newPassword, newHint.trim())
+        ) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    fun submitRegistration(firstName: String, lastName: String) {
+        val fn = firstName.trim()
+        if (fn.isEmpty()) {
+            _authError.value = "Enter your first name."
+            return
+        }
+        _authError.value = null
+        _authDetails.update { it.copy(isSubmitting = true) }
+        gateway.send(TdApi.RegisterUser(fn, lastName.trim(), false)) { result ->
+            if (result is TdApi.Error) {
+                _authError.value = result.message
+                _authDetails.update { it.copy(isSubmitting = false) }
+            }
+        }
+    }
+
+    fun openCustomApiCredentials() {
+        _authError.value = null
+        _authStep.value = TelegramAuthStep.NEED_API_CREDENTIALS
     }
 
     fun clearApiCredentials() {

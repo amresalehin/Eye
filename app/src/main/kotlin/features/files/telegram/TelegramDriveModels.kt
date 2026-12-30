@@ -384,11 +384,30 @@ enum class TelegramAuthStep {
     INITIALIZING,
     NEED_API_CREDENTIALS,
     NEED_PHONE_NUMBER,
+    NEED_QR_CONFIRMATION,
+    NEED_EMAIL_ADDRESS,
+    NEED_EMAIL_CODE,
     NEED_AUTH_CODE,
     NEED_PASSWORD,
+    NEED_REGISTRATION,
     READY,
     UNAVAILABLE
 }
+
+@Immutable
+data class TelegramAuthDetails(
+    val phoneNumber: String = "",
+    val codeTypeLabel: String = "",
+    val nextCodeTypeLabel: String? = null,
+    val codeLength: Int = 5,
+    val resendTimeoutSeconds: Int = 0,
+    val qrLink: String = "",
+    val passwordHint: String = "",
+    val hasRecoveryEmail: Boolean = false,
+    val recoveryEmailPattern: String = "",
+    val emailAddressPattern: String = "",
+    val isSubmitting: Boolean = false
+)
 
 @Immutable
 data class TelegramAccountProfile(

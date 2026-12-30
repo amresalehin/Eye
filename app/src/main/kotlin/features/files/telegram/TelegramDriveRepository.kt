@@ -322,6 +322,28 @@ class TelegramDriveRepository(
                 gateway.updates.collect { update ->
                     when (update) {
                         is TdApi.UpdateAuthorizationState -> handleAuthState(update.authorizationState)
+                        is TdApi.UpdateNewMessage -> {
+                            val msg = update.message
+                            if (msg.sendingState == null) {
+                                mapMessageToEntity(msg.chatId, msg)?.let { entity ->
+                                    database.insertItemsPreservingStarred(listOf(entity))
+                                    val prev = database.getChatSyncState(msg.chatId)
+                                    if (prev != null && msg.id > prev.newestMessageId) {
+                                        database.upsertChatSyncState(
+                                            chatId = msg.chatId,
+                                            newestMessageId = msg.id,
+                                            oldestMessageId = prev.oldestMessageId,
+                                            fullSyncDone = prev.fullSyncDone
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        is TdApi.UpdateDeleteMessages -> {
+                            if ((update.isPermanent || !update.fromCache) && update.messageIds.isNotEmpty()) {
+                                database.deleteItemsByIds(update.chatId, update.messageIds)
+                            }
+                        }
                         is TdApi.UpdateFile -> {
                             val file = update.file
                             streamServer.notifyFileUpdate(file)
@@ -545,12 +567,17 @@ class TelegramDriveRepository(
     fun observeItems(
         chatId: Long?,
         virtualParentId: String = "0",
-        searchQuery: String = ""
+        searchQuery: String = "",
+        scopeSearchToFolder: Boolean = false
     ): Flow<List<TelegramDriveItem>> {
         val targetChat = chatId ?: savedMessagesChatId
         val cacheKey = if (searchQuery.isBlank() && targetChat != 0L) "$targetChat:$virtualParentId" else null
         val source = when {
-            searchQuery.isNotBlank() -> database.observeSearchGlobal(searchQuery)
+            searchQuery.isNotBlank() -> database.observeSearchGlobal(
+                query = searchQuery,
+                chatIdFilter = if (scopeSearchToFolder && targetChat != 0L) targetChat else null,
+                virtualParentFilter = if (scopeSearchToFolder && virtualParentId != "0") virtualParentId else null
+            )
             targetChat != 0L -> database.observeItems(targetChat, virtualParentId)
             else -> flowOf(emptyList())
         }
@@ -650,7 +677,7 @@ class TelegramDriveRepository(
 
     // ==================== Sync & Manifest ====================
 
-    fun fetchFiles(chatId: Long? = null) {
+    fun fetchFiles(chatId: Long? = null, forceFullSync: Boolean = false) {
         if (!gateway.isAvailable) return
         _isSyncing.value = true
         val targetChatId = chatId ?: savedMessagesChatId
@@ -662,7 +689,7 @@ class TelegramDriveRepository(
                     _savedMessagesChatIdFlow.value = result.id
                     fetchCloudManifest {
                         syncFolders {
-                            loadAllDriveItems(savedMessagesChatId) {
+                            loadAllDriveItems(savedMessagesChatId, forceFullSync = forceFullSync) {
                                 _isSyncing.value = false
                             }
                         }
@@ -672,15 +699,13 @@ class TelegramDriveRepository(
                 }
             }
         } else if (chatId != null && chatId != savedMessagesChatId) {
-            // Fast-path: opening a specific chat/group/channel subfolder fetches its history immediately
-            // without waiting on a full manifest + 1000-chat folder rescan.
-            loadAllDriveItems(targetChatId) {
+            loadAllDriveItems(targetChatId, forceFullSync = forceFullSync) {
                 _isSyncing.value = false
             }
         } else {
             fetchCloudManifest {
                 syncFolders {
-                    loadAllDriveItems(targetChatId) {
+                    loadAllDriveItems(targetChatId, forceFullSync = forceFullSync) {
                         _isSyncing.value = false
                     }
                 }
@@ -1248,25 +1273,48 @@ class TelegramDriveRepository(
         sessionVault.lock()
     }
 
-    private fun loadAllDriveItems(chatId: Long, onComplete: () -> Unit = {}) {
+    private fun loadAllDriveItems(
+        chatId: Long,
+        forceFullSync: Boolean = false,
+        onComplete: () -> Unit = {}
+    ) {
         if (!activeHistoryFetches.add(chatId)) {
             onComplete()
             return
         }
         _syncingChatIds.value = _syncingChatIds.value + chatId
-        fetchHistoryRecursively(chatId, 0L, mutableListOf()) {
-            activeHistoryFetches.remove(chatId)
-            _syncingChatIds.value = _syncingChatIds.value - chatId
-            onComplete()
+        scope.launch {
+            val syncState = if (forceFullSync) null else database.getChatSyncState(chatId)
+            val stopAtMessageId = if (syncState != null && syncState.fullSyncDone && syncState.newestMessageId > 0L) {
+                syncState.newestMessageId
+            } else {
+                0L
+            }
+            fetchHistoryRecursively(
+                chatId = chatId,
+                fromMessageId = 0L,
+                stopAtMessageId = stopAtMessageId,
+                fetchedIds = mutableListOf(),
+                newestSeenRef = longArrayOf(syncState?.newestMessageId ?: 0L),
+                oldestSeenRef = longArrayOf(syncState?.oldestMessageId ?: 0L)
+            ) {
+                activeHistoryFetches.remove(chatId)
+                _syncingChatIds.value = _syncingChatIds.value - chatId
+                onComplete()
+            }
         }
     }
 
     private fun fetchHistoryRecursively(
         chatId: Long,
         fromMessageId: Long,
+        stopAtMessageId: Long,
         fetchedIds: MutableList<Long>,
+        newestSeenRef: LongArray,
+        oldestSeenRef: LongArray,
         onComplete: () -> Unit
     ) {
+        val isDeltaSync = stopAtMessageId > 0L
         gateway.send(TdApi.GetChatHistory(chatId, fromMessageId, 0, 100, false)) { result ->
             if (result !is TdApi.Messages) {
                 onComplete()
@@ -1274,13 +1322,43 @@ class TelegramDriveRepository(
             }
             if (result.messages.isEmpty()) {
                 scope.launch {
-                    database.deleteFilesByChatNotInList(chatId, fetchedIds)
+                    if (!isDeltaSync) {
+                        database.deleteFilesByChatNotInList(chatId, fetchedIds)
+                    }
+                    database.upsertChatSyncState(
+                        chatId = chatId,
+                        newestMessageId = newestSeenRef[0],
+                        oldestMessageId = oldestSeenRef[0],
+                        fullSyncDone = true
+                    )
                     onComplete()
                 }
                 return@send
             }
 
-            val entities = result.messages.mapNotNull { msg ->
+            var reachedKnownBoundary = false
+            val pageMessages = if (isDeltaSync) {
+                val fresh = ArrayList<TdApi.Message>(result.messages.size)
+                for (msg in result.messages) {
+                    if (msg.id <= stopAtMessageId) {
+                        reachedKnownBoundary = true
+                        break
+                    }
+                    fresh.add(msg)
+                }
+                fresh
+            } else {
+                result.messages.toList()
+            }
+
+            pageMessages.firstOrNull()?.id?.let { topId ->
+                if (topId > newestSeenRef[0]) newestSeenRef[0] = topId
+            }
+            pageMessages.lastOrNull()?.id?.let { bottomId ->
+                if (oldestSeenRef[0] == 0L || bottomId < oldestSeenRef[0]) oldestSeenRef[0] = bottomId
+            }
+
+            val entities = pageMessages.mapNotNull { msg ->
                 if (msg.sendingState != null) return@mapNotNull null
                 mapMessageToEntity(chatId, msg)
             }
@@ -1290,11 +1368,27 @@ class TelegramDriveRepository(
             }
 
             val nextFromId = result.messages.last().id
-            if (nextFromId != fromMessageId) {
-                fetchHistoryRecursively(chatId, nextFromId, fetchedIds, onComplete)
+            if (!reachedKnownBoundary && nextFromId != fromMessageId) {
+                fetchHistoryRecursively(
+                    chatId = chatId,
+                    fromMessageId = nextFromId,
+                    stopAtMessageId = stopAtMessageId,
+                    fetchedIds = fetchedIds,
+                    newestSeenRef = newestSeenRef,
+                    oldestSeenRef = oldestSeenRef,
+                    onComplete = onComplete
+                )
             } else {
                 scope.launch {
-                    database.deleteFilesByChatNotInList(chatId, fetchedIds)
+                    if (!isDeltaSync) {
+                        database.deleteFilesByChatNotInList(chatId, fetchedIds)
+                    }
+                    database.upsertChatSyncState(
+                        chatId = chatId,
+                        newestMessageId = newestSeenRef[0],
+                        oldestMessageId = oldestSeenRef[0],
+                        fullSyncDone = true
+                    )
                     onComplete()
                 }
             }
@@ -2144,6 +2238,27 @@ class TelegramDriveRepository(
      * Registers a progressive loopback HTTP/1.1 Range stream for an unencrypted single-part
      * Telegram video or audio file so Emre's ViewerScreen can play and seek immediately.
      */
+    fun registerLazyStreamUrl(file: TelegramDriveItem.File): String? {
+        if (file.isEncrypted || file.isSplit) return null
+        val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
+        val localPath = _liveThumbnailPaths.value[file.telegramFileId]
+            ?.takeIf { it.isNotEmpty() }
+            ?: file.localPath?.takeIf { it.isNotEmpty() }
+        val localFile = localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+        if (localFile != null) {
+            return streamServer.registerLocalFile(localFile, effectiveMime, file.name)
+        }
+        if (file.telegramFileId > 0 && file.size > 0L) {
+            return streamServer.registerTdlibStream(
+                fileId = file.telegramFileId,
+                totalSize = file.size,
+                mimeType = effectiveMime,
+                fileName = file.name
+            )
+        }
+        return null
+    }
+
     fun prepareStreamUrl(
         file: TelegramDriveItem.File,
         onError: (String) -> Unit = {},
@@ -2154,7 +2269,6 @@ class TelegramDriveRepository(
             return
         }
         val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
-        val prefetchLimit = if (file.isImage) 0L else 1024L * 1024L
         clearPendingThumbnails()
         if (file.telegramFileId > 0 && file.size > 0L) {
             streamServer.cancelOtherStreams(file.telegramFileId)
@@ -2164,6 +2278,8 @@ class TelegramDriveRepository(
                 mimeType = effectiveMime,
                 fileName = file.name
             )
+            // Single non-conflicting priority-32 download: continuous EOF for images & files <= 16 MiB, 8 MiB head for larger video
+            val prefetchLimit = if (file.isImage || file.size <= 16L * 1024L * 1024L) 0L else 8L * 1024L * 1024L
             setLiveProgress(file.telegramFileId, 0L, file.size, force = true)
             gateway.send(TdApi.DownloadFile(file.telegramFileId, 32, 0L, prefetchLimit, false))
             onReady(streamUrl)
@@ -2183,15 +2299,43 @@ class TelegramDriveRepository(
                 ?: tdFile.size.takeIf { it > 0L }
                 ?: file.size
             streamServer.cancelOtherStreams(tdFile.id)
+            streamServer.notifyFileUpdate(tdFile)
             val streamUrl = streamServer.registerTdlibStream(
                 fileId = tdFile.id,
                 totalSize = totalSize,
                 mimeType = effectiveMime,
                 fileName = file.name
             )
+            val prefetchLimit = if (file.isImage || totalSize <= 16L * 1024L * 1024L) 0L else 8L * 1024L * 1024L
             setLiveProgress(tdFile.id, tdFile.local.downloadedSize, totalSize, force = true)
-            gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, prefetchLimit, false))
+            if (!tdFile.local.isDownloadingCompleted) {
+                gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, prefetchLimit, false))
+            }
             onReady(streamUrl)
+        }
+    }
+
+    fun togglePinnedOffline(file: TelegramDriveItem.File, onMessage: (String) -> Unit = {}) {
+        val nextPinned = !file.isPinnedOffline
+        scope.launch {
+            database.updatePinnedOffline(file.id, file.parentChatId, nextPinned)
+            if (nextPinned) {
+                val localPath = _liveThumbnailPaths.value[file.telegramFileId]
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: file.localPath?.takeIf { it.isNotEmpty() }
+                val exists = localPath != null && File(localPath).exists() && File(localPath).length() > 0L
+                if (!exists) {
+                    downloadFile(
+                        file = file,
+                        onError = { err -> onMessage(err) },
+                        onReady = { onMessage("Saved offline: ${file.name}") }
+                    )
+                } else {
+                    onMessage("Pinned offline: ${file.name}")
+                }
+            } else {
+                onMessage("Removed offline pin: ${file.name}")
+            }
         }
     }
 
@@ -3055,7 +3199,7 @@ class TelegramDriveRepository(
                     it.status.startsWith(TelegramTransferStatus.MERGING)
             }
             .mapNotNull { it.localPath?.takeIf(String::isNotBlank) }
-            .toSet()
+            .toSet() + database.getPinnedOfflinePathsSync()
 
     fun enforceStorageBudget(force: Boolean = false) {
         val now = System.currentTimeMillis()

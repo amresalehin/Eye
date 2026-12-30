@@ -36,7 +36,8 @@ sealed class TelegramDriveItem {
         val splitGroupId: String? = null,
         val totalParts: Int = 1,
         val virtualParentId: String = "0",
-        val isEncrypted: Boolean = false
+        val isEncrypted: Boolean = false,
+        val isPinnedOffline: Boolean = false
     ) : TelegramDriveItem() {
         val isSplit: Boolean get() = totalParts > 1
         val isImage: Boolean get() = mimeType.startsWith("image/", ignoreCase = true)
@@ -180,7 +181,8 @@ data class TelegramDriveEntity(
     val virtualParentId: String = "0",
     val isSecure: Boolean = false,
     val isEncrypted: Boolean = false,
-    val colorKey: String? = null
+    val colorKey: String? = null,
+    val isPinnedOffline: Boolean = false
 ) {
     fun toDomain(): TelegramDriveItem = if (isFolder) {
         TelegramDriveItem.Folder(
@@ -213,10 +215,20 @@ data class TelegramDriveEntity(
             splitGroupId = splitGroupId,
             totalParts = totalParts,
             virtualParentId = virtualParentId,
-            isEncrypted = isEncrypted
+            isEncrypted = isEncrypted,
+            isPinnedOffline = isPinnedOffline
         )
     }
 }
+
+@Immutable
+data class TelegramChatSyncState(
+    val chatId: Long,
+    val newestMessageId: Long = 0L,
+    val oldestMessageId: Long = 0L,
+    val fullSyncDone: Boolean = false,
+    val lastSyncedAt: Long = 0L
+)
 
 data class TelegramDriveManifest(
     val version: Int = 1,

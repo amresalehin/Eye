@@ -247,6 +247,26 @@ internal fun TelegramDriveScreen(
     var showFolderSizes by remember {
         mutableStateOf(repository.secureStore.getBoolean("tg_show_folder_sizes", true))
     }
+    var mediaFilter by remember {
+        mutableStateOf(
+            runCatching {
+                TelegramMediaFilter.valueOf(repository.secureStore.getString("tg_media_filter", TelegramMediaFilter.ALL.name) ?: TelegramMediaFilter.ALL.name)
+            }.getOrDefault(TelegramMediaFilter.ALL)
+        )
+    }
+    var mediaGridColumns by remember {
+        mutableStateOf(repository.secureStore.getInt("tg_media_grid_cols", 3).coerceIn(2, 6))
+    }
+    var mediaSortOrder by remember {
+        mutableStateOf(
+            runCatching {
+                TelegramSortOrder.valueOf(repository.secureStore.getString("tg_media_sort_order", TelegramSortOrder.DATE_DESC.name) ?: TelegramSortOrder.DATE_DESC.name)
+            }.getOrDefault(TelegramSortOrder.DATE_DESC)
+        )
+    }
+    var mediaGroupByMonth by remember {
+        mutableStateOf(repository.secureStore.getBoolean("tg_media_group_by_month", true))
+    }
     val nodeListStates = remember { mutableMapOf<FolderNavNode, LazyListState>() }
     val nodeGridStates = remember { mutableMapOf<FolderNavNode, LazyGridState>() }
     LaunchedEffect(navStack.size) {
@@ -1251,7 +1271,10 @@ internal fun TelegramDriveScreen(
                     TelegramDriveTab.MEDIA -> {
                         TelegramMediaTimelineView(
                             allFiles = allFiles,
-                            gridColumns = gridColumns,
+                            gridColumns = mediaGridColumns,
+                            mediaFilter = mediaFilter,
+                            sortOrder = mediaSortOrder,
+                            groupByMonth = mediaGroupByMonth,
                             isLoading = isLoadingAllFiles,
                             liveThumbnailPathsFlow = repository.liveThumbnailPaths,
                             liveFileProgressFlow = repository.liveFileProgress,
@@ -1596,7 +1619,32 @@ internal fun TelegramDriveScreen(
     }
 
     // ---- Sheets & Dialogs ----
-    if (showViewOptionsSheet) {
+    if (showViewOptionsSheet && activeTab == TelegramDriveTab.MEDIA) {
+        TelegramMediaViewOptionsBottomSheet(
+            allFiles = allFiles,
+            mediaFilter = mediaFilter,
+            gridColumns = mediaGridColumns,
+            sortOrder = mediaSortOrder,
+            groupByMonth = mediaGroupByMonth,
+            onSelectMediaFilter = { next ->
+                mediaFilter = next
+                repository.secureStore.saveString("tg_media_filter", next.name)
+            },
+            onSelectGridColumns = { cols ->
+                mediaGridColumns = cols.coerceIn(2, 6)
+                repository.secureStore.saveInt("tg_media_grid_cols", mediaGridColumns)
+            },
+            onSelectSortOrder = { next ->
+                mediaSortOrder = next
+                repository.secureStore.saveString("tg_media_sort_order", next.name)
+            },
+            onSelectGroupByMonth = { next ->
+                mediaGroupByMonth = next
+                repository.secureStore.saveBoolean("tg_media_group_by_month", next)
+            },
+            onDismiss = { showViewOptionsSheet = false }
+        )
+    } else if (showViewOptionsSheet) {
         val mappedFileViewMode = when (viewMode) {
             TelegramViewMode.LIST -> FileViewMode.LIST
             TelegramViewMode.COMPACT -> FileViewMode.COMPACT

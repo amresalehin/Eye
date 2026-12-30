@@ -332,7 +332,7 @@ internal fun TelegramFloatingTopBar(
                                 )
                             }
                         }
-                        if (activeTab == TelegramDriveTab.DRIVE || activeTab == TelegramDriveTab.STARRED) {
+                        if (activeTab == TelegramDriveTab.DRIVE || activeTab == TelegramDriveTab.MEDIA || activeTab == TelegramDriveTab.STARRED) {
                             IconButton(onClick = onOpenViewOptions) {
                                 Icon(Icons.Outlined.Tune, contentDescription = "View options")
                             }

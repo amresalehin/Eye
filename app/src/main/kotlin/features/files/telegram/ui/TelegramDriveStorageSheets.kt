@@ -113,14 +113,22 @@ internal enum class TelegramStorageSection(val label: String) {
     BACKUP("Backup")
 }
 
+internal enum class TelegramMediaGrouping(val label: String) {
+    BY_MONTH("By month"),
+    FLAT("Flat grid")
+}
+
 /**
- * Telefy-style Monthly Photo & Video Timeline Gallery in Emre monochrome style,
- * driven by Emre's `FileToolScrollableChoicePillRow`.
+ * Telefy-style Monthly Photo & Video Timeline Gallery in Emre monochrome style.
+ * Filter, columns, grouping, and sort are controlled from `TelegramMediaViewOptionsBottomSheet`.
  */
 @Composable
 internal fun TelegramMediaTimelineView(
     allFiles: List<TelegramDriveItem.File>,
     gridColumns: Int,
+    mediaFilter: TelegramMediaFilter = TelegramMediaFilter.ALL,
+    sortOrder: TelegramSortOrder = TelegramSortOrder.DATE_DESC,
+    groupByMonth: Boolean = true,
     isLoading: Boolean = false,
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
     liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> = EmptyLiveFileProgressFlow,
@@ -129,54 +137,47 @@ internal fun TelegramMediaTimelineView(
     onOpenFile: (TelegramDriveItem.File) -> Unit,
     onLongPressFile: (TelegramDriveItem.File) -> Unit
 ) {
-    val context = LocalContext.current
-    var mediaFilter by remember { mutableStateOf(TelegramMediaFilter.ALL) }
     val monthFormatter = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
 
-    val filteredMedia = remember(allFiles, mediaFilter) {
-        allFiles.filter { file ->
+    val filteredMedia = remember(allFiles, mediaFilter, sortOrder) {
+        val filtered = allFiles.filter { file ->
             when (mediaFilter) {
                 TelegramMediaFilter.ALL -> file.isMedia
                 TelegramMediaFilter.PHOTOS -> file.isImage
                 TelegramMediaFilter.VIDEOS -> file.isVideo
             }
-        }.sortedByDescending { it.createdAt }
+        }
+        when (sortOrder) {
+            TelegramSortOrder.DATE_DESC -> filtered.sortedByDescending { it.createdAt }
+            TelegramSortOrder.DATE_ASC -> filtered.sortedBy { it.createdAt }
+            TelegramSortOrder.SIZE_DESC -> filtered.sortedByDescending { it.size }
+            TelegramSortOrder.SIZE_ASC -> filtered.sortedBy { it.size }
+            TelegramSortOrder.NAME_ASC -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            TelegramSortOrder.NAME_DESC -> filtered.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+        }
     }
 
-    val groupedByMonth = remember(filteredMedia) {
-        val map = linkedMapOf<String, MutableList<TelegramDriveItem.File>>()
-        filteredMedia.forEach { file ->
-            val label = if (file.createdAt > 0L) {
-                monthFormatter.format(Date(file.createdAt))
-            } else {
-                "Earlier"
+    val showMonthHeaders = groupByMonth &&
+        (sortOrder == TelegramSortOrder.DATE_DESC || sortOrder == TelegramSortOrder.DATE_ASC)
+
+    val groupedByMonth = remember(filteredMedia, showMonthHeaders) {
+        if (!showMonthHeaders) {
+            emptyList()
+        } else {
+            val map = linkedMapOf<String, MutableList<TelegramDriveItem.File>>()
+            filteredMedia.forEach { file ->
+                val label = if (file.createdAt > 0L) {
+                    monthFormatter.format(Date(file.createdAt))
+                } else {
+                    "Earlier"
+                }
+                map.getOrPut(label) { mutableListOf() }.add(file)
             }
-            map.getOrPut(label) { mutableListOf() }.add(file)
+            map.entries.toList()
         }
-        map.entries.toList()
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-        ) {
-            FileToolScrollableChoicePillRow(
-                options = TelegramMediaFilter.entries,
-                selectedOption = mediaFilter,
-                labelFor = { option ->
-                    val count = when (option) {
-                        TelegramMediaFilter.ALL -> allFiles.count { it.isMedia }
-                        TelegramMediaFilter.PHOTOS -> allFiles.count { it.isImage }
-                        TelegramMediaFilter.VIDEOS -> allFiles.count { it.isVideo }
-                    }
-                    if (count > 0) "${option.label} ($count)" else option.label
-                },
-                onSelect = { mediaFilter = it }
-            )
-        }
-
+    Box(modifier = Modifier.fillMaxSize()) {
         if (filteredMedia.isEmpty()) {
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize())
@@ -188,7 +189,11 @@ internal fun TelegramMediaTimelineView(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "No cloud media yet",
+                        text = when (mediaFilter) {
+                            TelegramMediaFilter.ALL -> "No cloud media yet"
+                            TelegramMediaFilter.PHOTOS -> "No cloud photos yet"
+                            TelegramMediaFilter.VIDEOS -> "No cloud videos yet"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -197,16 +202,37 @@ internal fun TelegramMediaTimelineView(
             }
         } else {
             val mediaGridState = rememberLazyGridState()
-            val mediaSections = remember(groupedByMonth) {
-                val list = ArrayList<FastScrollSection>(groupedByMonth.size)
-                var idx = 0
-                groupedByMonth.forEach { (monthLabel, itemsInMonth) ->
-                    list += FastScrollSection(itemIndex = idx, label = monthLabel)
-                    idx += 1 + itemsInMonth.size
+            val mediaSections = remember(groupedByMonth, filteredMedia, showMonthHeaders, sortOrder) {
+                if (showMonthHeaders) {
+                    val list = ArrayList<FastScrollSection>(groupedByMonth.size)
+                    var idx = 0
+                    groupedByMonth.forEach { (monthLabel, itemsInMonth) ->
+                        list += FastScrollSection(itemIndex = idx, label = monthLabel)
+                        idx += 1 + itemsInMonth.size
+                    }
+                    list
+                } else {
+                    val list = ArrayList<FastScrollSection>()
+                    var lastLabel: String? = null
+                    filteredMedia.forEachIndexed { index, file ->
+                        val label = when (sortOrder) {
+                            TelegramSortOrder.NAME_ASC, TelegramSortOrder.NAME_DESC -> {
+                                val first = file.name.trim().firstOrNull()?.uppercaseChar()
+                                if (first != null && first.isLetter()) first.toString() else "#"
+                            }
+                            TelegramSortOrder.SIZE_DESC, TelegramSortOrder.SIZE_ASC ->
+                                TelegramDriveFileUtils.formatSize(file.size)
+                            TelegramSortOrder.DATE_DESC, TelegramSortOrder.DATE_ASC ->
+                                if (file.createdAt > 0L) monthFormatter.format(Date(file.createdAt)) else "Earlier"
+                        }
+                        if (label != lastLabel) {
+                            list += FastScrollSection(itemIndex = index, label = label)
+                            lastLabel = label
+                        }
+                    }
+                    list
                 }
-                list
             }
-            Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = mediaGridState,
                 columns = GridCells.Fixed(gridColumns.coerceIn(2, 6)),
@@ -216,80 +242,54 @@ internal fun TelegramMediaTimelineView(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                groupedByMonth.forEach { (monthLabel, itemsInMonth) ->
-                    item(
-                        key = "hdr_$monthLabel",
-                        span = { GridItemSpan(maxLineSpan) }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                if (showMonthHeaders) {
+                    groupedByMonth.forEach { (monthLabel, itemsInMonth) ->
+                        item(
+                            key = "hdr_$monthLabel",
+                            span = { GridItemSpan(maxLineSpan) }
                         ) {
-                            Text(
-                                text = monthLabel,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${itemsInMonth.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = monthLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${itemsInMonth.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        items(itemsInMonth, key = { "tl_${it.parentChatId}_${it.id}" }) { file ->
+                            TelegramMediaGridTile(
+                                file = file,
+                                liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                liveFileProgressFlow = liveFileProgressFlow,
+                                onRequestThumbnail = onRequestThumbnail,
+                                onCancelThumbnail = onCancelThumbnail,
+                                onOpenFile = onOpenFile
                             )
                         }
                     }
-
-                    items(itemsInMonth, key = { "tl_${it.parentChatId}_${it.id}" }) { file ->
-                        Box(
-                            modifier = Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { onOpenFile(file) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            TelegramFileThumbnail(
-                                item = file,
-                                onRequestThumbnail = onRequestThumbnail,
-                                liveThumbnailPathsFlow = liveThumbnailPathsFlow,
-                                liveFileProgressFlow = liveFileProgressFlow,
-                                onCancelThumbnail = onCancelThumbnail,
-                                decodeSizePx = 224,
-                                iconSize = 26.dp,
-                                modifier = Modifier.fillMaxSize()
-                            )
-
-                            if (file.isVideo) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(5.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                        Text(
-                                            text = TelegramDriveFileUtils.formatSize(file.size),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                } else {
+                    items(filteredMedia, key = { "tl_${it.parentChatId}_${it.id}" }) { file ->
+                        TelegramMediaGridTile(
+                            file = file,
+                            liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                            liveFileProgressFlow = liveFileProgressFlow,
+                            onRequestThumbnail = onRequestThumbnail,
+                            onCancelThumbnail = onCancelThumbnail,
+                            onOpenFile = onOpenFile
+                        )
                     }
                 }
             }
@@ -299,6 +299,185 @@ internal fun TelegramMediaTimelineView(
                 sections = mediaSections,
                 previewSections = mediaSections
             )
+        }
+    }
+}
+
+@Composable
+private fun TelegramMediaGridTile(
+    file: TelegramDriveItem.File,
+    liveThumbnailPathsFlow: StateFlow<Map<Int, String>>,
+    liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>>,
+    onRequestThumbnail: (TelegramDriveItem.File) -> Unit,
+    onCancelThumbnail: (TelegramDriveItem.File) -> Unit,
+    onOpenFile: (TelegramDriveItem.File) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { onOpenFile(file) },
+        contentAlignment = Alignment.Center
+    ) {
+        TelegramFileThumbnail(
+            item = file,
+            onRequestThumbnail = onRequestThumbnail,
+            liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+            liveFileProgressFlow = liveFileProgressFlow,
+            onCancelThumbnail = onCancelThumbnail,
+            decodeSizePx = 224,
+            iconSize = 26.dp,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (file.isVideo) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.62f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = TelegramDriveFileUtils.formatSize(file.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TelegramMediaViewOptionsBottomSheet(
+    allFiles: List<TelegramDriveItem.File>,
+    mediaFilter: TelegramMediaFilter,
+    gridColumns: Int,
+    sortOrder: TelegramSortOrder,
+    groupByMonth: Boolean,
+    onSelectMediaFilter: (TelegramMediaFilter) -> Unit,
+    onSelectGridColumns: (Int) -> Unit,
+    onSelectSortOrder: (TelegramSortOrder) -> Unit,
+    onSelectGroupByMonth: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val allCount = remember(allFiles) { allFiles.count { it.isMedia } }
+    val photosCount = remember(allFiles) { allFiles.count { it.isImage } }
+    val videosCount = remember(allFiles) { allFiles.count { it.isVideo } }
+    val selectedGrouping = if (groupByMonth) TelegramMediaGrouping.BY_MONTH else TelegramMediaGrouping.FLAT
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "View options",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+            )
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Media",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramMediaFilter.entries,
+                        selectedOption = mediaFilter,
+                        labelFor = { option ->
+                            val count = when (option) {
+                                TelegramMediaFilter.ALL -> allCount
+                                TelegramMediaFilter.PHOTOS -> photosCount
+                                TelegramMediaFilter.VIDEOS -> videosCount
+                            }
+                            if (count > 0) "${option.label} ($count)" else option.label
+                        },
+                        onSelect = onSelectMediaFilter
+                    )
+
+                    Text(
+                        text = "Columns",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = listOf(2, 3, 4, 5, 6),
+                        selectedOption = gridColumns.coerceIn(2, 6),
+                        labelFor = { "$it" },
+                        onSelect = onSelectGridColumns
+                    )
+
+                    Text(
+                        text = "Grouping",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramMediaGrouping.entries,
+                        selectedOption = selectedGrouping,
+                        labelFor = { it.label },
+                        onSelect = { onSelectGroupByMonth(it == TelegramMediaGrouping.BY_MONTH) }
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Sort",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramSortOrder.entries,
+                        selectedOption = sortOrder,
+                        labelFor = { it.label },
+                        onSelect = onSelectSortOrder
+                    )
+                }
             }
         }
     }

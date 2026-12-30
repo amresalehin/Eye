@@ -267,26 +267,43 @@ internal class MediaKnowledgeDocumentDao(
      * Document Manager inspection, per-document deletion, and stale-file pruning.
      */
     fun listIndexedDocuments(
-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        modelId: String? = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
         onlyFilesAndNotes: Boolean = true,
         limit: Int = 500
     ): List<IndexedKnowledgeDoc> {
-        val wherePrefix = if (onlyFilesAndNotes) {
-            "(d.media_uri LIKE 'file://%' OR d.media_uri LIKE 'note://%') AND "
+        val (sql, args) = if (modelId != null) {
+            val wherePrefix = if (onlyFilesAndNotes) {
+                "(d.media_uri LIKE 'file://%' OR d.media_uri LIKE 'note://%') AND "
+            } else {
+                ""
+            }
+            """
+                SELECT d.media_uri, d.doc_title, d.indexed_at_millis, d.file_fingerprint, COUNT(c.chunk_index)
+                FROM ${MediaKnowledgeSchema.TABLE_DOCS} d
+                LEFT JOIN ${MediaKnowledgeSchema.TABLE_CHUNKS} c ON c.media_uri = d.media_uri AND c.model_id = d.model_id
+                WHERE ${wherePrefix}d.model_id = ?
+                GROUP BY d.media_uri, d.model_id
+                ORDER BY d.indexed_at_millis DESC
+                LIMIT ?
+            """.trimIndent() to arrayOf(modelId, limit.coerceAtLeast(1).toString())
         } else {
-            ""
+            val whereClause = if (onlyFilesAndNotes) {
+                "WHERE (d.media_uri LIKE 'file://%' OR d.media_uri LIKE 'note://%')"
+            } else {
+                ""
+            }
+            """
+                SELECT d.media_uri, MAX(d.doc_title), MAX(d.indexed_at_millis), MAX(d.file_fingerprint), COUNT(c.chunk_index)
+                FROM ${MediaKnowledgeSchema.TABLE_DOCS} d
+                LEFT JOIN ${MediaKnowledgeSchema.TABLE_CHUNKS} c ON c.media_uri = d.media_uri AND c.model_id = d.model_id
+                $whereClause
+                GROUP BY d.media_uri
+                ORDER BY MAX(d.indexed_at_millis) DESC
+                LIMIT ?
+            """.trimIndent() to arrayOf(limit.coerceAtLeast(1).toString())
         }
-        val sql = """
-            SELECT d.media_uri, d.doc_title, d.indexed_at_millis, d.file_fingerprint, COUNT(c.chunk_index)
-            FROM ${MediaKnowledgeSchema.TABLE_DOCS} d
-            LEFT JOIN ${MediaKnowledgeSchema.TABLE_CHUNKS} c ON c.media_uri = d.media_uri AND c.model_id = d.model_id
-            WHERE ${wherePrefix}d.model_id = ?
-            GROUP BY d.media_uri, d.model_id
-            ORDER BY d.indexed_at_millis DESC
-            LIMIT ?
-        """.trimIndent()
         val out = ArrayList<IndexedKnowledgeDoc>()
-        readableDb().rawQuery(sql, arrayOf(modelId, limit.coerceAtLeast(1).toString())).use { cursor ->
+        readableDb().rawQuery(sql, args).use { cursor ->
             while (cursor.moveToNext()) {
                 val uri = cursor.getString(0)
                 val rawTitle = cursor.getString(1).orEmpty()

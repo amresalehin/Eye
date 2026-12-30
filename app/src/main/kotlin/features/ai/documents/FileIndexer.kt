@@ -436,6 +436,7 @@ internal object UnifiedKnowledgeFileIndexer {
         context: Context,
         maxFilesPerRoot: Int? = null,
         rescanAll: Boolean = false,
+        precomputedTotalFiles: Int? = null,
         beforeEachFile: (suspend () -> Unit)? = null,
         onProgress: (suspend (processed: Int, total: Int, currentName: String) -> Unit)? = null,
         onProgressWithFailures: (suspend (processed: Int, total: Int, failed: Int, currentName: String) -> Unit)? = null
@@ -456,7 +457,7 @@ internal object UnifiedKnowledgeFileIndexer {
             }
         }
         val trackProgress = onProgress != null || onProgressWithFailures != null
-        val totalFiles = if (trackProgress) UnifiedKnowledgeMaintenance.countAllKnowledgeFiles(appCtx, forceRefresh = true) else 0
+        val totalFiles = if (trackProgress) precomputedTotalFiles ?: UnifiedKnowledgeMaintenance.countAllKnowledgeFiles(appCtx, forceRefresh = true) else 0
         var completedOrSkipped = 0
         var failedCount = 0
         var totalIndexed = 0

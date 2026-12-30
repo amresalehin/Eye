@@ -3,6 +3,7 @@ package com.amresalehin.emre.navigation.state
 import com.amresalehin.emre.batchorganizer.BatchOrganizerRequest
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.datefixer.DateFixerRequest
+import com.amresalehin.emre.gallery.albums.AiAlbumCreatorRequest
 import com.amresalehin.emre.files.explorer.FileEntry
 import com.amresalehin.emre.files.explorer.FileViewerMode
 import com.amresalehin.emre.files.explorer.FileViewerRequest
@@ -116,6 +117,16 @@ internal object NavViewerAndMediaTransitions {
         dest = Destination.DATE_FIXER,
         rememberPrevious = true,
         newDateFixerRequest = request
+    )
+
+    fun openAiAlbumCreator(
+        s: EmreNavigationState,
+        request: AiAlbumCreatorRequest
+    ): EmreNavigationState = NavCoreTransitions.applyNavigation(
+        s = s,
+        dest = Destination.AI_ALBUM_CREATOR,
+        rememberPrevious = true,
+        newAiAlbumCreatorRequest = request
     )
 
     fun openRelatedViewerMedia(

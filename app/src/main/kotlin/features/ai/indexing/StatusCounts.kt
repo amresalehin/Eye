@@ -396,8 +396,8 @@ internal class IndexingStatusCountsCoordinator(
                             val kbFailed = knowledgeModelInstalled && item.uri in failedKnowledgeUris && item.uri !in knowledgeUris
                             val visFailed = !item.isVideo && item.uri in failedClipUris && item.uri !in clipUris
                             if (kbFailed || visFailed) failedCount++
-                            val hasKnowledge = !knowledgeModelInstalled || item.uri in knowledgeUris || item.uri in failedKnowledgeUris
-                            val hasVisual = item.isVideo || item.uri in clipUris || item.uri in failedClipUris
+                            val hasKnowledge = !knowledgeModelInstalled || item.uri in knowledgeUris
+                            val hasVisual = item.isVideo || item.uri in clipUris
                             if (hasKnowledge && hasVisual) count++
                         }
                         Triple(count, isInstalled, failedCount)

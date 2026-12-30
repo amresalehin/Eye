@@ -1,5 +1,10 @@
 package com.amresalehin.emre.ai.indexing
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -187,6 +192,7 @@ fun KnowledgeVaultIndexingCard(
     var showFolderPicker by remember { mutableStateOf(false) }
     var showAddFolderDialog by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf(VaultIndexingSnapshot()) }
+    var isCountingFiles by remember { mutableStateOf(false) }
     var localProfile by remember { mutableStateOf(SemanticIndexingSettings.getSelectedProfile(context.applicationContext)) }
     val activeProfile = selectedProfile ?: localProfile
     var autoIndexEnabled by remember {
@@ -266,10 +272,15 @@ fun KnowledgeVaultIndexingCard(
         snapshot = fastSnapshot
 
         // Stage 2 (Background): compute recursive file count asynchronously so folders render immediately.
-        val countedTotal = withContext(Dispatchers.IO) {
-            runCatching {
-                UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context.applicationContext)
-            }.getOrDefault(fastSnapshot.totalFiles)
+        isCountingFiles = true
+        val countedTotal = try {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    UnifiedKnowledgeIndexer.countAllKnowledgeFiles(context.applicationContext)
+                }.getOrDefault(fastSnapshot.totalFiles)
+            }
+        } finally {
+            isCountingFiles = false
         }
         snapshot = snapshot.copy(totalFiles = countedTotal)
     }
@@ -404,6 +415,9 @@ fun KnowledgeVaultIndexingCard(
             .fillMaxWidth()
             .testTag("knowledge_vault_card")
     ) {
+        val needsAllFilesPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            snapshot.fullStorageEnabled &&
+            !Environment.isExternalStorageManager()
         val failedSuffix = if (liveFailed > 0) " · ${numberFormat.format(liveFailed)} failed" else ""
         val knowledgeSubtitle = when {
             isDownloadingModel -> if (downloadTotalBytes > 0L) "Downloading model · $downloadPercent%" else "Downloading model…"
@@ -415,6 +429,8 @@ fun KnowledgeVaultIndexingCard(
             !effectiveModelInstalled -> "Model not downloaded"
             liveTotal > 0 -> "${numberFormat.format(liveProcessed.coerceAtMost(liveTotal))} / ${numberFormat.format(liveTotal)} files$failedSuffix"
             liveProcessed > 0 -> "${numberFormat.format(liveProcessed)} files indexed$failedSuffix"
+            needsAllFilesPermission -> "Grant All Files Access to index storage"
+            isCountingFiles -> "Scanning folders…"
             else -> "No files indexed$failedSuffix"
         }
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -497,11 +513,28 @@ fun KnowledgeVaultIndexingCard(
                             isDownloadingModel -> requestStopDownload()
                             isTaskActive -> triggerIndexing(rescanAll = false)
                             !effectiveModelInstalled -> requestModelDownload()
+                            needsAllFilesPermission && snapshot.totalFiles == 0 -> {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            }
                             isCompleted || hasOnlyFailuresLeft -> triggerIndexing(rescanAll = true)
                             else -> triggerIndexing(rescanAll = false)
                         }
                     },
-                    enabled = !isClearingIndex && (!effectiveModelInstalled || isDownloadingModel || isTaskActive || snapshot.totalFiles > 0),
+                    enabled = !isClearingIndex,
                     shape = RoundedCornerShape(14.dp),
                     color = when {
                         isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)

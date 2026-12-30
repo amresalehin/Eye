@@ -87,6 +87,7 @@ internal class EmreCatalogAutoLoadCoordinator(
             Destination.DEVICE_FOLDERS,
             Destination.HIDDEN_FOLDERS,
             Destination.ALBUM_CATALOG,
+            Destination.AI_ALBUM_CREATOR,
             Destination.TAG_TREE,
             Destination.LIBRARY_OVERVIEW,
             Destination.INDEXING_STATUS,

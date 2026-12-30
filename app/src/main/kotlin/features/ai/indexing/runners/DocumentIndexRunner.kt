@@ -27,7 +27,7 @@ internal class KnowledgeIndexingRunner(
         if (!SemanticModelManager.isKnowledgeModelInstalled(appCtx, profile)) {
             return "Embedding model (${profile.displayName}) is not installed."
         }
-        val totalFiles = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+        val totalFiles = withContext(Dispatchers.IO) {
             UnifiedKnowledgeIndexer.countAllKnowledgeFiles(appCtx, forceRefresh = true)
         }
         runnerContext.updateState(
@@ -46,6 +46,7 @@ internal class KnowledgeIndexingRunner(
             UnifiedKnowledgeIndexer.indexAllKnowledgeRoots(
                 context = appCtx,
                 rescanAll = rescanAll,
+                precomputedTotalFiles = totalFiles,
                 beforeEachFile = {
                     currentCoroutineContext().ensureActive()
                     runnerContext.awaitResume(TASK_KNOWLEDGE)

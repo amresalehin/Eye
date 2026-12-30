@@ -7,6 +7,8 @@ import com.amresalehin.emre.browser.downloader.MediaInboxStack
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.catalog.StoryGroup
 import com.amresalehin.emre.datefixer.DateFixerRequest
+import com.amresalehin.emre.core.catalog.CustomAlbum
+import com.amresalehin.emre.gallery.albums.AiAlbumCreatorRequest
 import com.amresalehin.emre.files.explorer.FileEntry
 import com.amresalehin.emre.files.explorer.FileViewerMode
 import com.amresalehin.emre.imagestudio.ImageStudioTool
@@ -99,6 +101,24 @@ class EmreNavigationController {
 
     fun openDateFixer(request: DateFixerRequest = DateFixerRequest()) {
         _state.update { NavViewerAndMediaTransitions.openDateFixer(it, request) }
+    }
+
+    fun openAiAlbumCreator(presetParent: String = "") {
+        _state.update {
+            NavViewerAndMediaTransitions.openAiAlbumCreator(
+                it,
+                AiAlbumCreatorRequest(presetParent = presetParent, targetAlbum = null)
+            )
+        }
+    }
+
+    fun openAiAlbumSync(album: CustomAlbum) {
+        _state.update {
+            NavViewerAndMediaTransitions.openAiAlbumCreator(
+                it,
+                AiAlbumCreatorRequest(presetParent = album.parentPath, targetAlbum = album)
+            )
+        }
     }
 
     fun notifyFilesChanged() {

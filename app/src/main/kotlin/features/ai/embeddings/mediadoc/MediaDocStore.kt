@@ -109,7 +109,7 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
     ): String? = documentDao.getDocumentFullText(mediaUri = mediaUri, modelId = modelId)
 
     fun listIndexedDocuments(
-        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
+        modelId: String? = SemanticSearchConstants.KNOWLEDGE_MODEL_ID,
         onlyFilesAndNotes: Boolean = true,
         limit: Int = 500
     ): List<IndexedKnowledgeDoc> = documentDao.listIndexedDocuments(modelId = modelId, onlyFilesAndNotes = onlyFilesAndNotes, limit = limit)

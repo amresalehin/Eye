@@ -12,6 +12,7 @@ import com.amresalehin.emre.imagestudio.ImageStudioRequest
 import com.amresalehin.emre.browser.downloader.DownloaderViewMode
 import com.amresalehin.emre.files.explorer.FileViewerRequest
 import com.amresalehin.emre.ai.settings.AiSettingsDestination
+import com.amresalehin.emre.gallery.albums.AiAlbumCreatorRequest
 
 data class NavBackStackEntry(
     val destination: Destination,
@@ -30,7 +31,8 @@ data class NavBackStackEntry(
     val imageStudioRequest: ImageStudioRequest? = null,
     val videoEditorRequest: VideoEditorRequest? = null,
     val batchOrganizerRequest: BatchOrganizerRequest? = null,
-    val dateFixerRequest: DateFixerRequest? = null
+    val dateFixerRequest: DateFixerRequest? = null,
+    val aiAlbumCreatorRequest: AiAlbumCreatorRequest? = null
 )
 
 @Immutable
@@ -59,6 +61,7 @@ data class EmreNavigationState(
     val videoEditorRequest: VideoEditorRequest? = null,
     val batchOrganizerRequest: BatchOrganizerRequest? = null,
     val dateFixerRequest: DateFixerRequest? = null,
+    val aiAlbumCreatorRequest: AiAlbumCreatorRequest? = null,
     val filesRefreshNonce: Int = 0,
     val pendingRevealFilePath: String? = null,
     val pendingRevealFileNonce: Int = 0,

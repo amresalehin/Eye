@@ -25,7 +25,6 @@ import com.amresalehin.emre.core.preferences.PreferencesRepository
 import kotlinx.coroutines.launch
 import com.amresalehin.emre.core.preferences.EmrePreferencesStateHolder
 import com.amresalehin.emre.gallery.albums.AddPhotosToAlbumDialog
-import com.amresalehin.emre.gallery.albums.AiAlbumCreatorSheet
 import com.amresalehin.emre.gallery.albums.AddToAlbumBottomSheet
 import com.amresalehin.emre.gallery.albums.CreateAlbumDialog
 import com.amresalehin.emre.gallery.albums.formatItemCount
@@ -39,26 +38,11 @@ class EmreModalState {
     var showAddToAlbumSheet by mutableStateOf(false)
     var mediaItemsForAddToAlbum by mutableStateOf<List<MediaItem>>(emptyList())
     var showAddPhotosPickerForAlbum by mutableStateOf<CustomAlbum?>(null)
-    var showAiAlbumCreatorSheet by mutableStateOf(false)
-    var aiAlbumCreatorPresetParent by mutableStateOf("")
-    var aiAlbumSyncTargetAlbum by mutableStateOf<CustomAlbum?>(null)
 
     fun openCreateAlbum(parentPreset: String = "", pendingMediaItems: List<MediaItem> = emptyList()) {
         createAlbumPresetParent = parentPreset
         mediaItemsForAddToAlbum = pendingMediaItems
         showCreateAlbumDialog = true
-    }
-
-    fun openAiAlbumCreator(parentPreset: String = "") {
-        aiAlbumSyncTargetAlbum = null
-        aiAlbumCreatorPresetParent = parentPreset
-        showAiAlbumCreatorSheet = true
-    }
-
-    fun openAiAlbumSync(album: CustomAlbum) {
-        aiAlbumSyncTargetAlbum = album
-        aiAlbumCreatorPresetParent = album.parentPath
-        showAiAlbumCreatorSheet = true
     }
 
     fun openAddToAlbum(item: MediaItem) {
@@ -162,80 +146,6 @@ fun EmreModalsHost(
                             "Created ${newAlbum.name} and added ${pendingItems.size} items"
                         }
                         snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
-                    }
-                }
-            }
-        )
-    }
-
-    if (modalState.showAiAlbumCreatorSheet) {
-        val collections by prefsSlices.collections.collectAsStateWithLifecycle()
-        val eligibleMedia = remember(allMedia, collections.hidden, collections.inBin, collections.archive) {
-            allMedia.filter {
-                it.uri !in collections.hidden &&
-                    !it.isTrashed &&
-                    it.uri !in collections.inBin &&
-                    it.uri !in collections.archive
-            }
-        }
-        val liveSyncTarget = modalState.aiAlbumSyncTargetAlbum?.let { target ->
-            collections.customAlbums.firstOrNull { it.id == target.id } ?: target
-        }
-        AiAlbumCreatorSheet(
-            presetParent = modalState.aiAlbumCreatorPresetParent,
-            targetAlbum = liveSyncTarget,
-            allMedia = eligibleMedia,
-            existingAlbums = collections.customAlbums,
-            customTagsMap = collections.customTagsMap,
-            customPeopleMap = collections.customPeopleMap,
-            favourites = collections.favourites,
-            onDismiss = {
-                modalState.showAiAlbumCreatorSheet = false
-                modalState.aiAlbumSyncTargetAlbum = null
-            },
-            onCreateAlbum = { name, parentPath, selectedUris, aiDescription, autoSync, rejectedUris, strictnessKey ->
-                modalState.showAiAlbumCreatorSheet = false
-                modalState.aiAlbumSyncTargetAlbum = null
-                scope.launch {
-                    val newAlbum = prefs.createCustomAlbum(
-                        name = name,
-                        parentPath = parentPath,
-                        aiDescription = aiDescription,
-                        autoSync = autoSync,
-                        excludedUris = rejectedUris,
-                        matchStrictness = strictnessKey
-                    )
-                    if (newAlbum.id.isNotBlank() && selectedUris.isNotEmpty()) {
-                        prefs.addMediaBatchToCustomAlbum(newAlbum.id, selectedUris)
-                        snackbarHostState.showSnackbar(
-                            "Created ${newAlbum.name} with ${formatItemCount(selectedUris.size)}",
-                            duration = SnackbarDuration.Short
-                        )
-                    }
-                }
-            },
-            onUpdateSmartAlbum = { albumId, aiDescription, autoSync, newUrisToAdd, rejectedUris, strictnessKey ->
-                modalState.showAiAlbumCreatorSheet = false
-                modalState.aiAlbumSyncTargetAlbum = null
-                scope.launch {
-                    prefs.updateCustomAlbumSmartRule(
-                        albumId = albumId,
-                        aiDescription = aiDescription,
-                        autoSync = autoSync,
-                        excludedUris = rejectedUris,
-                        matchStrictness = strictnessKey
-                    )
-                    if (newUrisToAdd.isNotEmpty()) {
-                        prefs.addMediaBatchToCustomAlbum(albumId, newUrisToAdd)
-                        snackbarHostState.showSnackbar(
-                            "Added ${formatItemCount(newUrisToAdd.size)} to ${liveSyncTarget?.name.orEmpty().ifBlank { "album" }}",
-                            duration = SnackbarDuration.Short
-                        )
-                    } else {
-                        snackbarHostState.showSnackbar(
-                            "Updated smart album rule",
-                            duration = SnackbarDuration.Short
-                        )
                     }
                 }
             }

@@ -12,6 +12,7 @@ import com.amresalehin.emre.navigation.Destination
 import com.amresalehin.emre.navigation.EmreNavigationState
 import com.amresalehin.emre.navigation.NavBackStackEntry
 import com.amresalehin.emre.video.VideoEditorRequest
+import com.amresalehin.emre.gallery.albums.AiAlbumCreatorRequest
 
 /**
  * Core navigation transitions: destination switching, back-stack snapshots/pops,
@@ -30,6 +31,7 @@ internal object NavCoreTransitions {
         Destination.DEVICE_FOLDERS,
         Destination.HIDDEN_FOLDERS,
         Destination.ALBUM_CATALOG,
+        Destination.AI_ALBUM_CREATOR,
         Destination.TAG_TREE,
         Destination.FAVOURITES,
         Destination.BIN,
@@ -77,7 +79,8 @@ internal object NavCoreTransitions {
         imageStudioRequest = s.imageStudioRequest,
         videoEditorRequest = s.videoEditorRequest,
         batchOrganizerRequest = s.batchOrganizerRequest,
-        dateFixerRequest = s.dateFixerRequest
+        dateFixerRequest = s.dateFixerRequest,
+        aiAlbumCreatorRequest = s.aiAlbumCreatorRequest
     )
 
     fun applyNavigation(
@@ -96,7 +99,8 @@ internal object NavCoreTransitions {
         newImageStudioRequest: ImageStudioRequest? = if (dest == Destination.IMAGE_STUDIO) s.imageStudioRequest else null,
         newVideoEditorRequest: VideoEditorRequest? = if (dest == Destination.VIDEO_EDITOR) s.videoEditorRequest else null,
         newBatchOrganizerRequest: BatchOrganizerRequest? = if (dest == Destination.BATCH_ORGANIZER) s.batchOrganizerRequest else null,
-        newDateFixerRequest: DateFixerRequest? = if (dest == Destination.DATE_FIXER) s.dateFixerRequest else null
+        newDateFixerRequest: DateFixerRequest? = if (dest == Destination.DATE_FIXER) s.dateFixerRequest else null,
+        newAiAlbumCreatorRequest: AiAlbumCreatorRequest? = if (dest == Destination.AI_ALBUM_CREATOR) s.aiAlbumCreatorRequest else null
     ): EmreNavigationState {
         val updatedBackStack = if (rememberPrevious && s.destination != dest) {
             s.backStack + snapshotBackStackEntry(s)
@@ -131,7 +135,8 @@ internal object NavCoreTransitions {
             imageStudioRequest = newImageStudioRequest,
             videoEditorRequest = newVideoEditorRequest,
             batchOrganizerRequest = newBatchOrganizerRequest,
-            dateFixerRequest = newDateFixerRequest
+            dateFixerRequest = newDateFixerRequest,
+            aiAlbumCreatorRequest = newAiAlbumCreatorRequest
         )
     }
 
@@ -179,6 +184,7 @@ internal object NavCoreTransitions {
                     videoEditorRequest = entry.videoEditorRequest,
                     batchOrganizerRequest = entry.batchOrganizerRequest,
                     dateFixerRequest = entry.dateFixerRequest,
+                    aiAlbumCreatorRequest = entry.aiAlbumCreatorRequest,
                     previousDestination = remaining.lastOrNull()?.destination ?: Destination.HOME
                 )
             }

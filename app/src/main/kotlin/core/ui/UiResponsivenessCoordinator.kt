@@ -31,7 +31,7 @@ object UiResponsivenessCoordinator {
      * make steady interleaved progress without starving or saturating all CPU cores.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val backgroundIndexingDispatcher = Dispatchers.IO.limitedParallelism(2)
+    val backgroundIndexingDispatcher = Dispatchers.IO.limitedParallelism(4)
 
     /**
      * Serializes access to the native llama.cpp VLM bridge across VLM OCR,

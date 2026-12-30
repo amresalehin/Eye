@@ -42,7 +42,12 @@ import com.amresalehin.emre.files.explorer.FileViewerScreen
 import com.amresalehin.emre.files.explorer.FilesScreen
 import com.amresalehin.emre.gallery.albums.AlbumCatalogScreen
 import com.amresalehin.emre.gallery.albums.AlbumsScreen
+import com.amresalehin.emre.gallery.albums.AiAlbumCreatorScreen
 import com.amresalehin.emre.gallery.albums.DeviceFoldersScreen
+import com.amresalehin.emre.gallery.albums.formatItemCount
+import com.amresalehin.emre.core.preferences.PreferencesRepository
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.amresalehin.emre.gallery.albums.normalizeDeviceFolderPath
 import com.amresalehin.emre.gallery.collections.ArchiveScreen
 import com.amresalehin.emre.gallery.collections.BinScreen
@@ -678,7 +683,7 @@ fun EmreDestinationHost(
                 onRefresh = { viewModel.refreshMedia(userInitiated = true) },
                 onBack = onBack,
                 onCreateAlbum = { parentPath -> modalState.openCreateAlbum(parentPath) },
-                onAiCreateAlbum = { parentPath -> modalState.openAiAlbumCreator(parentPath) },
+                onAiCreateAlbum = { parentPath -> viewModel.navigation.openAiAlbumCreator(parentPath) },
                 onOpenAlbum = { album -> viewModel.openCollection(album.id, Destination.ALBUM_CATALOG) },
                 onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) },
                 onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
@@ -689,6 +694,72 @@ fun EmreDestinationHost(
                 gridStyle = albumCatalogue.gridStyle,
                 listViewSelected = albumCatalogue.listView,
                 onOpenViewOptions = { viewModel.navigation.setHomeViewOptionsVisible(true) }
+            )
+        }
+
+        Destination.AI_ALBUM_CREATOR -> {
+            val collections by viewModel.prefsSlices.collections.collectAsStateWithLifecycle()
+            val prefs = remember(hostContext) { PreferencesRepository.getInstance(hostContext.applicationContext) }
+            val aiAlbumScope = rememberCoroutineScope()
+            val request = navState.aiAlbumCreatorRequest
+            val eligibleMedia = remember(media, collections.hidden, collections.inBin, collections.archive) {
+                media.filter {
+                    it.uri !in collections.hidden &&
+                        !it.isTrashed &&
+                        it.uri !in collections.inBin &&
+                        it.uri !in collections.archive
+                }
+            }
+            val liveSyncTarget = request?.targetAlbum?.let { target ->
+                collections.customAlbums.firstOrNull { it.id == target.id } ?: target
+            }
+            AiAlbumCreatorScreen(
+                presetParent = request?.presetParent.orEmpty(),
+                targetAlbum = liveSyncTarget,
+                allMedia = eligibleMedia,
+                existingAlbums = collections.customAlbums,
+                customTagsMap = collections.customTagsMap,
+                customPeopleMap = collections.customPeopleMap,
+                favourites = collections.favourites,
+                onBack = onBack,
+                onOpenMedia = { item, list -> onOpenInViewer(item, list) },
+                onCreateAlbum = { name, parentPath, selectedUris, aiDescription, autoSync, rejectedUris, strictnessKey ->
+                    onBack()
+                    aiAlbumScope.launch {
+                        val newAlbum = prefs.createCustomAlbum(
+                            name = name,
+                            parentPath = parentPath,
+                            aiDescription = aiDescription,
+                            autoSync = autoSync,
+                            excludedUris = rejectedUris,
+                            matchStrictness = strictnessKey
+                        )
+                        if (newAlbum.id.isNotBlank() && selectedUris.isNotEmpty()) {
+                            prefs.addMediaBatchToCustomAlbum(newAlbum.id, selectedUris)
+                            actions.showMessage("Created ${newAlbum.name} with ${formatItemCount(selectedUris.size)}")
+                        }
+                    }
+                },
+                onUpdateSmartAlbum = { albumId, aiDescription, autoSync, newUrisToAdd, rejectedUris, strictnessKey ->
+                    onBack()
+                    aiAlbumScope.launch {
+                        prefs.updateCustomAlbumSmartRule(
+                            albumId = albumId,
+                            aiDescription = aiDescription,
+                            autoSync = autoSync,
+                            excludedUris = rejectedUris,
+                            matchStrictness = strictnessKey
+                        )
+                        if (newUrisToAdd.isNotEmpty()) {
+                            prefs.addMediaBatchToCustomAlbum(albumId, newUrisToAdd)
+                            actions.showMessage(
+                                "Added ${formatItemCount(newUrisToAdd.size)} to ${liveSyncTarget?.name.orEmpty().ifBlank { "album" }}"
+                            )
+                        } else {
+                            actions.showMessage("Updated smart album rule")
+                        }
+                    }
+                }
             )
         }
 
@@ -817,7 +888,7 @@ private fun PersistentAlbumsHost(
             hiddenFolders = generalPrefs.hiddenFolders,
             listState = scrollStates.albumsListState,
             onCreateAlbumClick = { parentPreset -> modalState.openCreateAlbum(parentPreset) },
-            onAiCreateAlbumClick = { parentPreset -> modalState.openAiAlbumCreator(parentPreset) },
+            onAiCreateAlbumClick = { parentPreset -> viewModel.navigation.openAiAlbumCreator(parentPreset) },
             onDeleteAlbum = { id -> viewModel.deleteCustomAlbum(id) },
             onRenameAlbum = { id, newName -> viewModel.renameCustomAlbum(id, newName) }
         )
@@ -1126,7 +1197,7 @@ private fun CollectionMediaHost(
                     { modalState.showAddPhotosPickerForAlbum = activeCustomAlbum }
                 } else null,
                 onAiSyncAlbum = if (activeCustomAlbum != null && activeCollectionMediaType == "album") {
-                    { modalState.openAiAlbumSync(activeCustomAlbum) }
+                    { viewModel.navigation.openAiAlbumSync(activeCustomAlbum) }
                 } else null,
                 onMoveToBin = { uris -> actions.moveToDeviceTrash(media.filter { it.uri in uris }) },
                 onMoveToLocked = { uris ->

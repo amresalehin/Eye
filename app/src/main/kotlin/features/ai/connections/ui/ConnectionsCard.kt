@@ -182,7 +182,10 @@ fun KnowledgeGraphIndexingCard(
         autoIndexEnabled = GraphAiBehaviorSettings.load(context.applicationContext).autoIndexEnabled
     }
 
-    LaunchedEffect(context, aiConfig, allProviders, featureAssignments, restoreVersion, refreshTrigger) {
+    val ocrModelVersion by com.amresalehin.emre.ai.ocr.OcrSyncEvents.modelInventoryVersion.collectAsState()
+    val storageModelVersion by com.amresalehin.emre.core.storage.StorageSyncEvents.modelInventoryVersion.collectAsState()
+
+    LaunchedEffect(context, aiConfig, allProviders, featureAssignments, restoreVersion, refreshTrigger, ocrModelVersion, storageModelVersion) {
         isAiReady = withContext(Dispatchers.IO) {
             runCatching { ConnectionGraphAiEngine.isAnyAiAvailable(context.applicationContext) }
                 .getOrDefault(false)
@@ -297,6 +300,7 @@ fun KnowledgeGraphIndexingCard(
                 runModeLabel.ifBlank { "Working…" }
             }
             !isAiReady && stats.totalEntities == 0 -> "Configure AI model"
+            !lastError.isNullOrBlank() -> lastError.orEmpty()
             stats.totalEntities > 0 || stats.totalRelations > 0 ->
                 "${numberFormat.format(stats.totalEntities)} nodes · ${numberFormat.format(stats.totalRelations)} links"
             else -> "Not built yet"

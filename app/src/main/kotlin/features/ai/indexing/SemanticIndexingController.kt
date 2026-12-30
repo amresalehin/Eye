@@ -110,9 +110,19 @@ internal class SemanticIndexingController(
             else IndexingForegroundService.resume(context, IndexingForegroundService.TASK_SEMANTIC)
             return
         }
+        if (!state.isModelInstalled) {
+            downloadSemanticModel()
+            return
+        }
         val scopedTotal = effectiveSemanticScopedTotal(fullState)
-        if (!state.isModelInstalled || scopedTotal <= 0) return
-        if (state.processed >= scopedTotal) return
+        if (scopedTotal <= 0) {
+            runtime.uiState.update {
+                it.copy(semantic = it.semantic.copy(error = "No photos in selected folders"))
+            }
+            return
+        }
+        val retryFailed = state.processed >= scopedTotal && state.failedCount > 0
+        if (state.processed >= scopedTotal && !retryFailed) return
         runtime.uiState.update {
             it.copy(
                 semantic = it.semantic.copy(
@@ -125,7 +135,7 @@ internal class SemanticIndexingController(
             )
         }
         runtime.optimisticGuardUntilByTask[IndexingForegroundService.TASK_SEMANTIC] = System.currentTimeMillis() + 4_000L
-        IndexingForegroundService.startSemantic(context, rescanAll = false)
+        IndexingForegroundService.startSemantic(context, rescanAll = retryFailed)
     }
 
     fun stopSemanticIndexing() {

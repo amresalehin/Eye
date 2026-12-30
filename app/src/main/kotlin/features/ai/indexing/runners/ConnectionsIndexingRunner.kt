@@ -46,30 +46,24 @@ internal class ConnectionsIndexingRunner(
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
         val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
-        val docs = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-            mediaStore.listIndexedDocuments(
+        val docs = withContext(Dispatchers.IO) {
+            val activeDocs = mediaStore.listIndexedDocuments(
                 modelId = profile.knowledgeModelId,
                 onlyFilesAndNotes = true,
                 limit = Int.MAX_VALUE
             )
+            activeDocs.ifEmpty {
+                mediaStore.listIndexedDocuments(
+                    modelId = null,
+                    onlyFilesAndNotes = true,
+                    limit = Int.MAX_VALUE
+                )
+            }
         }
         if (docs.isEmpty()) {
-            runnerContext.updateState(
-                task = TASK_VISUAL_GRAPH,
-                running = true,
-                paused = false,
-                processed = 0,
-                total = 0,
-                failed = 0,
-                bytes = 0L,
-                bytesTotal = 0L,
-                stage = "Rebuild complete",
-                currentItemName = "",
-                currentItemStatus = "No indexed documents",
-                error = null
-            )
-            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "No indexed documents", 0, 0, force = true)
-            return null
+            val msg = "No indexed documents yet — run Knowledge indexing first"
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, 0, force = true)
+            return msg
         }
 
         runnerContext.updateState(
@@ -90,22 +84,9 @@ internal class ConnectionsIndexingRunner(
 
         val aiAvailable = ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
         if (!aiAvailable) {
-            runnerContext.updateState(
-                task = TASK_VISUAL_GRAPH,
-                running = true,
-                paused = false,
-                processed = 0,
-                total = docs.size,
-                failed = 0,
-                bytes = 0L,
-                bytesTotal = 0L,
-                stage = "AI required",
-                currentItemName = "",
-                currentItemStatus = "Configure Cloud or Local AI in Settings",
-                error = null
-            )
-            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", "Configure Cloud or Local AI in Settings", 0, docs.size, force = true)
-            return null
+            val msg = "Configure Cloud or Local AI in Settings"
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, docs.size, force = true)
+            return msg
         }
         var addedTotal = 0
         var aiDocCount = 0
@@ -184,18 +165,31 @@ internal class ConnectionsIndexingRunner(
     private suspend fun runEnrich(): String? {
         val appCtx = runnerContext.appContext
         val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
-        val allDocs = withContext(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
-            MediaKnowledgeStore.getInstance(appCtx).listIndexedDocuments(
+        val allDocs = withContext(Dispatchers.IO) {
+            val store = MediaKnowledgeStore.getInstance(appCtx)
+            val activeDocs = store.listIndexedDocuments(
                 modelId = profile.knowledgeModelId,
                 onlyFilesAndNotes = true,
                 limit = Int.MAX_VALUE
             )
+            activeDocs.ifEmpty {
+                store.listIndexedDocuments(
+                    modelId = null,
+                    onlyFilesAndNotes = true,
+                    limit = Int.MAX_VALUE
+                )
+            }
+        }
+        if (allDocs.isEmpty()) {
+            val msg = "No indexed documents yet — run Knowledge indexing first"
+            runnerContext.postProgress(TASK_VISUAL_GRAPH, "Graph", msg, 0, 0, force = true)
+            return msg
         }
         val docs = allDocs.filterNot { doc ->
             KnowledgeGraphExtractor.isSourceEnriched(appCtx, doc.mediaUri, doc.fileFingerprint)
         }
         if (docs.isEmpty()) {
-            val summary = if (allDocs.isEmpty()) "No indexed documents" else "All ${allDocs.size} documents already enriched"
+            val summary = "All ${allDocs.size} documents already enriched"
             runnerContext.updateState(
                 task = TASK_VISUAL_GRAPH,
                 running = true,

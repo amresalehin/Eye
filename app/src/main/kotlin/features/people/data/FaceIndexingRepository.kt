@@ -542,7 +542,7 @@ class FaceIndexingRepository(
         private const val VIDEO_FACE_BUDGET_MS = 35_000L
         private const val MAX_VIDEO_FRAMES = 16
 
-        private const val MIN_VIDEO_STEP_MS = 6_000L
+        private const val MIN_VIDEO_STEP_MS = 4_000L
 
         internal fun computeVideoSampleTimesUs(durationMs: Long): List<Long> {
             if (durationMs <= 1_500L) return listOf(0L)

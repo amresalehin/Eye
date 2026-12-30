@@ -73,6 +73,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 data class TimestampedAudioLine(
     val timestampLabel: String?,
@@ -292,12 +294,14 @@ internal fun AudioTranscribeBottomSheet(
             }
         }
 
-        val outcome = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val langSnapshot = selectedLanguage
+        val outcome = withContext(AudioTranscribeBgScope.coroutineContext + Dispatchers.IO) {
             runCatching {
                 SpeechToTextEngine.transcribeAudioFile(
-                    context = context,
+                    context = appCtx,
                     file = audioFile,
-                    languageOverride = selectedLanguage
+                    languageOverride = langSnapshot
                 )
             }
         }
@@ -748,3 +752,5 @@ private fun AudioTranscribeActionPill(
         }
     }
 }
+
+private val AudioTranscribeBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

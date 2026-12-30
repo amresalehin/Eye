@@ -142,6 +142,8 @@ import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.files.converter.*
 import com.amresalehin.emre.files.disktree.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -216,11 +218,12 @@ fun DuplicateFinderScreen(
         scanning = true
         errorMessage = null
         progress = DuplicateScanProgress(phase = DuplicateScanPhase.WALKING)
-        scanJob = scope.launch {
+        val appCtx = context.applicationContext
+        scanJob = DupScanBgScope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
                     DuplicateFinderEngine.scan(
-                        context = context,
+                        context = appCtx,
                         config = activeConfig,
                         onProgress = { p -> progress = p }
                     )
@@ -2755,3 +2758,5 @@ private fun ScanModeBottomNavigationBar(
         }
     }
 }
+
+private val DupScanBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

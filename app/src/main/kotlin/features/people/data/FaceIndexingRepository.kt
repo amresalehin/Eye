@@ -28,6 +28,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 data class FaceIndexProgress(
     val processed: Int,
@@ -203,7 +204,7 @@ class FaceIndexingRepository(
                     }
                 )
 
-                val thumbWriterJob = launch(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                val thumbWriterJob = launch(Dispatchers.IO) {
                     UiResponsivenessCoordinator.withBackgroundPriority {
                         for ((file, bmp) in thumbChannel) {
                             FaceThumbnailFetcher.persistExtractedFaceCrop(file, bmp)
@@ -213,10 +214,9 @@ class FaceIndexingRepository(
 
                 val decoderWorkerCount = if (pending.size <= 1) 1 else DECODER_WORKERS
                 val decoderJobs = List(decoderWorkerCount) {
-                    launch(UiResponsivenessCoordinator.backgroundIndexingDispatcher) {
+                    launch(Dispatchers.IO) {
                         for (item in workQueue) {
                             awaitIfResumed?.invoke()
-                            UiResponsivenessCoordinator.awaitUiIdle()
                             currentCoroutineContext().ensureActive()
                             if (item.isVideo) {
                                 decodedChannel.send(DecodedPendingItem(item = item))
@@ -224,9 +224,9 @@ class FaceIndexingRepository(
                                 val decoded = try {
                                     UiResponsivenessCoordinator.withBackgroundPriority {
                                         FaceImageDecoder.decodeOrientedImage(
-                                        context = appContext,
-                                        uri = Uri.parse(item.uri),
-                                            maxDimension = 1600,
+                                            context = appContext,
+                                            uri = Uri.parse(item.uri),
+                                            maxDimension = 1024,
                                             skipVideoCheck = true,
                                             requireOriginal = false
                                         )
@@ -263,14 +263,16 @@ class FaceIndexingRepository(
                         val creationTimeMs = item.dateTakenMillis.takeIf { it > 0L } ?: (item.dateAddedSeconds * 1000L)
                         try {
                             if (item.isVideo) {
-                                val detections = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                    UiResponsivenessCoordinator.withBackgroundPriority {
-                                        detectFacesInVideo(
-                                            engine = engine,
-                                            videoUri = Uri.parse(item.uri),
-                                            detectionThreshold = detectionThreshold,
-                                            dedupDistance = recognitionDistance.toDouble()
-                                        )
+                                val detections = withTimeout(VIDEO_FACE_TIMEOUT_MS) {
+                                    UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                        UiResponsivenessCoordinator.withBackgroundPriority {
+                                            detectFacesInVideo(
+                                                engine = engine,
+                                                videoUri = Uri.parse(item.uri),
+                                                detectionThreshold = detectionThreshold,
+                                                dedupDistance = recognitionDistance.toDouble()
+                                            )
+                                        }
                                     }
                                 }
                                 pendingDbBatch.add(
@@ -293,9 +295,11 @@ class FaceIndexingRepository(
                                     failed++
                                 } else {
                                     try {
-                                        val detections = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                            UiResponsivenessCoordinator.withBackgroundPriority {
-                                                engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
+                                        val detections = withTimeout(PHOTO_FACE_TIMEOUT_MS) {
+                                            UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                    engine.detectAndEmbed(decoded.bitmap, detectionThreshold)
+                                                }
                                             }
                                         }
                                         pendingDbBatch.add(
@@ -482,7 +486,9 @@ class FaceIndexingRepository(
                 ?.toLongOrNull()
                 ?.coerceAtLeast(0L) ?: 0L
             val sampleTimesUs = computeVideoSampleTimesUs(durationMs)
+            val deadlineMs = System.currentTimeMillis() + VIDEO_FACE_BUDGET_MS
             for (timeUs in sampleTimesUs) {
+                if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) break
                 val frame = runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                         retriever.getScaledFrameAtTime(
@@ -522,21 +528,25 @@ class FaceIndexingRepository(
     }
 
     companion object {
-        private const val DECODER_WORKERS = 1
-        private const val PREFETCH_BUFFER_SIZE = 2
-        private const val THUMB_WRITER_BUFFER_SIZE = 8
-        private const val DB_BATCH_SIZE = 16
-        private const val INITIAL_CLUSTER_TRIGGER = 32
-        private const val MID_CLUSTER_TRIGGER = 128
-        private const val MAX_CLUSTER_TRIGGER = 256
-        private const val PROGRESS_THROTTLE_MS = 100L
+        private const val DECODER_WORKERS = 2
+        private const val PREFETCH_BUFFER_SIZE = 4
+        private const val THUMB_WRITER_BUFFER_SIZE = 16
+        private const val DB_BATCH_SIZE = 32
+        private const val INITIAL_CLUSTER_TRIGGER = 64
+        private const val MID_CLUSTER_TRIGGER = 256
+        private const val MAX_CLUSTER_TRIGGER = 1024
+        private const val PROGRESS_THROTTLE_MS = 150L
         private const val VIDEO_FRAME_MAX_DIM = 960
+        private const val PHOTO_FACE_TIMEOUT_MS = 45_000L
+        private const val VIDEO_FACE_TIMEOUT_MS = 60_000L
+        private const val VIDEO_FACE_BUDGET_MS = 35_000L
+        private const val MAX_VIDEO_FRAMES = 16
 
-        private const val MIN_VIDEO_STEP_MS = 4_000L
+        private const val MIN_VIDEO_STEP_MS = 6_000L
 
         internal fun computeVideoSampleTimesUs(durationMs: Long): List<Long> {
             if (durationMs <= 1_500L) return listOf(0L)
-            val count = ((durationMs / MIN_VIDEO_STEP_MS).toInt() + 1).coerceAtLeast(2)
+            val count = ((durationMs / MIN_VIDEO_STEP_MS).toInt() + 1).coerceIn(2, MAX_VIDEO_FRAMES)
             val stepMs = durationMs / (count + 1)
             return (1..count).map { idx -> idx * stepMs * 1_000L }
         }

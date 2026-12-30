@@ -43,6 +43,13 @@ import java.text.NumberFormat
 import java.util.Locale
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,15 +87,23 @@ fun OcrSettingsScreen(
     var ppOcrStorageBytes by remember { mutableLongStateOf(0L) }
     var installedPpOcrPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
     var ppOcrPackSizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
-    var installingPpOcrPack by remember { mutableStateOf<String?>(null) }
+    val appCtx = context.applicationContext
+    val ocrSession by OcrSettingsLiveSession.state.collectAsState()
+    val installingPpOcrPack = ocrSession.installingPpOcrPack
     var ppOcrLanguageQuery by remember { mutableStateOf("") }
-    var selectedVlmOcrModel by remember { mutableStateOf(VlmModelManager.getSelectedModel(context)) }
+    var selectedVlmOcrModel by remember { mutableStateOf(VlmModelManager.getSelectedModel(appCtx)) }
     var installedVlmOcrModels by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var downloadingVlmOcrModel by remember { mutableStateOf<String?>(null) }
-    var vlmOcrDownloadStatus by remember { mutableStateOf<String?>(null) }
-    var installingLanguageCode by remember { mutableStateOf<String?>(null) }
+    val downloadingVlmOcrModel = ocrSession.downloadingVlmOcrModel
+    val vlmOcrDownloadStatus = ocrSession.vlmOcrDownloadStatus
+    val installingLanguageCode = ocrSession.installingLanguageCode
     var actionMessage by remember { mutableStateOf<String?>(null) }
     var actionMessageIsError by remember { mutableStateOf(false) }
+    LaunchedEffect(ocrSession.messageNonce) {
+        if (ocrSession.actionMessage != null) {
+            actionMessage = ocrSession.actionMessage
+            actionMessageIsError = ocrSession.actionMessageIsError
+        }
+    }
     var showClearCacheDialog by remember { mutableStateOf(false) }
 
     fun refreshStats() {
@@ -125,30 +140,47 @@ fun OcrSettingsScreen(
         refreshStats()
     }
 
+    LaunchedEffect(ocrSession.refreshNonce) {
+        if (ocrSession.refreshNonce > 0L) {
+            selectedVlmOcrModel = VlmModelManager.getSelectedModel(appCtx)
+            refreshStats()
+        }
+    }
+
     fun downloadAndInstall(code: String) {
-        if (installingLanguageCode != null) return
-        installingLanguageCode = code
-        actionMessageIsError = false
-        actionMessage = "Installing $code for ${activeModel.title}…"
-        scope.launch(Dispatchers.IO) {
+        if (OcrSettingsLiveSession.current.installingLanguageCode != null) return
+        val modelSnapshot = activeModel
+        OcrSettingsLiveSession.update {
+            it.copy(
+                installingLanguageCode = code,
+                actionMessageIsError = false,
+                actionMessage = "Installing $code for ${modelSnapshot.title}…",
+                messageNonce = it.messageNonce + 1L
+            )
+        }
+        OcrSettingsLiveSession.scope.launch(Dispatchers.IO) {
             val success = runCatching {
-                TesseractOcr.prepareLanguages(context, listOf(code), activeModel)
+                TesseractOcr.prepareLanguages(appCtx, listOf(code), modelSnapshot)
                 true
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                withContext(Dispatchers.Main) {
-                    actionMessageIsError = true
-                    actionMessage = "Failed to download $code: ${e.message}"
+                OcrSettingsLiveSession.update {
+                    it.copy(
+                        actionMessageIsError = true,
+                        actionMessage = "Failed to download $code: ${e.message}",
+                        messageNonce = it.messageNonce + 1L
+                    )
                 }
             }.getOrDefault(false)
 
-            withContext(Dispatchers.Main) {
-                installingLanguageCode = null
-                if (success) {
-                    actionMessageIsError = false
-                    actionMessage = "Successfully installed $code for ${activeModel.title}!"
-                    refreshStats()
-                }
+            OcrSettingsLiveSession.update {
+                it.copy(
+                    installingLanguageCode = null,
+                    actionMessageIsError = if (success) false else it.actionMessageIsError,
+                    actionMessage = if (success) "Successfully installed $code for ${modelSnapshot.title}!" else it.actionMessage,
+                    messageNonce = if (success) it.messageNonce + 1L else it.messageNonce,
+                    refreshNonce = if (success) it.refreshNonce + 1L else it.refreshNonce
+                )
             }
         }
     }
@@ -397,29 +429,40 @@ fun OcrSettingsScreen(
                     val packBytes = ppOcrPackSizes[language.code] ?: 0L
 
                     fun installRecognizerAndSelect() {
-                        if (installingPpOcrPack != null) return
-                        installingPpOcrPack = familyCode
-                        actionMessageIsError = false
-                        actionMessage = "Installing ${language.modelFamily.modelName}…"
-                        scope.launch(Dispatchers.IO) {
+                        if (OcrSettingsLiveSession.current.installingPpOcrPack != null) return
+                        OcrSettingsLiveSession.update {
+                            it.copy(
+                                installingPpOcrPack = familyCode,
+                                actionMessageIsError = false,
+                                actionMessage = "Installing ${language.modelFamily.modelName}…",
+                                messageNonce = it.messageNonce + 1L
+                            )
+                        }
+                        OcrSettingsLiveSession.scope.launch(Dispatchers.IO) {
                             val ok = runCatching {
-                                PpOcrV5ModelManager.prepareCoreAndPacks(context, listOf(language))
+                                PpOcrV5ModelManager.prepareCoreAndPacks(appCtx, listOf(language))
                                 true
                             }.onFailure { err ->
                                 if (err is kotlinx.coroutines.CancellationException) throw err
-                                withContext(Dispatchers.Main) {
-                                    actionMessageIsError = true
-                                    actionMessage = "Failed: ${err.message}"
+                                OcrSettingsLiveSession.update {
+                                    it.copy(
+                                        actionMessageIsError = true,
+                                        actionMessage = "Failed: ${err.message}",
+                                        messageNonce = it.messageNonce + 1L
+                                    )
                                 }
                             }.getOrDefault(false)
-                            withContext(Dispatchers.Main) {
-                                installingPpOcrPack = null
-                                if (ok) {
-                                    actionMessageIsError = false
-                                    actionMessage = "Installed ${language.modelFamily.modelName}"
-                                    if (language.code !in latestPpOcrPacks) onTogglePpOcrScriptPack(language.code)
-                                    refreshStats()
-                                }
+                            OcrSettingsLiveSession.update {
+                                it.copy(
+                                    installingPpOcrPack = null,
+                                    actionMessageIsError = if (ok) false else it.actionMessageIsError,
+                                    actionMessage = if (ok) "Installed ${language.modelFamily.modelName}" else it.actionMessage,
+                                    messageNonce = if (ok) it.messageNonce + 1L else it.messageNonce,
+                                    refreshNonce = if (ok) it.refreshNonce + 1L else it.refreshNonce
+                                )
+                            }
+                            if (ok && language.code !in latestPpOcrPacks) {
+                                withContext(Dispatchers.Main) { onTogglePpOcrScriptPack(language.code) }
                             }
                         }
                     }
@@ -1127,34 +1170,44 @@ fun OcrSettingsScreen(
                             else -> IconButton(
                                 enabled = downloadingVlmOcrModel == null,
                                 onClick = {
-                                    downloadingVlmOcrModel = model.id
-                                    vlmOcrDownloadStatus = "Starting ${model.shortName} download…"
-                                    scope.launch(Dispatchers.IO) {
+                                    if (OcrSettingsLiveSession.current.downloadingVlmOcrModel != null) return@IconButton
+                                    OcrSettingsLiveSession.update {
+                                        it.copy(
+                                            downloadingVlmOcrModel = model.id,
+                                            vlmOcrDownloadStatus = "Starting ${model.shortName} download…"
+                                        )
+                                    }
+                                    OcrSettingsLiveSession.scope.launch(Dispatchers.IO) {
                                         val ok = runCatching {
-                                            VlmModelManager.downloadModel(context, model) { received, total, stage ->
+                                            VlmModelManager.downloadModel(appCtx, model) { received, total, stage ->
                                                 val mb = received / (1024 * 1024)
                                                 val totalMb = (total / (1024 * 1024)).coerceAtLeast(1)
                                                 val statusText = if (total > 0) "$stage ($mb / $totalMb MB)" else "$stage ($mb MB)"
-                                                scope.launch(Dispatchers.Main) { vlmOcrDownloadStatus = statusText }
+                                                OcrSettingsLiveSession.update { it.copy(vlmOcrDownloadStatus = statusText) }
                                             }
                                             true
                                         }.onFailure { err ->
                                             if (err is kotlinx.coroutines.CancellationException) throw err
-                                            withContext(Dispatchers.Main) {
-                                                actionMessageIsError = true
-                                                actionMessage = "Download failed: ${err.message}"
+                                            OcrSettingsLiveSession.update {
+                                                it.copy(
+                                                    actionMessageIsError = true,
+                                                    actionMessage = "Download failed: ${err.message}",
+                                                    messageNonce = it.messageNonce + 1L
+                                                )
                                             }
                                         }.getOrDefault(false)
-                                        withContext(Dispatchers.Main) {
-                                            downloadingVlmOcrModel = null
-                                            vlmOcrDownloadStatus = null
-                                            if (ok) {
-                                                actionMessageIsError = false
-                                                actionMessage = "Installed ${model.shortName}"
-                                                selectedVlmOcrModel = model
-                                                VlmModelManager.setSelectedModel(context, model)
-                                                refreshStats()
-                                            }
+                                        if (ok) {
+                                            VlmModelManager.setSelectedModel(appCtx, model)
+                                        }
+                                        OcrSettingsLiveSession.update {
+                                            it.copy(
+                                                downloadingVlmOcrModel = null,
+                                                vlmOcrDownloadStatus = null,
+                                                actionMessageIsError = if (ok) false else it.actionMessageIsError,
+                                                actionMessage = if (ok) "Installed ${model.shortName}" else it.actionMessage,
+                                                messageNonce = if (ok) it.messageNonce + 1L else it.messageNonce,
+                                                refreshNonce = if (ok) it.refreshNonce + 1L else it.refreshNonce
+                                            )
                                         }
                                     }
                                 }
@@ -1405,4 +1458,23 @@ private fun MetricCompareBox(title: String, fastValue: String, bestValue: String
             }
         }
     }
+}
+
+private data class OcrSettingsLiveState(
+    val installingLanguageCode: String? = null,
+    val installingPpOcrPack: String? = null,
+    val downloadingVlmOcrModel: String? = null,
+    val vlmOcrDownloadStatus: String? = null,
+    val actionMessage: String? = null,
+    val actionMessageIsError: Boolean = false,
+    val messageNonce: Long = 0L,
+    val refreshNonce: Long = 0L
+)
+
+private object OcrSettingsLiveSession {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(OcrSettingsLiveState())
+    val state: StateFlow<OcrSettingsLiveState> = _state.asStateFlow()
+    val current: OcrSettingsLiveState get() = _state.value
+    fun update(transform: (OcrSettingsLiveState) -> OcrSettingsLiveState) = _state.update(transform)
 }

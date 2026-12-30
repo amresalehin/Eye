@@ -18,10 +18,11 @@ import kotlin.math.roundToLong
  */
 object VideoOcrFrameSamplingPolicy {
 
-    const val MAX_SAMPLED_FRAMES = 64
-    const val MAX_DEEP_READ_FRAMES = 32
+    const val MAX_SAMPLED_FRAMES = 16
+    const val MAX_DEEP_READ_FRAMES = 8
     const val MIN_SAMPLED_FRAMES = 1
-    const val MAX_FRAME_DIMENSION = 1600
+    const val MAX_FRAME_DIMENSION = 1280
+    const val MAX_VIDEO_OCR_BUDGET_MS = 40_000L
 
     /**
      * Computes deterministic frame sample timestamps in microseconds for a video of [durationMillis].
@@ -182,7 +183,9 @@ object VideoOcrRecognizer {
                 maxFrames = maxFrames
             )
 
+            val deadlineMs = System.currentTimeMillis() + VideoOcrFrameSamplingPolicy.MAX_VIDEO_OCR_BUDGET_MS
             for (tsUs in timestampsUs) {
+                if (Thread.currentThread().isInterrupted || System.currentTimeMillis() >= deadlineMs) break
                 val frame = extractScaledFrame(retriever, tsUs) ?: continue
                 decodedFrameCount++
                 try {

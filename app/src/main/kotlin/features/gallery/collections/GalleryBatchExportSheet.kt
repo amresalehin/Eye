@@ -73,6 +73,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 enum class BatchExportMode(val label: String) {
     COLLAGE("Collage"),
@@ -535,7 +537,7 @@ fun GalleryBatchExportBottomSheet(
                     modifier = Modifier
                         .weight(1f)
                         .clickable(enabled = !isExporting && images.isNotEmpty()) {
-                            scope.launch {
+                            GalleryBatchExportBgScope.launch {
                                 isExporting = true
                                 errorMessage = null
                                 progress = null
@@ -726,3 +728,5 @@ private fun BatchExportChoiceChip(
         )
     }
 }
+
+private val GalleryBatchExportBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

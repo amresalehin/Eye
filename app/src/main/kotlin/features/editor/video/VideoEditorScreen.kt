@@ -150,6 +150,8 @@ import com.amresalehin.emre.video.cinema.EmreFilmEditSpec
 import com.amresalehin.emre.video.cinema.EmreFilmGradeControls
 import com.amresalehin.emre.video.cinema.EmreFilmScopes
 import com.amresalehin.emre.video.cinema.EmreFilmTimecodeAndMarkersCard
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 private enum class VideoStudioTab(val label: String, val icon: ImageVector) {
     TRIM("Trim", Icons.Outlined.Tune),
@@ -676,7 +678,6 @@ private fun VideoEditorStudio(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            activeJob?.cancel()
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             cutoutPreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
@@ -765,10 +766,11 @@ private fun VideoEditorStudio(
         processingLabel = "Exporting"
         exportProgress = 0f
         statusMessage = null
-        activeJob = scope.launch {
+        val appCtx = context.applicationContext
+        activeJob = VideoEditorBgScope.launch {
             runCatching {
                 VideoEditorEngine.exportVideo(
-                    context = context,
+                    context = appCtx,
                     uris = uris,
                     spec = spec,
                     primaryMetadata = metadata,
@@ -1830,10 +1832,11 @@ private fun VideoEditorStudio(
                                         processingLabel = "Extracting Audio"
                                         exportProgress = 0f
                                         statusMessage = null
-                                        activeJob = scope.launch {
+                                        val appCtx = context.applicationContext
+                                        activeJob = VideoEditorBgScope.launch {
                                             runCatching {
                                                 VideoEditorEngine.extractAudio(
-                                                    context = context,
+                                                    context = appCtx,
                                                     uri = uris.first(),
                                                     spec = spec,
                                                     metadata = metadata,
@@ -2467,3 +2470,5 @@ private fun resolveDisplayName(context: Context, uri: Uri): String? {
         }
     }.getOrNull() ?: uri.lastPathSegment
 }
+
+private val VideoEditorBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

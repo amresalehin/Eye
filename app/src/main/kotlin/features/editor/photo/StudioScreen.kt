@@ -145,6 +145,8 @@ import com.amresalehin.emre.imagestudio.develop.EmreDevelopEngine
 import com.amresalehin.emre.imagestudio.develop.EmreDevelopPresets
 import com.amresalehin.emre.imagestudio.develop.EmreDevelopRecipeClipboard
 import com.amresalehin.emre.people.ui.formatHistoryRelativeTime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 private enum class StudioSubTab(val label: String) {
     DEVELOP("Develop"),
@@ -746,7 +748,7 @@ fun ImageStudioScreen(
             tool
         }
         if (isSaving) return
-        scope.launch {
+        StudioSaveBgScope.launch {
             isSaving = true
             batchProgress = null
             try {
@@ -3158,3 +3160,5 @@ private fun iconForStudioSubTab(tab: StudioSubTab): ImageVector = when (tab) {
     StudioSubTab.BASE64 -> Icons.Default.Code
     StudioSubTab.HISTORY -> Icons.Default.History
 }
+
+private val StudioSaveBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

@@ -130,6 +130,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 internal enum class TelegramDriveTab(val label: String) {
     DRIVE("Drive"),
@@ -434,9 +436,10 @@ private fun TelegramDriveAccountScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
-            scope.launch(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            TelegramDriveBgScope.launch(Dispatchers.IO) {
                 uris.forEach { uri ->
-                    val copied = copyUriToScopedCache(context, uri)
+                    val copied = copyUriToScopedCache(appCtx, uri)
                     if (copied != null) {
                         repository.uploadFile(
                             filePath = copied.first.absolutePath,
@@ -478,10 +481,11 @@ private fun TelegramDriveAccountScreen(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         if (uri != null) {
-            scope.launch(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            TelegramDriveBgScope.launch(Dispatchers.IO) {
                 runCatching {
                     val json = repository.exportManifestToJson()
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                    appCtx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                 }.onSuccess {
                     withContext(Dispatchers.Main) { onMessage("Manifest exported") }
                 }.onFailure {
@@ -495,9 +499,10 @@ private fun TelegramDriveAccountScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            scope.launch(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            TelegramDriveBgScope.launch(Dispatchers.IO) {
                 val text = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    appCtx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 }.getOrNull()
                 val ok = !text.isNullOrBlank() && repository.importManifestFromJson(text)
                 withContext(Dispatchers.Main) {
@@ -2792,3 +2797,5 @@ private fun buildTelegramFastScrollSections(
     }
     return sections
 }
+
+private val TelegramDriveBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

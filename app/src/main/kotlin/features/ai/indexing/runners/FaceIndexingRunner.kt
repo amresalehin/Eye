@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Executes face detection/embedding/clustering runs and face model downloads.
@@ -117,10 +118,15 @@ internal class FaceIndexingRunner(
                     else -> emptySet()
                 },
                 targetUrisOnly = targetUris,
-                awaitIfResumed = {
-                    runnerContext.awaitResume(TASK_FACE)
-                    currentCoroutineContext().ensureActive()
-                    runnerContext.awaitThermalCooldown(task = TASK_FACE, delayMs = 10_000L)
+                awaitIfResumed = run {
+                    val thermalTick = AtomicInteger(0)
+                    suspend {
+                        runnerContext.awaitResume(TASK_FACE)
+                        currentCoroutineContext().ensureActive()
+                        if (thermalTick.getAndIncrement() % 8 == 0) {
+                            runnerContext.awaitThermalCooldown(task = TASK_FACE, delayMs = 5_000L, maxChecks = 3)
+                        }
+                    }
                 },
                 onProgress = { p ->
                     val done = p.processed.coerceAtMost(relevantPhotos.size)

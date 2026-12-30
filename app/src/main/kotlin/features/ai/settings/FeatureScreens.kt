@@ -110,6 +110,13 @@ import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.bookmarks.BookmarkAiTuningControls
 import com.amresalehin.emre.ai.client.*
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 @Composable
 internal fun AiFeatureProviderSelector(
@@ -1802,9 +1809,13 @@ internal fun AiKnowledgeIndexingScreen(
     var docFeedback by remember { mutableStateOf<String?>(null) }
 
     var rerankerInstalled by remember { mutableStateOf(OnDeviceReranker.isInstalled(context)) }
-    var rerankerDownloading by remember { mutableStateOf(false) }
-    var rerankerProgress by remember { mutableFloatStateOf(0f) }
-    var rerankerStatus by remember { mutableStateOf<String?>(null) }
+    val rerankerState by RerankerDownloadSession.state.collectAsState()
+    val rerankerDownloading = rerankerState.downloading
+    val rerankerProgress = rerankerState.progress
+    val rerankerStatus = rerankerState.status
+    LaunchedEffect(rerankerState.refreshNonce) {
+        rerankerInstalled = withContext(Dispatchers.IO) { OnDeviceReranker.isInstalled(context.applicationContext) }
+    }
 
     LaunchedEffect(docRefreshTick) {
         val loaded = withContext(Dispatchers.IO) {
@@ -2076,10 +2087,12 @@ internal fun AiKnowledgeIndexingScreen(
                     if (rerankerInstalled) {
                         OutlinedButton(
                             onClick = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { OnDeviceReranker.deleteModel(context) }
-                                    rerankerInstalled = false
-                                    rerankerStatus = "Removed"
+                                val appCtx = context.applicationContext
+                                RerankerDownloadSession.scope.launch {
+                                    withContext(Dispatchers.IO) { OnDeviceReranker.deleteModel(appCtx) }
+                                    RerankerDownloadSession.update {
+                                        it.copy(status = "Removed", refreshNonce = it.refreshNonce + 1L)
+                                    }
                                 }
                             },
                             shape = RoundedCornerShape(18.dp),
@@ -2089,23 +2102,36 @@ internal fun AiKnowledgeIndexingScreen(
                         Button(
                             enabled = !rerankerDownloading,
                             onClick = {
-                                rerankerDownloading = true
-                                rerankerProgress = 0f
-                                rerankerStatus = null
-                                scope.launch {
+                                if (RerankerDownloadSession.current.downloading) return@Button
+                                val appCtx = context.applicationContext
+                                RerankerDownloadSession.update {
+                                    it.copy(downloading = true, progress = 0f, status = null)
+                                }
+                                RerankerDownloadSession.scope.launch {
                                     runCatching {
-                                        OnDeviceReranker.downloadModel(context) { dl, total ->
+                                        OnDeviceReranker.downloadModel(appCtx) { dl, total ->
                                             if (total > 0L) {
-                                                rerankerProgress = (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                val pct = (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                RerankerDownloadSession.update { it.copy(progress = pct) }
                                             }
                                         }
                                     }.onSuccess {
-                                        rerankerInstalled = OnDeviceReranker.isInstalled(context)
-                                        rerankerStatus = "Installed"
+                                        RerankerDownloadSession.update {
+                                            it.copy(
+                                                downloading = false,
+                                                progress = 1f,
+                                                status = "Installed",
+                                                refreshNonce = it.refreshNonce + 1L
+                                            )
+                                        }
                                     }.onFailure { err ->
-                                        rerankerStatus = err.message ?: "Failed"
+                                        RerankerDownloadSession.update {
+                                            it.copy(
+                                                downloading = false,
+                                                status = err.message ?: "Failed"
+                                            )
+                                        }
                                     }
-                                    rerankerDownloading = false
                                 }
                             },
                             shape = RoundedCornerShape(18.dp),
@@ -2802,4 +2828,19 @@ private fun AiLimitChoiceBlock(
         onSelect = onSelect,
         modifier = Modifier.testTag(testTag)
     )
+}
+
+private data class RerankerDownloadState(
+    val downloading: Boolean = false,
+    val progress: Float = 0f,
+    val status: String? = null,
+    val refreshNonce: Long = 0L
+)
+
+private object RerankerDownloadSession {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(RerankerDownloadState())
+    val state: StateFlow<RerankerDownloadState> = _state.asStateFlow()
+    val current: RerankerDownloadState get() = _state.value
+    fun update(transform: (RerankerDownloadState) -> RerankerDownloadState) = _state.update(transform)
 }

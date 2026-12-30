@@ -40,9 +40,21 @@ internal object TesseractOcrCacheManager {
     private fun cacheResultsFile(context: Context, uri: Uri): File =
         File(cacheDirectory(context), "${cacheKey(uri)}.json")
 
+    @Volatile
+    private var legacyDirConfirmedEmpty = false
+
     private fun importLegacyCacheFiles(context: Context, uri: Uri) {
+        if (legacyDirConfirmedEmpty) return
         val legacyDir = File(context.filesDir, "ocr-results")
-        if (!legacyDir.isDirectory) return
+        if (!legacyDir.isDirectory) {
+            legacyDirConfirmedEmpty = true
+            return
+        }
+        val entries = legacyDir.list()
+        if (entries == null || entries.isEmpty()) {
+            legacyDirConfirmedEmpty = true
+            return
+        }
         val store = OcrResultStore.get(context)
         val structuredFile = runCatching { cacheResultsFile(context, uri) }.getOrNull()
         if (structuredFile?.isFile == true) {
@@ -147,7 +159,9 @@ internal object TesseractOcrCacheManager {
         if (results.isEmpty()) return
         importLegacyCacheFiles(context, uri)
         OcrResultStore.get(context).upsert(uri.toString(), results)
-        refreshSearchIndex(context, listOf(uri.toString()))
+        if (results.any { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }) {
+            refreshSearchIndex(context, listOf(uri.toString()))
+        }
     }
 
     /**

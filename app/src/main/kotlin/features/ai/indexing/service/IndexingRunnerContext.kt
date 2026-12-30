@@ -139,8 +139,8 @@ interface IndexingRunnerContext {
      */
     suspend fun awaitThermalCooldown(
         task: String,
-        delayMs: Long = 10_000L,
-        maxChecks: Int = Int.MAX_VALUE,
+        delayMs: Long = 5_000L,
+        maxChecks: Int = 3,
         onCooldownStart: () -> Unit = { updateState(task = task, currentItemStatus = "Cooling down…") },
         onCooldownEnd: () -> Unit = { updateState(task = task, currentItemStatus = "") }
     ) {
@@ -149,16 +149,23 @@ interface IndexingRunnerContext {
         var thermalStatus = runCatching { pm.currentThermalStatus }.getOrDefault(0)
         if (thermalStatus < PowerManager.THERMAL_STATUS_SEVERE) return
 
+        val effectiveMaxChecks = if (thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL) {
+            maxChecks.coerceAtLeast(6)
+        } else {
+            maxChecks.coerceAtMost(3)
+        }
+        val effectiveDelayMs = delayMs.coerceIn(2_000L, 6_000L)
         var checks = 0
         var notifiedStart = false
-        while (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE && checks < maxChecks) {
+        while (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE && checks < effectiveMaxChecks) {
             currentCoroutineContext().ensureActive()
-            awaitResume(task)
+            awaitResume(task, waitForUiIdle = false)
             if (!notifiedStart) {
                 onCooldownStart()
                 notifiedStart = true
             }
-            delay(delayMs)
+            refreshWakeLockLease()
+            delay(effectiveDelayMs)
             checks++
             thermalStatus = runCatching { pm.currentThermalStatus }.getOrDefault(0)
         }

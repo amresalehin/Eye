@@ -48,6 +48,31 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import com.amresalehin.emre.ai.client.*
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+private data class LocalModelsDownloadState(
+    val downloadingId: String? = null,
+    val downloadProgress: Float = 0f,
+    val downloadJob: Job? = null,
+    val errorPair: Pair<String, String>? = null,
+    val refreshNonce: Long = 0L
+)
+
+private object LocalModelsDownloadSession {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(LocalModelsDownloadState())
+    val state: StateFlow<LocalModelsDownloadState> = _state.asStateFlow()
+    val current: LocalModelsDownloadState get() = _state.value
+    fun update(transform: (LocalModelsDownloadState) -> LocalModelsDownloadState) = _state.update(transform)
+}
 
 @Composable
 internal fun AiLocalModelsScreen(
@@ -59,61 +84,78 @@ internal fun AiLocalModelsScreen(
     onNavigateDestination: ((AiSettingsDestination) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val appCtx = context.applicationContext
     val models = VlmOcrModel.GENERAL_VISION_PRIORITY
+    val downloadState by LocalModelsDownloadSession.state.collectAsState()
 
     var installedIds by remember {
         mutableStateOf(
-            models.filter { VlmModelManager.isModelInstalled(context, it) }.map { it.id }.toSet()
+            models.filter { VlmModelManager.isModelInstalled(appCtx, it) }.map { it.id }.toSet()
         )
     }
-    var downloadingId by remember { mutableStateOf<String?>(null) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var downloadJob by remember { mutableStateOf<Job?>(null) }
-    var errorPair by remember { mutableStateOf<Pair<String, String>?>(null) }
+    LaunchedEffect(downloadState.refreshNonce) {
+        installedIds = withContext(Dispatchers.IO) {
+            models.filter { VlmModelManager.isModelInstalled(appCtx, it) }.map { it.id }.toSet()
+        }
+    }
+    val downloadingId = downloadState.downloadingId
+    val downloadProgress = downloadState.downloadProgress
+    val downloadJob = downloadState.downloadJob
+    val errorPair = downloadState.errorPair
 
     fun startDownload(model: VlmOcrModel) {
-        if (downloadingId != null) return
-        downloadingId = model.id
-        downloadProgress = 0f
-        errorPair = null
-        downloadJob = scope.launch {
+        if (LocalModelsDownloadSession.current.downloadingId != null) return
+        val job = LocalModelsDownloadSession.scope.launch(start = CoroutineStart.LAZY) {
             try {
                 withContext(Dispatchers.IO) {
-                    VlmModelManager.downloadModel(context = context, model = model) { downloaded, total, _ ->
+                    VlmModelManager.downloadModel(context = appCtx, model = model) { downloaded, total, _ ->
                         if (total > 0L) {
-                            downloadProgress = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            val pct = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            LocalModelsDownloadSession.update { it.copy(downloadProgress = pct) }
                         }
                     }
                 }
-                installedIds = installedIds + model.id
-                downloadingId = null
-                downloadProgress = 1f
-                downloadJob = null
+                LocalModelsDownloadSession.update {
+                    it.copy(
+                        downloadingId = null,
+                        downloadProgress = 1f,
+                        downloadJob = null,
+                        refreshNonce = it.refreshNonce + 1L
+                    )
+                }
             } catch (_: CancellationException) {
-                downloadingId = null
-                downloadProgress = 0f
-                downloadJob = null
+                LocalModelsDownloadSession.update {
+                    it.copy(downloadingId = null, downloadProgress = 0f, downloadJob = null)
+                }
             } catch (err: Exception) {
-                downloadingId = null
-                downloadJob = null
-                errorPair = model.id to (err.localizedMessage ?: err.message ?: "Download failed")
+                LocalModelsDownloadSession.update {
+                    it.copy(
+                        downloadingId = null,
+                        downloadJob = null,
+                        errorPair = model.id to (err.localizedMessage ?: err.message ?: "Download failed")
+                    )
+                }
             }
         }
+        LocalModelsDownloadSession.update {
+            it.copy(downloadingId = model.id, downloadProgress = 0f, errorPair = null, downloadJob = job)
+        }
+        job.start()
     }
 
     fun deleteModel(model: VlmOcrModel) {
-        scope.launch {
+        LocalModelsDownloadSession.scope.launch {
             withContext(Dispatchers.IO) {
-                VlmModelManager.deleteModel(context, model)
+                VlmModelManager.deleteModel(appCtx, model)
             }
-            installedIds = installedIds - model.id
-            errorPair = null
             val targetProviderId = LocalVlmVisionAnalyzer.providerIdForModel(model)
             if (config.providerId == targetProviderId) {
                 configuredProviders.firstOrNull { it.id != targetProviderId }?.let { next ->
                     runCatching { prefs.selectAiProvider(next.id) }
                 }
+            }
+            LocalModelsDownloadSession.update {
+                it.copy(errorPair = null, refreshNonce = it.refreshNonce + 1L)
             }
         }
     }

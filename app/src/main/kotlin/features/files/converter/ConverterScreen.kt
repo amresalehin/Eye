@@ -119,6 +119,8 @@ import com.amresalehin.emre.files.explorer.FilesPreferencesStore
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.files.disktree.*
 import com.amresalehin.emre.files.duplicates.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 private sealed interface ConverterSubScreen {
     data object Hub : ConverterSubScreen
@@ -290,13 +292,14 @@ fun FileConverterScreen(
             filenameSuffix = filenameSuffix.trim(),
             moveOriginalsToTrash = moveOriginalsToTrash
         )
-        scope.launch {
+        val appCtx = context.applicationContext
+        ConverterBgScope.launch {
             isConverting = true
             summary = null
             progress = ConversionProgress(0, queuedPaths.size, "Starting…", 0L)
             val result = withContext(Dispatchers.IO) {
                 FileConverterEngine.convertBatch(
-                    context = context,
+                    context = appCtx,
                     sourcePaths = queuedPaths,
                     options = opts,
                     onProgress = { p -> progress = p }
@@ -2811,3 +2814,5 @@ private fun iconForExtension(ext: String) = when (ext.lowercase(Locale.ROOT)) {
     "pdf", "docx", "txt", "md", "html", "rtf", "csv", "json", "xml", "xlsx", "srt", "vtt" -> Icons.Default.Description
     else -> Icons.Default.InsertDriveFile
 }
+
+private val ConverterBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

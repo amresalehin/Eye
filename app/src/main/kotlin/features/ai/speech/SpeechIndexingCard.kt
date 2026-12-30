@@ -85,6 +85,13 @@ import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.people.ui.IndexingCardAction
 import com.amresalehin.emre.people.ui.IndexingCardActionButtonGrid
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 @Composable
 private fun SpeechScannerIcon(tint: Color, modifier: Modifier = Modifier) {
@@ -197,13 +204,18 @@ fun SpeechIndexingCard(
     var whisperInstalled by remember { mutableStateOf(false) }
     var whisperAvailable by remember { mutableStateOf(false) }
     var cloudReady by remember { mutableStateOf(false) }
-    var isDownloadingModel by remember { mutableStateOf(false) }
-    var isDeletingModel by remember { mutableStateOf(false) }
-    var modelProgressCurrent by remember { mutableIntStateOf(0) }
-    var modelProgressTotal by remember { mutableIntStateOf(0) }
+    val modelSession by SpeechIndexingModelSession.state.collectAsState()
+    val isDownloadingModel = modelSession.isDownloadingModel
+    val isDeletingModel = modelSession.isDeletingModel
+    val modelProgressCurrent = modelSession.modelProgressCurrent
+    val modelProgressTotal = modelSession.modelProgressTotal
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var lastError by remember { mutableStateOf<String?>(null) }
-    var activeJob by remember { mutableStateOf<Job?>(null) }
+    val activeJob = modelSession.activeJob
+    LaunchedEffect(modelSession.statusMessage, modelSession.lastError) {
+        if (modelSession.statusMessage != null) statusMessage = modelSession.statusMessage
+        if (modelSession.lastError != null) lastError = modelSession.lastError
+    }
     var availableFolders by remember { mutableStateOf<List<File>>(emptyList()) }
     var audioCounts by remember { mutableStateOf(SpeechAudioCounts()) }
 
@@ -233,7 +245,7 @@ fun SpeechIndexingCard(
         }
     }
 
-    LaunchedEffect(config.whisperTier, config.engineMode, restoreVersion, refreshTrigger) {
+    LaunchedEffect(config.whisperTier, config.engineMode, restoreVersion, refreshTrigger, modelSession.refreshNonce) {
         val ready = withContext(Dispatchers.IO) {
             Triple(
                 WhisperOnnxEngine.isInstalled(context, config.whisperTier),
@@ -383,49 +395,59 @@ fun SpeechIndexingCard(
     fun toggleWhisperModel() {
         if (isTaskActive || config.engineMode == SpeechEngineMode.CLOUD || config.engineMode == SpeechEngineMode.DEVICE) return
         val tier = config.whisperTier
-        activeJob = scope.launch(Dispatchers.IO) {
-            val deleting = whisperInstalled
-            isDeletingModel = deleting
-            isDownloadingModel = !deleting
-            lastError = null
-            statusMessage = null
-            modelProgressCurrent = 0
-            modelProgressTotal = if (deleting) 0 else 100
+        val deleting = whisperInstalled
+        val appCtx = context.applicationContext
+        val job = SpeechIndexingModelSession.scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
             try {
                 if (deleting) {
-                    val removed = WhisperOnnxEngine.deleteModel(context, tier)
-                    whisperInstalled = WhisperOnnxEngine.isInstalled(context, tier)
-                    whisperAvailable = WhisperOnnxEngine.anyTierInstalled(context) != null
-                    if (removed && !whisperInstalled) {
-                        statusMessage = "Whisper model removed"
-                    } else {
-                        lastError = "Could not remove Whisper model"
+                    val removed = WhisperOnnxEngine.deleteModel(appCtx, tier)
+                    val stillInstalled = WhisperOnnxEngine.isInstalled(appCtx, tier)
+                    SpeechIndexingModelSession.update {
+                        it.copy(
+                            statusMessage = if (removed && !stillInstalled) "Whisper model removed" else null,
+                            lastError = if (removed && !stillInstalled) null else "Could not remove Whisper model",
+                            refreshNonce = it.refreshNonce + 1L
+                        )
                     }
                 } else {
-                    val result = WhisperOnnxEngine.downloadModel(context, tier) { bytes, total ->
+                    val result = WhisperOnnxEngine.downloadModel(appCtx, tier) { bytes, total ->
                         if (total > 0L) {
-                            modelProgressCurrent = ((bytes * 100L) / total).toInt().coerceIn(0, 100)
+                            val pct = ((bytes * 100L) / total).toInt().coerceIn(0, 100)
+                            SpeechIndexingModelSession.update { it.copy(modelProgressCurrent = pct) }
                         }
                     }
-                    whisperInstalled = WhisperOnnxEngine.isInstalled(context, tier)
-                    whisperAvailable = WhisperOnnxEngine.anyTierInstalled(context) != null
-                    if (result.isSuccess && whisperInstalled) {
-                        statusMessage = "Whisper model ready"
-                    } else {
-                        lastError = result.exceptionOrNull()?.message ?: "Whisper download failed"
+                    val nowInstalled = WhisperOnnxEngine.isInstalled(appCtx, tier)
+                    SpeechIndexingModelSession.update {
+                        it.copy(
+                            statusMessage = if (result.isSuccess && nowInstalled) "Whisper model ready" else null,
+                            lastError = if (result.isSuccess && nowInstalled) null else (result.exceptionOrNull()?.message ?: "Whisper download failed"),
+                            refreshNonce = it.refreshNonce + 1L
+                        )
                     }
                 }
             } catch (cancelled: CancellationException) {
-                statusMessage = "Model operation stopped"
+                SpeechIndexingModelSession.update { it.copy(statusMessage = "Model operation stopped") }
                 throw cancelled
             } catch (error: Exception) {
-                lastError = error.message ?: "Model operation failed"
+                SpeechIndexingModelSession.update { it.copy(lastError = error.message ?: "Model operation failed") }
             } finally {
-                isDownloadingModel = false
-                isDeletingModel = false
-                activeJob = null
+                SpeechIndexingModelSession.update {
+                    it.copy(isDownloadingModel = false, isDeletingModel = false, activeJob = null)
+                }
             }
         }
+        SpeechIndexingModelSession.update {
+            it.copy(
+                isDeletingModel = deleting,
+                isDownloadingModel = !deleting,
+                lastError = null,
+                statusMessage = null,
+                modelProgressCurrent = 0,
+                modelProgressTotal = if (deleting) 0 else 100,
+                activeJob = job
+            )
+        }
+        job.start()
     }
 
     fun transcribeSelectedAudio(rescanAll: Boolean = false) {
@@ -1131,4 +1153,22 @@ fun SpeechIndexingCard(
             }
         }
     }
+}
+
+private data class SpeechIndexingModelState(
+    val isDownloadingModel: Boolean = false,
+    val isDeletingModel: Boolean = false,
+    val modelProgressCurrent: Int = 0,
+    val modelProgressTotal: Int = 0,
+    val statusMessage: String? = null,
+    val lastError: String? = null,
+    val activeJob: Job? = null,
+    val refreshNonce: Long = 0L
+)
+
+private object SpeechIndexingModelSession {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(SpeechIndexingModelState())
+    val state: StateFlow<SpeechIndexingModelState> = _state.asStateFlow()
+    fun update(transform: (SpeechIndexingModelState) -> SpeechIndexingModelState) = _state.update(transform)
 }

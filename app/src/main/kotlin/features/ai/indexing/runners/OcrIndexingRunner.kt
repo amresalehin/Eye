@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.withTimeout
 
 /**
  * Executes batch OCR indexing across Tesseract, ML Kit, PP-OCRv5, and on-device AI Text Reader
@@ -144,63 +145,68 @@ internal class OcrIndexingRunner(
             for (item in pending) {
                 runnerContext.awaitResume(TASK_OCR)
                 currentCoroutineContext().ensureActive()
-                runnerContext.awaitThermalCooldown(task = TASK_OCR, delayMs = 10_000L)
-                runnerContext.awaitMemoryHeadroom(TASK_OCR)
+                if (attempted % 8 == 0) {
+                    runnerContext.awaitThermalCooldown(task = TASK_OCR, delayMs = 5_000L, maxChecks = 3)
+                    runnerContext.awaitMemoryHeadroom(TASK_OCR)
+                }
 
                 attempted++
                 var itemSucceeded = false
                 try {
                     val mediaUri = Uri.parse(item.uri)
-                    val results = if (item.isVideo) {
-                        if (isVlmOcr) {
-                            UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                                UiResponsivenessCoordinator.withBackgroundPriority {
-                                    VideoOcrRecognizer.recognizeVideo(
-                                        context = appCtx,
-                                        uri = mediaUri,
-                                        durationMillis = item.durationMillis,
-                                        engineId = selectedEngineId,
-                                        languageCodes = selectedCodes,
-                                        tesseractModel = model,
-                                        vlmOcrModel = vlmOcrModel
-                                    )
+                    val itemTimeoutMs = if (item.isVideo) VIDEO_OCR_TIMEOUT_MS else PHOTO_OCR_TIMEOUT_MS
+                    val results = withTimeout(itemTimeoutMs) {
+                        if (item.isVideo) {
+                            if (isVlmOcr) {
+                                UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        VideoOcrRecognizer.recognizeVideo(
+                                            context = appCtx,
+                                            uri = mediaUri,
+                                            durationMillis = item.durationMillis,
+                                            engineId = selectedEngineId,
+                                            languageCodes = selectedCodes,
+                                            tesseractModel = model,
+                                            vlmOcrModel = vlmOcrModel
+                                        )
+                                    }
+                                }
+                            } else {
+                                UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        VideoOcrRecognizer.recognizeVideo(
+                                            context = appCtx,
+                                            uri = mediaUri,
+                                            durationMillis = item.durationMillis,
+                                            engineId = selectedEngineId,
+                                            languageCodes = selectedCodes,
+                                            tesseractModel = model,
+                                            vlmOcrModel = vlmOcrModel
+                                        )
+                                    }
                                 }
                             }
                         } else {
-                            UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                UiResponsivenessCoordinator.withBackgroundPriority {
-                                    VideoOcrRecognizer.recognizeVideo(
-                                        context = appCtx,
-                                        uri = mediaUri,
-                                        durationMillis = item.durationMillis,
-                                        engineId = selectedEngineId,
-                                        languageCodes = selectedCodes,
-                                        tesseractModel = model,
-                                        vlmOcrModel = vlmOcrModel
-                                    )
+                            when {
+                                isVlmOcr -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        listOf(VlmOcrEngine.recognizeDocument(appCtx, mediaUri, vlmOcrModel))
+                                    }
                                 }
-                            }
-                        }
-                    } else {
-                        when {
-                            isVlmOcr -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                                UiResponsivenessCoordinator.withBackgroundPriority {
-                                    listOf(VlmOcrEngine.recognizeDocument(appCtx, mediaUri, vlmOcrModel))
+                                isPpOcr -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        PpOcrV5Engine.recognizeResults(appCtx, mediaUri, ppOcrPacks)
+                                    }
                                 }
-                            }
-                            isPpOcr -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                UiResponsivenessCoordinator.withBackgroundPriority {
-                                    PpOcrV5Engine.recognizeResults(appCtx, mediaUri, ppOcrPacks)
+                                isMlKit -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        MlKitOcr.recognizeResults(appCtx, mediaUri, mlKitLanguages)
+                                    }
                                 }
-                            }
-                            isMlKit -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                UiResponsivenessCoordinator.withBackgroundPriority {
-                                    MlKitOcr.recognizeResults(appCtx, mediaUri, mlKitLanguages)
-                                }
-                            }
-                            else -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                UiResponsivenessCoordinator.withBackgroundPriority {
-                                    TesseractOcr.recognizeResults(appCtx, mediaUri, languages, model)
+                                else -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        TesseractOcr.recognizeResults(appCtx, mediaUri, languages, model)
+                                    }
                                 }
                             }
                         }
@@ -292,5 +298,7 @@ internal class OcrIndexingRunner(
 
     companion object {
         private const val TAG = "OcrIndexingRunner"
+        private const val PHOTO_OCR_TIMEOUT_MS = 45_000L
+        private const val VIDEO_OCR_TIMEOUT_MS = 60_000L
     }
 }

@@ -70,6 +70,8 @@ import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
 import com.amresalehin.emre.files.duplicates.DuplicateFinderScreen
 import com.amresalehin.emre.files.duplicates.FolderPickerDialog
 import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -158,13 +160,14 @@ fun BatchOrganizerScreen(
             return
         }
 
-        scope.launch {
+        val appCtx = context.applicationContext
+        BatchScreenBgScope.launch {
             isBusy = true
             busyLabel = preset.name
             busyProgress = 0f
             try {
                 val res = BatchOrganizerEngine.executePreset(
-                    context = context,
+                    context = appCtx,
                     preset = preset,
                     overrideFolders = fallbackFolders,
                     explicitFilePaths = explicitPaths,
@@ -193,13 +196,14 @@ fun BatchOrganizerScreen(
             editingPreset = preset
             return
         }
-        scope.launch {
+        val appCtx = context.applicationContext
+        BatchScreenBgScope.launch {
             isBusy = true
             busyLabel = "Scanning…"
             busyProgress = 0f
             try {
                 val items = BatchOrganizerEngine.previewPreset(
-                    context = context,
+                    context = appCtx,
                     preset = preset,
                     overrideFolders = fallbackFolders,
                     explicitFilePaths = explicitPaths
@@ -333,11 +337,12 @@ fun BatchOrganizerScreen(
                         IconButton(
                             onClick = {
                                 val latest = undoBatches.first()
-                                scope.launch {
+                                val appCtx = context.applicationContext
+                                BatchScreenBgScope.launch {
                                     isBusy = true
                                     busyLabel = "Undoing ${latest.label}…"
                                     try {
-                                        val res = BatchOrganizerEngine.undoBatch(context, latest)
+                                        val res = BatchOrganizerEngine.undoBatch(appCtx, latest)
                                         onFilesChanged()
                                         onShowMessage("Restored ${res.processed} files")
                                     } finally {
@@ -509,11 +514,12 @@ fun BatchOrganizerScreen(
                                         BatchWorkflowScheduler.syncScheduledWorkflows(context)
                                     },
                                     onRunNow = {
-                                        scope.launch {
+                                        val appCtx = context.applicationContext
+                                        BatchScreenBgScope.launch {
                                             isBusy = true
                                             busyLabel = wf.name
                                             try {
-                                                val res = BatchOrganizerEngine.executeWorkflow(context, wf)
+                                                val res = BatchOrganizerEngine.executeWorkflow(appCtx, wf)
                                                 if (res.affectedPaths.isNotEmpty()) onFilesChanged()
                                                 onShowMessage("${wf.name}: ${res.processed} done")
                                             } finally {
@@ -1221,3 +1227,5 @@ private fun EmptyStateBox(label: String) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+private val BatchScreenBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

@@ -79,6 +79,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 data class VideoTranscriptLine(
     val timestampLabel: String?,
@@ -220,12 +222,7 @@ fun VideoTranscriptCard(
     var copied by remember(item.uri) { mutableStateOf(false) }
     var transcriptionJob by remember(item.uri) { mutableStateOf<Job?>(null) }
 
-    DisposableEffect(item.uri) {
-        onDispose {
-            transcriptionJob?.cancel()
-            transcriptionJob = null
-        }
-    }
+    // Transcription runs on VideoTranscriptBgScope so navigating away never cancels it.
 
     LaunchedEffect(item.uri) {
         withContext(Dispatchers.IO) {
@@ -291,7 +288,7 @@ fun VideoTranscriptCard(
         isTranscribing = true
         errorMessage = null
         transcriptionJob?.cancel()
-        transcriptionJob = scope.launch {
+        transcriptionJob = VideoTranscriptBgScope.launch {
             try {
                 val outcome = withContext(Dispatchers.IO) {
                     val prepared = prepareVideoFileForTranscription(appCtx, targetUri)
@@ -767,3 +764,5 @@ private fun prepareVideoFileForTranscription(context: Context, uriString: String
         null
     }
 }
+
+private val VideoTranscriptBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

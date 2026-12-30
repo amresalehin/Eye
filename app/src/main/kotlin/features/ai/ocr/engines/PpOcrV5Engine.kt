@@ -65,9 +65,16 @@ object PpOcrV5Engine {
 
     private fun createSessionOptions(): OrtSession.SessionOptions =
         OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(2)
+            val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+            val threads = (cores / 2).coerceIn(2, 4)
+            setIntraOpNumThreads(threads)
             setInterOpNumThreads(1)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+            setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            runCatching { setMemoryPatternOptimization(true) }
+            runCatching { setCPUArenaAllocator(true) }
+            runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
+            runCatching { addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }
         }
 
     private fun getOrCreateDetSession(context: Context): OrtSession {

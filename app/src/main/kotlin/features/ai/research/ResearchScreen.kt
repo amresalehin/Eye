@@ -99,6 +99,36 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+private data class ResearchLiveState(
+    val job: Job? = null,
+    val isResearching: Boolean = false,
+    val statusLabel: String = "",
+    val lastSubmittedQuery: String = "",
+    val streamingText: String = "",
+    val latestReport: EmreResearchReport? = null,
+    val generatedAssetTitle: String = "",
+    val generatedAssetPreview: String = "",
+    val generatedAssetFile: File? = null,
+    val runningAutomationId: String? = null,
+    val reloadNonce: Long = 0L
+)
+
+private object ResearchLiveSession {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(ResearchLiveState())
+    val state: StateFlow<ResearchLiveState> = _state.asStateFlow()
+    val current: ResearchLiveState get() = _state.value
+    fun update(transform: (ResearchLiveState) -> ResearchLiveState) = _state.update(transform)
+}
 
 private data class ResearchPendingImage(
     val uri: Uri,
@@ -223,13 +253,14 @@ internal fun EmreResearchHubContent(
     var automations by remember { mutableStateOf<List<EmreScheduledAutomation>>(emptyList()) }
     var starterPrompts by remember { mutableStateOf<List<String>>(emptyList()) }
 
+    val appCtx = context.applicationContext
+    val liveState by ResearchLiveSession.state.collectAsState()
     var queryText by rememberSaveable { mutableStateOf("") }
-    var lastSubmittedQuery by rememberSaveable { mutableStateOf("") }
+    val lastSubmittedQuery = liveState.lastSubmittedQuery
     var filterText by rememberSaveable { mutableStateOf("") }
     var showResearchOptionsDialog by remember { mutableStateOf(false) }
     var pendingImages by remember { mutableStateOf<List<ResearchPendingImage>>(emptyList()) }
-    var activeResearchJob by remember { mutableStateOf<Job?>(null) }
-    var isResearching by remember { mutableStateOf(false) }
+    val isResearching = liveState.isResearching
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -242,9 +273,9 @@ internal fun EmreResearchHubContent(
             pendingImages = merged
         }
     }
-    var statusLabel by remember { mutableStateOf("") }
-    var streamingText by remember { mutableStateOf("") }
-    var latestReport by remember { mutableStateOf<EmreResearchReport?>(null) }
+    val statusLabel = liveState.statusLabel
+    val streamingText = liveState.streamingText
+    val latestReport = liveState.latestReport
 
     var editingAgent by remember { mutableStateOf<EmreAgentProfile?>(null) }
     var showNewAgentDialog by remember { mutableStateOf(false) }
@@ -252,10 +283,10 @@ internal fun EmreResearchHubContent(
     var editingMemory by remember { mutableStateOf<EmreMemoryItem?>(null) }
     var showNewAutomationDialog by remember { mutableStateOf(false) }
     var editingAutomation by remember { mutableStateOf<EmreScheduledAutomation?>(null) }
-    var runningAutomationId by remember { mutableStateOf<String?>(null) }
-    var generatedAssetTitle by remember { mutableStateOf("") }
-    var generatedAssetPreview by remember { mutableStateOf("") }
-    var generatedAssetFile by remember { mutableStateOf<File?>(null) }
+    val runningAutomationId = liveState.runningAutomationId
+    val generatedAssetTitle = liveState.generatedAssetTitle
+    val generatedAssetPreview = liveState.generatedAssetPreview
+    val generatedAssetFile = liveState.generatedAssetFile
 
     fun reloadAll() {
         scope.launch(Dispatchers.IO) {
@@ -272,13 +303,11 @@ internal fun EmreResearchHubContent(
         }
     }
 
-    LaunchedEffect(Unit) { reloadAll() }
+    LaunchedEffect(liveState.reloadNonce) { reloadAll() }
 
     fun stopResearch() {
-        activeResearchJob?.cancel()
-        activeResearchJob = null
-        isResearching = false
-        statusLabel = ""
+        ResearchLiveSession.current.job?.cancel()
+        ResearchLiveSession.update { it.copy(job = null, isResearching = false, statusLabel = "") }
     }
 
     LaunchedEffect(newActionNonce) {
@@ -290,13 +319,17 @@ internal fun EmreResearchHubContent(
                 EmreResearchTab.RESEARCH -> {
                     stopResearch()
                     queryText = ""
-                    lastSubmittedQuery = ""
                     pendingImages = emptyList()
-                    streamingText = ""
-                    latestReport = null
-                    generatedAssetTitle = ""
-                    generatedAssetPreview = ""
-                    generatedAssetFile = null
+                    ResearchLiveSession.update {
+                        it.copy(
+                            lastSubmittedQuery = "",
+                            streamingText = "",
+                            latestReport = null,
+                            generatedAssetTitle = "",
+                            generatedAssetPreview = "",
+                            generatedAssetFile = null
+                        )
+                    }
                 }
             }
         }
@@ -310,111 +343,162 @@ internal fun EmreResearchHubContent(
 
     fun launchResearch(prompt: String) {
         val clean = prompt.trim()
-        if ((clean.isEmpty() && pendingImages.isEmpty()) || isResearching) return
+        if ((clean.isEmpty() && pendingImages.isEmpty()) || ResearchLiveSession.current.isResearching) return
         val effectivePrompt = clean.ifBlank { "Analyze the attached image." }
         val imagesSnapshot = pendingImages
+        val agentSnapshot = activeAgent
         pendingImages = emptyList()
-        lastSubmittedQuery = effectivePrompt
         queryText = ""
-        isResearching = true
-        statusLabel = "Starting…"
-        streamingText = ""
-        latestReport = null
-        activeResearchJob = scope.launch {
+        val job = ResearchLiveSession.scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             val encodedImages = withContext(Dispatchers.IO) {
-                imagesSnapshot.mapNotNull { encodeResearchImageToJpegBase64(context, it.uri) }
+                imagesSnapshot.mapNotNull { encodeResearchImageToJpegBase64(appCtx, it.uri) }
             }
             val report = runCatching {
                 EmreDeepResearchEngine.runResearch(
-                    context = context,
+                    context = appCtx,
                     rawQuery = effectivePrompt,
-                    agent = activeAgent,
-                    maxIterations = if (activeAgent.deepResearchDefault) 2 else 1,
+                    agent = agentSnapshot,
+                    maxIterations = if (agentSnapshot.deepResearchDefault) 2 else 1,
                     attachedImages = encodedImages,
-                    onStatus = { status -> withContext(Dispatchers.Main) { statusLabel = status } },
-                    onDelta = { delta -> withContext(Dispatchers.Main) { streamingText += delta } }
+                    onStatus = { status ->
+                        if (ResearchLiveSession.current.job === selfJob) {
+                            ResearchLiveSession.update { it.copy(statusLabel = status) }
+                        }
+                    },
+                    onDelta = { delta ->
+                        if (ResearchLiveSession.current.job === selfJob) {
+                            ResearchLiveSession.update { it.copy(streamingText = it.streamingText + delta) }
+                        }
+                    }
                 )
             }.getOrNull()
-            isResearching = false
-            activeResearchJob = null
-            statusLabel = ""
-            if (report != null) {
-                latestReport = report
-                streamingText = report.answerMarkdown
-            } else {
-                Toast.makeText(context, "Research failed", Toast.LENGTH_SHORT).show()
+            if (ResearchLiveSession.current.job === selfJob) {
+                ResearchLiveSession.update {
+                    it.copy(
+                        isResearching = false,
+                        job = null,
+                        statusLabel = "",
+                        latestReport = report ?: it.latestReport,
+                        streamingText = report?.answerMarkdown ?: it.streamingText
+                    )
+                }
+                if (report == null) {
+                    Toast.makeText(appCtx, "Research failed", Toast.LENGTH_SHORT).show()
+                }
             }
         }
+        ResearchLiveSession.update {
+            it.copy(
+                job = job,
+                lastSubmittedQuery = effectivePrompt,
+                isResearching = true,
+                statusLabel = "Starting…",
+                streamingText = "",
+                latestReport = null
+            )
+        }
+        job.start()
     }
 
     fun launchQuickAsset(kind: String) {
         val clean = queryText.trim()
-        if (clean.isEmpty() || isResearching) {
-            if (clean.isEmpty()) Toast.makeText(context, "Enter a prompt first", Toast.LENGTH_SHORT).show()
+        if (clean.isEmpty() || ResearchLiveSession.current.isResearching) {
+            if (clean.isEmpty()) Toast.makeText(appCtx, "Enter a prompt first", Toast.LENGTH_SHORT).show()
             return
         }
-        isResearching = true
-        generatedAssetTitle = ""
-        generatedAssetPreview = ""
-        generatedAssetFile = null
-        statusLabel = when (kind) {
+        val initialStatus = when (kind) {
             "mermaid" -> "Generating Mermaid diagram…"
             "excalidraw" -> "Generating Excalidraw scene…"
             else -> "Generating image…"
         }
-        scope.launch {
+        val job = ResearchLiveSession.scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             when (kind) {
                 "mermaid" -> {
                     val res = runCatching {
-                        ResearchMediaEngine.generateMermaidDiagram(context, clean)
+                        ResearchMediaEngine.generateMermaidDiagram(appCtx, clean)
                     }.getOrNull()
-                    isResearching = false
-                    statusLabel = ""
-                    if (res != null) {
-                        generatedAssetTitle = "Mermaid Diagram"
-                        generatedAssetPreview = "```mermaid\n${res.code}\n```"
-                        generatedAssetFile = res.savedFile
-                        res.savedFile?.let { Toast.makeText(context, "Saved ${it.name}", Toast.LENGTH_SHORT).show() }
-                    } else {
-                        Toast.makeText(context, "Diagram generation failed", Toast.LENGTH_SHORT).show()
+                    if (ResearchLiveSession.current.job === selfJob) {
+                        ResearchLiveSession.update {
+                            it.copy(
+                                isResearching = false,
+                                job = null,
+                                statusLabel = "",
+                                generatedAssetTitle = if (res != null) "Mermaid Diagram" else it.generatedAssetTitle,
+                                generatedAssetPreview = if (res != null) "```mermaid\n${res.code}\n```" else it.generatedAssetPreview,
+                                generatedAssetFile = res?.savedFile ?: it.generatedAssetFile
+                            )
+                        }
+                        if (res != null) {
+                            res.savedFile?.let { Toast.makeText(appCtx, "Saved ${it.name}", Toast.LENGTH_SHORT).show() }
+                        } else {
+                            Toast.makeText(appCtx, "Diagram generation failed", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
                 "excalidraw" -> {
                     val res = runCatching {
-                        ResearchMediaEngine.generateExcalidrawDiagram(context, clean)
+                        ResearchMediaEngine.generateExcalidrawDiagram(appCtx, clean)
                     }.getOrNull()
-                    isResearching = false
-                    statusLabel = ""
-                    if (res != null) {
-                        generatedAssetTitle = "Excalidraw Scene (.excalidraw)"
-                        generatedAssetPreview = res.code.take(1200)
-                        generatedAssetFile = res.savedFile
-                        res.savedFile?.let { Toast.makeText(context, "Saved ${it.name}", Toast.LENGTH_SHORT).show() }
-                    } else {
-                        Toast.makeText(context, "Excalidraw generation failed", Toast.LENGTH_SHORT).show()
+                    if (ResearchLiveSession.current.job === selfJob) {
+                        ResearchLiveSession.update {
+                            it.copy(
+                                isResearching = false,
+                                job = null,
+                                statusLabel = "",
+                                generatedAssetTitle = if (res != null) "Excalidraw Scene (.excalidraw)" else it.generatedAssetTitle,
+                                generatedAssetPreview = if (res != null) res.code.take(1200) else it.generatedAssetPreview,
+                                generatedAssetFile = res?.savedFile ?: it.generatedAssetFile
+                            )
+                        }
+                        if (res != null) {
+                            res.savedFile?.let { Toast.makeText(appCtx, "Saved ${it.name}", Toast.LENGTH_SHORT).show() }
+                        } else {
+                            Toast.makeText(appCtx, "Excalidraw generation failed", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 }
                 else -> {
                     val res = runCatching {
-                        ResearchMediaEngine.generateImage(context, clean)
+                        ResearchMediaEngine.generateImage(appCtx, clean)
                     }.getOrNull()
-                    isResearching = false
-                    statusLabel = ""
-                    if (res != null && res.errorMessage == null) {
-                        generatedAssetTitle = "Generated Image (${res.provider})"
-                        generatedAssetPreview = res.savedFile?.name ?: res.remoteUrl.orEmpty()
-                        generatedAssetFile = res.savedFile
-                        res.savedFile?.let { Toast.makeText(context, "Saved ${it.name}", Toast.LENGTH_SHORT).show() }
-                    } else {
-                        Toast.makeText(
-                            context,
-                            res?.errorMessage ?: "Image generation failed",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                    if (ResearchLiveSession.current.job === selfJob) {
+                        val ok = res != null && res.errorMessage == null
+                        ResearchLiveSession.update {
+                            it.copy(
+                                isResearching = false,
+                                job = null,
+                                statusLabel = "",
+                                generatedAssetTitle = if (ok) "Generated Image (${res!!.provider})" else it.generatedAssetTitle,
+                                generatedAssetPreview = if (ok) (res!!.savedFile?.name ?: res.remoteUrl.orEmpty()) else it.generatedAssetPreview,
+                                generatedAssetFile = if (ok) res!!.savedFile else it.generatedAssetFile
+                            )
+                        }
+                        if (ok) {
+                            res!!.savedFile?.let { Toast.makeText(appCtx, "Saved ${it.name}", Toast.LENGTH_SHORT).show() }
+                        } else {
+                            Toast.makeText(
+                                appCtx,
+                                res?.errorMessage ?: "Image generation failed",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
             }
         }
+        ResearchLiveSession.update {
+            it.copy(
+                job = job,
+                isResearching = true,
+                generatedAssetTitle = "",
+                generatedAssetPreview = "",
+                generatedAssetFile = null,
+                statusLabel = initialStatus
+            )
+        }
+        job.start()
     }
 
     val isResearchTab = activeTab == EmreResearchTab.RESEARCH
@@ -570,14 +654,16 @@ internal fun EmreResearchHubContent(
                         }
                     },
                     onRunNow = { auto ->
-                        if (runningAutomationId == null) {
-                            runningAutomationId = auto.id
-                            scope.launch(Dispatchers.IO) {
-                                EmreAutomationScheduler.runAutomationNow(context, auto)
-                                withContext(Dispatchers.Main) {
-                                    runningAutomationId = null
+                        if (ResearchLiveSession.current.runningAutomationId == null) {
+                            ResearchLiveSession.update { it.copy(runningAutomationId = auto.id) }
+                            ResearchLiveSession.scope.launch(Dispatchers.IO) {
+                                try {
+                                    EmreAutomationScheduler.runAutomationNow(appCtx, auto)
+                                } finally {
+                                    ResearchLiveSession.update {
+                                        it.copy(runningAutomationId = null, reloadNonce = it.reloadNonce + 1L)
+                                    }
                                 }
-                                reloadAll()
                             }
                         }
                     },

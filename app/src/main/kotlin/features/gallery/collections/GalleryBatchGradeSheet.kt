@@ -63,6 +63,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * Pure helper utilities for batch-grading multiple Gallery photos with a copied
@@ -413,7 +415,7 @@ fun GalleryBatchGradeBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = canApply) {
-                        scope.launch {
+                        GalleryBatchGradeBgScope.launch {
                             isApplying = true
                             errorMessage = null
                             progress = null
@@ -550,3 +552,5 @@ private fun BatchGradeChip(
         }
     }
 }
+
+private val GalleryBatchGradeBgScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

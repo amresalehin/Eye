@@ -137,6 +137,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 private enum class SpeechStudioTab(val label: String, val icon: ImageVector) {
     TRANSCRIBE("Transcribe", Icons.Outlined.Audiotrack),
@@ -215,10 +222,14 @@ fun SpeechToTextScreen(
     var androidPackStatusNote by remember { mutableStateOf<String?>(null) }
     var biasingPhrasesInput by rememberSaveable { mutableStateOf("") }
 
-    var isTranscribing by remember { mutableStateOf(false) }
-    var transcribeProgressText by remember { mutableStateOf("") }
-    var transcribeJob by remember { mutableStateOf<Job?>(null) }
+    val liveSession by SpeechStudioLiveSession.state.collectAsState()
+    val isTranscribing = liveSession.isTranscribing
+    val transcribeProgressText = liveSession.transcribeProgressText
+    val transcribeJob = liveSession.transcribeJob
     var statusBanner by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(liveSession.bannerNonce) {
+        if (liveSession.bannerNonce > 0L) statusBanner = liveSession.statusBanner
+    }
 
     // Active editor state
     var activeRecordId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -261,9 +272,9 @@ fun SpeechToTextScreen(
     val modelFilter = remember(modelFilterName) {
         ModelFilter.entries.firstOrNull { it.name == modelFilterName } ?: ModelFilter.ALL
     }
-    var downloadingTier by remember { mutableStateOf<WhisperModelTier?>(null) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    val downloadingTier = liveSession.downloadingTier
+    val downloadProgress = liveSession.downloadProgress
+    val downloadJob = liveSession.downloadJob
 
     // Remote / cloud state
     var cloudConfigured by remember { mutableStateOf(false) }
@@ -364,8 +375,6 @@ fun SpeechToTextScreen(
             androidLiveSession?.cancel()
             androidLiveSession = null
             recorder.cancel()
-            transcribeJob?.cancel()
-            downloadJob?.cancel()
             releasePlayer()
         }
     }
@@ -579,15 +588,14 @@ fun SpeechToTextScreen(
         val isDevicePrimary = config.engineMode == SpeechEngineMode.DEVICE ||
             (config.engineMode == SpeechEngineMode.AUTO && installedTiers.isEmpty() && !cloudConfigured)
 
-        transcribeJob?.cancel()
-        transcribeJob = scope.launch {
-            isTranscribing = true
-            transcribeProgressText = if (isDevicePrimary && liveFallbackText.isNotBlank()) {
-                "Saving live transcript..."
-            } else {
-                "Transcribing recording..."
-            }
-            statusBanner = null
+        SpeechStudioLiveSession.current.transcribeJob?.cancel()
+        val initialProg = if (isDevicePrimary && liveFallbackText.isNotBlank()) {
+            "Saving live transcript..."
+        } else {
+            "Transcribing recording..."
+        }
+        val recJob = SpeechStudioLiveSession.scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             try {
                 val pcm = withContext(Dispatchers.IO) { recorder.stopAndGetPcm16k() }
                 val newId = UUID.randomUUID().toString()
@@ -636,17 +644,36 @@ fun SpeechToTextScreen(
                             )
                         )
                     }
-                    openRecordInEditor(saved, switchToTranscribe = false)
+                    SpeechStudioLiveSession.update {
+                        it.copy(lastCompletedRecord = saved, completedRecordNonce = it.completedRecordNonce + 1L)
+                    }
                 } else {
-                    statusBanner = result.error ?: "No speech detected"
+                    SpeechStudioLiveSession.update {
+                        it.copy(statusBanner = result.error ?: "No speech detected", bannerNonce = it.bannerNonce + 1L)
+                    }
                 }
             } catch (_: CancellationException) {
-                statusBanner = "Cancelled"
+                SpeechStudioLiveSession.update {
+                    it.copy(statusBanner = "Cancelled", bannerNonce = it.bannerNonce + 1L)
+                }
             } finally {
-                isTranscribing = false
-                transcribeProgressText = ""
+                if (SpeechStudioLiveSession.current.transcribeJob === selfJob) {
+                    SpeechStudioLiveSession.update {
+                        it.copy(isTranscribing = false, transcribeProgressText = "", transcribeJob = null)
+                    }
+                }
             }
         }
+        SpeechStudioLiveSession.update {
+            it.copy(
+                transcribeJob = recJob,
+                isTranscribing = true,
+                transcribeProgressText = initialProg,
+                statusBanner = null,
+                bannerNonce = it.bannerNonce + 1L
+            )
+        }
+        recJob.start()
     }
 
     fun beginVoiceRecording() {
@@ -800,10 +827,9 @@ fun SpeechToTextScreen(
     fun transcribePickedUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         releasePlayer()
-        transcribeJob?.cancel()
-        transcribeJob = scope.launch {
-            isTranscribing = true
-            statusBanner = null
+        SpeechStudioLiveSession.current.transcribeJob?.cancel()
+        val pickJob = SpeechStudioLiveSession.scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             var lastSaved: SpeechTranscriptRecord? = null
             var successCount = 0
             var lastError: String? = null
@@ -812,11 +838,12 @@ fun SpeechToTextScreen(
                     val displayName = withContext(Dispatchers.IO) {
                         resolveDisplayName(appCtx, uri) ?: "audio_${index + 1}"
                     }
-                    transcribeProgressText = if (uris.size > 1) {
+                    val prog = if (uris.size > 1) {
                         "Transcribing ${index + 1}/${uris.size}: $displayName"
                     } else {
                         "Transcribing $displayName..."
                     }
+                    SpeechStudioLiveSession.update { it.copy(transcribeProgressText = prog) }
                     val tempFile = withContext(Dispatchers.IO) {
                         copyUriToCacheFile(appCtx, uri, displayName)
                     }
@@ -857,19 +884,42 @@ fun SpeechToTextScreen(
                         runCatching { tempFile.delete() }
                     }
                 }
-                lastSaved?.let { openRecordInEditor(it, switchToTranscribe = false) }
+                if (lastSaved != null) {
+                    SpeechStudioLiveSession.update {
+                        it.copy(lastCompletedRecord = lastSaved, completedRecordNonce = it.completedRecordNonce + 1L)
+                    }
+                }
                 if (uris.size > 1) {
-                    statusBanner = "Transcribed $successCount of ${uris.size} files"
+                    SpeechStudioLiveSession.update {
+                        it.copy(statusBanner = "Transcribed $successCount of ${uris.size} files", bannerNonce = it.bannerNonce + 1L)
+                    }
                 } else if (successCount == 0 && !lastError.isNullOrBlank()) {
-                    statusBanner = lastError
+                    SpeechStudioLiveSession.update {
+                        it.copy(statusBanner = lastError, bannerNonce = it.bannerNonce + 1L)
+                    }
                 }
             } catch (_: CancellationException) {
-                statusBanner = "Cancelled"
+                SpeechStudioLiveSession.update {
+                    it.copy(statusBanner = "Cancelled", bannerNonce = it.bannerNonce + 1L)
+                }
             } finally {
-                isTranscribing = false
-                transcribeProgressText = ""
+                if (SpeechStudioLiveSession.current.transcribeJob === selfJob) {
+                    SpeechStudioLiveSession.update {
+                        it.copy(isTranscribing = false, transcribeProgressText = "", transcribeJob = null)
+                    }
+                }
             }
         }
+        SpeechStudioLiveSession.update {
+            it.copy(
+                transcribeJob = pickJob,
+                isTranscribing = true,
+                transcribeProgressText = "Preparing audio...",
+                statusBanner = null,
+                bannerNonce = it.bannerNonce + 1L
+            )
+        }
+        pickJob.start()
     }
 
     fun reTranscribeActiveAudio() {
@@ -880,11 +930,9 @@ fun SpeechToTextScreen(
             return
         }
         releasePlayer()
-        transcribeJob?.cancel()
-        transcribeJob = scope.launch {
-            isTranscribing = true
-            transcribeProgressText = "Re-transcribing..."
-            statusBanner = null
+        SpeechStudioLiveSession.current.transcribeJob?.cancel()
+        val reJob = SpeechStudioLiveSession.scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             try {
                 val result = SpeechToTextEngine.transcribeAudioFile(appCtx, audioFile)
                 if (result.error == null && result.text.isNotBlank()) {
@@ -907,18 +955,37 @@ fun SpeechToTextScreen(
                             )
                         )
                     }
-                    openRecordInEditor(saved, switchToTranscribe = false)
-                    Toast.makeText(context, "Re-transcribed", Toast.LENGTH_SHORT).show()
+                    SpeechStudioLiveSession.update {
+                        it.copy(lastCompletedRecord = saved, completedRecordNonce = it.completedRecordNonce + 1L)
+                    }
+                    Toast.makeText(appCtx, "Re-transcribed", Toast.LENGTH_SHORT).show()
                 } else {
-                    statusBanner = result.error ?: "Re-transcription failed"
+                    SpeechStudioLiveSession.update {
+                        it.copy(statusBanner = result.error ?: "Re-transcription failed", bannerNonce = it.bannerNonce + 1L)
+                    }
                 }
             } catch (_: CancellationException) {
-                statusBanner = "Cancelled"
+                SpeechStudioLiveSession.update {
+                    it.copy(statusBanner = "Cancelled", bannerNonce = it.bannerNonce + 1L)
+                }
             } finally {
-                isTranscribing = false
-                transcribeProgressText = ""
+                if (SpeechStudioLiveSession.current.transcribeJob === selfJob) {
+                    SpeechStudioLiveSession.update {
+                        it.copy(isTranscribing = false, transcribeProgressText = "", transcribeJob = null)
+                    }
+                }
             }
         }
+        SpeechStudioLiveSession.update {
+            it.copy(
+                transcribeJob = reJob,
+                isTranscribing = true,
+                transcribeProgressText = "Re-transcribing...",
+                statusBanner = null,
+                bannerNonce = it.bannerNonce + 1L
+            )
+        }
+        reJob.start()
     }
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
@@ -977,45 +1044,69 @@ fun SpeechToTextScreen(
         }
     }
 
+    LaunchedEffect(liveSession.completedRecordNonce) {
+        val rec = liveSession.lastCompletedRecord
+        if (liveSession.completedRecordNonce > 0L && rec != null) {
+            openRecordInEditor(rec, switchToTranscribe = false)
+        }
+    }
+
+    LaunchedEffect(liveSession.modelsRefreshNonce) {
+        if (liveSession.modelsRefreshNonce > 0L) {
+            val (installed, bytesMap) = withContext(Dispatchers.IO) {
+                val map = mutableMapOf<WhisperModelTier, Long>()
+                val list = WhisperModelTier.entries.filter { t ->
+                    val ok = WhisperOnnxEngine.isInstalled(appCtx, t)
+                    if (ok) {
+                        val d = WhisperOnnxEngine.getModelDir(appCtx, t)
+                        map[t] = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                    }
+                    ok
+                }.toSet()
+                list to map.toMap()
+            }
+            installedTiers = installed
+            installedTierBytes = bytesMap
+        }
+    }
+
     fun startModelDownload(tier: WhisperModelTier) {
-        if (downloadingTier != null) return
-        downloadJob?.cancel()
-        downloadJob = scope.launch {
-            downloadingTier = tier
-            downloadProgress = 0f
+        if (SpeechStudioLiveSession.current.downloadingTier != null) return
+        SpeechStudioLiveSession.current.downloadJob?.cancel()
+        val dlJob = SpeechStudioLiveSession.scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             try {
                 val res = WhisperOnnxEngine.downloadModel(appCtx, tier) { bytes, total ->
                     if (total > 0L) {
-                        downloadProgress = (bytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        val pct = (bytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        SpeechStudioLiveSession.update { it.copy(downloadProgress = pct) }
                     }
                 }
-                val (installed, bytesMap) = withContext(Dispatchers.IO) {
-                    val map = mutableMapOf<WhisperModelTier, Long>()
-                    val list = WhisperModelTier.entries.filter { t ->
-                        val ok = WhisperOnnxEngine.isInstalled(appCtx, t)
-                        if (ok) {
-                            val d = WhisperOnnxEngine.getModelDir(appCtx, t)
-                            map[t] = d.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-                        }
-                        ok
-                    }.toSet()
-                    list to map.toMap()
-                }
-                installedTiers = installed
-                installedTierBytes = bytesMap
                 if (res.isSuccess) {
                     SpeechToTextSettings.setWhisperTier(appCtx, tier)
-                    Toast.makeText(context, "${tier.shortLabel} ready", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(appCtx, "${tier.shortLabel} ready", Toast.LENGTH_SHORT).show()
                 } else {
-                    statusBanner = res.exceptionOrNull()?.message ?: "Download failed"
+                    SpeechStudioLiveSession.update {
+                        it.copy(statusBanner = res.exceptionOrNull()?.message ?: "Download failed", bannerNonce = it.bannerNonce + 1L)
+                    }
                 }
+                SpeechStudioLiveSession.update { it.copy(modelsRefreshNonce = it.modelsRefreshNonce + 1L) }
             } catch (_: CancellationException) {
-                statusBanner = "Download cancelled"
+                SpeechStudioLiveSession.update {
+                    it.copy(statusBanner = "Download cancelled", bannerNonce = it.bannerNonce + 1L)
+                }
             } finally {
-                downloadingTier = null
-                downloadProgress = 0f
+                if (SpeechStudioLiveSession.current.downloadJob === selfJob) {
+                    SpeechStudioLiveSession.update {
+                        it.copy(downloadingTier = null, downloadProgress = 0f, downloadJob = null)
+                    }
+                }
             }
         }
+        SpeechStudioLiveSession.update {
+            it.copy(downloadingTier = tier, downloadProgress = 0f, downloadJob = dlJob)
+        }
+        dlJob.start()
     }
 
     fun deleteModelTier(tier: WhisperModelTier) {
@@ -3010,3 +3101,25 @@ private fun copyUriToCacheFile(context: Context, uri: Uri, displayName: String):
     } ?: return null
     outFile.takeIf { it.exists() && it.length() > 0L }
 }.getOrNull()
+
+private data class SpeechStudioLiveState(
+    val isTranscribing: Boolean = false,
+    val transcribeProgressText: String = "",
+    val transcribeJob: Job? = null,
+    val downloadingTier: WhisperModelTier? = null,
+    val downloadProgress: Float = 0f,
+    val downloadJob: Job? = null,
+    val statusBanner: String? = null,
+    val bannerNonce: Long = 0L,
+    val lastCompletedRecord: SpeechTranscriptRecord? = null,
+    val completedRecordNonce: Long = 0L,
+    val modelsRefreshNonce: Long = 0L
+)
+
+private object SpeechStudioLiveSession {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(SpeechStudioLiveState())
+    val state: StateFlow<SpeechStudioLiveState> = _state.asStateFlow()
+    val current: SpeechStudioLiveState get() = _state.value
+    fun update(transform: (SpeechStudioLiveState) -> SpeechStudioLiveState) = _state.update(transform)
+}

@@ -1,7 +1,13 @@
 package com.amresalehin.emre.files.telegram
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -221,6 +227,8 @@ internal fun TelegramFloatingTopBar(
     onDeleteSelected: () -> Unit,
     onOpenViewOptions: () -> Unit,
     onSync: () -> Unit,
+    isLoading: Boolean = false,
+    loadingBadgeText: String? = null,
     explorerTabCount: Int? = null,
     onOpenExplorerTabs: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -327,8 +335,60 @@ internal fun TelegramFloatingTopBar(
                             }
                         }
                         if (activeTab == TelegramDriveTab.DRIVE) {
-                            IconButton(onClick = onSync) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = "Sync")
+                            val spinAngle = if (isLoading) {
+                                val infiniteTransition = rememberInfiniteTransition(label = "tg_refresh_spin")
+                                val angle by infiniteTransition.animateFloat(
+                                    initialValue = 0f,
+                                    targetValue = 360f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(durationMillis = 850, easing = LinearEasing),
+                                        repeatMode = RepeatMode.Restart
+                                    ),
+                                    label = "tg_refresh_angle"
+                                )
+                                angle
+                            } else {
+                                0f
+                            }
+                            if (!loadingBadgeText.isNullOrBlank()) {
+                                Surface(
+                                    onClick = onSync,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .padding(end = 2.dp)
+                                        .height(34.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Refresh,
+                                            contentDescription = "Sync",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .graphicsLayer { rotationZ = spinAngle }
+                                        )
+                                        Text(
+                                            text = loadingBadgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            } else {
+                                IconButton(onClick = onSync) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = "Sync",
+                                        modifier = Modifier.graphicsLayer { rotationZ = spinAngle }
+                                    )
+                                }
                             }
                         }
                     }
@@ -601,38 +661,6 @@ internal val EmptyLiveThumbnailPathsFlow: StateFlow<Map<Int, String>> =
 
 internal val EmptyLiveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> =
     MutableStateFlow(emptyMap())
-
-@Composable
-internal fun TelegramCompactLoadingPill(
-    text: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
-                strokeWidth = 1.6.dp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

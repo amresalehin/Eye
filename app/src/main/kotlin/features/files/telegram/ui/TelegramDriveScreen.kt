@@ -733,32 +733,6 @@ internal fun TelegramDriveScreen(
                         )
                     }
 
-                    // Compact rotating loading pill with real live transfer / folder sync data
-                    val compactStatusText = when {
-                        primaryActiveTransfer != null -> {
-                            val pct = (primaryActiveTransfer.progress * 100f).toInt().coerceIn(0, 100)
-                            val done = TelegramDriveFileUtils.formatSize(primaryActiveTransfer.downloadedSize)
-                            val total = TelegramDriveFileUtils.formatSize(primaryActiveTransfer.totalSize)
-                            if (primaryActiveTransfer.totalSize > 0L) {
-                                "$pct% · $done / $total · ${primaryActiveTransfer.fileName}"
-                            } else {
-                                "$done · ${primaryActiveTransfer.fileName}"
-                            }
-                        }
-                        isCurrentFolderSyncing && currentNode.nodeKind != TelegramNavKind.HOME && visibleItems.isNotEmpty() ->
-                            "Syncing · ${visibleItems.size} items"
-                        else -> null
-                    }
-                    if (compactStatusText != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                        ) {
-                            TelegramCompactLoadingPill(text = compactStatusText)
-                        }
-                    }
-
                     // Cross-Tab Paste Banner: Local File Explorer -> Telegram Drive
                     if (localClipboard != null && localClipboard.sourcePaths.isNotEmpty()) {
                         CrossTabPasteBanner(
@@ -959,18 +933,7 @@ internal fun TelegramDriveScreen(
                         ) {
                             if (visibleItems.isEmpty()) {
                                 if (isSortingVisibleItems || (isCurrentFolderSyncing && searchQuery.isBlank())) {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        TelegramCompactLoadingPill(
-                                            text = if (isSortingVisibleItems) {
-                                                "Sorting ${rawSourceItems.size} items…"
-                                            } else {
-                                                "Syncing ${currentNode.title}…"
-                                            }
-                                        )
-                                    }
+                                    Box(modifier = Modifier.fillMaxSize())
                                 } else {
                                     EmptyCenterNotice(
                                         text = if (searchQuery.isNotBlank()) "No matching files" else "Folder is empty"
@@ -1319,6 +1282,19 @@ internal fun TelegramDriveScreen(
             },
             onOpenViewOptions = { showViewOptionsSheet = true },
             onSync = { repository.fetchFiles(currentNode.chatId) },
+            isLoading = isCurrentFolderSyncing || isSortingVisibleItems || primaryActiveTransfer != null,
+            loadingBadgeText = when {
+                primaryActiveTransfer != null -> {
+                    if (primaryActiveTransfer.totalSize > 0L) {
+                        "${(primaryActiveTransfer.progress * 100f).toInt().coerceIn(0, 100)}%"
+                    } else {
+                        TelegramDriveFileUtils.formatSize(primaryActiveTransfer.downloadedSize)
+                    }
+                }
+                isCurrentFolderSyncing && currentNode.nodeKind != TelegramNavKind.HOME && visibleItems.isNotEmpty() ->
+                    "${visibleItems.size}"
+                else -> null
+            },
             explorerTabCount = explorerTabCount,
             onOpenExplorerTabs = onOpenExplorerTabs,
             modifier = Modifier.align(Alignment.TopCenter)

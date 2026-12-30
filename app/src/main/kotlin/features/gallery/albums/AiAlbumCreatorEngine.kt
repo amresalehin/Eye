@@ -564,11 +564,14 @@ class AiAlbumCreatorEngine(context: Context) {
             val scoreByUri = LinkedHashMap<String, Double>()
             val itemByUri = HashMap<String, MediaItem>()
             for (list in rankedLists) {
+                val matchCountByUri = HashMap<String, Int>()
+            for (list in rankedLists) {
                 val seenInList = HashSet<String>(list.size * 2)
                 var rank = 0
                 for (item in list) {
                     if (!seenInList.add(item.uri)) continue
                     itemByUri.putIfAbsent(item.uri, item)
+                    matchCountByUri[item.uri] = (matchCountByUri[item.uri] ?: 0) + 1
                     val boost = 1.0 / (rrfK + rank + 1.0)
                     scoreByUri[item.uri] = (scoreByUri[item.uri] ?: 0.0) + boost
                     rank++
@@ -577,8 +580,12 @@ class AiAlbumCreatorEngine(context: Context) {
 
             return scoreByUri.entries
                 .sortedWith(
-                    compareByDescending<Map.Entry<String, Double>> { it.value }
+                    compareByDescending<Map.Entry<String, Double>> { matchCountByUri[it.key] ?: 0 }
+                        // Query overlap is stronger evidence than an item's rank in just one query.
+                        // Within the same overlap tier, prefer recent media before using RRF as a
+                        // final relevance tie-breaker because rank positions across queries differ.
                         .thenByDescending { itemByUri[it.key]?.effectiveTimestampMillis() ?: 0L }
+                        .thenByDescending { it.value }
                 )
                 .mapNotNull { itemByUri[it.key] }
         }

@@ -7,7 +7,9 @@ data class ExtractedTriple(
     val obj: String,
     val objectKind: GraphNodeKind,
     val description: String = "",
-    val predicateLabel: String = ""
+    val predicateLabel: String = "",
+    val evidenceQuote: String = "",
+    val confidence: Float = 0.85f
 )
 
 data class AtomicMemory(
@@ -22,7 +24,8 @@ data class OpenConnection(
     val predicate: String,
     val target: String,
     val targetKind: GraphNodeKind = GraphNodeKind.CONCEPT,
-    val reason: String = ""
+    val reason: String = "",
+    val evidenceQuote: String = ""
 )
 
 data class MemoryEvolution(
@@ -35,14 +38,17 @@ data class MemoryEvolution(
 data class EmergentNode(
     val label: String,
     val type: String = "",
-    val summary: String = ""
+    val summary: String = "",
+    val confidence: Float = 0.85f
 )
 
 data class EmergentEdge(
     val from: String,
     val relation: String,
     val to: String,
-    val reason: String = ""
+    val reason: String = "",
+    val evidence: String = "",
+    val confidence: Float = 0.85f
 )
 
 data class EmergentNodeUpdate(
@@ -51,12 +57,25 @@ data class EmergentNodeUpdate(
     val type: String = ""
 )
 
+/**
+ * Graphiti-style bi-temporal invalidation directive: marks an existing active fact
+ * as superseded (`invalid_at = now`) when a newer source contradicts or updates it.
+ */
+data class EmergentInvalidation(
+    val from: String,
+    val relation: String = "",
+    val to: String,
+    val reason: String = ""
+)
+
 data class EmergentGraphOps(
     val nodes: List<EmergentNode> = emptyList(),
     val edges: List<EmergentEdge> = emptyList(),
-    val updates: List<EmergentNodeUpdate> = emptyList()
+    val updates: List<EmergentNodeUpdate> = emptyList(),
+    val invalidates: List<EmergentInvalidation> = emptyList()
 ) {
-    fun isEmpty(): Boolean = nodes.isEmpty() && edges.isEmpty() && updates.isEmpty()
+    fun isEmpty(): Boolean =
+        nodes.isEmpty() && edges.isEmpty() && updates.isEmpty() && invalidates.isEmpty()
 }
 
 data class SecondBrainSynthesis(

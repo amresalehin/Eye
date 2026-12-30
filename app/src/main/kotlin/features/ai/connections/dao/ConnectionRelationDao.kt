@@ -71,8 +71,8 @@ internal class KnowledgeGraphRelationDao(
                     // Re-point outgoing relations (ignore PK collisions)
                     db.execSQL(
                         """
-                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at, predicate_label)
-                        SELECT ?, target_id, relation_type, weight, description, updated_at, predicate_label
+                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at, predicate_label, source_uri, valid_from, invalid_at, evidence_quote, usage_count, last_accessed_at)
+                        SELECT ?, target_id, relation_type, weight, description, updated_at, predicate_label, source_uri, valid_from, invalid_at, evidence_quote, usage_count, last_accessed_at
                         FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}
                         WHERE source_id = ? AND target_id != ?
                         """.trimIndent(),
@@ -81,8 +81,8 @@ internal class KnowledgeGraphRelationDao(
                     // Re-point incoming relations (ignore PK collisions)
                     db.execSQL(
                         """
-                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at, predicate_label)
-                        SELECT source_id, ?, relation_type, weight, description, updated_at, predicate_label
+                        INSERT OR IGNORE INTO ${KnowledgeGraphSchema.TABLE_RELATIONS} (source_id, target_id, relation_type, weight, description, updated_at, predicate_label, source_uri, valid_from, invalid_at, evidence_quote, usage_count, last_accessed_at)
+                        SELECT source_id, ?, relation_type, weight, description, updated_at, predicate_label, source_uri, valid_from, invalid_at, evidence_quote, usage_count, last_accessed_at
                         FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}
                         WHERE target_id = ? AND source_id != ?
                         """.trimIndent(),
@@ -297,7 +297,7 @@ internal class KnowledgeGraphRelationDao(
                     val freeType = node.type.trim().take(48)
                     val summary = node.summary.trim().take(600)
                     if (existing != null) {
-                        val nextDesc = if (summary.isNotBlank() && summary.length >= existing.description.length) summary else existing.description
+                        val nextDesc = KnowledgeGraphSqlSupport.mergeIncrementalDescription(existing.description, summary, maxLen = 600)
                         val nextType = if (freeType.isNotBlank()) freeType else existing.kindLabel
                         KnowledgeGraphSqlSupport.upsertEntityTx(
                             db,
@@ -370,16 +370,21 @@ internal class KnowledgeGraphRelationDao(
                         }
                     if (fromId == toId) continue
 
+                    val structuralType = KnowledgeGraphExtractor.inferStructuralRelationType(pred)
+                    val edgeWeight = (0.70f + edge.confidence.coerceIn(0f, 1f) * 0.30f).coerceIn(0.55f, 1.0f)
                     KnowledgeGraphSqlSupport.upsertRelationTx(
                         db = db,
                         sourceId = fromId,
                         targetId = toId,
-                        type = GraphRelationType.RELATES_TO,
-                        weight = 0.95f,
+                        type = structuralType,
+                        weight = edgeWeight,
                         description = edge.reason.trim().take(240),
                         now = now,
                         predicateLabel = pred,
-                        sourceUri = cleanSource
+                        sourceUri = cleanSource,
+                        validFrom = now,
+                        invalidAt = 0L,
+                        evidenceQuote = edge.evidence.trim().take(240)
                     )
                     changes++
                 }
@@ -407,6 +412,24 @@ internal class KnowledgeGraphRelationDao(
                         )
                     }
                     changes++
+                }
+
+                // 4. Graphiti bi-temporal edge invalidation (never destructively deletes history)
+                for (inv in ops.invalidates) {
+                    val fromEntity = KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, inv.from) ?: continue
+                    val toEntity = KnowledgeGraphSqlSupport.findExistingEntityByLabelTx(db, inv.to) ?: continue
+                    if (fromEntity.id == toEntity.id) continue
+                    val cv = android.content.ContentValues().apply {
+                        put("invalid_at", now)
+                        put("updated_at", now)
+                    }
+                    val count = db.update(
+                        KnowledgeGraphSchema.TABLE_RELATIONS,
+                        cv,
+                        "((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?)) AND invalid_at = 0",
+                        arrayOf(fromEntity.id, toEntity.id, toEntity.id, fromEntity.id)
+                    )
+                    if (count > 0) changes += count
                 }
 
                 db.setTransactionSuccessful()
@@ -665,5 +688,121 @@ internal class KnowledgeGraphRelationDao(
         }
         if (deleted > 0) KnowledgeGraphEvents.notifyChanged()
         return deleted
+    }
+
+    /**
+     * Graphiti bi-temporal invalidation: marks an active relation as superseded at [invalidatedAt]
+     * without deleting historical provenance.
+     */
+    fun invalidateRelation(
+        sourceId: String,
+        targetId: String,
+        relationType: GraphRelationType? = null,
+        invalidatedAt: Long = System.currentTimeMillis()
+    ): Int {
+        val cleanSrc = sourceId.trim()
+        val cleanDst = targetId.trim()
+        if (cleanSrc.isBlank() || cleanDst.isBlank()) return 0
+        var updated = 0
+        runCatching {
+            val db = writableDb()
+            val cv = android.content.ContentValues().apply {
+                put("invalid_at", invalidatedAt)
+                put("updated_at", invalidatedAt)
+            }
+            updated = if (relationType != null) {
+                db.update(
+                    KnowledgeGraphSchema.TABLE_RELATIONS,
+                    cv,
+                    "source_id = ? AND target_id = ? AND relation_type = ? AND invalid_at = 0",
+                    arrayOf(cleanSrc, cleanDst, relationType.wire)
+                )
+            } else {
+                db.update(
+                    KnowledgeGraphSchema.TABLE_RELATIONS,
+                    cv,
+                    "((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?)) AND invalid_at = 0",
+                    arrayOf(cleanSrc, cleanDst, cleanDst, cleanSrc)
+                )
+            }
+        }
+        if (updated > 0) KnowledgeGraphEvents.notifyChanged()
+        return updated
+    }
+
+    /**
+     * Cognee-style usage feedback loop: boosts weight and increments `usage_count` when the user
+     * navigates, pins, or confirms an edge.
+     */
+    fun recordEdgeAccess(
+        sourceId: String,
+        targetId: String,
+        boostWeight: Float = 0.04f,
+        now: Long = System.currentTimeMillis()
+    ): Int {
+        val cleanSrc = sourceId.trim()
+        val cleanDst = targetId.trim()
+        if (cleanSrc.isBlank() || cleanDst.isBlank() || cleanSrc == cleanDst) return 0
+        var updated = 0
+        runCatching {
+            val db = writableDb()
+            val stmt = db.compileStatement(
+                """
+                UPDATE ${KnowledgeGraphSchema.TABLE_RELATIONS}
+                SET usage_count = usage_count + 1,
+                    last_accessed_at = ?,
+                    weight = MIN(1.5, weight + ?)
+                WHERE ((source_id = ? AND target_id = ?) OR (source_id = ? AND target_id = ?))
+                  AND invalid_at = 0
+                """.trimIndent()
+            )
+            try {
+                stmt.bindLong(1, now)
+                stmt.bindDouble(2, boostWeight.coerceIn(0f, 0.25f).toDouble())
+                stmt.bindString(3, cleanSrc)
+                stmt.bindString(4, cleanDst)
+                stmt.bindString(5, cleanDst)
+                stmt.bindString(6, cleanSrc)
+                updated = stmt.executeUpdateDelete()
+            } finally {
+                stmt.close()
+            }
+        }
+        return updated
+    }
+
+    /**
+     * Gently decays weights of unconfirmed, never-accessed auto-links older than [staleDays]
+     * while preserving manually authored (`source_uri = ''`) and user-accessed edges.
+     */
+    fun decayUnusedAutoEdges(
+        staleDays: Int = 45,
+        decayFactor: Float = 0.92f,
+        now: Long = System.currentTimeMillis()
+    ): Int {
+        val cutoff = now - staleDays.coerceAtLeast(1).toLong() * 86_400_000L
+        var updated = 0
+        runCatching {
+            val db = writableDb()
+            val stmt = db.compileStatement(
+                """
+                UPDATE ${KnowledgeGraphSchema.TABLE_RELATIONS}
+                SET weight = MAX(0.20, weight * ?)
+                WHERE invalid_at = 0
+                  AND usage_count = 0
+                  AND source_uri != ''
+                  AND updated_at > 0 AND updated_at < ?
+                  AND weight > 0.20
+                """.trimIndent()
+            )
+            try {
+                stmt.bindDouble(1, decayFactor.coerceIn(0.5f, 0.99f).toDouble())
+                stmt.bindLong(2, cutoff)
+                updated = stmt.executeUpdateDelete()
+            } finally {
+                stmt.close()
+            }
+        }
+        return updated
     }
 }

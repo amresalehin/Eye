@@ -67,68 +67,198 @@ internal object ConnectionsCommunityEngine {
         return emptyList()
     }
 
-
     /**
-     * Lightweight deterministic Label Propagation on primitive IntArrays (10 iterations).
-     * Runs in < 2 ms for 1,200 nodes with zero heap churn inside the inner loop.
+     * Backwards-compatible entry point now backed by deterministic **Leiden** community detection
+     * (replaces Label Propagation to prevent non-determinism and monster-cluster collapse).
      */
     fun detectCommunitiesLabelPropagation(
         n: Int,
         adj: Array<ArrayList<Int>>,
         degrees: IntArray
+    ): IntArray = detectCommunitiesLeiden(n = n, adj = adj, adjWeights = null, resolution = 1.0)
+
+    /**
+     * Deterministic **Leiden Community Detection** (Traag et al.) on primitive arrays:
+     * 1. **Local Moving Phase**: Fast queue-based modularity gain moves (`ΔQ > 0`) using
+     *    resolution parameter [resolution] (`γ = 1.0`).
+     * 2. **Connected-Subcommunity Refinement**: Splits any community that becomes disconnected
+     *    into strictly connected components (Leiden's core guarantee over Louvain/LPA).
+     * 3. **Graph Aggregation**: Contracts refined communities into super-nodes and repeats
+     *    hierarchically until convergence, then projects back to the original [n] nodes.
+     */
+    fun detectCommunitiesLeiden(
+        n: Int,
+        adj: Array<ArrayList<Int>>,
+        adjWeights: Array<ArrayList<Float>>? = null,
+        resolution: Double = 1.0,
+        maxLevels: Int = 6
     ): IntArray {
-        val labels = IntArray(n) { it }
-        if (n <= 2) return labels
-        val order = IntArray(n) { it }
-        // Process lower-degree nodes first so high-degree hubs seed stable communities
-        val sortedIdx = (0 until n).sortedBy { degrees[it] }
-        for (k in 0 until n) order[k] = sortedIdx[k]
+        if (n <= 0) return IntArray(0)
+        if (n <= 2) return IntArray(n) { it }
 
-        val voteLabel = IntArray(64)
-        val voteCount = IntArray(64)
+        // Build current level weighted undirected graph
+        var curN = n
+        var curAdj = Array(curN) { u ->
+            val nbrs = adj[u]
+            val wts = adjWeights?.get(u)
+            val map = LinkedHashMap<Int, Double>(nbrs.size * 2)
+            for (k in nbrs.indices) {
+                val v = nbrs[k]
+                if (v == u || v !in 0 until curN) continue
+                val w = if (wts != null && k < wts.size) wts[k].toDouble().coerceAtLeast(0.05) else 1.0
+                map[v] = (map[v] ?: 0.0) + w
+            }
+            map
+        }
+        var curSelfLoop = DoubleArray(curN) { 0.0 }
+        // Maps each original node [0..n-1] to its current super-node index
+        val nodeToSuper = IntArray(n) { it }
 
-        for (iter in 0 until 10) {
-            var changed = false
-            for (oi in 0 until n) {
-                val u = order[oi]
-                val nbrs = adj[u]
-                if (nbrs.isEmpty()) continue
-                var unique = 0
-                for (k in nbrs.indices) {
-                    val lbl = labels[nbrs[k]]
-                    var found = -1
-                    for (t in 0 until unique) {
-                        if (voteLabel[t] == lbl) {
-                            found = t
-                            break
+        for (level in 0 until maxLevels) {
+            val strength = DoubleArray(curN)
+            var totalWeight2m = 0.0
+            for (u in 0 until curN) {
+                var s = curSelfLoop[u] * 2.0
+                for ((_, w) in curAdj[u]) s += w
+                strength[u] = s
+                totalWeight2m += s
+            }
+            if (totalWeight2m <= 1e-9) break
+
+            // Phase 1: Fast Local Moving (Modularity maximization)
+            val comm = IntArray(curN) { it }
+            val commStrength = DoubleArray(curN) { strength[it] }
+            val inQueue = BooleanArray(curN) { true }
+            val queue = ArrayDeque<Int>(curN)
+            for (u in 0 until curN) queue.addLast(u)
+
+            val commEdgeWeight = HashMap<Int, Double>(32)
+            var movesInLevel = 0
+            val maxMoves = (curN * 24).coerceAtLeast(64)
+
+            while (queue.isNotEmpty() && movesInLevel < maxMoves) {
+                val u = queue.removeFirst()
+                inQueue[u] = false
+                val nbrMap = curAdj[u]
+                if (nbrMap.isEmpty()) continue
+
+                val oldC = comm[u]
+                val ku = strength[u]
+                commEdgeWeight.clear()
+                for ((v, w) in nbrMap) {
+                    val cv = comm[v]
+                    commEdgeWeight[cv] = (commEdgeWeight[cv] ?: 0.0) + w
+                }
+
+                // Remove u from oldC temporarily
+                commStrength[oldC] -= ku
+                val oldKin = commEdgeWeight[oldC] ?: 0.0
+                val oldScore = oldKin - resolution * (commStrength[oldC] * ku) / totalWeight2m
+
+                var bestC = oldC
+                var bestGain = 1e-10
+                for ((candC, kin) in commEdgeWeight) {
+                    if (candC == oldC) continue
+                    val score = kin - resolution * (commStrength[candC] * ku) / totalWeight2m
+                    val gain = score - oldScore
+                    if (gain > bestGain || (kotlin.math.abs(gain - bestGain) <= 1e-12 && gain > 1e-10 && candC < bestC)) {
+                        bestGain = gain
+                        bestC = candC
+                    }
+                }
+
+                commStrength[bestC] += ku
+                if (bestC != oldC) {
+                    comm[u] = bestC
+                    movesInLevel++
+                    for ((v, _) in nbrMap) {
+                        if (comm[v] != bestC && !inQueue[v]) {
+                            inQueue[v] = true
+                            queue.addLast(v)
                         }
                     }
-                    if (found >= 0) {
-                        voteCount[found]++
-                    } else if (unique < voteLabel.size) {
-                        voteLabel[unique] = lbl
-                        voteCount[unique] = 1
-                        unique++
-                    }
-                }
-                var bestLbl = labels[u]
-                var bestCnt = -1
-                for (t in 0 until unique) {
-                    val cnt = voteCount[t]
-                    val lbl = voteLabel[t]
-                    if (cnt > bestCnt || (cnt == bestCnt && lbl < bestLbl)) {
-                        bestCnt = cnt
-                        bestLbl = lbl
-                    }
-                }
-                if (bestLbl != labels[u]) {
-                    labels[u] = bestLbl
-                    changed = true
                 }
             }
-            if (!changed) break
+
+            // Phase 2: Leiden Connected-Subcommunity Refinement (guarantees every community is connected)
+            val refined = refineConnectedCommunities(curN, curAdj, comm)
+            val numRefined = (refined.maxOrNull() ?: -1) + 1
+
+            // Project original nodes into refined super-nodes
+            for (orig in 0 until n) {
+                nodeToSuper[orig] = refined[nodeToSuper[orig]]
+            }
+
+            if (movesInLevel == 0 || numRefined >= curN || numRefined <= 1) {
+                break
+            }
+
+            // Phase 3: Aggregate graph into super-nodes for next hierarchical Leiden pass
+            val nextAdj = Array(numRefined) { LinkedHashMap<Int, Double>() }
+            val nextSelfLoop = DoubleArray(numRefined)
+            for (u in 0 until curN) {
+                val cu = refined[u]
+                nextSelfLoop[cu] += curSelfLoop[u]
+                for ((v, w) in curAdj[u]) {
+                    val cv = refined[v]
+                    if (cu == cv) {
+                        // Each undirected edge (u, v) is visited twice -> add w / 2 to self-loop
+                        nextSelfLoop[cu] += w * 0.5
+                    } else {
+                        nextAdj[cu][cv] = (nextAdj[cu][cv] ?: 0.0) + w
+                    }
+                }
+            }
+            curN = numRefined
+            curAdj = nextAdj
+            curSelfLoop = nextSelfLoop
         }
-        return labels
+
+        // Dense deterministic re-indexing 0..K-1 in node order
+        val remap = HashMap<Int, Int>(n)
+        var nextId = 0
+        val finalLabels = IntArray(n)
+        for (i in 0 until n) {
+            val c = nodeToSuper[i]
+            val id = remap.getOrPut(c) { nextId++ }
+            finalLabels[i] = id
+        }
+        return finalLabels
+    }
+
+    /**
+     * Ensures every community in [comm] is strictly connected by splitting any disconnected
+     * components via BFS inside each community, then densely re-indexing `0..K-1`.
+     */
+    private fun refineConnectedCommunities(
+        n: Int,
+        adj: Array<LinkedHashMap<Int, Double>>,
+        comm: IntArray
+    ): IntArray {
+        val refined = IntArray(n) { -1 }
+        val bfsQueue = IntArray(n)
+        var nextCommId = 0
+
+        for (start in 0 until n) {
+            if (refined[start] != -1) continue
+            val targetComm = comm[start]
+            val newId = nextCommId++
+            var head = 0
+            var tail = 0
+            refined[start] = newId
+            bfsQueue[tail++] = start
+
+            while (head < tail) {
+                val u = bfsQueue[head++]
+                for ((v, _) in adj[u]) {
+                    if (refined[v] == -1 && comm[v] == targetComm) {
+                        refined[v] = newId
+                        bfsQueue[tail++] = v
+                    }
+                }
+            }
+        }
+        return refined
     }
 
     fun buildCommunityClusters(nodes: List<VisualGraphNode>): List<VisualGraphCluster> {

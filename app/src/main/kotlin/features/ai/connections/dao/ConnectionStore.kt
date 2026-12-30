@@ -113,7 +113,8 @@ class KnowledgeGraphStore private constructor(context: Context) :
 
     fun getAllEntities(limit: Int = 0): List<GraphEntity> = queryDao.getAllEntities(limit = limit)
 
-    fun getAllRelations(limit: Int = 0): List<GraphRelation> = queryDao.getAllRelations(limit = limit)
+    fun getAllRelations(limit: Int = 0, includeInvalidated: Boolean = false): List<GraphRelation> =
+        queryDao.getAllRelations(limit = limit, includeInvalidated = includeInvalidated)
 
     fun getAllEntityDedupStubs(): List<EntityDedupStub> = queryDao.getAllEntityDedupStubs()
 
@@ -154,6 +155,26 @@ class KnowledgeGraphStore private constructor(context: Context) :
     fun pruneRelationsForSource(sourceUri: String): Int = relationDao.pruneRelationsForSource(sourceUri)
 
     fun repairBrokenLinks(): Int = relationDao.repairBrokenLinks()
+
+    fun invalidateRelation(
+        sourceId: String,
+        targetId: String,
+        relationType: GraphRelationType? = null,
+        invalidatedAt: Long = System.currentTimeMillis()
+    ): Int = relationDao.invalidateRelation(sourceId = sourceId, targetId = targetId, relationType = relationType, invalidatedAt = invalidatedAt)
+
+    fun recordEdgeAccess(
+        sourceId: String,
+        targetId: String,
+        boostWeight: Float = 0.04f,
+        now: Long = System.currentTimeMillis()
+    ): Int = relationDao.recordEdgeAccess(sourceId = sourceId, targetId = targetId, boostWeight = boostWeight, now = now)
+
+    fun decayUnusedAutoEdges(
+        staleDays: Int = 45,
+        decayFactor: Float = 0.92f,
+        now: Long = System.currentTimeMillis()
+    ): Int = relationDao.decayUnusedAutoEdges(staleDays = staleDays, decayFactor = decayFactor, now = now)
 
     fun upsertSecondBrainSynthesis(
         sourceUri: String,

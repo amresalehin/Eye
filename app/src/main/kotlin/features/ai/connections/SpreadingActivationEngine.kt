@@ -6,6 +6,7 @@ internal object SpreadingActivationEngine {
 
     private const val HIPPORAG_PPR_DAMPING = 0.5f
     private const val HIPPORAG_PPR_ITERATIONS = 18
+    private const val HIPPORAG_PASSAGE_WEIGHT = 0.5f
 
     private val LOW_SIGNAL_PPR_RELATIONS = setOf(
         GraphRelationType.CO_OCCURS,
@@ -154,6 +155,169 @@ internal object SpreadingActivationEngine {
                 kind = node.kind,
                 score = curr[idx],
                 hops = hops[idx],
+                viaNodeId = via?.id,
+                viaLabel = via?.label
+            )
+        }
+    }
+
+    /**
+     * HippoRAG 2 + LightRAG **Multi-Seed Dual-Level Personalized PageRank** over the full
+     * entity-passage graph:
+     * - Combines local entity seed scores ([entitySeeds]) with passage/document seed scores
+     *   ([passageSeeds], weighted by `w_chunk = 0.5`).
+     * - Strictly filters out bi-temporally invalidated edges (`!rel.isActive`).
+     * - Incorporates Cognee usage feedback reinforcement (`1 + 0.08 * ln(1 + usageCount)`).
+     */
+    fun computeMultiSeedDualLevelPpr(
+        entities: List<GraphEntity>,
+        relations: List<GraphRelation>,
+        entitySeeds: Map<String, Float>,
+        passageSeeds: Map<String, Float> = emptyMap(),
+        passageWeight: Float = HIPPORAG_PASSAGE_WEIGHT,
+        damping: Float = HIPPORAG_PPR_DAMPING,
+        maxResults: Int = 20,
+        excludeSeeds: Boolean = false
+    ): List<AssociativeRecallHit> {
+        val n = entities.size
+        if (n < 2 || maxResults <= 0) return emptyList()
+
+        val indexById = HashMap<String, Int>(n * 2)
+        for (i in 0 until n) indexById[entities[i].id] = i
+
+        val restartVec = FloatArray(n)
+        val isSeed = BooleanArray(n)
+        var seedSum = 0f
+        for ((id, score) in entitySeeds) {
+            val idx = indexById[id] ?: continue
+            val w = score.coerceAtLeast(0f)
+            if (w > 0f) {
+                restartVec[idx] += w
+                isSeed[idx] = true
+                seedSum += w
+            }
+        }
+        for ((id, score) in passageSeeds) {
+            val idx = indexById[id] ?: continue
+            val w = score.coerceAtLeast(0f) * passageWeight.coerceIn(0.1f, 2f)
+            if (w > 0f) {
+                restartVec[idx] += w
+                isSeed[idx] = true
+                seedSum += w
+            }
+        }
+        if (seedSum <= 1e-7f) return emptyList()
+        for (i in 0 until n) restartVec[i] /= seedSum
+
+        val adjTargets = Array(n) { ArrayList<Int>(4) }
+        val adjWeights = Array(n) { ArrayList<Float>(4) }
+        for (rel in relations) {
+            if (!rel.isActive) continue
+            if (rel.relationType in LOW_SIGNAL_PPR_RELATIONS) continue
+            val u = indexById[rel.sourceId] ?: continue
+            val v = indexById[rel.targetId] ?: continue
+            if (u == v) continue
+            val usageBoost = 1f + 0.08f * ln(1.0 + rel.usageCount.coerceAtLeast(0).toDouble()).toFloat()
+            val w = relationActivationWeight(rel.relationType, rel.weight) * usageBoost
+            adjTargets[u].add(v)
+            adjWeights[u].add(w)
+            adjTargets[v].add(u)
+            adjWeights[v].add(w)
+        }
+
+        val specificity = FloatArray(n) { i ->
+            val deg = adjTargets[i].size
+            if (deg == 0) 0f else (1.0 / (1.0 + ln(1.0 + deg.toDouble()))).toFloat()
+        }
+
+        val outWeightSum = FloatArray(n)
+        for (u in 0 until n) {
+            val targets = adjTargets[u]
+            val weights = adjWeights[u]
+            var sum = 0f
+            for (k in targets.indices) {
+                sum += weights[k] * specificity[targets[k]]
+            }
+            outWeightSum[u] = sum
+        }
+
+        val alpha = damping.coerceIn(0.1f, 0.9f)
+        val restart = 1f - alpha
+        var curr = restartVec.copyOf()
+        var next = FloatArray(n)
+
+        repeat(HIPPORAG_PPR_ITERATIONS) {
+            for (i in 0 until n) next[i] = restart * restartVec[i]
+            var danglingMass = 0f
+            for (u in 0 until n) {
+                val mass = curr[u]
+                if (mass <= 1e-7f) continue
+                val denom = outWeightSum[u]
+                if (denom <= 0f) {
+                    danglingMass += alpha * mass
+                    continue
+                }
+                val scale = (alpha * mass) / denom
+                val targets = adjTargets[u]
+                val weights = adjWeights[u]
+                for (k in targets.indices) {
+                    val v = targets[k]
+                    next[v] += scale * weights[k] * specificity[v]
+                }
+            }
+            if (danglingMass > 0f) {
+                for (i in 0 until n) {
+                    if (restartVec[i] > 0f) next[i] += danglingMass * restartVec[i]
+                }
+            }
+            val tmp = curr
+            curr = next
+            next = tmp
+        }
+
+        // Shortest hop distance from any seed for interpretability
+        val hops = IntArray(n) { -1 }
+        val bridgeIdx = IntArray(n) { -1 }
+        val queue = IntArray(n)
+        var head = 0
+        var tail = 0
+        for (i in 0 until n) {
+            if (isSeed[i]) {
+                hops[i] = 0
+                queue[tail++] = i
+            }
+        }
+        while (head < tail) {
+            val u = queue[head++]
+            val nextHop = hops[u] + 1
+            if (nextHop > 3) continue
+            for (v in adjTargets[u]) {
+                if (hops[v] == -1) {
+                    hops[v] = nextHop
+                    bridgeIdx[v] = if (nextHop >= 2) u else -1
+                    queue[tail++] = v
+                }
+            }
+        }
+
+        val candidates = ArrayList<Int>(n)
+        for (i in 0 until n) {
+            if (excludeSeeds && isSeed[i]) continue
+            if (curr[i] <= 1e-4f) continue
+            if (entities[i].kind == GraphNodeKind.CAMERA) continue
+            candidates.add(i)
+        }
+        candidates.sortByDescending { curr[it] }
+
+        return candidates.take(maxResults).map { idx ->
+            val entity = entities[idx]
+            val via = bridgeIdx[idx].takeIf { it in 0 until n }?.let { entities[it] }
+            AssociativeRecallHit(
+                nodeId = entity.id,
+                label = entity.label,
+                kind = entity.kind,
+                score = curr[idx],
+                hops = hops[idx].coerceAtLeast(0),
                 viaNodeId = via?.id,
                 viaLabel = via?.label
             )

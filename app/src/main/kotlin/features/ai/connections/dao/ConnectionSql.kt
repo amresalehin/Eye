@@ -2,9 +2,30 @@ package com.amresalehin.emre.ai.connections
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import java.util.Locale
 
 /** Shared SQLite transaction & cursor helpers for [KnowledgeGraphStore] DAOs. */
 internal object KnowledgeGraphSqlSupport {
+
+    const val RELATION_SELECT_COLUMNS =
+        "source_id, target_id, relation_type, weight, description, updated_at, predicate_label, source_uri, valid_from, invalid_at, evidence_quote, usage_count, last_accessed_at"
+
+    /**
+     * LightRAG-style incremental description merging: preserves existing summary while
+     * appending genuinely novel information without duplicating sentences or exceeding [maxLen].
+     */
+    fun mergeIncrementalDescription(existing: String, incoming: String, maxLen: Int = 600): String {
+        val oldClean = existing.trim()
+        val newClean = incoming.trim()
+        if (newClean.isBlank()) return oldClean.take(maxLen)
+        if (oldClean.isBlank()) return newClean.take(maxLen)
+        val oldLower = oldClean.lowercase(Locale.ROOT)
+        val newLower = newClean.lowercase(Locale.ROOT)
+        if (oldLower.contains(newLower)) return oldClean.take(maxLen)
+        if (newLower.contains(oldLower)) return newClean.take(maxLen)
+        val combined = "$oldClean · $newClean"
+        return if (combined.length <= maxLen) combined else newClean.take(maxLen)
+    }
 
     fun resolveOrCreateEntityTx(
         db: SQLiteDatabase,
@@ -135,7 +156,12 @@ internal object KnowledgeGraphSqlSupport {
         description: String,
         now: Long,
         predicateLabel: String = "",
-        sourceUri: String = ""
+        sourceUri: String = "",
+        validFrom: Long = now,
+        invalidAt: Long = 0L,
+        evidenceQuote: String = "",
+        usageCount: Int = 0,
+        lastAccessedAt: Long = 0L
     ) {
         if (sourceId.isBlank() || targetId.isBlank() || sourceId == targetId) return
         val cv = ContentValues().apply {
@@ -147,6 +173,11 @@ internal object KnowledgeGraphSqlSupport {
             put("updated_at", now)
             put("predicate_label", predicateLabel.trim().take(64))
             put("source_uri", sourceUri.trim())
+            put("valid_from", if (validFrom > 0L) validFrom else now)
+            put("invalid_at", invalidAt.coerceAtLeast(0L))
+            put("evidence_quote", evidenceQuote.trim().take(240))
+            put("usage_count", usageCount.coerceAtLeast(0))
+            put("last_accessed_at", lastAccessedAt.coerceAtLeast(0L))
         }
         db.insertWithOnConflict(KnowledgeGraphSchema.TABLE_RELATIONS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -158,17 +189,22 @@ internal object KnowledgeGraphSqlSupport {
         if (norm.isBlank()) return null
         db.rawQuery(
             "SELECT id, kind, label, normalized_key, description, source_uri, timestamp_millis, updated_at, kind_label FROM ${KnowledgeGraphSchema.TABLE_ENTITIES} WHERE normalized_key = ? OR LOWER(label) = ? LIMIT 1",
-            arrayOf(norm, clean.lowercase(java.util.Locale.ROOT))
+            arrayOf(norm, clean.lowercase(Locale.ROOT))
         ).use { c ->
             if (c.moveToFirst()) return readEntity(c)
         }
         return null
     }
 
-    fun queryIncidentRelations(db: SQLiteDatabase, nodeId: String): List<GraphRelation> {
+    fun queryIncidentRelations(
+        db: SQLiteDatabase,
+        nodeId: String,
+        includeInvalidated: Boolean = false
+    ): List<GraphRelation> {
         val out = ArrayList<GraphRelation>()
+        val activeClause = if (includeInvalidated) "" else " AND invalid_at = 0"
         db.rawQuery(
-            "SELECT source_id, target_id, relation_type, weight, description, updated_at, predicate_label FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} WHERE source_id = ? OR target_id = ? ORDER BY weight DESC, updated_at DESC LIMIT 64",
+            "SELECT $RELATION_SELECT_COLUMNS FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} WHERE (source_id = ? OR target_id = ?)$activeClause ORDER BY weight DESC, updated_at DESC LIMIT 64",
             arrayOf(nodeId, nodeId)
         ).use { c ->
             while (c.moveToNext()) out.add(readRelation(c))
@@ -205,6 +241,11 @@ internal object KnowledgeGraphSqlSupport {
         description = c.getString(4),
         updatedAt = c.getLong(5),
         predicateLabel = if (c.columnCount > 6) (c.getString(6) ?: "") else "",
-        sourceUri = if (c.columnCount > 7) (c.getString(7) ?: "") else ""
+        sourceUri = if (c.columnCount > 7) (c.getString(7) ?: "") else "",
+        validFrom = if (c.columnCount > 8) c.getLong(8) else 0L,
+        invalidAt = if (c.columnCount > 9) c.getLong(9) else 0L,
+        evidenceQuote = if (c.columnCount > 10) (c.getString(10) ?: "") else "",
+        usageCount = if (c.columnCount > 11) c.getInt(11) else 0,
+        lastAccessedAt = if (c.columnCount > 12) c.getLong(12) else 0L
     )
 }

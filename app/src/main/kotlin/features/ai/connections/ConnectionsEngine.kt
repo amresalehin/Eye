@@ -289,6 +289,7 @@ object VisualKnowledgeGraphEngine {
         val validEdges = ArrayList<GraphRelation>(relations.size.coerceAtLeast(16))
         val degreeMap = HashMap<String, Int>(filteredByKind.size)
         for (rel in relations) {
+            if (!rel.isActive) continue
             if (rel.sourceId == rel.targetId) continue
             if (rel.sourceId !in kindAllowedIds || rel.targetId !in kindAllowedIds) continue
             val passesLinkFilter = when (linkFilter) {
@@ -376,6 +377,7 @@ object VisualKnowledgeGraphEngine {
         for (i in 0 until n) indexById[keptEntities[i].id] = i
 
         val adjIdx = Array(n) { ArrayList<Int>() }
+        val adjWeights = Array(n) { ArrayList<Float>() }
         val outAdjIdx = Array(n) { ArrayList<Int>() }
         val inDegree = IntArray(n)
         val degrees = IntArray(n)
@@ -383,7 +385,9 @@ object VisualKnowledgeGraphEngine {
             val u = indexById[e.sourceId] ?: continue
             val v = indexById[e.targetId] ?: continue
             adjIdx[u].add(v)
+            adjWeights[u].add(e.weight)
             adjIdx[v].add(u)
+            adjWeights[v].add(e.weight)
             outAdjIdx[u].add(v)
             inDegree[v]++
             degrees[u]++
@@ -439,8 +443,8 @@ object VisualKnowledgeGraphEngine {
             VisualGraphLayout.CIRCULAR -> ConnectionsLayoutAlgorithms.computeCircular(n, keptEntities, degrees, xs, ys)
         }
 
-        // Fast primitive-array Label Propagation community detection + bridge detection (< 2 ms)
-        val communities = ConnectionsCommunityEngine.detectCommunitiesLabelPropagation(n, adjIdx, degrees)
+        // Deterministic multi-level Leiden community detection (guarantees connected communities) + bridge detection
+        val communities = ConnectionsCommunityEngine.detectCommunitiesLeiden(n, adjIdx, adjWeights)
         val isBridgeArr = BooleanArray(n)
         for (i in 0 until n) {
             if (degrees[i] < 3) continue

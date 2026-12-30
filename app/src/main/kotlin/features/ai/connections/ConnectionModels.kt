@@ -75,8 +75,15 @@ data class GraphRelation(
     val description: String = "",
     val updatedAt: Long = System.currentTimeMillis(),
     val predicateLabel: String = "",
-    val sourceUri: String = ""
-)
+    val sourceUri: String = "",
+    val validFrom: Long = 0L,
+    val invalidAt: Long = 0L,
+    val evidenceQuote: String = "",
+    val usageCount: Int = 0,
+    val lastAccessedAt: Long = 0L
+) {
+    val isActive: Boolean get() = invalidAt <= 0L
+}
 
 data class GraphNeighborHit(
     val entity: GraphEntity,
@@ -90,10 +97,6 @@ data class KnowledgeGraphStats(
     val countsByKind: Map<GraphNodeKind, Int>
 )
 
-/**
- * Lightweight, SQLite-computed Knowledge Health & Gap Detection snapshot
- * (computed via indexed SQL counts without loading the graph into JVM heap).
- */
 /** Lightweight 4-column projection for uncapped, low-RAM entity deduplication. */
 data class EntityDedupStub(
     val id: String,
@@ -102,6 +105,10 @@ data class EntityDedupStub(
     val normalizedKey: String
 )
 
+/**
+ * Lightweight, SQLite-computed Knowledge Health & Gap Detection snapshot
+ * (computed via indexed SQL counts without loading the graph into JVM heap).
+ */
 data class GraphHealthReport(
     val totalNodes: Int,
     val totalEdges: Int,
@@ -125,7 +132,7 @@ object KnowledgeGraphEvents {
 
 internal object KnowledgeGraphSchema {
     const val DB_NAME = "emre_knowledge_graph.db"
-    const val DB_VERSION = 4
+    const val DB_VERSION = 5
     const val TABLE_ENTITIES = "kg_entities"
     const val TABLE_RELATIONS = "kg_relations"
     const val TABLE_PINNED_POSITIONS = "kg_pinned_positions"
@@ -213,6 +220,11 @@ internal object KnowledgeGraphSchema {
                 updated_at INTEGER NOT NULL,
                 predicate_label TEXT NOT NULL DEFAULT '',
                 source_uri TEXT NOT NULL DEFAULT '',
+                valid_from INTEGER NOT NULL DEFAULT 0,
+                invalid_at INTEGER NOT NULL DEFAULT 0,
+                evidence_quote TEXT NOT NULL DEFAULT '',
+                usage_count INTEGER NOT NULL DEFAULT 0,
+                last_accessed_at INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (source_id, target_id, relation_type)
             )
             """.trimIndent()
@@ -274,10 +286,16 @@ internal object KnowledgeGraphSchema {
         addColumnIfMissing(db, TABLE_ENTITIES, "kind_label", "TEXT NOT NULL DEFAULT ''")
         addColumnIfMissing(db, TABLE_RELATIONS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
         addColumnIfMissing(db, TABLE_RELATIONS, "source_uri", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, TABLE_RELATIONS, "valid_from", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, TABLE_RELATIONS, "invalid_at", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, TABLE_RELATIONS, "evidence_quote", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, TABLE_RELATIONS, "usage_count", "INTEGER NOT NULL DEFAULT 0")
+        addColumnIfMissing(db, TABLE_RELATIONS, "last_accessed_at", "INTEGER NOT NULL DEFAULT 0")
         addColumnIfMissing(db, TABLE_SUGGESTED_LINKS, "predicate_label", "TEXT NOT NULL DEFAULT ''")
         runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_updated ON $TABLE_ENTITIES(updated_at DESC)") }
         runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_ent_norm ON $TABLE_ENTITIES(normalized_key)") }
         runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_source_uri ON $TABLE_RELATIONS(source_uri)") }
+        runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_kg_rel_active ON $TABLE_RELATIONS(invalid_at)") }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, spec: String) {

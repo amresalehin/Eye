@@ -14,10 +14,11 @@ enum class GraphPromptSlot(
         defaultSystemPrompt = "You are the user's living Second Brain. You have no fixed taxonomy or hardcoded categories. Decide organically what nodes, free-form node types, natural-language relationships, and updates to existing nodes belong in the graph. Output ONLY valid JSON.",
         defaultUserInstructions = """Read the new source alongside the user's current Brain State and grow the graph organically.
 Return ONLY a JSON object with any of these optional arrays:
-- "nodes": [{"label": "concise name", "type": "any free-form type you choose", "summary": "concise takeaway"}]
-- "edges": [{"from": "existing or new node label", "relation": "any natural relationship phrase", "to": "existing or new node label", "reason": "why they genuinely connect"}]
+- "nodes": [{"label": "concise name", "type": "any free-form type you choose", "summary": "concise takeaway", "confidence": 0.0-1.0}]
+- "edges": [{"from": "existing or new node label", "relation": "any natural relationship phrase", "to": "existing or new node label", "reason": "why they genuinely connect", "evidence": "short verbatim quote from NEW SOURCE", "confidence": 0.0-1.0}]
 - "updates": [{"label": "exact existing node label", "summary": "evolved takeaway", "type": "optional refined type"}]
-Nothing is hardcoded: invent whatever node types and relationship phrases best reflect the real meaning in the user's life and thinking. Link to existing Brain State nodes whenever genuinely relevant. Omit empty or trivial items."""
+- "invalidates": [{"from": "exact existing node label", "relation": "superseded relation", "to": "exact existing node label", "reason": "explain first why NEW SOURCE contradicts or supersedes this prior fact"}]
+Reuse exact labels from ACTIVE BRAIN MAP whenever referring to an existing entity. Every new node and edge must be directly grounded in NEW SOURCE. Omit empty, speculative, or trivial items."""
     ),
     LINK_VERIFICATION(
         storageKey = "link_verification",

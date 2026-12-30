@@ -25,7 +25,7 @@ internal object ConnectionExtractionParser {
         appendLine(instructions.trim())
         if (brainMap.isNotBlank()) {
             appendLine()
-            appendLine("ACTIVE BRAIN MAP (existing memories, notes, people, and events already in the user's vault — link to exact titles whenever a real connection exists):")
+            appendLine("ACTIVE BRAIN MAP (canonical entities already in the user's vault — ALWAYS reuse these exact labels instead of inventing synonyms/aliases, and mark contradicted old facts in \"invalidates\"):")
             appendLine(brainMap.trim())
         }
         appendLine()
@@ -156,7 +156,8 @@ internal object ConnectionExtractionParser {
                         if (label.length < 2) continue
                         val type = n.optString("type").ifBlank { n.optString("kind") }.trim().take(48)
                         val summary = n.optString("summary").ifBlank { n.optString("description") }.trim().take(600)
-                        nodes.add(EmergentNode(label = label, type = type, summary = summary))
+                        val conf = n.optDouble("confidence", n.optDouble("c", 0.85)).toFloat().coerceIn(0f, 1f)
+                        nodes.add(EmergentNode(label = label, type = type, summary = summary, confidence = conf))
                     }
                 }
 
@@ -170,7 +171,9 @@ internal object ConnectionExtractionParser {
                         val rel = normalizeFreeformPredicate(e.optString("relation").ifBlank { e.optString("predicate").ifBlank { e.optString("r") } })
                         if (from.length < 2 || to.length < 2 || rel.isBlank() || from.equals(to, ignoreCase = true)) continue
                         val reason = e.optString("reason").ifBlank { e.optString("description").ifBlank { e.optString("d") } }.trim().take(240)
-                        edges.add(EmergentEdge(from = from, relation = rel, to = to, reason = reason))
+                        val evidence = e.optString("evidence").ifBlank { e.optString("quote").ifBlank { e.optString("span") } }.trim().take(240)
+                        val conf = e.optDouble("confidence", e.optDouble("c", 0.85)).toFloat().coerceIn(0f, 1f)
+                        edges.add(EmergentEdge(from = from, relation = rel, to = to, reason = reason, evidence = evidence, confidence = conf))
                     }
                 }
 
@@ -187,7 +190,20 @@ internal object ConnectionExtractionParser {
                         updates.add(EmergentNodeUpdate(label = label, summary = summary, type = type))
                     }
                 }
-                return EmergentGraphOps(nodes = nodes, edges = edges, updates = updates)
+                val invalidates = ArrayList<EmergentInvalidation>()
+                val invArr = root.optJSONArray("invalidates") ?: root.optJSONArray("contradicted_facts")
+                if (invArr != null) {
+                    for (i in 0 until invArr.length()) {
+                        val inv = invArr.optJSONObject(i) ?: continue
+                        val from = inv.optString("from").ifBlank { inv.optString("source").ifBlank { inv.optString("s") } }.trim()
+                        val to = inv.optString("to").ifBlank { inv.optString("target").ifBlank { inv.optString("o") } }.trim()
+                        if (from.length < 2 || to.length < 2 || from.equals(to, ignoreCase = true)) continue
+                        val rel = normalizeFreeformPredicate(inv.optString("relation").ifBlank { inv.optString("predicate").ifBlank { inv.optString("r") } })
+                        val reason = inv.optString("reason").ifBlank { inv.optString("explanation") }.trim().take(240)
+                        invalidates.add(EmergentInvalidation(from = from, relation = rel, to = to, reason = reason))
+                    }
+                }
+                return EmergentGraphOps(nodes = nodes, edges = edges, updates = updates, invalidates = invalidates)
             }
         }
 

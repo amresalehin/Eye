@@ -1,14 +1,10 @@
 package com.amresalehin.emre.ai.connections
 
 import android.content.Context
-import com.amresalehin.emre.ai.client.AiChatMessage
-import com.amresalehin.emre.ai.client.AiClient
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
+import com.amresalehin.emre.ai.embeddings.OnDeviceReranker
 import com.amresalehin.emre.ai.embeddings.SemanticIndexingSettings
 import com.amresalehin.emre.ai.embeddings.SemanticModelProfile
-import com.amresalehin.emre.ai.ocr.aireader.LocalVlmVisionAnalyzer
-import com.amresalehin.emre.core.preferences.AiFeatureSlot
-import com.amresalehin.emre.core.preferences.AiPreferencesManager
 import com.amresalehin.emre.core.preferences.EmreLimitsConfig
 import com.amresalehin.emre.core.preferences.EmreLimitsStore
 import com.amresalehin.emre.notes.KnowledgeUri
@@ -20,9 +16,13 @@ import java.io.File
 
 /**
  * LLM-only Knowledge Graph extraction facade. Delegates prompt/JSON parsing to
- * [ConnectionExtractionParser] and embedding deduplication to [ConnectionEntityDeduplicator].
+ * [ConnectionExtractionParser], Three-Graph span grounding & mutual-kNN pruning to
+ * [ConnectionGraphVerifier], and 3-tier entity resolution to [ConnectionEntityDeduplicator].
  */
 object KnowledgeGraphExtractor {
+
+    private const val RERANKER_BORDERLINE_MARGIN = 0.08f
+    private const val RERANKER_MIN_EDGE_SCORE = 0.42f
 
     fun buildExtractionPrompt(sourceText: String, maxTriples: Int = 12): String =
         ConnectionExtractionParser.buildExtractionPrompt(sourceText, maxTriples)
@@ -66,10 +66,6 @@ object KnowledgeGraphExtractor {
     ): List<ExtractedTriple> = emptyList()
 
     /**
-     * Offline extraction pass used during vault indexing and local rebuilds.
-         * blended with structural Markdown headings and ISO dates.
-     */
-    /**
      * Disabled: Emre's Connection Graph is strictly AI-driven (zero hardcoded regex/heuristic triples).
      * Retained as a clean no-op stub for FileIndexer compatibility.
      */
@@ -95,8 +91,9 @@ object KnowledgeGraphExtractor {
 
     /**
      * Enriches a specific source URI in [KnowledgeGraphStore] using multi-chunk structured LLM
-     * extraction (`AiFeatureSlot.VISUAL_GRAPH`, falling back to `ASK_EMRE`), and structural fallback
-     * heuristic extraction if no remote LLM is configured or reachable.
+     * extraction (`AiFeatureSlot.VISUAL_GRAPH`, falling back to `ASK_EMRE` or local GGUF),
+     * protected by Three-Graph verbatim span grounding ([ConnectionGraphVerifier]) and
+     * Graphiti bi-temporal edge invalidation.
      */
     suspend fun enrichSource(
         context: Context,
@@ -136,6 +133,13 @@ object KnowledgeGraphExtractor {
         val step = (chunkSize - overlap).coerceAtLeast(500)
         val maxChunks = EmreLimitsConfig.resolveLimit(kgLimits.kgMaxChunksPerDoc).coerceAtLeast(1)
         val brainMap = buildActiveBrainMap(appCtx, sourceUri, cleanText, maxEntries = 36)
+        val existingCanonicalLabels = brainMap.lineSequence()
+            .mapNotNull { line ->
+                val trimmed = line.removePrefix("- ").trim()
+                val withoutType = if (trimmed.startsWith("[")) trimmed.substringAfter("]").trim() else trimmed
+                withoutType.substringBefore(" — ").trim().takeIf { it.length >= 2 }
+            }
+            .toHashSet()
         val store = KnowledgeGraphStore.getInstance(appCtx)
         val carryoverLabels = ArrayDeque<String>(14)
         val cleanTitle = docTitle.trim().take(80)
@@ -149,6 +153,7 @@ object KnowledgeGraphExtractor {
         var totalNodes = 0
         var totalEdges = 0
         var totalUpdates = 0
+        var totalInvalidated = 0
         var prunedOld = false
         var lastEngineTag = "cloud_llm"
 
@@ -189,7 +194,14 @@ object KnowledgeGraphExtractor {
             if (completion != null) {
                 successfulChunks++
                 lastEngineTag = completion.engineTag
-                val parsed = parseEmergentGraphJson(completion.text)
+                val rawParsed = parseEmergentGraphJson(completion.text)
+                // Three-Graph Staging Quarantine & Verbatim Span Grounding gate
+                val gated = ConnectionGraphVerifier.verifyAndFilterEmergentOps(
+                    ops = rawParsed,
+                    sourceText = contextualChunk,
+                    existingCanonicalLabels = existingCanonicalLabels + carryoverLabels
+                )
+                val parsed = gated.verified
                 if (replaceExistingForSource && !prunedOld) {
                     store.pruneRelationsForSource(sourceUri)
                     prunedOld = true
@@ -200,9 +212,11 @@ object KnowledgeGraphExtractor {
                     totalNodes += parsed.nodes.size
                     totalEdges += parsed.edges.size
                     totalUpdates += parsed.updates.size
+                    totalInvalidated += parsed.invalidates.size
                     for (n in parsed.nodes) {
                         if (carryoverLabels.size >= 12) carryoverLabels.removeFirst()
                         if (n.label !in carryoverLabels) carryoverLabels.addLast(n.label)
+                        existingCanonicalLabels.add(n.label)
                     }
                     for (e in parsed.edges) {
                         if (e.from.length in 2..50 && e.from !in carryoverLabels) {
@@ -237,6 +251,7 @@ object KnowledgeGraphExtractor {
                 if (totalNodes > 0) append("$totalNodes nodes · ")
                 append("$totalEdges $modeTag links")
                 if (totalUpdates > 0) append(" · $totalUpdates updated")
+                if (totalInvalidated > 0) append(" · $totalInvalidated superseded")
             }
             return@withContext GraphEnrichResult(
                 triplesAdded = totalChanges,
@@ -255,7 +270,6 @@ object KnowledgeGraphExtractor {
             llmFailed = false
         )
     }
-
 
     suspend fun deduplicateEntitiesWithEmbeddings(
         context: Context,
@@ -281,20 +295,157 @@ object KnowledgeGraphExtractor {
     }
 
     /**
-     * Links a single freshly indexed note/file to its top-[topK] semantically closest documents
-     * using already-stored E5-Base / MiniLM chunk vectors (zero extra ONNX inference).
+     * Links a single freshly indexed note/file to its mutual top-[topK] semantically closest documents
+     * using stored E5-Base / MiniLM vectors + [OnDeviceReranker] cross-encoder pruning on borderline pairs.
      */
     suspend fun linkSimilarDocumentsForUri(
         context: Context,
         sourceUri: String,
-        topK: Int = 3,
+        topK: Int = 5,
         minSimilarity: Float? = null
-    ): Int = 0
+    ): Int = withContext(Dispatchers.IO) {
+        val cleanSource = sourceUri.trim()
+        if (cleanSource.isBlank() || topK <= 0) return@withContext 0
+        val appCtx = context.applicationContext
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val modelId = profile.knowledgeModelId
+        val threshold = minSimilarity ?: defaultDocumentSimilarityThreshold(profile)
+        val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
+        val kgStore = KnowledgeGraphStore.getInstance(appCtx)
+
+        val forward = mediaStore.findSimilarDocumentsForUri(
+            sourceUri = cleanSource,
+            modelId = modelId,
+            topK = topK,
+            minSimilarity = threshold
+        )
+        if (forward.isEmpty()) return@withContext 0
+
+        // Mutual-kNN verification: confirm cleanSource is also in each target's top-k
+        val mutual = ArrayList<Pair<String, Float>>(forward.size)
+        for ((targetUri, sim) in forward) {
+            currentCoroutineContext().ensureActive()
+            val reverse = mediaStore.findSimilarDocumentsForUri(
+                sourceUri = targetUri,
+                modelId = modelId,
+                topK = topK,
+                minSimilarity = threshold
+            )
+            val revSim = reverse.firstOrNull { it.first == cleanSource }?.second ?: continue
+            mutual.add(targetUri to ((sim + revSim) * 0.5f))
+        }
+        if (mutual.isEmpty()) return@withContext 0
+
+        // Cross-encoder verification via OnDeviceReranker on borderline edges
+        val verified = pruneBorderlineWithReranker(
+            context = appCtx,
+            mediaStore = mediaStore,
+            modelId = modelId,
+            sourceUri = cleanSource,
+            candidates = mutual,
+            borderlineCeiling = threshold + RERANKER_BORDERLINE_MARGIN
+        )
+        if (verified.isEmpty()) return@withContext 0
+        kgStore.replaceDocumentSimilarityLinks(cleanSource, verified)
+    }
 
     /**
      * Batch-links semantically related notes, files, and web clips across the entire vault
-     * by computing top-[topK] cosine neighbors over stored E5-Base / MiniLM embeddings.
+     * using **Mutual-kNN** filtering + [OnDeviceReranker] cross-encoder pruning on borderline edges.
      */
+    suspend fun linkSemanticallySimilarDocuments(
+        context: Context,
+        topK: Int = 5,
+        minSimilarity: Float? = null,
+        maxDocs: Int = 5_000
+    ): Int = withContext(Dispatchers.IO) {
+        if (topK <= 0) return@withContext 0
+        val appCtx = context.applicationContext
+        val profile = SemanticIndexingSettings.getSelectedProfile(appCtx)
+        val modelId = profile.knowledgeModelId
+        val threshold = minSimilarity ?: defaultDocumentSimilarityThreshold(profile)
+        val mediaStore = MediaKnowledgeStore.getInstance(appCtx)
+        val kgStore = KnowledgeGraphStore.getInstance(appCtx)
+
+        val rawPairs = mediaStore.findTopSimilarDocumentPairs(
+            modelId = modelId,
+            topK = topK,
+            minSimilarity = threshold,
+            maxDocs = maxDocs.coerceAtLeast(2)
+        )
+        if (rawPairs.isEmpty()) return@withContext 0
+
+        // Build directed top-k map and apply Mutual-kNN filter to kill hub hairballs
+        val directed = HashMap<String, ArrayList<Pair<String, Float>>>()
+        for ((a, b, sim) in rawPairs) {
+            directed.getOrPut(a) { ArrayList() }.add(b to sim)
+            directed.getOrPut(b) { ArrayList() }.add(a to sim)
+        }
+        val mutualEdges = ConnectionGraphVerifier.filterMutualKnnEdges(directed, k = topK)
+        if (mutualEdges.isEmpty()) return@withContext 0
+
+        val borderlineCeiling = threshold + RERANKER_BORDERLINE_MARGIN
+        val snippetCache = HashMap<String, String>()
+        fun snippetFor(uri: String): String = snippetCache.getOrPut(uri) {
+            runCatching { mediaStore.getDocumentFullText(uri, modelId = modelId) }
+                .getOrNull().orEmpty().replace('\n', ' ').trim().take(360)
+        }
+
+        val finalEdges = ArrayList<Triple<String, String, Float>>(mutualEdges.size)
+        for ((a, b, sim) in mutualEdges) {
+            currentCoroutineContext().ensureActive()
+            if (sim >= borderlineCeiling) {
+                finalEdges.add(Triple(a, b, sim))
+            } else {
+                val txtA = snippetFor(a)
+                val txtB = snippetFor(b)
+                if (txtA.isBlank() || txtB.isBlank()) {
+                    finalEdges.add(Triple(a, b, sim))
+                } else {
+                    val rerankScore = OnDeviceReranker.scorePassages(appCtx, txtA, listOf(txtB)).firstOrNull() ?: 0f
+                    if (rerankScore >= RERANKER_MIN_EDGE_SCORE) {
+                        val blended = (sim * 0.65f + rerankScore * 0.35f).coerceIn(0.1f, 1.0f)
+                        finalEdges.add(Triple(a, b, blended))
+                    }
+                }
+            }
+        }
+        kgStore.replaceAllDocumentSimilarityLinks(finalEdges)
+    }
+
+    private fun pruneBorderlineWithReranker(
+        context: Context,
+        mediaStore: MediaKnowledgeStore,
+        modelId: String,
+        sourceUri: String,
+        candidates: List<Pair<String, Float>>,
+        borderlineCeiling: Float
+    ): List<Pair<String, Float>> {
+        val highConf = candidates.filter { it.second >= borderlineCeiling }
+        val borderline = candidates.filter { it.second < borderlineCeiling }
+        if (borderline.isEmpty()) return highConf
+
+        val srcSnippet = runCatching { mediaStore.getDocumentFullText(sourceUri, modelId = modelId) }
+            .getOrNull().orEmpty().replace('\n', ' ').trim().take(360)
+        if (srcSnippet.isBlank()) return candidates
+
+        val passages = borderline.map { (uri, _) ->
+            runCatching { mediaStore.getDocumentFullText(uri, modelId = modelId) }
+                .getOrNull().orEmpty().replace('\n', ' ').trim().take(360)
+        }
+        val scores = OnDeviceReranker.scorePassages(context, srcSnippet, passages)
+        val acceptedBorderline = ArrayList<Pair<String, Float>>(borderline.size)
+        for (i in borderline.indices) {
+            val (uri, sim) = borderline[i]
+            val rScore = scores.getOrElse(i) { 0f }
+            if (passages[i].isBlank() || rScore >= RERANKER_MIN_EDGE_SCORE) {
+                val blended = if (passages[i].isBlank()) sim else (sim * 0.65f + rScore * 0.35f).coerceIn(0.1f, 1.0f)
+                acceptedBorderline.add(uri to blended)
+            }
+        }
+        return (highConf + acceptedBorderline).sortedByDescending { it.second }
+    }
+
     private const val ENRICHED_PREFS = "kg_enriched_sources"
 
     fun isSourceEnriched(context: Context, sourceUri: String, fingerprint: String): Boolean {
@@ -318,14 +469,6 @@ object KnowledgeGraphExtractor {
         prefs.edit().clear().apply()
     }
 
-    suspend fun linkSemanticallySimilarDocuments(
-        context: Context,
-        topK: Int = 3,
-        minSimilarity: Float? = null,
-        maxDocs: Int = 5_000
-    ): Int = 0
-
-
     private fun resolveSourceText(context: Context, sourceUri: String): String? {
         val appCtx = context.applicationContext
         val activeModelId = SemanticIndexingSettings.getSelectedProfile(appCtx).knowledgeModelId
@@ -348,5 +491,4 @@ object KnowledgeGraphExtractor {
         }
         return null
     }
-
 }

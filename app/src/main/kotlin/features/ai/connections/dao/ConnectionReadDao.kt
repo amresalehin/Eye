@@ -154,7 +154,7 @@ internal class KnowledgeGraphQueryDao(
             }
         }
         var totalRelations = 0
-        db.rawQuery("SELECT COUNT(*) FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}", null).use { c ->
+        db.rawQuery("SELECT COUNT(*) FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} WHERE invalid_at = 0", null).use { c ->
             if (c.moveToFirst()) totalRelations = c.getInt(0)
         }
         KnowledgeGraphStats(
@@ -178,11 +178,13 @@ internal class KnowledgeGraphQueryDao(
         }
     }.getOrDefault(emptyList())
 
-    fun getAllRelations(limit: Int = 0): List<GraphRelation> = runCatching {
+    fun getAllRelations(limit: Int = 0, includeInvalidated: Boolean = false): List<GraphRelation> = runCatching {
+        val whereClause = if (includeInvalidated) "" else " WHERE invalid_at = 0"
+        val cols = KnowledgeGraphSqlSupport.RELATION_SELECT_COLUMNS
         val sql = if (limit > 0) {
-            "SELECT source_id, target_id, relation_type, weight, description, updated_at, predicate_label, source_uri FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} LIMIT ?"
+            "SELECT $cols FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}$whereClause LIMIT ?"
         } else {
-            "SELECT source_id, target_id, relation_type, weight, description, updated_at, predicate_label, source_uri FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}"
+            "SELECT $cols FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}$whereClause"
         }
         val args = if (limit > 0) arrayOf(limit.toString()) else emptyArray()
         readableDb().rawQuery(sql, args).use { c ->
@@ -286,9 +288,9 @@ internal class KnowledgeGraphQueryDao(
         val degrees = HashMap<String, Int>()
         val sql = """
             SELECT node_id, COUNT(*) FROM (
-                SELECT source_id AS node_id FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}
+                SELECT source_id AS node_id FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} WHERE invalid_at = 0
                 UNION ALL
-                SELECT target_id AS node_id FROM ${KnowledgeGraphSchema.TABLE_RELATIONS}
+                SELECT target_id AS node_id FROM ${KnowledgeGraphSchema.TABLE_RELATIONS} WHERE invalid_at = 0
             ) GROUP BY node_id
         """.trimIndent()
         db.rawQuery(sql, null).use { c ->

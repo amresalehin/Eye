@@ -36,6 +36,9 @@ class TelegramStreamServer(
 
     private val activeStreamCounts = ConcurrentHashMap<Int, java.util.concurrent.atomic.AtomicInteger>()
     private val latestTdFiles = ConcurrentHashMap<Int, TdApi.File>()
+    private val failedFileIds = ConcurrentHashMap<Int, Long>()
+    private val lastDownloadReqMs = ConcurrentHashMap<Int, Long>()
+    private val refreshedFileIds = ConcurrentHashMap<Int, Int>()
     private val pendingCancels = ConcurrentHashMap<Int, java.util.concurrent.ScheduledFuture<*>>()
     private val cancelScheduler = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "EmreTelegramStreamCleanup").apply { isDaemon = true }
@@ -44,6 +47,7 @@ class TelegramStreamServer(
 
     fun notifyFileUpdate(file: TdApi.File) {
         if (file.id <= 0) return
+        failedFileIds.remove(file.id)
         latestTdFiles[file.id] = file
         synchronized(fileWaitLock) {
             fileWaitLock.notifyAll()
@@ -58,7 +62,10 @@ class TelegramStreamServer(
             val fileId: Int,
             override val totalSize: Long,
             override val mimeType: String,
-            override val fileName: String
+            override val fileName: String,
+            val chatId: Long = 0L,
+            val messageId: Long = 0L,
+            val priority: Int = 32
         ) : StreamSource()
 
         data class SplitPartRange(
@@ -130,7 +137,10 @@ class TelegramStreamServer(
         fileId: Int,
         totalSize: Long,
         mimeType: String,
-        fileName: String
+        fileName: String,
+        chatId: Long = 0L,
+        messageId: Long = 0L,
+        priority: Int = 32
     ): String {
         val boundPort = ensureStarted()
         val token = UUID.randomUUID().toString().replace("-", "").take(16)
@@ -138,12 +148,16 @@ class TelegramStreamServer(
             val oldest = sourceOrder.poll() ?: break
             sources.remove(oldest)
         }
+        failedFileIds.remove(fileId)
         sourceOrder.add(token)
         sources[token] = StreamSource.TdlibSource(
             fileId = fileId,
             totalSize = totalSize,
             mimeType = mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(fileName) },
-            fileName = fileName
+            fileName = fileName,
+            chatId = chatId,
+            messageId = messageId,
+            priority = priority.coerceIn(1, 32)
         )
         return buildStreamUrl(boundPort, token, fileName)
     }
@@ -327,7 +341,16 @@ class TelegramStreamServer(
                         streamLocalRange(source.file, byteRange.first, contentLength, output)
                     }
                     is StreamSource.TdlibSource -> {
-                        streamTdlibRange(source.fileId, byteRange.first, contentLength, totalLength, output)
+                        streamTdlibRange(
+                            initialFileId = source.fileId,
+                            startOffset = byteRange.first,
+                            bytesToSend = contentLength,
+                            totalLength = totalLength,
+                            output = output,
+                            chatId = source.chatId,
+                            messageId = source.messageId,
+                            priority = source.priority
+                        )
                     }
                     is StreamSource.SplitTdlibSource -> {
                         streamSplitTdlibRange(source.parts, byteRange.first, contentLength, output)
@@ -391,20 +414,53 @@ class TelegramStreamServer(
         }
     }
 
+    private fun extractTdFileFromMessage(content: TdApi.MessageContent): TdApi.File? = when (content) {
+        is TdApi.MessageDocument -> content.document.document
+        is TdApi.MessagePhoto -> content.photo.sizes.lastOrNull()?.photo
+        is TdApi.MessageVideo -> content.video.video
+        is TdApi.MessageAudio -> content.audio.audio
+        is TdApi.MessageAnimation -> content.animation.animation
+        is TdApi.MessageVoiceNote -> content.voiceNote.voice
+        is TdApi.MessageVideoNote -> content.videoNote.video
+        else -> null
+    }
+
+    private fun refreshFileRefSync(chatId: Long, messageId: Long): TdApi.File? {
+        val gw = gateway ?: return null
+        if (chatId == 0L || messageId == 0L) return null
+        val latch = CountDownLatch(1)
+        val resultRef = AtomicReference<TdApi.File?>(null)
+        gw.send(TdApi.GetMessage(chatId, messageId)) { obj ->
+            if (obj is TdApi.Message) {
+                resultRef.set(extractTdFileFromMessage(obj.content))
+            }
+            latch.countDown()
+        }
+        latch.await(5, TimeUnit.SECONDS)
+        return resultRef.get()
+    }
+
     private fun streamTdlibRange(
-        fileId: Int,
+        initialFileId: Int,
         startOffset: Long,
         bytesToSend: Long,
         totalLength: Long,
-        output: OutputStream
+        output: OutputStream,
+        chatId: Long = 0L,
+        messageId: Long = 0L,
+        priority: Int = 32
     ) {
         val gw = gateway ?: return
+        var fileId = refreshedFileIds[initialFileId] ?: initialFileId
+        failedFileIds.remove(fileId)
         pendingCancels.remove(fileId)?.cancel(false)
         val counter = activeStreamCounts.computeIfAbsent(fileId) { java.util.concurrent.atomic.AtomicInteger(0) }
         counter.incrementAndGet()
         var raf: RandomAccessFile? = null
         var openedPath: String? = null
-        var lastRequestedEnd = -1L
+        var attemptedRefRefresh = false
+        var isFirstWindow = true
+        var consecutiveZeroReads = 0
 
         try {
             var position = startOffset
@@ -414,19 +470,62 @@ class TelegramStreamServer(
             while (remaining > 0L && running.get()) {
                 val known = latestTdFiles[fileId]
                 val alreadyCompleted = known?.local?.isDownloadingCompleted == true
-                val alreadyCovered = known != null && known.local.isDownloadingActive &&
-                    position >= known.local.downloadOffset &&
-                    position < known.local.downloadOffset + known.local.downloadedPrefixSize + PIPELINE_REFILL_THRESHOLD
+                val hasBytesNow = known != null && known.local.path.isNotEmpty() && (
+                    alreadyCompleted ||
+                        (position >= known.local.downloadOffset &&
+                            position < known.local.downloadOffset + known.local.downloadedPrefixSize)
+                    )
+                val alreadyCovered = alreadyCompleted || hasBytesNow || (
+                    known != null && known.local.isDownloadingActive &&
+                        position >= known.local.downloadOffset &&
+                        position < known.local.downloadOffset + known.local.downloadedPrefixSize + PIPELINE_REFILL_THRESHOLD
+                    )
 
-                if (!alreadyCompleted && !alreadyCovered && lastRequestedEnd < position + PIPELINE_REFILL_THRESHOLD) {
-                    // For images and files <= 16 MiB, stream continuously to EOF (limit = 0L) so TDLib never pauses mid-file
-                    val useContinuous = totalLength <= CONTINUOUS_DOWNLOAD_THRESHOLD
-                    val windowLimit = if (useContinuous) 0L else minOf(PREFETCH_WINDOW, totalLength - position).coerceAtLeast(1L)
-                    gw.send(TdApi.DownloadFile(fileId, 32, position, windowLimit, false))
-                    lastRequestedEnd = if (useContinuous) totalLength else position + windowLimit
+                if (!alreadyCovered) {
+                    val now = System.currentTimeMillis()
+                    val lastReq = lastDownloadReqMs[fileId] ?: 0L
+                    if (now - lastReq >= 120L || !isFirstWindow) {
+                        lastDownloadReqMs[fileId] = now
+                        // Continuous EOF for images & files <= 16 MiB; 2 MiB fast-start window then 8 MiB steady-state for larger video
+                        val useContinuous = totalLength <= CONTINUOUS_DOWNLOAD_THRESHOLD
+                        val targetWindow = if (isFirstWindow) INITIAL_PREFETCH_WINDOW else PREFETCH_WINDOW
+                        val windowLimit = if (useContinuous) 0L else minOf(targetWindow, totalLength - position).coerceAtLeast(1L)
+                        val reqFileId = fileId
+                        gw.send(TdApi.DownloadFile(reqFileId, priority, position, windowLimit, false)) { res ->
+                            when (res) {
+                                is TdApi.File -> notifyFileUpdate(res)
+                                is TdApi.Error -> {
+                                    failedFileIds[reqFileId] = System.currentTimeMillis()
+                                    synchronized(fileWaitLock) { fileWaitLock.notifyAll() }
+                                }
+                            }
+                        }
+                        isFirstWindow = false
+                    }
                 }
 
-                val readyFile = waitForAvailableBytes(fileId, position) ?: break
+                var readyFile = waitForAvailableBytes(fileId, position)
+                if (readyFile == null && !attemptedRefRefresh && chatId != 0L && messageId != 0L) {
+                    // Self-heal expired Telegram file reference or stale cached fileId via GetMessage
+                    attemptedRefRefresh = true
+                    val refreshed = refreshFileRefSync(chatId, messageId)
+                    if (refreshed != null && refreshed.id > 0) {
+                        refreshedFileIds[initialFileId] = refreshed.id
+                        fileId = refreshed.id
+                        failedFileIds.remove(fileId)
+                        notifyFileUpdate(refreshed)
+                        if (!refreshed.local.isDownloadingCompleted) {
+                            val useContinuous = totalLength <= CONTINUOUS_DOWNLOAD_THRESHOLD
+                            val windowLimit = if (useContinuous) 0L else minOf(INITIAL_PREFETCH_WINDOW, totalLength - position).coerceAtLeast(1L)
+                            gw.send(TdApi.DownloadFile(fileId, priority, position, windowLimit, false)) { res ->
+                                if (res is TdApi.File) notifyFileUpdate(res)
+                            }
+                        }
+                        readyFile = waitForAvailableBytes(fileId, position)
+                    }
+                }
+                if (readyFile == null) break
+
                 val path = readyFile.local.path
                 if (path.isEmpty()) break
 
@@ -449,13 +548,14 @@ class TelegramStreamServer(
                 val readableNow = (availableEnd - position).coerceAtMost(remaining)
                 if (readableNow <= 0L) {
                     synchronized(fileWaitLock) {
-                        runCatching { fileWaitLock.wait(25L) }
+                        runCatching { fileWaitLock.wait(20L) }
                     }
                     continue
                 }
 
                 raf.seek(position)
                 var chunkLeft = readableNow
+                var advanced = 0L
                 while (chunkLeft > 0L && running.get()) {
                     val toRead = minOf(buffer.size.toLong(), chunkLeft).toInt()
                     val read = raf.read(buffer, 0, toRead)
@@ -464,25 +564,37 @@ class TelegramStreamServer(
                     position += read
                     remaining -= read
                     chunkLeft -= read
+                    advanced += read
                 }
-                output.flush()
+                if (advanced > 0L) {
+                    consecutiveZeroReads = 0
+                    output.flush()
+                } else {
+                    consecutiveZeroReads++
+                    if (consecutiveZeroReads > 250) break
+                    synchronized(fileWaitLock) {
+                        runCatching { fileWaitLock.wait(20L) }
+                    }
+                }
             }
         } finally {
             runCatching { raf?.close() }
             if (counter.decrementAndGet() <= 0) {
+                activeStreamCounts.remove(initialFileId)
                 activeStreamCounts.remove(fileId)
                 // Grace period (2.5s) prevents killing TDLib's active download between ExoPlayer/LibVLC Range probes
                 pendingCancels.remove(fileId)?.cancel(false)
+                val cancelTargetId = fileId
                 val future = cancelScheduler.schedule({
-                    pendingCancels.remove(fileId)
-                    val stillActive = (activeStreamCounts[fileId]?.get() ?: 0) > 0
-                    val done = latestTdFiles[fileId]?.local?.isDownloadingCompleted == true
+                    pendingCancels.remove(cancelTargetId)
+                    val stillActive = (activeStreamCounts[cancelTargetId]?.get() ?: 0) > 0
+                    val done = latestTdFiles[cancelTargetId]?.local?.isDownloadingCompleted == true
                     if (!stillActive && !done) {
-                        gw.send(TdApi.CancelDownloadFile(fileId, false))
-                        onStreamFinished?.invoke(fileId)
+                        gw.send(TdApi.CancelDownloadFile(cancelTargetId, false))
+                        onStreamFinished?.invoke(cancelTargetId)
                     }
                 }, STREAM_CANCEL_GRACE_MS, TimeUnit.MILLISECONDS)
-                pendingCancels[fileId] = future
+                pendingCancels[cancelTargetId] = future
             }
         }
     }
@@ -491,6 +603,7 @@ class TelegramStreamServer(
         val deadline = System.currentTimeMillis() + CHUNK_WAIT_TIMEOUT_MS
         var lastGetFileMs = 0L
         while (running.get() && System.currentTimeMillis() < deadline) {
+            if (failedFileIds.containsKey(fileId)) return null
             val now = System.currentTimeMillis()
             val cached = latestTdFiles[fileId]
             val tdFile = if (cached != null && now - lastGetFileMs < 400L) {
@@ -572,6 +685,7 @@ class TelegramStreamServer(
         private const val TAG = "TelegramStreamServer"
         private const val IO_BUFFER_SIZE = 128 * 1024
         private const val CONTINUOUS_DOWNLOAD_THRESHOLD = 16L * 1024L * 1024L // Continuous EOF stream <= 16 MiB
+        private const val INITIAL_PREFETCH_WINDOW = 2L * 1024L * 1024L // 2 MiB fast-start window
         private const val PREFETCH_WINDOW = 8L * 1024L * 1024L // 8 MiB pipelined progressive window
         private const val PIPELINE_REFILL_THRESHOLD = 2L * 1024L * 1024L
         private const val STREAM_CANCEL_GRACE_MS = 2_500L

@@ -24,7 +24,7 @@ interface TelegramGateway {
 }
 
 class TdlibTelegramGateway : TelegramGateway {
-    private val _updates = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 512)
+    private val _updates = MutableSharedFlow<TdApi.Object>(extraBufferCapacity = 4096)
     override val updates: Flow<TdApi.Object> = _updates.asSharedFlow()
     override val fileUpdates: Flow<TdApi.UpdateFile> = updates.filterIsInstance()
 

@@ -108,10 +108,22 @@ class TelegramTransferRepository(
         val fileId = file.id
         val localPath = file.local.path
 
-        val entity = (if (localPath.isNotEmpty()) database.getTransferByLocalPath(localPath) else null)
-            ?: (if (uniqueId.isNotEmpty()) database.getTransferByUniqueId(uniqueId) else null)
-            ?: database.getTransferByFileId(fileId)
-            ?: return
+        // Fast in-memory check against active transfers so thumbnail & stream UpdateFile events do 0 SQLite queries
+        val currentMap = transfers.value
+        val inMemoryHit = (if (uniqueId.isNotEmpty()) currentMap[uniqueId] else null)
+            ?: currentMap.values.firstOrNull {
+                (localPath.isNotEmpty() && it.localPath == localPath) ||
+                    (fileId > 0 && it.fileId == fileId)
+            }
+        val entity = inMemoryHit
+            ?: if (synchronized(lock) { activeDownloadId == null && activeUploadId == null }) {
+                return
+            } else {
+                (if (localPath.isNotEmpty()) database.getTransferByLocalPath(localPath) else null)
+                    ?: (if (uniqueId.isNotEmpty()) database.getTransferByUniqueId(uniqueId) else null)
+                    ?: database.getTransferByFileId(fileId)
+                    ?: return
+            }
 
         val isDownload = entity.isDownload
         val isCompleted = if (isDownload) file.local.isDownloadingCompleted else file.remote.isUploadingCompleted
@@ -178,8 +190,36 @@ class TelegramTransferRepository(
                 localPath = localPath.takeIf { it.isNotEmpty() }
             )
             database.updateTransferProgress(uniqueId, progress, status, currentSize)
+            synchronized(lock) {
+                lastUpdateMs[uniqueId] = System.currentTimeMillis()
+                lastProgress[uniqueId] = progress
+            }
         } else {
-            database.updateTransferProgress(entity.remoteUniqueId, progress, status, currentSize)
+            val shouldPersist = if (terminal || status != entity.status) {
+                true
+            } else {
+                val now = System.currentTimeMillis()
+                synchronized(lock) {
+                    val prevTime = lastUpdateMs[entity.remoteUniqueId] ?: 0L
+                    val prevProg = lastProgress[entity.remoteUniqueId] ?: -1f
+                    if (now - prevTime >= 300L || abs(progress - prevProg) >= 0.02f) {
+                        lastUpdateMs[entity.remoteUniqueId] = now
+                        lastProgress[entity.remoteUniqueId] = progress
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            if (shouldPersist) {
+                database.updateTransferProgress(entity.remoteUniqueId, progress, status, currentSize)
+                if (terminal) {
+                    synchronized(lock) {
+                        lastUpdateMs.remove(entity.remoteUniqueId)
+                        lastProgress.remove(entity.remoteUniqueId)
+                    }
+                }
+            }
         }
     }
 

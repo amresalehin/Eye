@@ -5,6 +5,7 @@ import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.search.MediaTypeFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,19 +67,23 @@ class AiAlbumCreatorEngineTest {
               "albumName": "Goa Sunsets",
               "parentPath": "Trips / India",
               "queries": ["goa sunset beach", "golden hour ocean"],
+              "excludeQueries": ["screenshots"],
               "mediaType": "photos",
-              "favoritesOnly": true
+              "favoritesOnly": true,
+              "requiresLlmJudge": true
             }
             ```
         """.trimIndent()
 
-        val plan = AiAlbumCreatorEngine.parseAiAlbumPlanJson(raw, "goa sunsets", existing)
+        val plan = AiAlbumCreatorEngine.parseAiAlbumPlanJson(raw, "goa sunsets without screenshots", existing)
         assertTrue(plan.usedLlm)
         assertEquals("Goa Sunsets", plan.albumName)
         assertEquals("Trips / India", plan.parentPath)
         assertEquals(listOf("goa sunset beach", "golden hour ocean"), plan.queries)
+        assertEquals(listOf("screenshots"), plan.excludeQueries)
         assertEquals(MediaTypeFilter.PHOTOS, plan.mediaType)
         assertTrue(plan.favoritesOnly)
+        assertTrue(plan.requiresLlmJudge)
     }
 
     @Test
@@ -155,5 +160,84 @@ class AiAlbumCreatorEngineTest {
         val smartAlbum = CustomAlbum(id = "2", name = "Receipts", aiDescription = "receipts and invoices", autoSync = true)
         assertFalse(staticAlbum.isSmartAlbum)
         assertTrue(smartAlbum.isSmartAlbum)
+    }
+
+    @Test
+    fun computePrototypeVector_pushesAwayFromNegativeExemplars() {
+        val pos1 = floatArrayOf(1f, 0f, 0f)
+        val pos2 = floatArrayOf(0.8f, 0.6f, 0f)
+        val neg = floatArrayOf(0f, 1f, 0f)
+
+        val proto = AiAlbumCreatorEngine.computePrototypeVector(
+            positiveVectors = listOf(pos1, pos2),
+            negativeVectors = listOf(neg),
+            negativeWeight = 0.5f
+        )
+        assertNotNull(proto)
+        // Positive x-axis dominates; y-axis is pulled down by negative exemplar
+        assertTrue(proto!![0] > 0.9f)
+        assertTrue(proto[1] < 0f)
+    }
+
+    @Test
+    fun needsLogicVerification_detectsNegationAndThresholdsOnly() {
+        assertTrue(AiAlbumCreatorEngine.needsLogicVerification("beach photos without people"))
+        assertTrue(AiAlbumCreatorEngine.needsLogicVerification("receipts over ₹5000"))
+        assertTrue(AiAlbumCreatorEngine.needsLogicVerification("unpaid invoices from 2025"))
+        assertFalse(AiAlbumCreatorEngine.needsLogicVerification("goa sunset beach"))
+        assertFalse(AiAlbumCreatorEngine.needsLogicVerification("photos with family"))
+    }
+
+    @Test
+    fun parseLlmJudgeApprovedIds_parsesObjectAndArrayFormatsSafely() {
+        val fromObj = AiAlbumCreatorEngine.parseLlmJudgeApprovedIds(
+            rawResponse = "```json\n{\"keep\": [0, 2, 99, -1]}\n```",
+            maxIndex = 4
+        )
+        assertEquals(setOf(0, 2), fromObj)
+
+        val fromArr = AiAlbumCreatorEngine.parseLlmJudgeApprovedIds(
+            rawResponse = "[1, 3]",
+            maxIndex = 3
+        )
+        assertEquals(setOf(1, 3), fromArr)
+    }
+
+    @Test
+    fun applyScoreCutoff_enforcesStrictnessAndHardExclusions() {
+        val high = fakeMedia("content://high", 300L)
+        val mid = fakeMedia("content://mid", 200L)
+        val low = fakeMedia("content://low", 100L)
+        val rejected = fakeMedia("content://rejected", 400L)
+
+        val scored = listOf(high to 0.72f, mid to 0.44f, low to 0.22f, rejected to 0.95f)
+
+        val strict = AiAlbumCreatorEngine.applyScoreCutoff(scored, AiAlbumStrictness.STRICT, setOf("content://rejected"))
+        assertEquals(listOf("content://high"), strict.map { it.first.uri })
+
+        val balanced = AiAlbumCreatorEngine.applyScoreCutoff(scored, AiAlbumStrictness.BALANCED, setOf("content://rejected"))
+        assertEquals(listOf("content://high", "content://mid"), balanced.map { it.first.uri })
+
+        val broad = AiAlbumCreatorEngine.applyScoreCutoff(scored, AiAlbumStrictness.BROAD, setOf("content://rejected"))
+        assertEquals(listOf("content://high", "content://mid", "content://low"), broad.map { it.first.uri })
+    }
+
+    @Test
+    fun clusterTripEvents_unifiesCrossMonthTripAndSplitsDistantEvents() {
+        val hour = 3_600_000L
+        val jan31 = 1_738_300_000_000L
+        val feb1 = jan31 + 18 * hour
+        val weekLater = jan31 + 7 * 24 * hour
+
+        val clusters = AiAlbumCreatorEngine.clusterTripEvents(
+            listOf(
+                GeoTaggedMedia(fakeMedia("content://g1", jan31), 15.2993, 74.1240, "Goa", jan31),
+                GeoTaggedMedia(fakeMedia("content://g2", feb1), 15.3100, 74.1300, "Goa", feb1),
+                GeoTaggedMedia(fakeMedia("content://k1", weekLater), 22.5726, 88.3639, "Kolkata", weekLater)
+            )
+        )
+        assertEquals(2, clusters.size)
+        assertEquals(listOf("content://g1", "content://g2"), clusters[0].map { it.item.uri })
+        assertEquals(listOf("content://k1"), clusters[1].map { it.item.uri })
     }
 }

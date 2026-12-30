@@ -18,9 +18,17 @@ interface MediaCollectionsPreferencesContract {
         name: String,
         parentPath: String = "",
         aiDescription: String = "",
-        autoSync: Boolean = false
+        autoSync: Boolean = false,
+        excludedUris: Set<String> = emptySet(),
+        matchStrictness: String = "balanced"
     ) : CustomAlbum
-    suspend fun updateCustomAlbumSmartRule(albumId: String, aiDescription: String, autoSync: Boolean)
+    suspend fun updateCustomAlbumSmartRule(
+        albumId: String,
+        aiDescription: String,
+        autoSync: Boolean,
+        excludedUris: Set<String> = emptySet(),
+        matchStrictness: String = "balanced"
+    )
     suspend fun deleteCustomAlbum(albumId: String)
     suspend fun renameCustomAlbum(albumId: String, newName: String)
     suspend fun addMediaToCustomAlbum(albumId: String, uri: String)
@@ -68,9 +76,17 @@ internal class MediaCollectionsPreferencesAdapter(
         name: String,
         parentPath: String,
         aiDescription: String,
-        autoSync: Boolean
-    ) : CustomAlbum = mediaPrefs.createCustomAlbum(name, parentPath, aiDescription, autoSync)
-    override suspend fun updateCustomAlbumSmartRule(albumId: String, aiDescription: String, autoSync: Boolean) = mediaPrefs.updateCustomAlbumSmartRule(albumId, aiDescription, autoSync)
+        autoSync: Boolean,
+        excludedUris: Set<String>,
+        matchStrictness: String
+    ) : CustomAlbum = mediaPrefs.createCustomAlbum(name, parentPath, aiDescription, autoSync, excludedUris, matchStrictness)
+    override suspend fun updateCustomAlbumSmartRule(
+        albumId: String,
+        aiDescription: String,
+        autoSync: Boolean,
+        excludedUris: Set<String>,
+        matchStrictness: String
+    ) = mediaPrefs.updateCustomAlbumSmartRule(albumId, aiDescription, autoSync, excludedUris, matchStrictness)
     override suspend fun deleteCustomAlbum(albumId: String) = mediaPrefs.deleteCustomAlbum(albumId)
     override suspend fun renameCustomAlbum(albumId: String, newName: String) = mediaPrefs.renameCustomAlbum(albumId, newName)
     override suspend fun addMediaToCustomAlbum(albumId: String, uri: String) = mediaPrefs.addMediaToCustomAlbum(albumId, uri)

@@ -89,14 +89,18 @@ fun AiAlbumCreatorSheet(
         parentPath: String,
         selectedUris: List<String>,
         aiDescription: String,
-        autoSync: Boolean
+        autoSync: Boolean,
+        rejectedUris: Set<String>,
+        strictnessKey: String
     ) -> Unit,
     onUpdateSmartAlbum: (
         albumId: String,
         aiDescription: String,
         autoSync: Boolean,
-        newUrisToAdd: List<String>
-    ) -> Unit = { _, _, _, _ -> }
+        newUrisToAdd: List<String>,
+        rejectedUris: Set<String>,
+        strictnessKey: String
+    ) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val isSyncMode = targetAlbum != null
     val context = LocalContext.current
@@ -112,6 +116,10 @@ fun AiAlbumCreatorSheet(
     var albumName by remember(targetAlbum?.id) { mutableStateOf(targetAlbum?.name.orEmpty()) }
     var parentPath by remember(targetAlbum?.id) { mutableStateOf(targetAlbum?.parentPath ?: presetParent) }
     var autoSync by remember(targetAlbum?.id) { mutableStateOf(targetAlbum?.autoSync ?: false) }
+    var strictness by remember(targetAlbum?.id) {
+        mutableStateOf(AiAlbumStrictness.fromKey(targetAlbum?.matchStrictness))
+    }
+    var verifyWithLlm by remember(targetAlbum?.id) { mutableStateOf(false) }
     var showParentDropdown by remember { mutableStateOf(false) }
 
     var rawCuratedItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
@@ -137,9 +145,13 @@ fun AiAlbumCreatorSheet(
         !isSyncMode && albumName.isNotBlank() && hasDuplicateCustomAlbumPath(existingAlbums, albumName, parentPath)
     }
 
-    fun runPromptCuration(inputPrompt: String = prompt) {
+    fun runPromptCuration(
+        inputPrompt: String = prompt,
+        activeStrictness: AiAlbumStrictness = strictness,
+        activeVerifyWithLlm: Boolean = verifyWithLlm
+    ) {
         val trimmed = inputPrompt.trim()
-        if (trimmed.isBlank() || isCurating) return
+        if ((trimmed.isBlank() && targetAlbum?.mediaUris.isNullOrEmpty()) || isCurating) return
         scope.launch {
             isCurating = true
             statusSummary = null
@@ -149,7 +161,11 @@ fun AiAlbumCreatorSheet(
                 existingAlbums = existingAlbums,
                 customTagsMap = customTagsMap,
                 customPeopleMap = customPeopleMap,
-                favourites = favourites
+                favourites = favourites,
+                strictness = activeStrictness,
+                positiveExemplarUris = targetAlbum?.mediaUris.orEmpty(),
+                negativeExemplarUris = targetAlbum?.excludedUris.orEmpty(),
+                verifyWithLlm = activeVerifyWithLlm
             )
             if (!isSyncMode) {
                 albumName = result.plan.albumName
@@ -429,12 +445,38 @@ fun AiAlbumCreatorSheet(
                     }
                 }
 
-                // Quick monochrome refinement pills
-                if (rawCuratedItems.isNotEmpty()) {
+                // Quick monochrome refinement & accuracy pills
+                if (rawCuratedItems.isNotEmpty() || hasCurated) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        item {
+                            RefinePill(
+                                label = "Match: ${strictness.label}",
+                                selected = strictness == AiAlbumStrictness.STRICT,
+                                onClick = {
+                                    val nextStrict = strictness.next()
+                                    strictness = nextStrict
+                                    if (prompt.isNotBlank() || !targetAlbum?.mediaUris.isNullOrEmpty()) {
+                                        runPromptCuration(prompt, nextStrict, verifyWithLlm)
+                                    }
+                                }
+                            )
+                        }
+                        item {
+                            RefinePill(
+                                label = "AI Verify",
+                                selected = verifyWithLlm,
+                                onClick = {
+                                    val nextVerify = !verifyWithLlm
+                                    verifyWithLlm = nextVerify
+                                    if (prompt.isNotBlank()) {
+                                        runPromptCuration(prompt, strictness, nextVerify)
+                                    }
+                                }
+                            )
+                        }
                         item {
                             RefinePill(
                                 label = "No screenshots",
@@ -661,11 +703,18 @@ fun AiAlbumCreatorSheet(
                                         .map { it.uri }
                                         .filter { it in selectedUris && it !in targetAlbum.mediaUris }
                                         .toList()
+                                    val rejectedUris = visibleItems
+                                        .asSequence()
+                                        .map { it.uri }
+                                        .filter { it !in selectedUris && it !in targetAlbum.mediaUris }
+                                        .toSet()
                                     onUpdateSmartAlbum(
                                         targetAlbum.id,
                                         prompt.trim(),
                                         autoSync,
-                                        orderedUris
+                                        orderedUris,
+                                        rejectedUris,
+                                        strictness.key
                                     )
                                 },
                                 testTag = "ai_album_confirm_sync"
@@ -698,12 +747,19 @@ fun AiAlbumCreatorSheet(
                                         .map { it.uri }
                                         .filter { it in selectedUris }
                                         .toList()
+                                    val rejectedUris = visibleItems
+                                        .asSequence()
+                                        .map { it.uri }
+                                        .filter { it !in selectedUris }
+                                        .toSet()
                                     onCreateAlbum(
                                         albumName.trim(),
                                         parentPath,
                                         orderedUris,
                                         prompt.trim(),
-                                        autoSync
+                                        autoSync,
+                                        rejectedUris,
+                                        strictness.key
                                     )
                                 },
                                 testTag = "ai_album_confirm_create"

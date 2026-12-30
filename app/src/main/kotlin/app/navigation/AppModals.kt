@@ -193,7 +193,7 @@ fun EmreModalsHost(
                 modalState.showAiAlbumCreatorSheet = false
                 modalState.aiAlbumSyncTargetAlbum = null
             },
-            onCreateAlbum = { name, parentPath, selectedUris, aiDescription, autoSync ->
+            onCreateAlbum = { name, parentPath, selectedUris, aiDescription, autoSync, rejectedUris, strictnessKey ->
                 modalState.showAiAlbumCreatorSheet = false
                 modalState.aiAlbumSyncTargetAlbum = null
                 scope.launch {
@@ -201,7 +201,9 @@ fun EmreModalsHost(
                         name = name,
                         parentPath = parentPath,
                         aiDescription = aiDescription,
-                        autoSync = autoSync
+                        autoSync = autoSync,
+                        excludedUris = rejectedUris,
+                        matchStrictness = strictnessKey
                     )
                     if (newAlbum.id.isNotBlank() && selectedUris.isNotEmpty()) {
                         prefs.addMediaBatchToCustomAlbum(newAlbum.id, selectedUris)
@@ -212,11 +214,17 @@ fun EmreModalsHost(
                     }
                 }
             },
-            onUpdateSmartAlbum = { albumId, aiDescription, autoSync, newUrisToAdd ->
+            onUpdateSmartAlbum = { albumId, aiDescription, autoSync, newUrisToAdd, rejectedUris, strictnessKey ->
                 modalState.showAiAlbumCreatorSheet = false
                 modalState.aiAlbumSyncTargetAlbum = null
                 scope.launch {
-                    prefs.updateCustomAlbumSmartRule(albumId, aiDescription, autoSync)
+                    prefs.updateCustomAlbumSmartRule(
+                        albumId = albumId,
+                        aiDescription = aiDescription,
+                        autoSync = autoSync,
+                        excludedUris = rejectedUris,
+                        matchStrictness = strictnessKey
+                    )
                     if (newUrisToAdd.isNotEmpty()) {
                         prefs.addMediaBatchToCustomAlbum(albumId, newUrisToAdd)
                         snackbarHostState.showSnackbar(

@@ -206,8 +206,17 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                 }
                 val aiDescription = obj.optString("aiDescription", "")
                 val autoSync = obj.optBoolean("autoSync", false)
+                val excludedArr = obj.optJSONArray("excludedUris")
+                val excludedUris = LinkedHashSet<String>()
+                if (excludedArr != null) {
+                    for (j in 0 until excludedArr.length()) {
+                        val u = excludedArr.optString(j)
+                        if (u.isNotEmpty()) excludedUris.add(u)
+                    }
+                }
+                val matchStrictness = obj.optString("matchStrictness", "balanced").ifBlank { "balanced" }
                 if (id.isNotEmpty() && name.isNotEmpty()) {
-                    list.add(CustomAlbum(id, name, parentPath, uris, aiDescription, autoSync))
+                    list.add(CustomAlbum(id, name, parentPath, uris, aiDescription, autoSync, excludedUris, matchStrictness))
                 }
             }
             list
@@ -233,6 +242,14 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
             }
             if (album.autoSync) {
                 obj.put("autoSync", true)
+            }
+            if (album.excludedUris.isNotEmpty()) {
+                val exArr = JSONArray()
+                album.excludedUris.forEach { exArr.put(it) }
+                obj.put("excludedUris", exArr)
+            }
+            if (album.matchStrictness.isNotBlank() && album.matchStrictness != "balanced") {
+                obj.put("matchStrictness", album.matchStrictness)
             }
             array.put(obj)
         }
@@ -303,11 +320,14 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
         name: String,
         parentPath: String = "",
         aiDescription: String = "",
-        autoSync: Boolean = false
+        autoSync: Boolean = false,
+        excludedUris: Set<String> = emptySet(),
+        matchStrictness: String = "balanced"
     ): CustomAlbum {
         val trimmedName = name.trim()
         val trimmedParent = parentPath.trim()
         val trimmedDesc = aiDescription.trim()
+        val cleanStrictness = matchStrictness.trim().ifBlank { "balanced" }
         if (trimmedName.isEmpty()) {
             return CustomAlbum(
                 id = "",
@@ -315,7 +335,9 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
                 parentPath = trimmedParent,
                 mediaUris = emptySet(),
                 aiDescription = trimmedDesc,
-                autoSync = autoSync
+                autoSync = autoSync,
+                excludedUris = excludedUris,
+                matchStrictness = cleanStrictness
             )
         }
         var resultAlbum = CustomAlbum(
@@ -324,7 +346,9 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
             parentPath = trimmedParent,
             mediaUris = emptySet(),
             aiDescription = trimmedDesc,
-            autoSync = autoSync
+            autoSync = autoSync,
+            excludedUris = excludedUris,
+            matchStrictness = cleanStrictness
         )
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
@@ -342,14 +366,22 @@ class MediaCollectionsPreferencesManager(private val context: Context) {
     suspend fun updateCustomAlbumSmartRule(
         albumId: String,
         aiDescription: String,
-        autoSync: Boolean
+        autoSync: Boolean,
+        excludedUris: Set<String> = emptySet(),
+        matchStrictness: String = "balanced"
     ) {
         val trimmedDesc = aiDescription.trim()
+        val cleanStrictness = matchStrictness.trim().ifBlank { "balanced" }
         context.galleryDataStore.edit { prefs ->
             val current = parseCustomAlbums(prefs[customAlbumsKey])
             val updated = current.map { album ->
                 if (album.id == albumId) {
-                    album.copy(aiDescription = trimmedDesc, autoSync = autoSync)
+                    album.copy(
+                        aiDescription = trimmedDesc,
+                        autoSync = autoSync,
+                        excludedUris = (album.excludedUris + excludedUris) - album.mediaUris,
+                        matchStrictness = cleanStrictness
+                    )
                 } else {
                     album
                 }

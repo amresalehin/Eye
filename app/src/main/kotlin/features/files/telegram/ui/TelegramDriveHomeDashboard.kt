@@ -118,6 +118,7 @@ internal fun TelegramDriveHomeDashboard(
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
+        indicator = {},
         modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
@@ -495,6 +496,7 @@ internal fun TelegramChatFolderListView(
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
+        indicator = {},
         modifier = modifier.fillMaxSize()
     ) {
         if (visibleList.isEmpty()) {

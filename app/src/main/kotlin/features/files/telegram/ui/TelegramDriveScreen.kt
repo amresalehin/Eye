@@ -940,6 +940,7 @@ internal fun TelegramDriveScreen(
                         PullToRefreshBox(
                             isRefreshing = isCurrentFolderSyncing,
                             onRefresh = { repository.fetchFiles(currentNode.chatId) },
+                            indicator = {},
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (visibleItems.isEmpty()) {
@@ -1292,7 +1293,16 @@ internal fun TelegramDriveScreen(
                 deleteConfirmItems = items.filter { it.id in selectedIds }
             },
             onOpenViewOptions = { showViewOptionsSheet = true },
-            onSync = { repository.fetchFiles(currentNode.chatId) },
+            onSync = {
+                when (currentNode.nodeKind) {
+                    TelegramNavKind.HOME -> {
+                        repository.fetchFiles(null)
+                        repository.refreshTelegramChats()
+                    }
+                    TelegramNavKind.CHAT_LIST -> repository.refreshTelegramChats()
+                    else -> repository.fetchFiles(currentNode.chatId)
+                }
+            },
             isLoading = isCurrentFolderSyncing || isSortingVisibleItems || primaryActiveTransfer != null,
             loadingBadgeText = when {
                 primaryActiveTransfer != null -> {

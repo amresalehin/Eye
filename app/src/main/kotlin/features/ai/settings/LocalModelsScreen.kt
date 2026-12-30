@@ -236,7 +236,11 @@ internal fun AiLocalModelsScreen(
                         } else if (isInstalled) {
                             if (!isActiveDefault) {
                                 IconButton(
-                                    onClick = { scope.launch { runCatching { prefs.selectAiProvider(modelProviderId) } } },
+                                    onClick = {
+                                        LocalModelsDownloadSession.scope.launch {
+                                            runCatching { prefs.selectAiProvider(modelProviderId) }
+                                        }
+                                    },
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(

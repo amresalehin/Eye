@@ -563,8 +563,7 @@ class AiAlbumCreatorEngine(context: Context) {
 
             val scoreByUri = LinkedHashMap<String, Double>()
             val itemByUri = HashMap<String, MediaItem>()
-            for (list in rankedLists) {
-                val matchCountByUri = HashMap<String, Int>()
+            val matchCountByUri = HashMap<String, Int>()
             for (list in rankedLists) {
                 val seenInList = HashSet<String>(list.size * 2)
                 var rank = 0

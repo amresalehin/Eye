@@ -158,8 +158,15 @@ import com.amresalehin.emre.notes.VaultWorkspace
 import com.amresalehin.emre.notes.VaultWorkspaceStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -292,6 +299,36 @@ private object AskEmreUiCache {
     @Volatile var lastChatTurns: List<VaultQaTurn> = emptyList()
 }
 
+private data class AskEmreStreamState(
+    val job: Job? = null,
+    val workspaceId: String? = null,
+    val threadId: String? = null,
+    val pendingUserPrompt: String? = null,
+    val streamingBuffer: String = "",
+    val streamingStatus: String = "Thinking…",
+    val replaceLastTurn: Boolean = false,
+    val completedNonce: Long = 0L,
+    val completedWorkspaceId: String? = null,
+    val completedThreadId: String? = null,
+    val completedTurns: List<VaultQaTurn>? = null,
+    val completedThreads: List<VaultChatThread>? = null
+)
+
+/**
+ * Process-scoped coroutine session for Ask Emre so in-flight LLM/RAG streaming,
+ * thread persistence, and rolling compaction survive screen switches and navigation.
+ */
+private object AskEmreLiveSession {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val _state = MutableStateFlow(AskEmreStreamState())
+    val state: StateFlow<AskEmreStreamState> = _state.asStateFlow()
+    val current: AskEmreStreamState get() = _state.value
+
+    fun update(transform: (AskEmreStreamState) -> AskEmreStreamState) {
+        _state.update(transform)
+    }
+}
+
 /**
  * True multi-turn streaming LLM chat screen ("Ask Emre") with optional Vault RAG grounding,
  * workspace system prompts, live SSE streaming + stop generation, Markdown/code rendering,
@@ -401,11 +438,15 @@ fun AskEmreScreen(
         }.apply()
     }
 
-    // Live streaming state
-    var streamingJob by remember { mutableStateOf<Job?>(null) }
-    var streamingReplaceLastTurn by remember { mutableStateOf(false) }
-    var pendingUserPrompt by remember { mutableStateOf<String?>(null) }
-    var streamingBuffer by remember { mutableStateOf("") }
+    // Live streaming state (backed by AskEmreLiveSession so screen changes never cancel work)
+    val liveStream by AskEmreLiveSession.state.collectAsState()
+    val isStreaming = liveStream.job != null
+    val isLiveStreamForCurrentView = liveStream.pendingUserPrompt != null &&
+        liveStream.workspaceId == activeWorkspaceId &&
+        (liveStream.threadId == activeThreadId || (liveStream.threadId == null && activeThreadId == null))
+    val pendingUserPrompt = if (isLiveStreamForCurrentView) liveStream.pendingUserPrompt else null
+    val streamingBuffer = if (isLiveStreamForCurrentView) liveStream.streamingBuffer else ""
+    val streamingStatus = liveStream.streamingStatus
     val compactionPrefs = remember(context) {
         context.applicationContext.getSharedPreferences("emre_thread_compactions", Context.MODE_PRIVATE)
     }
@@ -421,8 +462,16 @@ fun AskEmreScreen(
         threadCompactions[threadId] = compaction
         compactionPrefs.edit().putString(threadId, compaction.encode()).apply()
     }
-    var streamingStatus by remember { mutableStateOf("Thinking…") }
-    val isStreaming = streamingJob != null
+
+    // Sync completed background turn into UI if AskEmreScreen is on screen when generation finishes
+    LaunchedEffect(liveStream.completedNonce) {
+        if (liveStream.completedNonce <= 0L) return@LaunchedEffect
+        if (liveStream.completedWorkspaceId == activeWorkspaceId) {
+            liveStream.completedThreadId?.let { activeThreadId = it }
+            liveStream.completedTurns?.let { chatTurns = it }
+            liveStream.completedThreads?.let { threads = it }
+        }
+    }
 
     var busyActionKey by remember { mutableStateOf<String?>(null) }
     var showHistoryDialog by remember { mutableStateOf(false) }
@@ -582,16 +631,21 @@ fun AskEmreScreen(
     }
 
     fun stopStreaming() {
-        val job = streamingJob ?: return
-        val prompt = pendingUserPrompt
-        val partial = streamingBuffer.replace(TRAILING_ACTION_FRAGMENT_REGEX, "").trim()
-        val wasReplacing = streamingReplaceLastTurn
-        val wsId = activeWorkspace.id
-        val existingThreadId = activeThreadId
-        streamingJob = null
-        streamingReplaceLastTurn = false
-        pendingUserPrompt = null
-        streamingBuffer = ""
+        val snapshot = AskEmreLiveSession.current
+        val job = snapshot.job ?: return
+        val prompt = snapshot.pendingUserPrompt
+        val partial = snapshot.streamingBuffer.replace(TRAILING_ACTION_FRAGMENT_REGEX, "").trim()
+        val wasReplacing = snapshot.replaceLastTurn
+        val wsId = snapshot.workspaceId ?: activeWorkspace.id
+        val existingThreadId = snapshot.threadId ?: activeThreadId
+        AskEmreLiveSession.update {
+            it.copy(
+                job = null,
+                replaceLastTurn = false,
+                pendingUserPrompt = null,
+                streamingBuffer = ""
+            )
+        }
         job.cancel()
         if (prompt != null && partial.isNotEmpty()) {
             val stoppedTurn = VaultQaTurn(
@@ -603,8 +657,9 @@ fun AskEmreScreen(
                     isExtractiveFallback = false
                 )
             )
-            chatTurns = chatTurns + stoppedTurn
-            scope.launch(Dispatchers.IO) {
+            val updatedTurns = chatTurns + stoppedTurn
+            chatTurns = updatedTurns
+            AskEmreLiveSession.scope.launch(Dispatchers.IO) {
                 val saved = runCatching {
                     val id = existingThreadId ?: workspaceStore.createThread(wsId, prompt).id
                     if (wasReplacing && existingThreadId != null) {
@@ -615,11 +670,17 @@ fun AskEmreScreen(
                     id to workspaceStore.listThreads(wsId)
                 }.getOrNull() ?: return@launch
                 val (id, updatedThreads) = saved
-                withContext(Dispatchers.Main) {
-                    if (activeWorkspace.id == wsId) {
-                        activeThreadId = id
-                        threads = updatedThreads
-                    }
+                AskEmreUiCache.lastThreadId = id
+                AskEmreUiCache.lastChatTurns = updatedTurns
+                askEmreUiPrefs.edit().putString(ASK_EMRE_ACTIVE_THREAD_KEY, id).apply()
+                AskEmreLiveSession.update {
+                    it.copy(
+                        completedNonce = it.completedNonce + 1L,
+                        completedWorkspaceId = wsId,
+                        completedThreadId = id,
+                        completedTurns = updatedTurns,
+                        completedThreads = updatedThreads
+                    )
                 }
             }
         }
@@ -698,23 +759,22 @@ fun AskEmreScreen(
 
         composerText = ""
         if (!replaceLastTurn) pendingAttachments = emptyList()
-        pendingUserPrompt = if (attachmentsSnapshot.isNotEmpty()) {
+        val displayPrompt = if (attachmentsSnapshot.isNotEmpty()) {
             val names = attachmentsSnapshot.joinToString(", ") { it.displayName }
             "$cleanPrompt\n[$names]"
         } else {
             cleanPrompt
         }
-        streamingBuffer = ""
-        streamingReplaceLastTurn = replaceLastTurn
-        streamingStatus = if (attachmentsSnapshot.isNotEmpty()) {
+        val initialStatus = if (attachmentsSnapshot.isNotEmpty()) {
             "Preparing attachments…"
         } else if (ragEnabled) {
             "Searching storage…"
         } else {
             "Connecting to model…"
         }
-
-        streamingJob = scope.launch {
+        val appContext = context.applicationContext
+        val appUiPrefs = appContext.getSharedPreferences(ASK_EMRE_UI_PREFS_NAME, Context.MODE_PRIVATE)
+        val launchedJob = AskEmreLiveSession.scope.launch(start = CoroutineStart.LAZY) {
             val selfJob = coroutineContext[Job]
             try {
                 val (encodedImages, filesContext) = withContext(Dispatchers.IO) {
@@ -748,8 +808,8 @@ fun AskEmreScreen(
                     EmreStreamingPacingController(
                         scope = this,
                         onPaced = { visibleText, _ ->
-                            if (streamingJob === selfJob) {
-                                streamingBuffer = visibleText
+                            if (AskEmreLiveSession.current.job === selfJob) {
+                                AskEmreLiveSession.update { it.copy(streamingBuffer = visibleText) }
                             }
                         }
                     ).also { it.start() }
@@ -792,10 +852,8 @@ fun AskEmreScreen(
                             }
                         },
                         onStatus = { status ->
-                            withContext(Dispatchers.Main) {
-                                if (streamingJob === selfJob) {
-                                    streamingStatus = status
-                                }
+                            if (AskEmreLiveSession.current.job === selfJob) {
+                                AskEmreLiveSession.update { it.copy(streamingStatus = status) }
                             }
                         },
                         onDelta = { chunk ->
@@ -807,10 +865,8 @@ fun AskEmreScreen(
                                 val nowMs = System.currentTimeMillis()
                                 if (nowMs - lastUiDeltaFlushMs >= 80L) {
                                     lastUiDeltaFlushMs = nowMs
-                                    withContext(Dispatchers.Main) {
-                                        if (streamingJob === selfJob) {
-                                            streamingBuffer = snapshot
-                                        }
+                                    if (AskEmreLiveSession.current.job === selfJob) {
+                                        AskEmreLiveSession.update { it.copy(streamingBuffer = snapshot) }
                                     }
                                 }
                             }
@@ -831,15 +887,24 @@ fun AskEmreScreen(
                 }
                 val refreshedThreads = withContext(Dispatchers.IO) { workspaceStore.listThreads(ws.id) }
                 val updatedTurns = baseTurns + newTurn
-                if (streamingJob === selfJob && activeWorkspace.id == ws.id) {
-                    activeThreadId = targetThreadId
-                    chatTurns = updatedTurns
-                    threads = refreshedThreads
+                AskEmreUiCache.lastThreadId = targetThreadId
+                AskEmreUiCache.lastChatTurns = updatedTurns
+                appUiPrefs.edit().putString(ASK_EMRE_ACTIVE_THREAD_KEY, targetThreadId).apply()
+                if (AskEmreLiveSession.current.job === selfJob) {
+                    AskEmreLiveSession.update {
+                        it.copy(
+                            completedNonce = it.completedNonce + 1L,
+                            completedWorkspaceId = ws.id,
+                            completedThreadId = targetThreadId,
+                            completedTurns = updatedTurns,
+                            completedThreads = refreshedThreads
+                        )
+                    }
                 }
                 if (kbSettings.qaRollingCompactionEnabled && updatedTurns.size > EmreSessionCompactor.DEFAULT_PROTECTED_RECENT_TURNS) {
                     val turnsSnapshot = updatedTurns.map { it.question to it.answer.answerText }
                     val prevCompaction = loadThreadCompaction(targetThreadId)
-                    scope.launch(Dispatchers.IO) {
+                    AskEmreLiveSession.scope.launch(Dispatchers.IO) {
                         val compactor = EmreSessionCompactor(
                             generator = EmreSummaryGenerator { compactionPrompt ->
                                 val cfg = runCatching {
@@ -878,7 +943,7 @@ fun AskEmreScreen(
             } catch (_: CancellationException) {
                 // Handled cleanly in stopStreaming()
             } catch (e: Exception) {
-                if (streamingJob === selfJob) {
+                if (AskEmreLiveSession.current.job === selfJob) {
                     val errorTurn = VaultQaTurn(
                         question = cleanPrompt,
                         answer = VaultQaAnswer(
@@ -888,17 +953,42 @@ fun AskEmreScreen(
                             isExtractiveFallback = true
                         )
                     )
-                    chatTurns = baseTurns + errorTurn
+                    val errTurns = baseTurns + errorTurn
+                    AskEmreUiCache.lastChatTurns = errTurns
+                    AskEmreLiveSession.update {
+                        it.copy(
+                            completedNonce = it.completedNonce + 1L,
+                            completedWorkspaceId = ws.id,
+                            completedThreadId = existingThreadId,
+                            completedTurns = errTurns
+                        )
+                    }
                 }
             } finally {
-                if (streamingJob === selfJob) {
-                    pendingUserPrompt = null
-                    streamingBuffer = ""
-                    streamingJob = null
-                    streamingReplaceLastTurn = false
+                if (AskEmreLiveSession.current.job === selfJob) {
+                    AskEmreLiveSession.update {
+                        it.copy(
+                            pendingUserPrompt = null,
+                            streamingBuffer = "",
+                            job = null,
+                            replaceLastTurn = false
+                        )
+                    }
                 }
             }
         }
+        AskEmreLiveSession.update {
+            it.copy(
+                job = launchedJob,
+                workspaceId = ws.id,
+                threadId = existingThreadId,
+                pendingUserPrompt = displayPrompt,
+                streamingBuffer = "",
+                streamingStatus = initialStatus,
+                replaceLastTurn = replaceLastTurn
+            )
+        }
+        launchedJob.start()
     }
 
     fun executeAssistantAction(actionKey: String, turn: VaultQaTurn, action: VaultAssistantAction) {

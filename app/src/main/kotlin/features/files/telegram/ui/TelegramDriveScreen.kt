@@ -1,4 +1,13 @@
 package com.amresalehin.emre.files.telegram
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -779,15 +788,46 @@ internal fun TelegramDriveScreen(
                 )
             }
         } else {
+            var headerChromeVisible by remember { mutableStateOf(true) }
+            LaunchedEffect(currentNode, activeTab, searchExpanded) {
+                headerChromeVisible = true
+            }
+            val headerAutoHideConnection = remember {
+                object : NestedScrollConnection {
+                    private var accumulatedDy = 0f
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        val dy = available.y
+                        if (dy < -1f) {
+                            accumulatedDy = if (accumulatedDy < 0f) accumulatedDy + dy else dy
+                            if (accumulatedDy < -36f && headerChromeVisible) {
+                                headerChromeVisible = false
+                                accumulatedDy = 0f
+                            }
+                        } else if (dy > 1f) {
+                            accumulatedDy = if (accumulatedDy > 0f) accumulatedDy + dy else dy
+                            if (accumulatedDy > 20f && !headerChromeVisible) {
+                                headerChromeVisible = true
+                                accumulatedDy = 0f
+                            }
+                        }
+                        return Offset.Zero
+                    }
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .padding(top = 72.dp)
+                    .nestedScroll(headerAutoHideConnection)
             ) {
 
-                // Standard Emre PathBreadcrumbBar-style text breadcrumbs inside folders
-                if (activeTab == TelegramDriveTab.DRIVE && navStack.size > 1) {
+                // Standard Emre PathBreadcrumbBar-style text breadcrumbs inside folders (auto-hides on scroll)
+                AnimatedVisibility(
+                    visible = activeTab == TelegramDriveTab.DRIVE && navStack.size > 1 && (headerChromeVisible || searchExpanded),
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -839,31 +879,39 @@ internal fun TelegramDriveScreen(
                 }
 
                 if (activeTab == TelegramDriveTab.DRIVE) {
-                    if (searchExpanded && searchQuery.isNotBlank() && currentNode.nodeKind == TelegramNavKind.FOLDER) {
-                        FileToolScrollableChoicePillRow(
-                            options = listOf("All Telegram", "This folder"),
-                            selectedOption = if (scopeSearchToFolder) "This folder" else "All Telegram",
-                            labelFor = { it },
-                            onSelect = { chosen -> scopeSearchToFolder = chosen == "This folder" },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
-                    } else if (currentNode.nodeKind == TelegramNavKind.FOLDER) {
-                        FileToolScrollableChoicePillRow(
-                            options = TelegramFileFilter.entries.map { it.label },
-                            selectedOption = fileFilter.label,
-                            labelFor = { it },
-                            onSelect = { label ->
-                                val chosen = TelegramFileFilter.entries.firstOrNull { it.label == label }
-                                    ?: TelegramFileFilter.ALL
-                                fileFilter = chosen
-                                repository.secureStore.saveString("tg_file_filter", chosen.name)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
+                    val showSearchScopeRow = searchExpanded && searchQuery.isNotBlank() && currentNode.nodeKind == TelegramNavKind.FOLDER
+                    val showFilterPillRow = !showSearchScopeRow && currentNode.nodeKind == TelegramNavKind.FOLDER
+                    AnimatedVisibility(
+                        visible = showSearchScopeRow || (showFilterPillRow && headerChromeVisible),
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        if (showSearchScopeRow) {
+                            FileToolScrollableChoicePillRow(
+                                options = listOf("All Telegram", "This folder"),
+                                selectedOption = if (scopeSearchToFolder) "This folder" else "All Telegram",
+                                labelFor = { it },
+                                onSelect = { chosen -> scopeSearchToFolder = chosen == "This folder" },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                        } else if (showFilterPillRow) {
+                            FileToolScrollableChoicePillRow(
+                                options = TelegramFileFilter.entries.map { it.label },
+                                selectedOption = fileFilter.label,
+                                labelFor = { it },
+                                onSelect = { label ->
+                                    val chosen = TelegramFileFilter.entries.firstOrNull { it.label == label }
+                                        ?: TelegramFileFilter.ALL
+                                    fileFilter = chosen
+                                    repository.secureStore.saveString("tg_file_filter", chosen.name)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                        }
                     }
 
                     // Cross-Tab Paste Banner: Local File Explorer -> Telegram Drive

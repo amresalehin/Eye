@@ -2503,8 +2503,9 @@ class TelegramDriveRepository(
                 messageId = file.id,
                 priority = 32
             )
-            // Single non-conflicting priority-32 download: continuous EOF for images & files <= 16 MiB, 2 MiB fast-start head for larger video
-            val prefetchLimit = if (file.isImage || file.size <= 16L * 1024L * 1024L) 0L else 1L * 1024L * 1024L
+            // Continuous priority-32 stream from offset 0 (no window-boundary resets; canceled cleanly when player closes)
+            val prefetchLimit = 0L
+            streamServer.markDownloadStarted(file.telegramFileId, 0L, file.size)
             setLiveProgress(file.telegramFileId, 0L, file.size, force = true)
             gateway.send(TdApi.DownloadFile(file.telegramFileId, 32, 0L, prefetchLimit, false)) { res ->
                 when (res) {
@@ -2558,9 +2559,10 @@ class TelegramDriveRepository(
                 messageId = file.id,
                 priority = 32
             )
-            val prefetchLimit = if (file.isImage || totalSize <= 16L * 1024L * 1024L) 0L else 1L * 1024L * 1024L
+            val prefetchLimit = 0L
             setLiveProgress(tdFile.id, tdFile.local.downloadedSize, totalSize, force = true)
             if (!tdFile.local.isDownloadingCompleted) {
+                streamServer.markDownloadStarted(tdFile.id, 0L, totalSize)
                 gateway.send(TdApi.DownloadFile(tdFile.id, 32, 0L, prefetchLimit, false)) { res ->
                     if (res is TdApi.File) {
                         streamServer.notifyFileUpdate(res)

@@ -1,4 +1,13 @@
 package com.amresalehin.emre.files.telegram
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 import android.content.Context
 import android.os.Environment
@@ -527,26 +536,63 @@ internal fun TelegramStorageTabView(
         transfers.count { !TelegramTransferStatus.isTerminal(it.status) }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-        ) {
-            FileToolScrollableChoicePillRow(
-                options = TelegramStorageSection.entries,
-                selectedOption = activeSection,
-                labelFor = { sec ->
-                    when {
-                        sec == TelegramStorageSection.TRANSFERS && activeTransfersCount > 0 ->
-                            "${sec.label} ($activeTransfersCount)"
-                        sec == TelegramStorageSection.DUPLICATES && duplicates.isNotEmpty() ->
-                            "${sec.label} (${duplicates.size})"
-                        else -> sec.label
+    var storagePillsVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(activeSection) {
+        storagePillsVisible = true
+    }
+    val storageScrollConnection = remember {
+        object : NestedScrollConnection {
+            private var accumulatedDy = 0f
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy < -1f) {
+                    accumulatedDy = if (accumulatedDy < 0f) accumulatedDy + dy else dy
+                    if (accumulatedDy < -36f && storagePillsVisible) {
+                        storagePillsVisible = false
+                        accumulatedDy = 0f
                     }
-                },
-                onSelect = { activeSection = it }
-            )
+                } else if (dy > 1f) {
+                    accumulatedDy = if (accumulatedDy > 0f) accumulatedDy + dy else dy
+                    if (accumulatedDy > 20f && !storagePillsVisible) {
+                        storagePillsVisible = true
+                        accumulatedDy = 0f
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(storageScrollConnection)
+    ) {
+        AnimatedVisibility(
+            visible = storagePillsVisible,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                FileToolScrollableChoicePillRow(
+                    options = TelegramStorageSection.entries,
+                    selectedOption = activeSection,
+                    labelFor = { sec ->
+                        when {
+                            sec == TelegramStorageSection.TRANSFERS && activeTransfersCount > 0 ->
+                                "${sec.label} ($activeTransfersCount)"
+                            sec == TelegramStorageSection.DUPLICATES && duplicates.isNotEmpty() ->
+                                "${sec.label} (${duplicates.size})"
+                            else -> sec.label
+                        }
+                    },
+                    onSelect = { activeSection = it }
+                )
+            }
         }
 
         when (activeSection) {

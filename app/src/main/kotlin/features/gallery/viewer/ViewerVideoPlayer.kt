@@ -1766,19 +1766,23 @@ fun rememberViewerVideoState(
         if (canInitializePlayer && (isVideo || isAudio) && !prefersLibVlc) {
             runCatching {
                 val isLocal = PlaybackSourceResolver.isLocalMediaUri(uri)
+                val isLoopback = uri.startsWith("http://127.0.0.1:", ignoreCase = true) ||
+                    uri.startsWith("http://localhost:", ignoreCase = true)
+                val fastStart = isLocal || isLoopback
                 val loadControl = DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        if (isLocal) 500 else 1_000,
-                        if (isLocal) 2_500 else 3_000,
-                        if (isLocal) 50 else 100,
-                        if (isLocal) 150 else 250
+                        if (fastStart) 500 else 1_000,
+                        if (fastStart) 2_500 else 3_000,
+                        if (fastStart) 50 else 100,
+                        if (fastStart) 150 else 250
                     )
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
                 val upstreamFactory = if (isLocal) {
                     DefaultDataSource.Factory(appContext)
                 } else {
-                    val httpFactory = OkHttpDataSource.Factory(OkHttpDownloader.client)
+                    val httpClient = if (isLoopback) LoopbackStreamOkHttpClient else OkHttpDownloader.client
+                    val httpFactory = OkHttpDataSource.Factory(httpClient)
                         .setUserAgent(OkHttpDownloader.DEFAULT_USER_AGENT)
                     DefaultDataSource.Factory(appContext, httpFactory)
                 }
@@ -2640,4 +2644,18 @@ private fun VideoPlaybackSeekSection(
             maxLines = 1
         )
     }
+}
+
+private val LoopbackStreamOkHttpClient: okhttp3.OkHttpClient by lazy {
+    val dispatcher = okhttp3.Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 16
+    }
+    okhttp3.OkHttpClient.Builder()
+        .dispatcher(dispatcher)
+        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
 }

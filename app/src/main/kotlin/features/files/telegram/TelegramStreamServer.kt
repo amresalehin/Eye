@@ -59,6 +59,12 @@ class TelegramStreamServer(
             fileWaitLock.notifyAll()
         }
     }
+
+    fun markDownloadStarted(fileId: Int, offset: Long, totalLength: Long) {
+        if (fileId <= 0) return
+        val end = if (totalLength > offset) totalLength else Long.MAX_VALUE
+        activeDownloadWindows[fileId] = ActiveDownloadWindow(offset, end, System.currentTimeMillis())
+    }
     sealed class StreamSource {
         abstract val totalSize: Long
         abstract val mimeType: String
@@ -566,27 +572,24 @@ class TelegramStreamServer(
                     else -> 0L
                 }
 
-                // Check whether we need to issue or advance TDLib's download window.
-                // NEVER suppress a request when `position` is outside the active window (e.g. MP4 moov seek).
+                // Stream continuously (limit = 0L) from `position` so TDLib keeps its parallel
+                // MTProto chunk pipeline running at full speed without window-boundary resets.
+                // Re-issue DownloadFile only when `position` jumps outside the active stream (e.g. MP4 moov / scrub)
+                // or TDLib is no longer downloading.
                 if (!alreadyCompleted) {
                     val active = activeDownloadWindows[fileId]
                     val now = System.currentTimeMillis()
-                    val coveredByActive = active != null &&
+                    val tdIsDownloading = known?.local?.isDownloadingActive == true
+                    val tdStreamPos = known?.local?.let { it.downloadOffset + it.downloadedPrefixSize } ?: 0L
+                    val inActiveForwardStream = active != null &&
                         position >= active.offset &&
-                        position < active.endOffset - PIPELINE_REFILL_THRESHOLD
-                    val recentlyRequestedSamePos = active != null &&
-                        position >= active.offset &&
-                        position < active.endOffset &&
-                        (now - active.requestedAtMs) < 200L
+                        (tdIsDownloading || (now - active.requestedAtMs) < 1_500L) &&
+                        position <= maxOf(active.offset, tdStreamPos) + SEEK_JUMP_THRESHOLD
 
-                    if (!coveredByActive && !recentlyRequestedSamePos && knownPrefixAtPos < PIPELINE_REFILL_THRESHOLD) {
-                        val useContinuous = totalLength <= CONTINUOUS_DOWNLOAD_THRESHOLD
-                        val targetWindow = if (isFirstWindow) INITIAL_PREFETCH_WINDOW else PREFETCH_WINDOW
-                        val windowLimit = if (useContinuous) 0L else minOf(targetWindow, totalLength - position).coerceAtLeast(1L)
-                        val windowEnd = if (windowLimit == 0L) totalLength else (position + windowLimit).coerceAtMost(totalLength)
-                        activeDownloadWindows[fileId] = ActiveDownloadWindow(position, windowEnd, now)
+                    if (!inActiveForwardStream && knownPrefixAtPos < SEEK_JUMP_THRESHOLD) {
+                        activeDownloadWindows[fileId] = ActiveDownloadWindow(position, totalLength, now)
                         val reqFileId = fileId
-                        gw.send(TdApi.DownloadFile(reqFileId, priority, position, windowLimit, false)) { res ->
+                        gw.send(TdApi.DownloadFile(reqFileId, priority, position, 0L, false)) { res ->
                             when (res) {
                                 is TdApi.File -> notifyFileUpdate(res)
                                 is TdApi.Error -> {
@@ -611,11 +614,8 @@ class TelegramStreamServer(
                         failedFileIds.remove(fileId)
                         notifyFileUpdate(refreshed)
                         if (!refreshed.local.isDownloadingCompleted) {
-                            val useContinuous = totalLength <= CONTINUOUS_DOWNLOAD_THRESHOLD
-                            val windowLimit = if (useContinuous) 0L else minOf(INITIAL_PREFETCH_WINDOW, totalLength - position).coerceAtLeast(1L)
-                            val windowEnd = if (windowLimit == 0L) totalLength else (position + windowLimit).coerceAtMost(totalLength)
-                            activeDownloadWindows[fileId] = ActiveDownloadWindow(position, windowEnd, System.currentTimeMillis())
-                            gw.send(TdApi.DownloadFile(fileId, priority, position, windowLimit, false)) { res ->
+                            activeDownloadWindows[fileId] = ActiveDownloadWindow(position, totalLength, System.currentTimeMillis())
+                            gw.send(TdApi.DownloadFile(fileId, priority, position, 0L, false)) { res ->
                                 if (res is TdApi.File) notifyFileUpdate(res)
                             }
                         }
@@ -800,7 +800,7 @@ class TelegramStreamServer(
         private const val CONTINUOUS_DOWNLOAD_THRESHOLD = 16L * 1024L * 1024L // Continuous EOF stream <= 16 MiB
         private const val INITIAL_PREFETCH_WINDOW = 1L * 1024L * 1024L // 1 MiB fast-start window
         private const val PREFETCH_WINDOW = 4L * 1024L * 1024L // 4 MiB pipelined progressive window
-        private const val PIPELINE_REFILL_THRESHOLD = 1L * 1024L * 1024L
+        private const val SEEK_JUMP_THRESHOLD = 2L * 1024L * 1024L
         private const val STREAM_CANCEL_GRACE_MS = 2_500L
         private const val POLL_INTERVAL_MS = 15L
         private const val CHUNK_WAIT_TIMEOUT_MS = 25_000L

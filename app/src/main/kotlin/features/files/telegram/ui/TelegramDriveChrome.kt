@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Audiotrack
@@ -234,6 +235,8 @@ internal fun TelegramFloatingTopBar(
     onBadgeClick: (() -> Unit)? = null,
     explorerTabCount: Int? = null,
     onOpenExplorerTabs: (() -> Unit)? = null,
+    accountCount: Int = 1,
+    onOpenAccountSwitcher: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -393,6 +396,47 @@ internal fun TelegramFloatingTopBar(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                if (selectedCount == 0 && !searchExpanded && onOpenAccountSwitcher != null) {
+                    if (accountCount > 1) {
+                        Surface(
+                            onClick = onOpenAccountSwitcher,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .height(34.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountCircle,
+                                    contentDescription = "Switch account",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = accountCount.toString(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    } else {
+                        IconButton(onClick = onOpenAccountSwitcher) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccountCircle,
+                                contentDescription = "Accounts",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }

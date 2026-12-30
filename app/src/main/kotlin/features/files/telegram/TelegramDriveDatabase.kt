@@ -1380,5 +1380,13 @@ class TelegramDriveDatabase(
     companion object {
         private const val DB_NAME = "emre_telegram_drive.db"
         private const val DB_VERSION = 6
+
+        fun dbNameForAccount(accountId: String): String {
+            if (accountId.isBlank() || accountId == TelegramAccountProfile.DEFAULT_ACCOUNT_ID) {
+                return DB_NAME
+            }
+            val safe = accountId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            return "emre_telegram_drive_${safe}.db"
+        }
     }
 }

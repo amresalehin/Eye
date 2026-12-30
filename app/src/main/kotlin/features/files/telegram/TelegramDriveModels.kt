@@ -390,6 +390,33 @@ enum class TelegramAuthStep {
     UNAVAILABLE
 }
 
+@Immutable
+data class TelegramAccountProfile(
+    val id: String,
+    val userId: Long = 0L,
+    val displayName: String = "",
+    val username: String? = null,
+    val phoneNumber: String? = null,
+    val isAuthorized: Boolean = false,
+    val addedAt: Long = System.currentTimeMillis()
+) {
+    val label: String
+        get() = displayName.takeIf { it.isNotBlank() }
+            ?: username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+            ?: phoneNumber?.takeIf { it.isNotBlank() }
+            ?: if (id == DEFAULT_ACCOUNT_ID) "Primary Account" else "Telegram Account"
+
+    val secondaryLabel: String?
+        get() = buildList {
+            username?.takeIf { it.isNotBlank() }?.let { add("@$it") }
+            phoneNumber?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.joinToString(" · ").takeIf { it.isNotBlank() }
+
+    companion object {
+        const val DEFAULT_ACCOUNT_ID = "default"
+    }
+}
+
 data class TelegramChatMemberInfo(
     val userId: Long,
     val displayName: String,

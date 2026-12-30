@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import org.drinkless.tdlib.Client
 import org.drinkless.tdlib.TdApi
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Abstraction over TDLib [Client] so unit tests and unsupported-ABI builds fail gracefully.
@@ -21,6 +22,10 @@ interface TelegramGateway {
         function: TdApi.Function<out TdApi.Object>,
         resultHandler: (TdApi.Object) -> Unit = {}
     )
+
+    fun close() {}
+
+    fun recreateClient() {}
 }
 
 class TdlibTelegramGateway : TelegramGateway {
@@ -28,6 +33,7 @@ class TdlibTelegramGateway : TelegramGateway {
     override val updates: Flow<TdApi.Object> = _updates.asSharedFlow()
     override val fileUpdates: Flow<TdApi.UpdateFile> = updates.filterIsInstance()
 
+    @Volatile
     private var client: Client? = null
     override var unavailableReason: String? = null
         private set
@@ -36,22 +42,44 @@ class TdlibTelegramGateway : TelegramGateway {
         get() = client != null
 
     init {
+        initClient()
+    }
+
+    @Synchronized
+    private fun initClient() {
         try {
-            System.loadLibrary("tdjni")
-            Client.execute(TdApi.SetLogVerbosityLevel(1))
+            if (nativeLoaded.compareAndSet(false, true)) {
+                System.loadLibrary("tdjni")
+                Client.execute(TdApi.SetLogVerbosityLevel(1))
+            }
             client = Client.create(
                 { update -> _updates.tryEmit(update) },
                 null,
                 null
             )
+            unavailableReason = null
             Log.d(TAG, "TDLib native library loaded and client initialized")
         } catch (e: UnsatisfiedLinkError) {
+            nativeLoaded.set(false)
             unavailableReason = "TDLib native library (libtdjni.so) is not available for this device ABI."
             Log.e(TAG, unavailableReason, e)
         } catch (e: Throwable) {
             unavailableReason = "Failed to initialize TDLib: ${e.message ?: e::class.java.simpleName}"
             Log.e(TAG, unavailableReason, e)
         }
+    }
+
+    @Synchronized
+    override fun close() {
+        val current = client
+        client = null
+        runCatching { current?.send(TdApi.Close()) {} }
+    }
+
+    @Synchronized
+    override fun recreateClient() {
+        close()
+        initClient()
     }
 
     override fun send(
@@ -68,5 +96,6 @@ class TdlibTelegramGateway : TelegramGateway {
 
     companion object {
         private const val TAG = "TdlibTelegramGateway"
+        private val nativeLoaded = AtomicBoolean(false)
     }
 }

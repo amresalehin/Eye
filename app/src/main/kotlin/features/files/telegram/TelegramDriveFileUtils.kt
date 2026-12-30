@@ -44,23 +44,42 @@ object TelegramDriveFileUtils {
     const val PREVIEW_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L // 24 hours
     const val ORPHAN_TEMP_MAX_AGE_MS = 30L * 60L * 1000L // 30 minutes
 
-    fun scopedTdlibDir(context: Context): File =
-        File(context.applicationContext.filesDir, "tdlib").apply { mkdirs() }
+    private fun sanitizeAccountDirKey(accountId: String): String =
+        accountId.replace(Regex("[^A-Za-z0-9_-]"), "_").ifBlank { TelegramAccountProfile.DEFAULT_ACCOUNT_ID }
 
-    fun scopedTdlibFilesDir(context: Context): File =
-        File(scopedTdlibDir(context), "files").apply { mkdirs() }
+    private fun isDefaultAccount(accountId: String): Boolean =
+        accountId.isBlank() || accountId == TelegramAccountProfile.DEFAULT_ACCOUNT_ID
 
-    fun scopedCacheDir(context: Context): File =
-        File(context.applicationContext.cacheDir, "telegram_drive").apply { mkdirs() }
+    fun scopedTdlibDir(context: Context, accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID): File =
+        if (isDefaultAccount(accountId)) {
+            File(context.applicationContext.filesDir, "tdlib").apply { mkdirs() }
+        } else {
+            File(File(context.applicationContext.filesDir, "tdlib_accounts"), sanitizeAccountDirKey(accountId)).apply { mkdirs() }
+        }
 
-    fun scopedStagingDir(context: Context): File =
-        File(scopedCacheDir(context), "staging").apply { mkdirs() }
+    fun scopedTdlibFilesDir(context: Context, accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID): File =
+        File(scopedTdlibDir(context, accountId), "files").apply { mkdirs() }
 
-    fun scopedUploadPartsDir(context: Context): File =
-        File(scopedCacheDir(context), "upload_parts").apply { mkdirs() }
+    fun scopedCacheDir(context: Context, accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID): File =
+        if (isDefaultAccount(accountId)) {
+            File(context.applicationContext.cacheDir, "telegram_drive").apply { mkdirs() }
+        } else {
+            File(File(context.applicationContext.cacheDir, "telegram_drive_accounts"), sanitizeAccountDirKey(accountId)).apply { mkdirs() }
+        }
 
-    fun scopedPreviewDir(context: Context): File =
-        File(scopedCacheDir(context), "preview").apply { mkdirs() }
+    fun scopedStagingDir(context: Context, accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID): File =
+        File(scopedCacheDir(context, accountId), "staging").apply { mkdirs() }
+
+    fun scopedUploadPartsDir(context: Context, accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID): File =
+        File(scopedCacheDir(context, accountId), "upload_parts").apply { mkdirs() }
+
+    fun scopedPreviewDir(context: Context, accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID): File =
+        File(scopedCacheDir(context, accountId), "preview").apply { mkdirs() }
+
+    fun deleteAccountStorage(context: Context, accountId: String) {
+        runCatching { scopedTdlibDir(context, accountId).deleteRecursively() }
+        runCatching { scopedCacheDir(context, accountId).deleteRecursively() }
+    }
 
     /**
      * Enforces an LRU + TTL cap on a scoped cache directory so decrypted previews and
@@ -124,7 +143,8 @@ object TelegramDriveFileUtils {
         context: Context,
         activePaths: Set<String> = emptySet(),
         maxAgeMs: Long = ORPHAN_TEMP_MAX_AGE_MS,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID
     ): Long {
         val canonicalActive = activePaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
         var reclaimed = 0L
@@ -150,9 +170,9 @@ object TelegramDriveFileUtils {
             }
         }
 
-        cleanDir(scopedStagingDir(context), onlyTempPrefixes = false)
-        cleanDir(scopedUploadPartsDir(context), onlyTempPrefixes = false)
-        cleanDir(scopedCacheDir(context), onlyTempPrefixes = true)
+        cleanDir(scopedStagingDir(context, accountId), onlyTempPrefixes = false)
+        cleanDir(scopedUploadPartsDir(context, accountId), onlyTempPrefixes = false)
+        cleanDir(scopedCacheDir(context, accountId), onlyTempPrefixes = true)
         return reclaimed
     }
 
@@ -164,13 +184,14 @@ object TelegramDriveFileUtils {
         context: Context,
         clearPreview: Boolean,
         clearStagingAndParts: Boolean,
-        activePaths: Set<String> = emptySet()
+        activePaths: Set<String> = emptySet(),
+        accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID
     ): Long {
         val canonicalActive = activePaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
         var reclaimed = 0L
         if (clearPreview) {
             reclaimed += pruneDirectoryByLru(
-                dir = scopedPreviewDir(context),
+                dir = scopedPreviewDir(context, accountId),
                 maxBytes = 0L,
                 maxAgeMs = 0L,
                 protectedPaths = canonicalActive
@@ -180,16 +201,21 @@ object TelegramDriveFileUtils {
             reclaimed += sweepOrphanTempFiles(
                 context = context,
                 activePaths = canonicalActive,
-                maxAgeMs = 0L
+                maxAgeMs = 0L,
+                accountId = accountId
             )
         }
         return reclaimed
     }
 
-    fun isPreviewCachePath(context: Context, path: String): Boolean {
+    fun isPreviewCachePath(
+        context: Context,
+        path: String,
+        accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID
+    ): Boolean {
         if (path.isBlank()) return false
-        val previewRoot = runCatching { scopedPreviewDir(context).canonicalPath }.getOrNull()
-        val tdlibRoot = runCatching { scopedTdlibDir(context).canonicalPath }.getOrNull()
+        val previewRoot = runCatching { scopedPreviewDir(context, accountId).canonicalPath }.getOrNull()
+        val tdlibRoot = runCatching { scopedTdlibDir(context, accountId).canonicalPath }.getOrNull()
         val target = runCatching { File(path).canonicalPath }.getOrNull() ?: return false
         return (previewRoot != null && target.startsWith(previewRoot)) ||
             (tdlibRoot != null && target.startsWith(tdlibRoot))

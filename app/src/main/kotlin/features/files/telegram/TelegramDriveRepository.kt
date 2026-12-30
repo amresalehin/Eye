@@ -55,7 +55,9 @@ class TelegramDriveRepository(
     val sessionVault: TelegramSessionVault,
     private val database: TelegramDriveDatabase,
     val transferRepository: TelegramTransferRepository,
-    val streamServer: TelegramStreamServer = TelegramStreamServer(gateway)
+    val streamServer: TelegramStreamServer = TelegramStreamServer(gateway),
+    val accountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID,
+    private val sharedApiStore: TelegramSecureStore = secureStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manifestLock = Any()
@@ -71,6 +73,12 @@ class TelegramDriveRepository(
             !secureStore.getBoolean(TelegramSecureStore.KEY_API_CLEARED, false)
         ) {
             return secureStore.getApiId() to secureStore.getApiHash()
+        }
+        if (sharedApiStore !== secureStore &&
+            sharedApiStore.isApiConfigured() &&
+            !sharedApiStore.getBoolean(TelegramSecureStore.KEY_API_CLEARED, false)
+        ) {
+            return sharedApiStore.getApiId() to sharedApiStore.getApiHash()
         }
         if (hasBuiltInApiCredentials) {
             return BuildConfig.TELEGRAM_API_ID to BuildConfig.TELEGRAM_API_HASH
@@ -163,7 +171,7 @@ class TelegramDriveRepository(
     private fun persistMiniThumbnail(key: String, data: ByteArray?): String? {
         if (data == null || data.isEmpty()) return null
         return runCatching {
-            val dir = TelegramDriveFileUtils.scopedPreviewDir(context)
+            val dir = TelegramDriveFileUtils.scopedPreviewDir(context, accountId)
             val file = File(dir, "mini_${key.replace(Regex("[^A-Za-z0-9_-]"), "_")}.jpg")
             if (!file.exists() || file.length() == 0L) {
                 file.writeBytes(data)
@@ -363,9 +371,9 @@ class TelegramDriveRepository(
             enforceStorageBudget(force = false)
         }
         scope.launch {
-            TelegramDriveFileUtils.sweepOrphanTempFiles(context, activeTransferPaths())
+            TelegramDriveFileUtils.sweepOrphanTempFiles(context, activeTransferPaths(), accountId = accountId)
             TelegramDriveFileUtils.pruneDirectoryByLru(
-                dir = TelegramDriveFileUtils.scopedPreviewDir(context),
+                dir = TelegramDriveFileUtils.scopedPreviewDir(context, accountId),
                 maxBytes = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_BYTES,
                 maxAgeMs = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_AGE_MS,
                 protectedPaths = activeTransferPaths()
@@ -442,14 +450,17 @@ class TelegramDriveRepository(
             }
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
                 _authStep.value = TelegramAuthStep.NEED_PHONE_NUMBER
             }
             is TdApi.AuthorizationStateWaitCode -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
                 _authStep.value = TelegramAuthStep.NEED_AUTH_CODE
             }
             is TdApi.AuthorizationStateWaitPassword -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, false)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, false)
                 _authStep.value = TelegramAuthStep.NEED_PASSWORD
             }
             is TdApi.AuthorizationStateWaitRegistration -> {
@@ -457,8 +468,10 @@ class TelegramDriveRepository(
             }
             is TdApi.AuthorizationStateReady -> {
                 secureStore.saveBoolean(KEY_WAS_AUTHORIZED, true)
+                TelegramDriveGraph.markAccountAuthorizedState(context, accountId, true)
                 _authError.value = null
                 _authStep.value = TelegramAuthStep.READY
+                refreshAccountProfileMetadata()
                 applyCacheSettings()
                 fetchFiles()
                 refreshTelegramChats()
@@ -482,8 +495,8 @@ class TelegramDriveRepository(
         }.getOrDefault("1.0")
         val params = TdApi.SetTdlibParameters(
             false,
-            TelegramDriveFileUtils.scopedTdlibDir(context).absolutePath,
-            TelegramDriveFileUtils.scopedTdlibFilesDir(context).absolutePath,
+            TelegramDriveFileUtils.scopedTdlibDir(context, accountId).absolutePath,
+            TelegramDriveFileUtils.scopedTdlibFilesDir(context, accountId).absolutePath,
             ByteArray(0),
             true,
             true,
@@ -566,10 +579,34 @@ class TelegramDriveRepository(
         secureStore.clearApiCredentials()
         sessionVault.lock()
         runCatching {
-            TelegramDriveFileUtils.clearScopedTempCache(context, clearPreview = true, clearStagingAndParts = true)
+            TelegramDriveFileUtils.clearScopedTempCache(context, clearPreview = true, clearStagingAndParts = true, accountId = accountId)
         }
         _authStep.value = TelegramAuthStep.NEED_API_CREDENTIALS
         gateway.send(TdApi.LogOut())
+    }
+
+    private fun refreshAccountProfileMetadata() {
+        if (!gateway.isAvailable) return
+        gateway.send(TdApi.GetMe()) { result ->
+            if (result is TdApi.User) {
+                val displayName = listOf(result.firstName, result.lastName)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                val username = result.usernames?.activeUsernames?.firstOrNull()
+                val phone = result.phoneNumber.takeIf { it.isNotBlank() }?.let {
+                    if (it.startsWith("+")) it else "+$it"
+                }
+                TelegramDriveGraph.updateAccountProfile(
+                    context = context,
+                    accountId = accountId,
+                    userId = result.id,
+                    displayName = displayName,
+                    username = username,
+                    phoneNumber = phone,
+                    isAuthorized = true
+                )
+            }
+        }
     }
 
     fun logout() {
@@ -578,13 +615,15 @@ class TelegramDriveRepository(
         savedMessagesChatId = 0L
         _savedMessagesChatIdFlow.value = 0L
         runCatching {
-            TelegramDriveFileUtils.clearScopedTempCache(context, clearPreview = true, clearStagingAndParts = true)
+            TelegramDriveFileUtils.clearScopedTempCache(
+                context,
+                clearPreview = true,
+                clearStagingAndParts = true,
+                accountId = accountId
+            )
         }
-        gateway.send(TdApi.LogOut()) { result ->
-            if (result is TdApi.Error) _authError.value = result.message
-            gateway.send(TdApi.GetAuthorizationState()) { state ->
-                if (state is TdApi.AuthorizationState) handleAuthState(state)
-            }
+        gateway.send(TdApi.LogOut()) { _ ->
+            TelegramDriveGraph.removeAccount(context, accountId)
         }
     }
 
@@ -1948,7 +1987,7 @@ class TelegramDriveRepository(
                 )
                 try {
                     val parts = TelegramDriveFileUtils.splitFile(
-                        outputDir = TelegramDriveFileUtils.scopedUploadPartsDir(context),
+                        outputDir = TelegramDriveFileUtils.scopedUploadPartsDir(context, accountId),
                         sourceFile = sourceFile
                     ) { progress ->
                         transferRepository.updateTransferManual(
@@ -2111,7 +2150,7 @@ class TelegramDriveRepository(
             }
             if (compressAsZip) {
                 val zipName = "${rootDir.name}.zip"
-                val stagingZip = File(TelegramDriveFileUtils.scopedStagingDir(context), "stage_${System.nanoTime()}_$zipName")
+                val stagingZip = File(TelegramDriveFileUtils.scopedStagingDir(context, accountId), "stage_${System.nanoTime()}_$zipName")
                 onStatus("Compressing ${allFiles.size} files...")
                 try {
                     val entries = allFiles.map { f ->
@@ -2173,7 +2212,7 @@ class TelegramDriveRepository(
         if (stagedFiles.isEmpty()) return
         scope.launch {
             val cleanName = if (archiveName.endsWith(".zip", ignoreCase = true)) archiveName else "$archiveName.zip"
-            val stagingZip = File(TelegramDriveFileUtils.scopedStagingDir(context), "stage_${System.nanoTime()}_$cleanName")
+            val stagingZip = File(TelegramDriveFileUtils.scopedStagingDir(context, accountId), "stage_${System.nanoTime()}_$cleanName")
             try {
                 onStatus("Packing ${stagedFiles.size} files into $cleanName...")
                 TelegramDriveFileUtils.createZipArchive(stagedFiles, stagingZip)
@@ -2289,7 +2328,7 @@ class TelegramDriveRepository(
                     try {
                         val src = File(filePath)
                         tempEncFile = File(
-                            TelegramDriveFileUtils.scopedStagingDir(context),
+                            TelegramDriveFileUtils.scopedStagingDir(context, accountId),
                             "enc_${System.nanoTime()}_${src.name}"
                         )
                         TelegramFileEncryptor.encryptFile(src, tempEncFile, password) { progress ->
@@ -2737,7 +2776,7 @@ class TelegramDriveRepository(
         scope.launch {
             val safeName = file.name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
             val mergedTarget = File(
-                TelegramDriveFileUtils.scopedPreviewDir(context),
+                TelegramDriveFileUtils.scopedPreviewDir(context, accountId),
                 "split_${groupId}_$safeName"
             )
             if (mergedTarget.exists() && mergedTarget.length() > 0L) {
@@ -2807,7 +2846,7 @@ class TelegramDriveRepository(
                 TelegramDriveFileUtils.assembleSplitParts(
                     partFiles = downloadedParts,
                     targetFile = mergedTarget,
-                    tempDir = TelegramDriveFileUtils.scopedUploadPartsDir(context),
+                    tempDir = TelegramDriveFileUtils.scopedUploadPartsDir(context, accountId),
                     isEncrypted = file.isEncrypted,
                     password = password
                 ) { mergeProgress ->
@@ -2825,7 +2864,7 @@ class TelegramDriveRepository(
                     if (partFileId > 0) gateway.send(TdApi.DeleteFile(partFileId))
                 }
                 TelegramDriveFileUtils.pruneDirectoryByLru(
-                    dir = TelegramDriveFileUtils.scopedPreviewDir(context),
+                    dir = TelegramDriveFileUtils.scopedPreviewDir(context, accountId),
                     maxBytes = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_BYTES,
                     maxAgeMs = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_AGE_MS,
                     protectedPaths = setOf(mergedTarget.absolutePath) + activeTransferPaths()
@@ -2932,13 +2971,13 @@ class TelegramDriveRepository(
                 return@launch
             }
             val decryptedOut = File(
-                TelegramDriveFileUtils.scopedPreviewDir(context),
+                TelegramDriveFileUtils.scopedPreviewDir(context, accountId),
                 "${file.id}_${file.name}"
             )
             runCatching {
                 TelegramFileEncryptor.decryptFile(downloadedFile, decryptedOut, password)
                 TelegramDriveFileUtils.pruneDirectoryByLru(
-                    dir = TelegramDriveFileUtils.scopedPreviewDir(context),
+                    dir = TelegramDriveFileUtils.scopedPreviewDir(context, accountId),
                     maxBytes = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_BYTES,
                     maxAgeMs = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_AGE_MS,
                     protectedPaths = setOf(decryptedOut.absolutePath) + activeTransferPaths()
@@ -3013,7 +3052,7 @@ class TelegramDriveRepository(
                     val res = transferRepository.saveToPublicDownloads(readyFile, file.name)
                     if (res.isSuccess) {
                         // Evict temporary preview/merged copy and TDLib duplicate once saved to public Downloads
-                        val previewRoot = runCatching { TelegramDriveFileUtils.scopedPreviewDir(context).canonicalPath }.getOrNull()
+                        val previewRoot = runCatching { TelegramDriveFileUtils.scopedPreviewDir(context, accountId).canonicalPath }.getOrNull()
                         val readyCanon = runCatching { readyFile.canonicalPath }.getOrNull()
                         if (previewRoot != null && readyCanon != null && readyCanon.startsWith(previewRoot)) {
                             runCatching { readyFile.delete() }
@@ -3514,7 +3553,7 @@ class TelegramDriveRepository(
             if (totalLimit == 0L) {
                 gateway.send(TdApi.SetOption("storage_max_files_size", TdApi.OptionValueInteger(0)))
             } else {
-                val localTemp = TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context))
+                val localTemp = TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context, accountId))
                 val tdlibLimit = (totalLimit - localTemp).coerceAtLeast(50L * 1024L * 1024L)
                 gateway.send(TdApi.SetOption("storage_max_files_size", TdApi.OptionValueInteger(tdlibLimit)))
             }
@@ -3543,9 +3582,9 @@ class TelegramDriveRepository(
         lastStorageSweepMs.set(now)
         scope.launch {
             val active = activeTransferPaths()
-            TelegramDriveFileUtils.sweepOrphanTempFiles(context, active)
+            TelegramDriveFileUtils.sweepOrphanTempFiles(context, active, accountId = accountId)
             TelegramDriveFileUtils.pruneDirectoryByLru(
-                dir = TelegramDriveFileUtils.scopedPreviewDir(context),
+                dir = TelegramDriveFileUtils.scopedPreviewDir(context, accountId),
                 maxBytes = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_BYTES,
                 maxAgeMs = TelegramDriveFileUtils.PREVIEW_CACHE_MAX_AGE_MS,
                 protectedPaths = active
@@ -3557,7 +3596,7 @@ class TelegramDriveRepository(
             if (gateway.isAvailable && totalLimit > 0L) {
                 val used = calculateScopedStorageBytes()
                 if (used > totalLimit) {
-                    val localTemp = TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context))
+                    val localTemp = TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context, accountId))
                     val targetTdlib = (totalLimit - localTemp).coerceAtLeast(50L * 1024L * 1024L)
                     gateway.send(
                         TdApi.OptimizeStorage(
@@ -3624,7 +3663,8 @@ class TelegramDriveRepository(
                     context = context,
                     clearPreview = clearMedia || clearThumbnails,
                     clearStagingAndParts = clearMedia || clearThumbnails,
-                    activePaths = activeTransferPaths()
+                    activePaths = activeTransferPaths(),
+                    accountId = accountId
                 )
             }
             when {
@@ -3655,8 +3695,8 @@ class TelegramDriveRepository(
     }
 
     private fun calculateScopedStorageBytes(): Long {
-        return TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedTdlibDir(context)) +
-            TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context))
+        return TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedTdlibDir(context, accountId)) +
+            TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context, accountId))
     }
 
     private fun mapScopedStatistics(stats: TdApi.StorageStatistics): TelegramCacheStats {
@@ -3670,7 +3710,7 @@ class TelegramDriveRepository(
                 }
             }
         }
-        val scopedTemp = TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context))
+        val scopedTemp = TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context, accountId))
         val totalScoped = calculateScopedStorageBytes()
         val dbAndIndex = (totalScoped - (mediaAndFiles + thumbnails + scopedTemp)).coerceAtLeast(0L)
         return TelegramCacheStats(

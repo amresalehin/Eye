@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Fingerprint
@@ -61,6 +63,10 @@ import java.util.Locale
 @Composable
 internal fun TelegramDriveSettingsTab(
     repository: TelegramDriveRepository,
+    accounts: List<TelegramAccountProfile> = emptyList(),
+    activeAccountId: String = TelegramAccountProfile.DEFAULT_ACCOUNT_ID,
+    onSwitchAccount: (String) -> Unit = {},
+    onAddAccount: () -> Unit = {},
     onExportManifest: () -> Unit,
     onImportManifest: () -> Unit,
     onPickBackupFolder: () -> Unit,
@@ -559,10 +565,83 @@ internal fun TelegramDriveSettingsTab(
             }
         }
 
-        // ---- Account Card ----
+        // ---- Accounts Card ----
         item {
-            SettingsSectionCard(title = "Account") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsSectionCard(title = "Accounts") {
+                if (accounts.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        accounts.forEach { account ->
+                            val isActive = account.id == activeAccountId
+                            Surface(
+                                onClick = {
+                                    if (!isActive) onSwitchAccount(account.id)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.inverseSurface
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = if (isActive) {
+                                    MaterialTheme.colorScheme.inverseOnSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AccountCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = account.label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                        val subtitle = account.secondaryLabel
+                                            ?: if (account.isAuthorized) "Signed in" else "Pending sign-in"
+                                        Text(
+                                            text = subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isActive) {
+                                                MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.78f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1
+                                        )
+                                    }
+                                    if (isActive) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Active",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MonochromePill(
+                        label = "Add Account",
+                        selected = true,
+                        onClick = onAddAccount
+                    )
                     MonochromePill(
                         label = "Sign Out",
                         selected = false,

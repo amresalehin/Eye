@@ -49,6 +49,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.Archive
@@ -66,6 +67,9 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -165,8 +169,45 @@ internal fun TelegramDriveScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val activeAccountId by remember(context) { TelegramDriveGraph.activeAccountIdFlow(context) }.collectAsState()
+    val accounts by remember(context) { TelegramDriveGraph.accountsFlow(context) }.collectAsState()
+    val graphEpoch by remember(context) { TelegramDriveGraph.graphEpochFlow(context) }.collectAsState()
+    key(activeAccountId, graphEpoch) {
+        TelegramDriveAccountScreen(
+            activeAccountId = activeAccountId,
+            accounts = accounts,
+            isVisible = isVisible,
+            explorerTabCount = explorerTabCount,
+            onOpenExplorerTabs = onOpenExplorerTabs,
+            localClipboard = localClipboard,
+            onClearLocalClipboard = onClearLocalClipboard,
+            onOpenMediaInViewer = onOpenMediaInViewer,
+            onOpenFileInViewer = onOpenFileInViewer,
+            onMessage = onMessage,
+            onBack = onBack
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TelegramDriveAccountScreen(
+    activeAccountId: String,
+    accounts: List<TelegramAccountProfile>,
+    isVisible: Boolean = true,
+    explorerTabCount: Int? = null,
+    onOpenExplorerTabs: (() -> Unit)? = null,
+    localClipboard: FileClipboard? = null,
+    onClearLocalClipboard: (() -> Unit)? = null,
+    onOpenMediaInViewer: (MediaItem, List<MediaItem>) -> Unit,
+    onOpenFileInViewer: (FileEntry, FileViewerMode) -> Unit,
+    onMessage: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val graph = remember(context) { TelegramDriveGraph.get(context) }
+    val graph = remember(context, activeAccountId) { TelegramDriveGraph.getForAccount(context, activeAccountId) }
+    var showAccountSwitcherSheet by remember { mutableStateOf(false) }
     val repository = graph.driveRepository
     val transferRepo = graph.transferRepository
 
@@ -775,6 +816,7 @@ internal fun TelegramDriveScreen(
                     .statusBarsPadding()
                     .padding(top = 72.dp)
             ) {
+                val hasOtherAccount = accounts.size > 1 && accounts.any { it.id != activeAccountId }
                 TelegramDriveAuthView(
                     step = authStep,
                     error = authError,
@@ -784,6 +826,10 @@ internal fun TelegramDriveScreen(
                     onSubmitPassword = { repository.submitTwoFactorPassword(it) },
                     onResetApi = { repository.clearApiCredentials() },
                     showResetApi = !repository.hasBuiltInApiCredentials,
+                    canCancelAddAccount = hasOtherAccount,
+                    onCancelAddAccount = if (hasOtherAccount) {
+                        { TelegramDriveGraph.cancelAddAccount(context, activeAccountId) }
+                    } else null,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1434,6 +1480,14 @@ internal fun TelegramDriveScreen(
                     TelegramDriveTab.SETTINGS -> {
                         TelegramDriveSettingsTab(
                             repository = repository,
+                            accounts = accounts,
+                            activeAccountId = activeAccountId,
+                            onSwitchAccount = { targetId ->
+                                TelegramDriveGraph.switchAccount(context, targetId)
+                            },
+                            onAddAccount = {
+                                TelegramDriveGraph.startAddAccount(context)
+                            },
                             onExportManifest = { exportManifestLauncher.launch("emre-telegram-manifest.json") },
                             onImportManifest = { importManifestLauncher.launch(arrayOf("application/json", "*/*")) },
                             onPickBackupFolder = { backupFolderLauncher.launch(null) },
@@ -1518,6 +1572,10 @@ internal fun TelegramDriveScreen(
             } else null,
             explorerTabCount = explorerTabCount,
             onOpenExplorerTabs = onOpenExplorerTabs,
+            accountCount = accounts.size,
+            onOpenAccountSwitcher = if (authStep == TelegramAuthStep.READY || accounts.size > 1) {
+                { showAccountSwitcherSheet = true }
+            } else null,
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
@@ -2063,6 +2121,103 @@ internal fun TelegramDriveScreen(
                 copyTargets = null
             }
         )
+    }
+
+    if (showAccountSwitcherSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAccountSwitcherSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Telegram Accounts",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                accounts.forEach { account ->
+                    val isActive = account.id == activeAccountId
+                    Surface(
+                        onClick = {
+                            showAccountSwitcherSheet = false
+                            if (!isActive) {
+                                TelegramDriveGraph.switchAccount(context, account.id)
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.inverseSurface
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = if (isActive) {
+                            MaterialTheme.colorScheme.inverseOnSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccountCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = account.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                                val subtitle = account.secondaryLabel
+                                    ?: if (account.isAuthorized) "Signed in" else "Sign-in incomplete"
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.78f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                            if (isActive) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = "Active",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                TelegramPrimaryPillButton(
+                    label = "Add Account",
+                    onClick = {
+                        showAccountSwitcherSheet = false
+                        TelegramDriveGraph.startAddAccount(context)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+        }
     }
 }
 

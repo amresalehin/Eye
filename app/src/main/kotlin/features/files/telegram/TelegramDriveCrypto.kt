@@ -37,9 +37,12 @@ import javax.crypto.spec.SecretKeySpec
  * Eliminates alpha androidx.security-crypto / Tink dependencies while keeping
  * API credentials and master password material encrypted at rest.
  */
-class TelegramSecureStore(context: Context) {
+class TelegramSecureStore(
+    context: Context,
+    prefsName: String = PREFS_NAME
+) {
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
     private fun getOrCreateKey(): SecretKey? = runCatching {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -167,8 +170,20 @@ class TelegramSecureStore(context: Context) {
 
     fun getDownloadUri(): String? = getString(KEY_DOWNLOAD_URI)?.takeIf { it.isNotBlank() }
 
+    fun clearAll() {
+        prefs.edit().clear().apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "emre_telegram_drive_secure_v1"
+
+        fun prefsNameForAccount(accountId: String): String {
+            if (accountId.isBlank() || accountId == TelegramAccountProfile.DEFAULT_ACCOUNT_ID) {
+                return PREFS_NAME
+            }
+            val safe = accountId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            return "emre_telegram_drive_secure_${safe}_v1"
+        }
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "emre_telegram_drive_master_key"
         private const val AES_GCM = "AES/GCM/NoPadding"

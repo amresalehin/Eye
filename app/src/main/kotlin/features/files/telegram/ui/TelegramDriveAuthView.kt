@@ -51,6 +51,8 @@ internal fun TelegramDriveAuthView(
     onSubmitPassword: (String) -> Unit,
     onResetApi: () -> Unit,
     showResetApi: Boolean = true,
+    canCancelAddAccount: Boolean = false,
+    onCancelAddAccount: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var apiIdText by remember { mutableStateOf("") }
@@ -84,7 +86,7 @@ internal fun TelegramDriveAuthView(
         Spacer(Modifier.height(16.dp))
 
         Text(
-            text = "Telegram Drive",
+            text = if (canCancelAddAccount) "Add Telegram Account" else "Telegram Drive",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
@@ -256,6 +258,11 @@ internal fun TelegramDriveAuthView(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                if (canCancelAddAccount && onCancelAddAccount != null) {
+                    TextButton(onClick = onCancelAddAccount) {
+                        Text("Cancel")
+                    }
                 }
             }
         }

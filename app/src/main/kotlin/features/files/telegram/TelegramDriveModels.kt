@@ -230,6 +230,50 @@ data class TelegramChatSyncState(
     val lastSyncedAt: Long = 0L
 )
 
+@Immutable
+data class TelegramTransferSpeed(
+    val bytesPerSec: Long = 0L,
+    val etaSeconds: Long = -1L
+)
+
+enum class TelegramChatSyncMode(val key: String, val label: String) {
+    ALL("all", "All files"),
+    MEDIA_ONLY("media", "Media only"),
+    AUTO_OFFLINE("offline", "Auto offline");
+
+    fun next(): TelegramChatSyncMode = when (this) {
+        ALL -> MEDIA_ONLY
+        MEDIA_ONLY -> AUTO_OFFLINE
+        AUTO_OFFLINE -> ALL
+    }
+
+    companion object {
+        fun fromKey(key: String?): TelegramChatSyncMode =
+            entries.firstOrNull { it.key == key } ?: ALL
+    }
+}
+
+/**
+ * Lightweight bridge allowing Emre's ViewerScreen to invoke Telegram cloud actions
+ * (Save to Downloads, Keep offline, Star, Share, Delete) for the currently viewed Telegram media
+ * without altering ViewerScreen's existing navigation signature.
+ */
+object TelegramViewerCloudBridge {
+    data class Actions(
+        val filesById: Map<Long, TelegramDriveItem.File>,
+        val onSaveToDownloads: (TelegramDriveItem.File) -> Unit,
+        val onToggleOfflinePin: (TelegramDriveItem.File) -> Unit,
+        val onToggleStar: (TelegramDriveItem.File) -> Unit,
+        val onShare: (TelegramDriveItem.File) -> Unit,
+        val onDelete: (TelegramDriveItem.File) -> Unit
+    )
+
+    @Volatile
+    var currentActions: Actions? = null
+
+    fun resolveFile(mediaId: Long): TelegramDriveItem.File? = currentActions?.filesById?.get(mediaId)
+}
+
 data class TelegramDriveManifest(
     val version: Int = 1,
     val updatedAt: Long = System.currentTimeMillis() / 1000L,

@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -596,6 +597,7 @@ class TelegramDriveRepository(
                 }
                 mapped
             }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.IO)
     }
 
@@ -611,7 +613,7 @@ class TelegramDriveRepository(
         database.observeHomeSummary().conflate().map { summary ->
             cachedHomeSummary = summary
             summary
-        }.flowOn(Dispatchers.IO)
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun getFolderStatsSnapshot(): Map<String, TelegramFolderStats> = cachedFolderStats ?: emptyMap()
 
@@ -620,21 +622,21 @@ class TelegramDriveRepository(
             val mapped = list.mapNotNull { it.toDomain() as? TelegramDriveItem.File }
             cachedAllFiles = mapped
             mapped
-        }.flowOn(Dispatchers.IO)
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeAllFolders(): Flow<List<TelegramDriveItem.Folder>> =
         database.observeAllFolders().conflate().map { list ->
             val mapped = list.mapNotNull { it.toDomain() as? TelegramDriveItem.Folder }
             cachedAllFolders = mapped
             mapped
-        }.flowOn(Dispatchers.IO)
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeStarredItems(): Flow<List<TelegramDriveItem>> =
         database.observeStarredItems().conflate().map { list ->
             val mapped = list.map { it.toDomain() }
             cachedStarredItems = mapped
             mapped
-        }.flowOn(Dispatchers.IO)
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeCloudFileTypeStats(): Flow<List<CloudFileTypeStat>> =
         database.observeCloudFileTypeStats().conflate()
@@ -658,7 +660,7 @@ class TelegramDriveRepository(
         database.observeFolderStats().conflate().map { stats ->
             cachedFolderStats = stats
             stats
-        }.flowOn(Dispatchers.IO)
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeRecentFiles(limit: Int = 60): Flow<List<TelegramDriveItem.File>> =
         database.observeRecentFiles(limit).map { list ->
@@ -787,6 +789,7 @@ class TelegramDriveRepository(
         }
         syncVirtualFoldersToDb()
         secureIdsToLoad.forEach { loadAllDriveItems(it) }
+        triggerPinnedChatsBackgroundWarmup()
     }
 
     private fun saveCloudManifest() {
@@ -1094,8 +1097,11 @@ class TelegramDriveRepository(
                     .thenByDescending { it.isLinked }
                     .thenBy { it.title.lowercase() }
             )
-            _telegramChats.value = sorted
-            onResult(sorted)
+            // Never wipe already-loaded chats on a transient empty TDLib refresh response
+            if (sorted.isNotEmpty() || _telegramChats.value.isEmpty()) {
+                _telegramChats.value = sorted
+            }
+            onResult(if (sorted.isNotEmpty()) sorted else _telegramChats.value)
         }
     }
 
@@ -1273,6 +1279,47 @@ class TelegramDriveRepository(
         sessionVault.lock()
     }
 
+    fun getChatSyncMode(chatId: Long): TelegramChatSyncMode {
+        val raw = secureStore.getString("tg_chat_sync_mode_$chatId", TelegramChatSyncMode.ALL.key)
+        return TelegramChatSyncMode.fromKey(raw)
+    }
+
+    fun setChatSyncMode(chatId: Long, mode: TelegramChatSyncMode) {
+        secureStore.saveString("tg_chat_sync_mode_$chatId", mode.key)
+    }
+
+    private fun isOnUnmeteredWifi(): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            ?: return@runCatching false
+        val network = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
+
+    private val lastPinnedWarmupMs = AtomicLong(0L)
+
+    /**
+     * Low-priority Wi-Fi delta warmup for pinned chats so Home Category tiles & global search
+     * stay fresh even before opening each pinned chat manually.
+     */
+    fun triggerPinnedChatsBackgroundWarmup() {
+        if (!gateway.isAvailable) return
+        val now = System.currentTimeMillis()
+        if (now - lastPinnedWarmupMs.get() < 10L * 60L * 1000L) return
+        if (!isOnUnmeteredWifi()) return
+        lastPinnedWarmupMs.set(now)
+        scope.launch {
+            kotlinx.coroutines.delay(2500L)
+            val pinnedIds = synchronized(manifestLock) { currentManifest.pinnedChatIds.toList() }
+            for (chatId in pinnedIds) {
+                val state = database.getChatSyncState(chatId)
+                if (state != null && (now - state.lastSyncedAt) < 10L * 60L * 1000L) continue
+                loadAllDriveItems(chatId, forceFullSync = false)
+                kotlinx.coroutines.delay(400L)
+            }
+        }
+    }
+
     private fun loadAllDriveItems(
         chatId: Long,
         forceFullSync: Boolean = false,
@@ -1397,6 +1444,7 @@ class TelegramDriveRepository(
 
     private fun mapMessageToEntity(chatId: Long, message: TdApi.Message): TelegramDriveEntity? {
         val isSecureFolder = isChatSecure(chatId)
+        val syncMode = getChatSyncMode(chatId)
         val autoThumb = _thumbnailAutoDownload.value
         val content = message.content
 
@@ -1405,7 +1453,7 @@ class TelegramDriveRepository(
             return null
         }
 
-        return when (content) {
+        val entity = when (content) {
             is TdApi.MessageDocument -> {
                 val caption = content.caption.text
                 val isEncrypted = caption.contains("[ENC]") || isSecureFolder
@@ -1610,6 +1658,19 @@ class TelegramDriveRepository(
                 isEncrypted = isSecureFolder
             )
             else -> null
+        } ?: return null
+
+        if (syncMode == TelegramChatSyncMode.MEDIA_ONLY && !entity.isFolder) {
+            val isMedia = entity.mimeType.startsWith("image/", ignoreCase = true) ||
+                entity.mimeType.startsWith("video/", ignoreCase = true) ||
+                entity.mimeType.startsWith("audio/", ignoreCase = true)
+            if (!isMedia) return null
+        }
+
+        return if (syncMode == TelegramChatSyncMode.AUTO_OFFLINE && !entity.isFolder) {
+            entity.copy(isPinnedOffline = true)
+        } else {
+            entity
         }
     }
 
@@ -1826,32 +1887,84 @@ class TelegramDriveRepository(
                     }
                     transferRepository.removeTransfer(prepId)
 
-                    val groupId = TelegramDriveFileUtils.generateSplitGroupId()
-                    val partMessageIds = mutableListOf<Long>()
-                    parts.forEachIndexed { index, part ->
-                        val caption = "[TD_SPLIT|ID:$groupId|PART:$index/${parts.size}|NAME:$originalFileName]$vfTag"
-                        uploadSinglePart(
-                            filePath = part.absolutePath,
-                            originalFileName = originalFileName,
-                            targetChatId = targetChatId,
-                            caption = caption,
-                            virtualFolderId = virtualFolderId,
-                            deleteSourceAfter = true,
-                            onError = onError
-                        ) { msgId ->
-                            if (msgId != 0L) synchronized(partMessageIds) { partMessageIds.add(msgId) }
-                            if (index == parts.lastIndex) {
-                                sendSplitMasterMetadata(
-                                    groupId = groupId,
-                                    name = originalFileName,
-                                    size = sourceFile.length(),
-                                    mime = TelegramDriveFileUtils.getMimeType(originalFileName),
-                                    parts = parts.size,
-                                    vfId = virtualFolderId,
-                                    encrypted = isChatSecure(targetChatId) || (virtualFolderId != null && isVirtualFolderSecure(virtualFolderId)),
-                                    ids = synchronized(partMessageIds) { partMessageIds.toList() }
-                                )
-                                onComplete?.invoke(true)
+                    val quickHash = TelegramDriveFileUtils.computeQuickFileHash(sourceFile)
+                    val ckptKey = "tg_split_ckpt_${targetChatId}_$quickHash"
+                    val savedCkpt = secureStore.getString(ckptKey, null)
+                    val ckptParts = savedCkpt?.split("|").orEmpty()
+                    val groupId = ckptParts.firstOrNull()?.takeIf { it.isNotBlank() }
+                        ?: TelegramDriveFileUtils.generateSplitGroupId()
+                    val completedPartMap = linkedMapOf<Int, Long>()
+                    ckptParts.drop(1).forEach { entry ->
+                        val kv = entry.split(":")
+                        if (kv.size == 2) {
+                            val pIdx = kv[0].toIntOrNull()
+                            val mId = kv[1].toLongOrNull()
+                            if (pIdx != null && mId != null && mId > 0L) completedPartMap[pIdx] = mId
+                        }
+                    }
+                    fun persistCheckpoint() {
+                        val encoded = buildString {
+                            append(groupId)
+                            synchronized(completedPartMap) {
+                                completedPartMap.entries.sortedBy { it.key }.forEach { (k, v) ->
+                                    append("|").append(k).append(":").append(v)
+                                }
+                            }
+                        }
+                        secureStore.saveString(ckptKey, encoded)
+                    }
+                    val remainingParts = parts.withIndex().filter { (idx, _) -> !completedPartMap.containsKey(idx) }
+                    if (remainingParts.isEmpty()) {
+                        parts.forEach { runCatching { it.delete() } }
+                        sendSplitMasterMetadata(
+                            groupId = groupId,
+                            name = originalFileName,
+                            size = sourceFile.length(),
+                            mime = TelegramDriveFileUtils.getMimeType(originalFileName),
+                            parts = parts.size,
+                            vfId = virtualFolderId,
+                            encrypted = isChatSecure(targetChatId) || (virtualFolderId != null && isVirtualFolderSecure(virtualFolderId)),
+                            ids = completedPartMap.entries.sortedBy { it.key }.map { it.value }
+                        )
+                        secureStore.saveString(ckptKey, "")
+                        onComplete?.invoke(true)
+                    } else {
+                        remainingParts.forEachIndexed { remPos, (index, part) ->
+                            val caption = "[TD_SPLIT|ID:$groupId|PART:$index/${parts.size}|NAME:$originalFileName]$vfTag"
+                            uploadSinglePart(
+                                filePath = part.absolutePath,
+                                originalFileName = originalFileName,
+                                targetChatId = targetChatId,
+                                caption = caption,
+                                virtualFolderId = virtualFolderId,
+                                deleteSourceAfter = true,
+                                onError = onError
+                            ) { msgId ->
+                                if (msgId != 0L) {
+                                    synchronized(completedPartMap) { completedPartMap[index] = msgId }
+                                    persistCheckpoint()
+                                }
+                                if (remPos == remainingParts.lastIndex) {
+                                    val allIds = synchronized(completedPartMap) {
+                                        completedPartMap.entries.sortedBy { it.key }.map { it.value }
+                                    }
+                                    if (allIds.size == parts.size) {
+                                        sendSplitMasterMetadata(
+                                            groupId = groupId,
+                                            name = originalFileName,
+                                            size = sourceFile.length(),
+                                            mime = TelegramDriveFileUtils.getMimeType(originalFileName),
+                                            parts = parts.size,
+                                            vfId = virtualFolderId,
+                                            encrypted = isChatSecure(targetChatId) || (virtualFolderId != null && isVirtualFolderSecure(virtualFolderId)),
+                                            ids = allIds
+                                        )
+                                        secureStore.saveString(ckptKey, "")
+                                        onComplete?.invoke(true)
+                                    } else {
+                                        onComplete?.invoke(false)
+                                    }
+                                }
                             }
                         }
                     }
@@ -2264,8 +2377,41 @@ class TelegramDriveRepository(
         onError: (String) -> Unit = {},
         onReady: (String) -> Unit
     ) {
-        if (file.isEncrypted || file.isSplit) {
-            onError("Encrypted or multi-part files must be downloaded before playback.")
+        if (file.isEncrypted) {
+            onError("Encrypted Vault files must be decrypted locally before playback.")
+            return
+        }
+        val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
+        if (file.isSplit && !file.splitGroupId.isNullOrEmpty()) {
+            clearPendingThumbnails()
+            scope.launch {
+                val parts = database.getSplitPartsSync(file.splitGroupId)
+                    .sortedBy { it.partIndex }
+                    .filter { it.telegramFileId > 0 && it.size > 0L }
+                if (parts.isEmpty()) {
+                    onError("Split file parts unavailable for streaming.")
+                    return@launch
+                }
+                var offset = 0L
+                val ranges = parts.map { part ->
+                    TelegramStreamServer.StreamSource.SplitPartRange(
+                        fileId = part.telegramFileId,
+                        startOffset = offset,
+                        length = part.size
+                    ).also { offset += part.size }
+                }
+                val totalSplitSize = offset.coerceAtLeast(file.size)
+                val firstPartId = parts.first().telegramFileId
+                streamServer.cancelOtherStreams(firstPartId)
+                val streamUrl = streamServer.registerSplitTdlibStream(
+                    parts = ranges,
+                    totalSize = totalSplitSize,
+                    mimeType = effectiveMime,
+                    fileName = file.name
+                )
+                gateway.send(TdApi.DownloadFile(firstPartId, 32, 0L, minOf(8L * 1024L * 1024L, parts.first().size), false))
+                onReady(streamUrl)
+            }
             return
         }
         val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }

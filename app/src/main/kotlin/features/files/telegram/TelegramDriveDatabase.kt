@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
@@ -200,38 +201,38 @@ class TelegramDriveDatabase(
     // ---- Drive Items ----
 
     fun observeItems(chatId: Long, virtualParentId: String = "0"): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getItemsSync(chatId, virtualParentId) }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getItemsSync(chatId, virtualParentId) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeSearchGlobal(
         query: String,
         chatIdFilter: Long? = null,
         virtualParentFilter: String? = null
     ): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { searchGlobalSync(query, chatIdFilter, virtualParentFilter) }.flowOn(Dispatchers.IO)
+        itemsRevision.map { searchGlobalSync(query, chatIdFilter, virtualParentFilter) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeAllFiles(): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getAllFilesSync() }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getAllFilesSync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeAllFolders(): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getAllFoldersSync() }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getAllFoldersSync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeStarredItems(): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getStarredItemsSync() }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getStarredItemsSync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeCloudFileTypeStats(): Flow<List<CloudFileTypeStat>> =
-        itemsRevision.map { getCloudFileTypeStatsSync() }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getCloudFileTypeStatsSync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeFolderStats(): Flow<Map<String, TelegramFolderStats>> =
-        itemsRevision.map { getFolderStatsSync() }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getFolderStatsSync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeHomeSummary(): Flow<TelegramHomeSummary> =
-        itemsRevision.map { getHomeSummarySync() }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getHomeSummarySync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeRecentFiles(limit: Int = 60): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { getRecentFilesSync(limit) }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getRecentFilesSync(limit) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeBackedUpFileCount(): Flow<Int> =
-        itemsRevision.map { getBackedUpFileCountSync() }.flowOn(Dispatchers.IO)
+        itemsRevision.map { getBackedUpFileCountSync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     @Synchronized
     fun getItemsSync(chatId: Long, virtualParentId: String = "0"): List<TelegramDriveEntity> {
@@ -441,10 +442,20 @@ class TelegramDriveDatabase(
             items.forEach { entity ->
                 val existing = existingByChat[entity.parentChatId]?.get(entity.id)
                 val merged = if (existing != null) {
+                    val incomingThumb = entity.thumbnailPath?.takeIf { it.isNotEmpty() }
+                    val prevThumb = existing.thumbnailPath?.takeIf { it.isNotEmpty() }
+                    val incomingIsMini = incomingThumb != null && incomingThumb.substringAfterLast('/').startsWith("mini_")
+                    val prevIsMini = prevThumb != null && prevThumb.substringAfterLast('/').startsWith("mini_")
+                    // Never downgrade an existing crisp thumbnail to a blurry mini_ thumbnail during refresh
+                    val bestThumb = when {
+                        prevThumb != null && !prevIsMini && (incomingThumb == null || incomingIsMini) -> prevThumb
+                        incomingThumb != null -> incomingThumb
+                        else -> prevThumb
+                    }
                     entity.copy(
                         isStarred = existing.isStarred,
-                        localPath = entity.localPath ?: existing.localPath,
-                        thumbnailPath = entity.thumbnailPath ?: existing.thumbnailPath,
+                        localPath = entity.localPath?.takeIf { it.isNotEmpty() } ?: existing.localPath,
+                        thumbnailPath = bestThumb,
                         isPinnedOffline = existing.isPinnedOffline
                     )
                 } else {
@@ -733,8 +744,12 @@ class TelegramDriveDatabase(
     @Synchronized
     fun deleteFilesByChatNotInList(chatId: Long, keepIds: List<Long>) {
         val db = writableDatabase
+        var deletedRows = 0
         if (keepIds.isEmpty()) {
-            db.delete("drive_items", "parentChatId = ? AND isFolder = 0", arrayOf(chatId.toString()))
+            deletedRows = db.delete("drive_items", "parentChatId = ? AND isFolder = 0", arrayOf(chatId.toString()))
+            if (deletedRows > 0) {
+                runCatching { db.delete("drive_items_fts", "itemKey LIKE ?", arrayOf("${chatId}_%")) }
+            }
         } else {
             val keepSet = keepIds.toHashSet()
             val existingIds = mutableListOf<Long>()
@@ -751,11 +766,12 @@ class TelegramDriveDatabase(
                 db.beginTransaction()
                 try {
                     existingIds.forEach { id ->
-                        db.delete(
+                        deletedRows += db.delete(
                             "drive_items",
                             "id = ? AND parentChatId = ? AND isFolder = 0",
                             arrayOf(id.toString(), chatId.toString())
                         )
+                        deleteFtsEntryLocked(db, id, chatId)
                     }
                     db.setTransactionSuccessful()
                 } finally {
@@ -763,7 +779,7 @@ class TelegramDriveDatabase(
                 }
             }
         }
-        notifyItemsChanged()
+        if (deletedRows > 0) notifyItemsChanged()
     }
 
     @Synchronized

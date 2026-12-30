@@ -61,6 +61,19 @@ class TelegramStreamServer(
             override val fileName: String
         ) : StreamSource()
 
+        data class SplitPartRange(
+            val fileId: Int,
+            val startOffset: Long,
+            val length: Long
+        )
+
+        data class SplitTdlibSource(
+            val parts: List<SplitPartRange>,
+            override val totalSize: Long,
+            override val mimeType: String,
+            override val fileName: String
+        ) : StreamSource()
+
         data class LocalFileSource(
             val file: File,
             override val mimeType: String,
@@ -128,6 +141,28 @@ class TelegramStreamServer(
         sourceOrder.add(token)
         sources[token] = StreamSource.TdlibSource(
             fileId = fileId,
+            totalSize = totalSize,
+            mimeType = mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(fileName) },
+            fileName = fileName
+        )
+        return buildStreamUrl(boundPort, token, fileName)
+    }
+
+    fun registerSplitTdlibStream(
+        parts: List<StreamSource.SplitPartRange>,
+        totalSize: Long,
+        mimeType: String,
+        fileName: String
+    ): String {
+        val boundPort = ensureStarted()
+        val token = UUID.randomUUID().toString().replace("-", "").take(16)
+        while (sources.size >= 512) {
+            val oldest = sourceOrder.poll() ?: break
+            sources.remove(oldest)
+        }
+        sourceOrder.add(token)
+        sources[token] = StreamSource.SplitTdlibSource(
+            parts = parts,
             totalSize = totalSize,
             mimeType = mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(fileName) },
             fileName = fileName
@@ -294,6 +329,9 @@ class TelegramStreamServer(
                     is StreamSource.TdlibSource -> {
                         streamTdlibRange(source.fileId, byteRange.first, contentLength, totalLength, output)
                     }
+                    is StreamSource.SplitTdlibSource -> {
+                        streamSplitTdlibRange(source.parts, byteRange.first, contentLength, output)
+                    }
                 }
                 output.flush()
             }
@@ -308,6 +346,7 @@ class TelegramStreamServer(
                 val tdFile = fetchTdFileSync(source.fileId)
                 tdFile?.expectedSize?.takeIf { it > 0L } ?: tdFile?.size ?: 0L
             }
+            is StreamSource.SplitTdlibSource -> source.totalSize
         }
     }
 
@@ -328,6 +367,27 @@ class TelegramStreamServer(
                 output.write(buffer, 0, read)
                 remaining -= read
             }
+        }
+    }
+
+    private fun streamSplitTdlibRange(
+        parts: List<StreamSource.SplitPartRange>,
+        startOffset: Long,
+        bytesToSend: Long,
+        output: OutputStream
+    ) {
+        var virtualPos = startOffset
+        var remaining = bytesToSend
+        for (part in parts) {
+            if (remaining <= 0L || !running.get()) break
+            val partEnd = part.startOffset + part.length
+            if (virtualPos >= partEnd) continue
+            val localOffset = (virtualPos - part.startOffset).coerceAtLeast(0L)
+            val localRemaining = (part.length - localOffset).coerceAtMost(remaining)
+            if (localRemaining <= 0L) continue
+            streamTdlibRange(part.fileId, localOffset, localRemaining, part.length, output)
+            virtualPos += localRemaining
+            remaining -= localRemaining
         }
     }
 

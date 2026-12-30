@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import android.graphics.Bitmap
 import androidx.compose.runtime.collectAsState
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -230,6 +231,7 @@ internal fun TelegramFloatingTopBar(
     onSync: () -> Unit,
     isLoading: Boolean = false,
     loadingBadgeText: String? = null,
+    onBadgeClick: (() -> Unit)? = null,
     explorerTabCount: Int? = null,
     onOpenExplorerTabs: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -353,7 +355,7 @@ internal fun TelegramFloatingTopBar(
                             }
                             if (!loadingBadgeText.isNullOrBlank()) {
                                 Surface(
-                                    onClick = onSync,
+                                    onClick = onBadgeClick ?: onSync,
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
@@ -720,10 +722,6 @@ internal fun TelegramFileThumbnail(
         onDispose { onCancelThumbnail(item) }
     }
 
-    // Track last loaded Coil memory key so mini -> crisp upgrade swaps smoothly with zero icon flash
-    var lastLoadedKey by remember(item.id) { mutableStateOf<MemoryCache.Key?>(null) }
-    var hasLoadedAny by remember(item.id) { mutableStateOf(false) }
-
     val activeKey = remember(existingThumb, existingLocal, decodeSizePx, isDarkTheme) {
         when {
             existingThumb != null -> "tg_t:${existingThumb}:$decodeSizePx"
@@ -731,10 +729,23 @@ internal fun TelegramFileThumbnail(
             else -> null
         }
     }
+    val inMemoryCache = remember(activeKey) {
+        activeKey != null && context.imageLoader.memoryCache?.get(MemoryCache.Key(activeKey)) != null
+    }
 
-    val model: Any? = remember(existingThumb, existingLocal, ext, item.createdAt, item.size, decodeSizePx, isDarkTheme, activeKey, needsAlpha) {
-        val prevKey = lastLoadedKey
-        val crossfadeMs = if (prevKey != null) 0 else 80
+    // Track last loaded Coil memory key so mini -> crisp upgrades & background reloads swap with zero flash
+    var lastLoadedKey by remember(item.id) {
+        mutableStateOf<MemoryCache.Key?>(if (inMemoryCache && activeKey != null) MemoryCache.Key(activeKey) else null)
+    }
+    var hasLoadedAny by remember(item.id) { mutableStateOf(inMemoryCache) }
+
+    val needsDocPreview = existingThumb == null && existingLocal != null && !item.isImage && !item.isVideo && FileExplorerThumbnailFetcher.isSupportedExtension(ext)
+    val docPreviewStamp = if (needsDocPreview) item.createdAt else 0L
+    val docPreviewSize = if (needsDocPreview) item.size else 0L
+
+    val model: Any? = remember(existingThumb, existingLocal, ext, docPreviewStamp, docPreviewSize, decodeSizePx, isDarkTheme, activeKey, needsAlpha) {
+        val prevKey = lastLoadedKey ?: if (inMemoryCache && activeKey != null) MemoryCache.Key(activeKey) else null
+        val crossfadeMs = if (prevKey != null || inMemoryCache) 0 else 80
         val bitmapCfg = if (needsAlpha) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
         when {
             existingThumb != null -> ImageRequest.Builder(context)
@@ -757,13 +768,13 @@ internal fun TelegramFileThumbnail(
                 .apply { if (prevKey != null) placeholderMemoryCacheKey(prevKey) }
                 .crossfade(crossfadeMs)
                 .build()
-            existingLocal != null && FileExplorerThumbnailFetcher.isSupportedExtension(ext) -> ImageRequest.Builder(context)
+            needsDocPreview -> ImageRequest.Builder(context)
                 .data(
                     FilePreviewRequest(
-                        path = existingLocal,
+                        path = existingLocal!!,
                         extension = ext,
-                        lastModifiedMillis = item.createdAt,
-                        sizeBytes = item.size,
+                        lastModifiedMillis = docPreviewStamp,
+                        sizeBytes = docPreviewSize,
                         isDarkTheme = isDarkTheme
                     )
                 )
@@ -771,6 +782,7 @@ internal fun TelegramFileThumbnail(
                 .precision(Precision.INEXACT)
                 .memoryCacheKey(activeKey)
                 .diskCacheKey(activeKey)
+                .apply { if (prevKey != null) placeholderMemoryCacheKey(prevKey) }
                 .crossfade(crossfadeMs)
                 .build()
             else -> null

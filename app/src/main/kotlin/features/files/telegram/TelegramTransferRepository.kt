@@ -12,8 +12,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -34,18 +36,60 @@ class TelegramTransferRepository(
 ) {
     private data class PendingTransfer(
         val remoteUniqueId: String,
+        val isDownload: Boolean,
         val block: suspend () -> Unit
+    )
+
+    private data class SpeedSample(
+        val timestampMs: Long,
+        val bytes: Long,
+        val ewmaBytesPerSec: Double
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
-    private val queue = ArrayDeque<PendingTransfer>()
-    private var activeTransferId: String? = null
+    private val downloadQueue = ArrayDeque<PendingTransfer>()
+    private val uploadQueue = ArrayDeque<PendingTransfer>()
+    private var activeDownloadId: String? = null
+    private var activeUploadId: String? = null
     private val completionDeferreds = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val transferBlocks = mutableMapOf<String, suspend () -> Unit>()
     private val idMigrationMap = mutableMapOf<String, String>()
     private val lastUpdateMs = mutableMapOf<String, Long>()
     private val lastProgress = mutableMapOf<String, Float>()
+    private val speedSamples = java.util.concurrent.ConcurrentHashMap<String, SpeedSample>()
+
+    private val _transferSpeeds = MutableStateFlow<Map<String, TelegramTransferSpeed>>(emptyMap())
+    val transferSpeeds: StateFlow<Map<String, TelegramTransferSpeed>> = _transferSpeeds.asStateFlow()
+
+    private fun recordSpeedSample(key: String, currentBytes: Long, totalBytes: Long, isTerminal: Boolean) {
+        if (isTerminal) {
+            speedSamples.remove(key)
+            if (_transferSpeeds.value.containsKey(key)) {
+                _transferSpeeds.value = _transferSpeeds.value - key
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val prev = speedSamples[key]
+        if (prev == null) {
+            speedSamples[key] = SpeedSample(now, currentBytes, 0.0)
+            return
+        }
+        val dtMs = now - prev.timestampMs
+        val dBytes = currentBytes - prev.bytes
+        if (dtMs < 350L || dBytes <= 0L) return
+        val instantBps = (dBytes.toDouble() * 1000.0) / dtMs.toDouble()
+        val ewma = if (prev.ewmaBytesPerSec <= 0.0) instantBps else (prev.ewmaBytesPerSec * 0.65 + instantBps * 0.35)
+        speedSamples[key] = SpeedSample(now, currentBytes, ewma)
+        val bps = ewma.toLong().coerceAtLeast(0L)
+        val remaining = (totalBytes - currentBytes).coerceAtLeast(0L)
+        val eta = if (bps > 0L && totalBytes > 0L) remaining / bps else -1L
+        val nextMap = LinkedHashMap<String, TelegramTransferSpeed>(_transferSpeeds.value.size + 1)
+        nextMap.putAll(_transferSpeeds.value)
+        nextMap[key] = TelegramTransferSpeed(bytesPerSec = bps, etaSeconds = eta)
+        _transferSpeeds.value = nextMap
+    }
 
     val transfers: StateFlow<Map<String, TelegramTransferInfo>> = database.observeTransfers()
         .map { list -> list.associateBy { it.remoteUniqueId } }
@@ -95,18 +139,29 @@ class TelegramTransferRepository(
             else -> entity.status
         }
 
-        if (TelegramTransferStatus.isTerminal(status)) {
+        val effectiveKey = if (uniqueId.isNotEmpty()) uniqueId else entity.remoteUniqueId
+        val terminal = TelegramTransferStatus.isTerminal(status)
+        recordSpeedSample(effectiveKey, currentSize, totalSize, terminal)
+
+        if (terminal) {
             synchronized(lock) {
                 if (uniqueId.isNotEmpty()) completionDeferreds[uniqueId]?.complete(Unit)
                 completionDeferreds[entity.remoteUniqueId]?.complete(Unit)
                 completionDeferreds[fileId.toString()]?.complete(Unit)
 
-                if (activeTransferId == uniqueId ||
-                    activeTransferId == entity.remoteUniqueId ||
-                    activeTransferId == fileId.toString()
+                if (activeDownloadId == uniqueId ||
+                    activeDownloadId == entity.remoteUniqueId ||
+                    activeDownloadId == fileId.toString()
                 ) {
-                    activeTransferId = null
-                    processQueueLocked()
+                    activeDownloadId = null
+                    processDownloadQueueLocked()
+                }
+                if (activeUploadId == uniqueId ||
+                    activeUploadId == entity.remoteUniqueId ||
+                    activeUploadId == fileId.toString()
+                ) {
+                    activeUploadId = null
+                    processUploadQueueLocked()
                 }
             }
 
@@ -140,7 +195,9 @@ class TelegramTransferRepository(
     ): String {
         val key = if (remoteUniqueId.isNotEmpty()) remoteUniqueId else "temp_${System.nanoTime()}_$fileId"
         synchronized(lock) {
-            if (activeTransferId == key || queue.any { it.remoteUniqueId == key }) {
+            val targetQueue = if (isDownload) downloadQueue else uploadQueue
+            val activeInLane = if (isDownload) activeDownloadId else activeUploadId
+            if (activeInLane == key || targetQueue.any { it.remoteUniqueId == key }) {
                 return key
             }
             database.insertTransfer(
@@ -157,8 +214,9 @@ class TelegramTransferRepository(
                 )
             )
             transferBlocks[key] = block
-            if (prioritize) queue.addFirst(PendingTransfer(key, block)) else queue.addLast(PendingTransfer(key, block))
-            processQueueLocked()
+            val pending = PendingTransfer(key, isDownload, block)
+            if (prioritize) targetQueue.addFirst(pending) else targetQueue.addLast(pending)
+            if (isDownload) processDownloadQueueLocked() else processUploadQueueLocked()
         }
         return key
     }
@@ -184,11 +242,21 @@ class TelegramTransferRepository(
         )
     }
 
-    private fun processQueueLocked() {
-        if (activeTransferId != null || queue.isEmpty()) return
-        val next = queue.removeFirst()
-        activeTransferId = next.remoteUniqueId
+    private fun processDownloadQueueLocked() {
+        if (activeDownloadId != null || downloadQueue.isEmpty()) return
+        val next = downloadQueue.removeFirst()
+        activeDownloadId = next.remoteUniqueId
+        launchLaneTransfer(next)
+    }
 
+    private fun processUploadQueueLocked() {
+        if (activeUploadId != null || uploadQueue.isEmpty()) return
+        val next = uploadQueue.removeFirst()
+        activeUploadId = next.remoteUniqueId
+        launchLaneTransfer(next)
+    }
+
+    private fun launchLaneTransfer(next: PendingTransfer) {
         scope.launch {
             try {
                 val entity = database.getTransferByUniqueId(next.remoteUniqueId)
@@ -203,6 +271,7 @@ class TelegramTransferRepository(
                 next.block()
             } catch (e: Exception) {
                 Log.e(TAG, "Transfer failed for ${next.remoteUniqueId}", e)
+                recordSpeedSample(next.remoteUniqueId, 0L, 0L, isTerminal = true)
                 database.updateTransferProgress(
                     next.remoteUniqueId,
                     0f,
@@ -211,9 +280,12 @@ class TelegramTransferRepository(
                 )
                 synchronized(lock) {
                     completionDeferreds[next.remoteUniqueId]?.complete(Unit)
-                    if (activeTransferId == next.remoteUniqueId) {
-                        activeTransferId = null
-                        processQueueLocked()
+                    if (next.isDownload && activeDownloadId == next.remoteUniqueId) {
+                        activeDownloadId = null
+                        processDownloadQueueLocked()
+                    } else if (!next.isDownload && activeUploadId == next.remoteUniqueId) {
+                        activeUploadId = null
+                        processUploadQueueLocked()
                     }
                 }
             }
@@ -226,8 +298,11 @@ class TelegramTransferRepository(
             if (oldId != newUniqueId) {
                 idMigrationMap[oldId] = newUniqueId
             }
-            if (activeTransferId == oldId) {
-                activeTransferId = newUniqueId
+            if (activeDownloadId == oldId) {
+                activeDownloadId = newUniqueId
+            }
+            if (activeUploadId == oldId) {
+                activeUploadId = newUniqueId
             }
             completionDeferreds.remove(oldId)?.let { completionDeferreds[newUniqueId] = it }
             transferBlocks.remove(oldId)?.let { transferBlocks[newUniqueId] = it }
@@ -262,13 +337,22 @@ class TelegramTransferRepository(
         }
         database.updateTransferProgress(targetId, progress, status, bytes)
 
+        if (bytes != null && entity != null) {
+            recordSpeedSample(targetId, bytes, entity.totalSize, terminal)
+        } else if (terminal) {
+            recordSpeedSample(targetId, 0L, 0L, isTerminal = true)
+        }
         if (terminal) {
             synchronized(lock) {
                 completionDeferreds[targetId]?.complete(Unit)
                 completionDeferreds[remoteUniqueId]?.complete(Unit)
-                if (activeTransferId == targetId || activeTransferId == remoteUniqueId) {
-                    activeTransferId = null
-                    processQueueLocked()
+                if (activeDownloadId == targetId || activeDownloadId == remoteUniqueId) {
+                    activeDownloadId = null
+                    processDownloadQueueLocked()
+                }
+                if (activeUploadId == targetId || activeUploadId == remoteUniqueId) {
+                    activeUploadId = null
+                    processUploadQueueLocked()
                 }
             }
         }
@@ -284,15 +368,16 @@ class TelegramTransferRepository(
         if (TelegramTransferStatus.isTerminal(entity.status) || TelegramTransferStatus.isPaused(entity.status)) {
             return false
         }
+        recordSpeedSample(uniqueId, 0L, 0L, isTerminal = true)
         synchronized(lock) {
-            val idx = queue.indexOfFirst { it.remoteUniqueId == uniqueId }
+            val targetQueue = if (entity.isDownload) downloadQueue else uploadQueue
+            val idx = targetQueue.indexOfFirst { it.remoteUniqueId == uniqueId }
             if (idx >= 0) {
-                queue.removeAt(idx)
+                targetQueue.removeAt(idx)
             }
             completionDeferreds[uniqueId]?.complete(Unit)
         }
         if (entity.fileId != 0 && entity.isDownload) {
-            // onlyIfPending = false stops active TDLib download while keeping partial bytes on disk
             gateway.send(TdApi.CancelDownloadFile(entity.fileId, false))
         }
         database.updateTransferProgress(
@@ -302,9 +387,13 @@ class TelegramTransferRepository(
             entity.downloadedSize
         )
         synchronized(lock) {
-            if (activeTransferId == uniqueId) {
-                activeTransferId = null
-                processQueueLocked()
+            if (activeDownloadId == uniqueId) {
+                activeDownloadId = null
+                processDownloadQueueLocked()
+            }
+            if (activeUploadId == uniqueId) {
+                activeUploadId = null
+                processUploadQueueLocked()
             }
         }
         return true
@@ -348,21 +437,29 @@ class TelegramTransferRepository(
         val nextBytes = if (resetProgress) 0L else entity.downloadedSize
         database.updateTransferProgress(key, nextProgress, TelegramTransferStatus.QUEUED, nextBytes)
         synchronized(lock) {
-            if (activeTransferId != key && queue.none { it.remoteUniqueId == key }) {
+            val targetQueue = if (entity.isDownload) downloadQueue else uploadQueue
+            val activeInLane = if (entity.isDownload) activeDownloadId else activeUploadId
+            if (activeInLane != key && targetQueue.none { it.remoteUniqueId == key }) {
                 transferBlocks[key] = block
-                queue.addLast(PendingTransfer(key, block))
-                processQueueLocked()
+                targetQueue.addLast(PendingTransfer(key, entity.isDownload, block))
+                if (entity.isDownload) processDownloadQueueLocked() else processUploadQueueLocked()
             }
         }
         return true
     }
 
     fun cancelTransfer(uniqueId: String) {
+        recordSpeedSample(uniqueId, 0L, 0L, isTerminal = true)
         var removedFromQueue = false
         synchronized(lock) {
-            val idx = queue.indexOfFirst { it.remoteUniqueId == uniqueId }
-            if (idx >= 0) {
-                queue.removeAt(idx)
+            val dIdx = downloadQueue.indexOfFirst { it.remoteUniqueId == uniqueId }
+            if (dIdx >= 0) {
+                downloadQueue.removeAt(dIdx)
+                removedFromQueue = true
+            }
+            val uIdx = uploadQueue.indexOfFirst { it.remoteUniqueId == uniqueId }
+            if (uIdx >= 0) {
+                uploadQueue.removeAt(uIdx)
                 removedFromQueue = true
             }
             completionDeferreds[uniqueId]?.complete(Unit)
@@ -377,9 +474,13 @@ class TelegramTransferRepository(
         }
         database.updateTransferProgress(uniqueId, entity.progress, TelegramTransferStatus.CANCELLED, entity.downloadedSize)
         synchronized(lock) {
-            if (activeTransferId == uniqueId) {
-                activeTransferId = null
-                processQueueLocked()
+            if (activeDownloadId == uniqueId) {
+                activeDownloadId = null
+                processDownloadQueueLocked()
+            }
+            if (activeUploadId == uniqueId) {
+                activeUploadId = null
+                processUploadQueueLocked()
             }
         }
     }

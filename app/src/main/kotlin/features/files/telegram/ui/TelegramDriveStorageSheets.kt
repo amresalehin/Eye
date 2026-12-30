@@ -121,6 +121,7 @@ internal enum class TelegramStorageSection(val label: String) {
 internal fun TelegramMediaTimelineView(
     allFiles: List<TelegramDriveItem.File>,
     gridColumns: Int,
+    isLoading: Boolean = false,
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
     liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> = EmptyLiveFileProgressFlow,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
@@ -177,18 +178,22 @@ internal fun TelegramMediaTimelineView(
         }
 
         if (filteredMedia.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No cloud media yet",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxSize())
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No cloud media yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         } else {
             val mediaGridState = rememberLazyGridState()
@@ -317,6 +322,7 @@ internal fun TelegramStorageTabView(
     var activeSection by remember { mutableStateOf(TelegramStorageSection.OVERVIEW) }
 
     val totalCloudBytes by repository.observeTotalCloudStorageUsed().collectAsState(initial = 0L)
+    val transferSpeeds by transferRepository.transferSpeeds.collectAsState()
     val typeStats by repository.observeCloudFileTypeStats().collectAsState(initial = emptyList())
     val duplicates by repository.observeCloudDuplicates().collectAsState(initial = emptyList())
     val largeFiles by repository.observeLargeCloudFiles().collectAsState(initial = emptyList())
@@ -556,19 +562,48 @@ internal fun TelegramStorageTabView(
                                                 .clip(CircleShape)
                                         )
                                     }
+                                    val speedInfo = transferSpeeds[transfer.remoteUniqueId]
+                                    val speedSuffix = if (isActive && speedInfo != null && speedInfo.bytesPerSec > 0L) {
+                                        val speedStr = "${TelegramDriveFileUtils.formatSize(speedInfo.bytesPerSec)}/s"
+                                        val etaStr = when {
+                                            speedInfo.etaSeconds < 0L -> ""
+                                            speedInfo.etaSeconds < 60L -> " · ${speedInfo.etaSeconds}s"
+                                            else -> " · ${speedInfo.etaSeconds / 60L}m ${speedInfo.etaSeconds % 60L}s"
+                                        }
+                                        " · $speedStr$etaStr"
+                                    } else {
+                                        ""
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "${if (transfer.isDownload) "Download" else "Upload"} · ${TelegramDriveFileUtils.formatSize(transfer.totalSize)}",
+                                            text = "${if (transfer.isDownload) "Download" else "Upload"} · ${TelegramDriveFileUtils.formatSize(transfer.totalSize)}$speedSuffix",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(1f)
                                         )
-                                        if (isActive) {
-                                            TextButton(onClick = { transferRepository.cancelTransfer(transfer.remoteUniqueId) }) {
-                                                Text("Cancel")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            if (TelegramTransferStatus.isPaused(transfer.status)) {
+                                                TextButton(onClick = { transferRepository.resumeTransfer(transfer.remoteUniqueId) }) {
+                                                    Text("Resume")
+                                                }
+                                            } else if (isActive && transfer.isDownload) {
+                                                TextButton(onClick = { transferRepository.pauseTransfer(transfer.remoteUniqueId) }) {
+                                                    Text("Pause")
+                                                }
+                                            } else if (TelegramTransferStatus.isFailed(transfer.status)) {
+                                                TextButton(onClick = { transferRepository.retryTransfer(transfer.remoteUniqueId) }) {
+                                                    Text("Retry")
+                                                }
+                                            }
+                                            if (isActive) {
+                                                TextButton(onClick = { transferRepository.cancelTransfer(transfer.remoteUniqueId) }) {
+                                                    Text("Cancel")
+                                                }
                                             }
                                         }
                                     }

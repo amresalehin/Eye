@@ -464,6 +464,8 @@ internal fun TelegramChatFolderListView(
     onTogglePin: (TelegramLinkableChat) -> Unit,
     onHideChat: (TelegramLinkableChat) -> Unit,
     onUnhideChat: (TelegramLinkableChat) -> Unit,
+    chatSyncModeFor: (Long) -> TelegramChatSyncMode = { TelegramChatSyncMode.ALL },
+    onCycleSyncMode: ((TelegramLinkableChat) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showHidden by remember(kind) { mutableStateOf(false) }
@@ -624,11 +626,13 @@ internal fun TelegramChatFolderListView(
                                             )
                                         }
                                     }
+                                    val syncMode = chatSyncModeFor(chat.chatId)
                                     Text(
                                         text = buildString {
                                             append(chat.typeLabel)
                                             if (chat.isHidden) append(" · Hidden")
                                             else if (chat.isPinned) append(" · Pinned to Home")
+                                            if (syncMode != TelegramChatSyncMode.ALL) append(" · ${syncMode.label}")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -658,6 +662,16 @@ internal fun TelegramChatFolderListView(
                                                 onTogglePin(chat)
                                             }
                                         )
+                                        if (onCycleSyncMode != null) {
+                                            val curMode = chatSyncModeFor(chat.chatId)
+                                            DropdownMenuItem(
+                                                text = { Text("Sync: ${curMode.label} → ${curMode.next().label}") },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    onCycleSyncMode(chat)
+                                                }
+                                            )
+                                        }
                                         if (chat.isHidden) {
                                             DropdownMenuItem(
                                                 text = { Text("Restore / Show") },

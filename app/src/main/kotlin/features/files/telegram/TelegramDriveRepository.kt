@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -242,6 +243,11 @@ class TelegramDriveRepository(
     val syncingChatIds: StateFlow<Set<Long>> = _syncingChatIds.asStateFlow()
 
     private val activeHistoryFetches = java.util.Collections.synchronizedSet(HashSet<Long>())
+    private val folderItemsCacheLock = Any()
+    private val cachedFolderItems = LinkedHashMap<String, List<TelegramDriveItem>>(18, 0.75f, true)
+    @Volatile private var cachedAllFiles: List<TelegramDriveItem.File>? = null
+    @Volatile private var cachedAllFolders: List<TelegramDriveItem.Folder>? = null
+    @Volatile private var cachedStarredItems: List<TelegramDriveItem>? = null
     @Volatile private var cachedHomeSummary: TelegramHomeSummary? = null
     @Volatile private var cachedFolderStats: Map<String, TelegramFolderStats>? = null
 
@@ -519,19 +525,21 @@ class TelegramDriveRepository(
 
     // ==================== Catalog Queries ====================
 
-    @OptIn(FlowPreview::class)
-    fun getItemsSnapshot(
+    /**
+     * Pure O(1) RAM-only snapshot (NEVER hits SQLite on the UI thread) so tapping tiles/folders
+     * transitions immediately without blocking the main thread. Returns null on cold miss until
+     * [observeItems] emits its first Dispatchers.IO result.
+     */
+    fun getCachedItemsSnapshot(
         chatId: Long?,
         virtualParentId: String = "0",
         searchQuery: String = ""
-    ): List<TelegramDriveItem> {
+    ): List<TelegramDriveItem>? {
+        if (searchQuery.isNotBlank()) return null
         val targetChat = chatId ?: savedMessagesChatId
-        val entities = when {
-            searchQuery.isNotBlank() -> database.searchGlobalSync(searchQuery)
-            targetChat != 0L -> database.getItemsSync(targetChat, virtualParentId)
-            else -> emptyList()
-        }
-        return entities.map { it.toDomain() }
+        if (targetChat == 0L) return emptyList()
+        val key = "$targetChat:$virtualParentId"
+        return synchronized(folderItemsCacheLock) { cachedFolderItems[key] }
     }
 
     fun observeItems(
@@ -540,6 +548,7 @@ class TelegramDriveRepository(
         searchQuery: String = ""
     ): Flow<List<TelegramDriveItem>> {
         val targetChat = chatId ?: savedMessagesChatId
+        val cacheKey = if (searchQuery.isBlank() && targetChat != 0L) "$targetChat:$virtualParentId" else null
         val source = when {
             searchQuery.isNotBlank() -> database.observeSearchGlobal(searchQuery)
             targetChat != 0L -> database.observeItems(targetChat, virtualParentId)
@@ -547,38 +556,58 @@ class TelegramDriveRepository(
         }
         return source
             .conflate()
-            .map { entities -> entities.map { it.toDomain() } }
+            .map { entities ->
+                val mapped = entities.map { it.toDomain() }
+                if (cacheKey != null) {
+                    synchronized(folderItemsCacheLock) {
+                        cachedFolderItems[cacheKey] = mapped
+                        while (cachedFolderItems.size > 16) {
+                            val oldest = cachedFolderItems.keys.firstOrNull() ?: break
+                            cachedFolderItems.remove(oldest)
+                        }
+                    }
+                }
+                mapped
+            }
+            .flowOn(Dispatchers.IO)
     }
 
-    fun getAllFilesSnapshot(): List<TelegramDriveItem.File> =
-        database.getAllFilesSync().mapNotNull { it.toDomain() as? TelegramDriveItem.File }
+    fun getCachedAllFilesSnapshot(): List<TelegramDriveItem.File>? = cachedAllFiles
 
-    fun getAllFoldersSnapshot(): List<TelegramDriveItem.Folder> =
-        database.getAllFoldersSync().mapNotNull { it.toDomain() as? TelegramDriveItem.Folder }
+    fun getCachedAllFoldersSnapshot(): List<TelegramDriveItem.Folder>? = cachedAllFolders
 
-    fun getStarredItemsSnapshot(): List<TelegramDriveItem> =
-        database.getStarredItemsSync().map { it.toDomain() }
+    fun getCachedStarredItemsSnapshot(): List<TelegramDriveItem>? = cachedStarredItems
 
-    fun getHomeSummarySnapshot(): TelegramHomeSummary =
-        cachedHomeSummary ?: database.getHomeSummarySync().also { cachedHomeSummary = it }
+    fun getHomeSummarySnapshot(): TelegramHomeSummary = cachedHomeSummary ?: TelegramHomeSummary()
 
     fun observeHomeSummary(): Flow<TelegramHomeSummary> =
         database.observeHomeSummary().conflate().map { summary ->
             cachedHomeSummary = summary
             summary
-        }
+        }.flowOn(Dispatchers.IO)
 
-    fun getFolderStatsSnapshot(): Map<String, TelegramFolderStats> =
-        cachedFolderStats ?: database.getFolderStatsSync().also { cachedFolderStats = it }
+    fun getFolderStatsSnapshot(): Map<String, TelegramFolderStats> = cachedFolderStats ?: emptyMap()
 
     fun observeAllFiles(): Flow<List<TelegramDriveItem.File>> =
-        database.observeAllFiles().conflate().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.File } }
+        database.observeAllFiles().conflate().map { list ->
+            val mapped = list.mapNotNull { it.toDomain() as? TelegramDriveItem.File }
+            cachedAllFiles = mapped
+            mapped
+        }.flowOn(Dispatchers.IO)
 
     fun observeAllFolders(): Flow<List<TelegramDriveItem.Folder>> =
-        database.observeAllFolders().conflate().map { list -> list.mapNotNull { it.toDomain() as? TelegramDriveItem.Folder } }
+        database.observeAllFolders().conflate().map { list ->
+            val mapped = list.mapNotNull { it.toDomain() as? TelegramDriveItem.Folder }
+            cachedAllFolders = mapped
+            mapped
+        }.flowOn(Dispatchers.IO)
 
     fun observeStarredItems(): Flow<List<TelegramDriveItem>> =
-        database.observeStarredItems().conflate().map { list -> list.map { it.toDomain() } }
+        database.observeStarredItems().conflate().map { list ->
+            val mapped = list.map { it.toDomain() }
+            cachedStarredItems = mapped
+            mapped
+        }.flowOn(Dispatchers.IO)
 
     fun observeCloudFileTypeStats(): Flow<List<CloudFileTypeStat>> =
         database.observeCloudFileTypeStats().conflate()
@@ -602,7 +631,7 @@ class TelegramDriveRepository(
         database.observeFolderStats().conflate().map { stats ->
             cachedFolderStats = stats
             stats
-        }
+        }.flowOn(Dispatchers.IO)
 
     fun observeRecentFiles(limit: Int = 60): Flow<List<TelegramDriveItem.File>> =
         database.observeRecentFiles(limit).map { list ->

@@ -274,16 +274,25 @@ internal fun TelegramDriveScreen(
     var propertiesTarget by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
     var zipInspectTarget by remember { mutableStateOf<Pair<File, String>?>(null) }
 
-    val itemsState = remember(currentNode, searchQuery, savedChatId) {
+    val needsItems = activeTab == TelegramDriveTab.DRIVE &&
+        (currentNode.nodeKind == TelegramNavKind.FOLDER || searchQuery.isNotBlank())
+    val itemsState = remember(needsItems, currentNode, searchQuery, savedChatId) {
         mutableStateOf(
-            repository.getItemsSnapshot(currentNode.chatId, currentNode.virtualParentId, searchQuery)
+            if (needsItems) {
+                repository.getCachedItemsSnapshot(currentNode.chatId, currentNode.virtualParentId, searchQuery)
+            } else {
+                emptyList()
+            }
         )
     }
-    LaunchedEffect(currentNode, searchQuery, savedChatId) {
-        repository.observeItems(currentNode.chatId, currentNode.virtualParentId, searchQuery)
-            .collect { itemsState.value = it }
+    LaunchedEffect(needsItems, currentNode, searchQuery, savedChatId) {
+        if (needsItems) {
+            repository.observeItems(currentNode.chatId, currentNode.virtualParentId, searchQuery)
+                .collect { itemsState.value = it }
+        }
     }
-    val items = itemsState.value
+    val isLoadingItems = needsItems && itemsState.value == null
+    val items = itemsState.value.orEmpty()
 
     val needsHomeSummary = activeTab == TelegramDriveTab.DRIVE &&
         currentNode.nodeKind == TelegramNavKind.HOME &&
@@ -307,34 +316,35 @@ internal fun TelegramDriveScreen(
         (activeTab == TelegramDriveTab.DRIVE && currentNode.nodeKind == TelegramNavKind.HOME)
 
     val allFilesState = remember(needsAllFiles) {
-        mutableStateOf(if (needsAllFiles) repository.getAllFilesSnapshot() else emptyList())
+        mutableStateOf(if (needsAllFiles) repository.getCachedAllFilesSnapshot() else emptyList())
     }
     LaunchedEffect(needsAllFiles) {
         if (needsAllFiles) {
             repository.observeAllFiles().collect { allFilesState.value = it }
         }
     }
-    val allFiles = allFilesState.value
+    val isLoadingAllFiles = needsAllFiles && allFilesState.value == null
+    val allFiles = allFilesState.value.orEmpty()
 
     val starredItemsState = remember(needsStarred) {
-        mutableStateOf(if (needsStarred) repository.getStarredItemsSnapshot() else emptyList())
+        mutableStateOf(if (needsStarred) repository.getCachedStarredItemsSnapshot() else emptyList())
     }
     LaunchedEffect(needsStarred) {
         if (needsStarred) {
             repository.observeStarredItems().collect { starredItemsState.value = it }
         }
     }
-    val starredItems = starredItemsState.value
+    val starredItems = starredItemsState.value.orEmpty()
 
     val allFoldersState = remember(needsAllFolders) {
-        mutableStateOf(if (needsAllFolders) repository.getAllFoldersSnapshot() else emptyList())
+        mutableStateOf(if (needsAllFolders) repository.getCachedAllFoldersSnapshot() else emptyList())
     }
     LaunchedEffect(needsAllFolders) {
         if (needsAllFolders) {
             repository.observeAllFolders().collect { allFoldersState.value = it }
         }
     }
-    val allFolders = allFoldersState.value
+    val allFolders = allFoldersState.value.orEmpty()
 
     // ---- File & Folder Launchers ----
     val uploadPickerLauncher = rememberLauncherForActivityResult(
@@ -617,7 +627,8 @@ internal fun TelegramDriveScreen(
             }
         }
     }
-    val isSortingVisibleItems = syncVisibleItems == null && asyncVisibleState.value == null
+    val isLoadingCurrentView = isLoadingItems || isLoadingAllFiles
+    val isSortingVisibleItems = isLoadingCurrentView || (syncVisibleItems == null && asyncVisibleState.value == null)
     val visibleItems = syncVisibleItems ?: asyncVisibleState.value.orEmpty()
     val isCurrentFolderSyncing = isSyncing || ((currentNode.chatId ?: savedChatId) in syncingChatIds)
     val activeTransfersCount = remember(transfersMap) {

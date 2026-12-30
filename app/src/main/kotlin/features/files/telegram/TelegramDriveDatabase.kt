@@ -294,7 +294,7 @@ class TelegramDriveDatabase(
             }
         }
 
-        val tokens = trimmed.split(Regex("[^\p{L}\p{N}]+")).filter { it.isNotBlank() }
+        val tokens = trimmed.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
         if (tokens.isNotEmpty()) {
             val ftsMatch = tokens.joinToString(" ") { "${it}*" }
             val ftsResults = runCatching {

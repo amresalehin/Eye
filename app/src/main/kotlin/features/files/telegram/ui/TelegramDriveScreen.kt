@@ -53,7 +53,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.OfflinePin
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
@@ -2255,7 +2255,7 @@ private fun DriveItemRow(
 
             if (item is TelegramDriveItem.File && item.isPinnedOffline) {
                 Icon(
-                    imageVector = Icons.Outlined.OfflinePin,
+                    imageVector = Icons.Outlined.CheckCircle,
                     contentDescription = "Pinned offline",
                     modifier = Modifier
                         .padding(end = 4.dp)
@@ -2297,7 +2297,7 @@ private fun DriveItemRow(
                     if (onTogglePinnedOffline != null && item is TelegramDriveItem.File) {
                         DropdownMenuItem(
                             text = { Text(if (item.isPinnedOffline) "Remove offline pin" else "Keep offline") },
-                            leadingIcon = { Icon(Icons.Outlined.OfflinePin, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null) },
                             onClick = { menuExpanded = false; onTogglePinnedOffline() }
                         )
                     }

@@ -46,7 +46,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.OfflinePin
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
@@ -1007,7 +1007,7 @@ internal fun TelegramDriveGridCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Outlined.OfflinePin,
+                                imageVector = Icons.Outlined.CheckCircle,
                                 contentDescription = "Pinned offline",
                                 tint = Color.White,
                                 modifier = Modifier.size(12.dp)

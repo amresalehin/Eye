@@ -2414,7 +2414,6 @@ class TelegramDriveRepository(
             }
             return
         }
-        val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
         clearPendingThumbnails()
         if (file.telegramFileId > 0 && file.size > 0L) {
             streamServer.cancelOtherStreams(file.telegramFileId)

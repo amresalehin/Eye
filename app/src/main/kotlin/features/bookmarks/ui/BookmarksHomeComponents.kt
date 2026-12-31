@@ -109,7 +109,9 @@ internal fun BookmarksTopBar(
     onToggleSelectAll: () -> Unit,
     onSaveUrlFromOmnibar: (String) -> Unit,
     onAddUrlClick: () -> Unit,
-    onSortClick: () -> Unit
+    onSortClick: () -> Unit,
+    failedRetryCount: Int = 0,
+    onRetryFailed: (() -> Unit)? = null
 ) {
     val clipboard = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
@@ -302,6 +304,36 @@ internal fun BookmarksTopBar(
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+                        if (failedRetryCount > 0 && onRetryFailed != null) {
+                            Surface(
+                                onClick = onRetryFailed,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                modifier = Modifier.height(30.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = "Retry failed clips",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "$failedRetryCount",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
                         }
                         IconButton(
                             onClick = onSortClick,

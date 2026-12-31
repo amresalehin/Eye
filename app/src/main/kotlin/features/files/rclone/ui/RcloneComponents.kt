@@ -61,6 +61,7 @@ import com.amresalehin.emre.files.explorer.resolveFileTypeIcon
 import com.amresalehin.emre.gallery.home.FastScrollSection
 import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material3.CircularProgressIndicator
 
 private const val MAX_PREVIEW_IMAGE_BYTES = 25L * 1024L * 1024L
 private const val MAX_PREVIEW_VIDEO_BYTES = 512L * 1024L * 1024L
@@ -141,7 +142,9 @@ internal fun buildRcloneFastScrollSections(
 internal fun RcloneTopBar(
     state: RcloneScreenState,
     currentRemoteServer: RcloneServeInstance?,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    transferProgressLabel: String? = null,
+    onCancelTransfer: (() -> Unit)? = null
 ) {
     val activeRemote = state.activeRemote
     val currentRemotePath = state.currentRemotePath
@@ -237,6 +240,37 @@ internal fun RcloneTopBar(
                 else -> {
                     IconButton(onClick = { state.loadRemotes() }) {
                         Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            }
+            if (!transferProgressLabel.isNullOrBlank() && onCancelTransfer != null) {
+                Surface(
+                    onClick = onCancelTransfer,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .height(30.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.6.dp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = transferProgressLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1
+                        )
                     }
                 }
             }

@@ -205,7 +205,17 @@ internal fun RcloneScreen(
                     RcloneTopBar(
                         state = state,
                         currentRemoteServer = currentRemoteServer,
-                        onBack = onBack
+                        onBack = onBack,
+                        transferProgressLabel = transferState.activeTransfer?.let { active ->
+                            when {
+                                active.totalBytes > 0L -> "${((active.bytes.toFloat() / active.totalBytes.toFloat()) * 100f).toInt().coerceIn(0, 100)}%"
+                                active.totalTransfers > 0 -> "${active.transfers}/${active.totalTransfers}"
+                                else -> "…"
+                            }
+                        },
+                        onCancelTransfer = transferState.activeTransfer?.let {
+                            { RcloneTransferManager.cancelActiveJob(context) }
+                        }
                     )
                 },
                 bottomBar = {
@@ -311,13 +321,7 @@ internal fun RcloneScreen(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    transferState.activeTransfer?.let { active ->
-                        RcloneActiveTransferBanner(
-                            transfer = active,
-                            onCancel = { RcloneTransferManager.cancelActiveJob(context) },
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
-                    }
+                    // Active transfer progress is now rendered as a compact pill inside RcloneTopBar (tap to cancel).
 
                     if (!state.isAvailable && state.activeTab != RcloneTab.CONFIG) {
                         RcloneUnavailableBanner(

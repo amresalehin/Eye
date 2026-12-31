@@ -141,6 +141,10 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import com.amresalehin.emre.gallery.albums.CollectionTile
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material3.CircularProgressIndicator
 
 @Composable
 fun FilesFloatingTopBar(
@@ -168,6 +172,12 @@ fun FilesFloatingTopBar(
     onNewTextFile: () -> Unit,
     onToggleBookmark: () -> Unit,
     onNewTab: (() -> Unit)? = null,
+    pasteCount: Int = 0,
+    pasteDescription: String = "Paste",
+    onPasteClick: (() -> Unit)? = null,
+    onPasteLongClick: (() -> Unit)? = null,
+    transferProgressLabel: String? = null,
+    onCancelTransfer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -362,6 +372,77 @@ fun FilesFloatingTopBar(
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!transferProgressLabel.isNullOrBlank() && onCancelTransfer != null) {
+                        Surface(
+                            onClick = onCancelTransfer,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .padding(end = 2.dp)
+                                .height(30.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(12.dp),
+                                    strokeWidth = 1.6.dp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = transferProgressLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    if (pasteCount > 0 && onPasteClick != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = onPasteClick,
+                                    onLongClick = onPasteLongClick
+                                )
+                                .testTag("files_top_paste_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentPaste,
+                                contentDescription = pasteDescription,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 2.dp, end = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (pasteCount > 99) "99+" else pasteCount.toString(),
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 0.5.dp)
                                 )
                             }
                         }

@@ -111,226 +111,117 @@ internal fun TelegramDriveSettingsTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ---- Security & Vault Card ----
+        // ---- Security & Vault Card (Emre Style centered borderless pills) ----
         item {
             SettingsSectionCard(title = "Vault Security") {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = if (isVaultUnlocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                        Column {
-                            Text(
-                                text = when {
-                                    !isPasswordConfigured -> "Master Password"
-                                    isVaultUnlocked -> "Vault Unlocked"
-                                    else -> "Vault Locked"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = if (isPasswordConfigured) "AES-256-GCM active" else "Not configured",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (isPasswordConfigured && isVaultUnlocked) {
-                            MonochromePill(
-                                label = "Lock",
-                                selected = false,
-                                onClick = {
-                                    repository.sessionVault.lock()
-                                    onMessage("Vault locked")
-                                }
-                            )
-                        } else {
-                            MonochromePill(
-                                label = if (isPasswordConfigured) "Unlock" else "Set",
-                                selected = true,
-                                onClick = { showPasswordDialog = true }
-                            )
-                        }
-                    }
-                }
-
-                if (isPasswordConfigured && TelegramBiometricHelper.canAuthenticate(context)) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Outlined.Fingerprint, contentDescription = null)
-                            Text("Biometric unlock", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Switch(
-                            checked = biometricEnabled,
-                            onCheckedChange = { checked ->
-                                biometricEnabled = checked
-                                repository.secureStore.setBiometricEnabled(checked)
-                            }
-                        )
-                    }
-
-                    if (biometricEnabled && !isVaultUnlocked) {
-                        Spacer(Modifier.height(8.dp))
+                    if (isPasswordConfigured && isVaultUnlocked) {
                         MonochromePill(
-                            label = "Unlock with Biometrics",
+                            label = "Lock",
                             selected = false,
                             onClick = {
-                                val activity = context.findFragmentActivity()
-                                if (activity != null) {
-                                    TelegramBiometricHelper.authenticate(
-                                        activity = activity,
-                                        onSuccess = {
-                                            val pwd = repository.masterPassword.getStoredPasswordForBiometric()
-                                            if (!pwd.isNullOrEmpty()) {
-                                                repository.sessionVault.unlock(pwd)
-                                                onMessage("Vault unlocked")
-                                            }
-                                        },
-                                        onError = onMessage
-                                    )
-                                } else {
-                                    onMessage("Biometric prompt unavailable in this context")
-                                }
+                                repository.sessionVault.lock()
+                                onMessage("Vault locked")
                             }
                         )
+                    } else {
+                        MonochromePill(
+                            label = if (isPasswordConfigured) "Unlock" else "Set Password",
+                            selected = true,
+                            onClick = { showPasswordDialog = true }
+                        )
+                    }
+
+                    if (isPasswordConfigured && TelegramBiometricHelper.canAuthenticate(context)) {
+                        MonochromePill(
+                            label = "Biometrics",
+                            selected = biometricEnabled,
+                            onClick = {
+                                val next = !biometricEnabled
+                                biometricEnabled = next
+                                repository.secureStore.setBiometricEnabled(next)
+                            }
+                        )
+
+                        if (biometricEnabled && !isVaultUnlocked) {
+                            MonochromePill(
+                                label = "Bio Unlock",
+                                selected = false,
+                                onClick = {
+                                    val activity = context.findFragmentActivity()
+                                    if (activity != null) {
+                                        TelegramBiometricHelper.authenticate(
+                                            activity = activity,
+                                            onSuccess = {
+                                                val pwd = repository.masterPassword.getStoredPasswordForBiometric()
+                                                if (!pwd.isNullOrEmpty()) {
+                                                    repository.sessionVault.unlock(pwd)
+                                                    onMessage("Vault unlocked")
+                                                }
+                                            },
+                                            onError = onMessage
+                                        )
+                                    } else {
+                                        onMessage("Biometric prompt unavailable in this context")
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
+                Text(
+                    text = when {
+                        !isPasswordConfigured -> "Not set"
+                        isVaultUnlocked -> "Unlocked"
+                        else -> "Locked"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
         }
 
-        // ---- Auto Backup Card ----
+        // ---- Auto Backup Card (uniform pill layout matching Manifest & Downloads) ----
         item {
+            val destName = remember(backupDestinationChatId, channelFolders) {
+                if (backupDestinationChatId == 0L) {
+                    "Saved Messages"
+                } else {
+                    channelFolders.firstOrNull { it.telegramChatId == backupDestinationChatId }?.name
+                        ?: "Saved Messages"
+                }
+            }
             SettingsSectionCard(title = "Auto Backup") {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Periodic sync", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = autoBackupEnabled,
-                        onCheckedChange = { repository.setAutoBackupEnabled(it) }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Wi-Fi only", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = backupWifiOnly,
-                        onCheckedChange = { repository.setBackupWifiOnly(it) }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Free up space after upload", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = freeUpAfterUpload,
-                        onCheckedChange = { repository.setFreeUpSpaceAfterUpload(it) }
-                    )
-                }
-
-                Spacer(Modifier.height(6.dp))
-                val destName = remember(backupDestinationChatId, channelFolders) {
-                    if (backupDestinationChatId == 0L) {
-                        "Saved Messages"
-                    } else {
-                        channelFolders.firstOrNull { it.telegramChatId == backupDestinationChatId }?.name
-                            ?: "Saved Messages"
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Destination", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = destName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                        )
-                    }
                     MonochromePill(
-                        label = "Change",
+                        label = "Auto Sync",
+                        selected = autoBackupEnabled,
+                        onClick = { repository.setAutoBackupEnabled(!autoBackupEnabled) }
+                    )
+                    MonochromePill(
+                        label = "Wi-Fi Only",
+                        selected = backupWifiOnly,
+                        onClick = { repository.setBackupWifiOnly(!backupWifiOnly) }
+                    )
+                    MonochromePill(
+                        label = "Free Space",
+                        selected = freeUpAfterUpload,
+                        onClick = { repository.setFreeUpSpaceAfterUpload(!freeUpAfterUpload) }
+                    )
+                    MonochromePill(
+                        label = destName,
                         selected = false,
                         onClick = { showBackupDestDialog = true }
                     )
-                }
-
-                if (lastBackupTime > 0L) {
-                    val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
-                    Text(
-                        text = "Last backup: ${fmt.format(Date(lastBackupTime))}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (backupFolders.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        backupFolders.forEach { folder ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = folder,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .basicMarquee(iterations = Int.MAX_VALUE)
-                                )
-                                IconButton(
-                                    onClick = { repository.removeBackupFolder(folder) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     MonochromePill(label = "Add Folder", selected = false, onClick = onPickBackupFolder)
                     MonochromePill(
                         label = "Backup Now",
@@ -345,13 +236,51 @@ internal fun TelegramDriveSettingsTab(
                         }
                     )
                     MonochromePill(
-                        label = "Backup Whole Phone",
+                        label = "Whole Phone",
                         selected = true,
                         onClick = {
                             repository.triggerFullPhoneBackup()
                             onMessage("Whole-phone backup queued")
                         }
                     )
+                }
+
+                if (lastBackupTime > 0L) {
+                    val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
+                    Text(
+                        text = "Last backup: ${fmt.format(Date(lastBackupTime))}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+
+                if (backupFolders.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    backupFolders.forEach { folder ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = folder,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .basicMarquee(iterations = Int.MAX_VALUE)
+                            )
+                            IconButton(
+                                onClick = { repository.removeBackupFolder(folder) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Remove", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -472,7 +401,8 @@ internal fun TelegramDriveSettingsTab(
 
                 Spacer(Modifier.height(12.dp))
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MonochromePill(
@@ -513,7 +443,8 @@ internal fun TelegramDriveSettingsTab(
         item {
             SettingsSectionCard(title = "Manifest & Downloads") {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MonochromePill(label = "Download Folder", selected = false, onClick = onPickDownloadFolder)
@@ -634,7 +565,8 @@ internal fun TelegramDriveSettingsTab(
                     Spacer(Modifier.height(10.dp))
                 }
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MonochromePill(
@@ -864,27 +796,31 @@ internal fun MonochromePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val contentColor = MaterialTheme.colorScheme.onSurface
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.inverseSurface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.inverseOnSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        ),
-        modifier = modifier.height(40.dp)
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier
     ) {
         androidx.compose.foundation.layout.Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                     color = contentColor
                 ),
                 maxLines = 1,

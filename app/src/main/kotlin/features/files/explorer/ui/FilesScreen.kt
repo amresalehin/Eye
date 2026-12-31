@@ -1282,6 +1282,22 @@ fun FilesScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             } else {
+                val topBarLocalClip = clipboard.takeIf { !isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf }
+                val topBarCloudClip = telegramCloudClipboard?.takeIf { it.files.isNotEmpty() && !isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf }
+                val topBarPasteCount = (topBarLocalClip?.sourcePaths?.size ?: 0) + (topBarCloudClip?.files?.size ?: 0)
+                val topBarPasteDesc = when {
+                    topBarLocalClip != null -> if (topBarLocalClip.operation == ClipboardOperation.MOVE) {
+                        "Move ${topBarLocalClip.sourcePaths.size} item(s) here"
+                    } else {
+                        "Paste ${topBarLocalClip.sourcePaths.size} item(s) here"
+                    }
+                    topBarCloudClip != null -> if (topBarCloudClip.isCut) {
+                        "Move ${topBarCloudClip.files.size} cloud item(s) here"
+                    } else {
+                        "Paste ${topBarCloudClip.files.size} cloud item(s) here"
+                    }
+                    else -> "Paste"
+                }
                 FilesFloatingTopBar(
                     title = currentFolderName,
                     subtitle = when {
@@ -1352,6 +1368,67 @@ fun FilesScreen(
                     }
                 },
                 onNewTab = { openNewTab() },
+                pasteCount = topBarPasteCount,
+                pasteDescription = topBarPasteDesc,
+                onPasteClick = if (topBarPasteCount > 0) {
+                    {
+                        when {
+                            topBarLocalClip != null -> {
+                                val dest = currentPath
+                                val clip = topBarLocalClip
+                                clipboard = null
+                                FileTransferManager.enqueuePaste(
+                                    context = context,
+                                    clipboard = clip,
+                                    destinationDirPath = dest,
+                                    defaultPolicy = ConflictPolicy.ASK
+                                ) { result ->
+                                    onShowMessage(result.message)
+                                    triggerRefresh(result.affectedPaths)
+                                }
+                            }
+                            topBarCloudClip != null -> {
+                                val destDir = File(currentPath)
+                                val files = topBarCloudClip.files
+                                val isCut = topBarCloudClip.isCut
+                                TelegramCloudClipboard.clear()
+                                val repo = TelegramDriveGraph.get(context).driveRepository
+                                onShowMessage("Downloading ${files.size} cloud item(s) to $currentFolderName…")
+                                var done = 0
+                                files.forEach { cloudFile ->
+                                    repo.downloadFileToDirectory(
+                                        file = cloudFile,
+                                        destDir = destDir,
+                                        deleteCloudAfter = isCut
+                                    ) { result ->
+                                        scope.launch(Dispatchers.Main) {
+                                            result.onSuccess { saved ->
+                                                done++
+                                                triggerRefresh(listOf(saved.absolutePath))
+                                                if (done == files.size) {
+                                                    onShowMessage("Saved ${files.size} item(s) to $currentFolderName")
+                                                }
+                                            }.onFailure { err ->
+                                                onShowMessage(err.message ?: "Download failed")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else null,
+                onPasteLongClick = if (topBarPasteCount > 0) {
+                    {
+                        clipboard = null
+                        TelegramCloudClipboard.clear()
+                        onShowMessage("Clipboard cleared")
+                    }
+                } else null,
+                transferProgressLabel = transferState.activeJob?.let { job ->
+                    if (job.totalItems > 0) "${job.completedItems}/${job.totalItems}" else "…"
+                },
+                onCancelTransfer = transferState.activeJob?.let { { FileTransferManager.cancelActiveJob() } },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
             }
@@ -1441,14 +1518,7 @@ fun FilesScreen(
                 }
             }
 
-            // Background Transfer Queue Progress Banner
-            if (transferState.activeJob != null) {
-                FileTransferProgressBanner(
-                    transferState = transferState,
-                    onCancel = { FileTransferManager.cancelActiveJob() },
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                )
-            }
+            // Active transfer progress is now rendered as a compact pill inside FilesFloatingTopBar (tap to cancel).
 
             // Breadcrumb bar (only inside storage paths, not on landing page or active search)
             if (!isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
@@ -1520,109 +1590,7 @@ fun FilesScreen(
                 }
             }
 
-            // Persistent clipboard paste banner (routed through background FileTransferManager with conflict resolution)
-            val activeClipboard = clipboard
-            if (activeClipboard != null && !isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
-                ClipboardBanner(
-                    clipboard = activeClipboard,
-                    isBusy = isBusyOperation,
-                    onPasteHere = {
-                        val dest = currentPath
-                        val clip = activeClipboard
-                        clipboard = null
-                        FileTransferManager.enqueuePaste(
-                            context = context,
-                            clipboard = clip,
-                            destinationDirPath = dest,
-                            defaultPolicy = ConflictPolicy.ASK
-                        ) { result ->
-                            onShowMessage(result.message)
-                            triggerRefresh(result.affectedPaths)
-                        }
-                    },
-                    onCancel = { clipboard = null }
-                )
-            }
-
-            // Cross-Tab Cloud -> Local paste banner (Telegram Drive -> Local folder)
-            val activeCloudClip = telegramCloudClipboard
-            if (activeCloudClip != null && activeCloudClip.files.isNotEmpty() && !isOnLanding && !isSearchActive && activeCategory == null && !isCurrentSaf) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = TelegramDriveIcons.TelegramLogo,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (activeCloudClip.isCut) {
-                                "Move ${activeCloudClip.files.size} cloud item(s) to $currentFolderName"
-                            } else {
-                                "Paste ${activeCloudClip.files.size} cloud item(s) to $currentFolderName"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .weight(1f)
-                                .basicMarquee(iterations = Int.MAX_VALUE)
-                        )
-                        FilledTonalButton(
-                            onClick = {
-                                val destDir = File(currentPath)
-                                val files = activeCloudClip.files
-                                val isCut = activeCloudClip.isCut
-                                TelegramCloudClipboard.clear()
-                                val repo = TelegramDriveGraph.get(context).driveRepository
-                                onShowMessage("Downloading ${files.size} cloud item(s) to $currentFolderName…")
-                                var done = 0
-                                files.forEach { cloudFile ->
-                                    repo.downloadFileToDirectory(
-                                        file = cloudFile,
-                                        destDir = destDir,
-                                        deleteCloudAfter = isCut
-                                    ) { result ->
-                                        scope.launch(Dispatchers.Main) {
-                                            result.onSuccess { saved ->
-                                                done++
-                                                triggerRefresh(listOf(saved.absolutePath))
-                                                if (done == files.size) {
-                                                    onShowMessage("Saved ${files.size} item(s) to $currentFolderName")
-                                                }
-                                            }.onFailure { err ->
-                                                onShowMessage(err.message ?: "Download failed")
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                        ) {
-                            Text("Paste")
-                        }
-                        IconButton(
-                            onClick = { TelegramCloudClipboard.clear() },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
+            // Paste action is now rendered directly inside FilesFloatingTopBar (tap to paste, long-press to clear).
 
             // Pull-to-refresh container wrapping Landing, List, and Grid views with fast scrollbars
             val landingListState = rememberLazyListState()
@@ -3109,54 +3077,6 @@ private fun PathBreadcrumbBar(
                     color = if (isLast) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ClipboardBanner(
-    clipboard: FileClipboard,
-    isBusy: Boolean,
-    onPasteHere: () -> Unit,
-    onCancel: () -> Unit
-) {
-    val verb = if (clipboard.operation == ClipboardOperation.COPY) "Copy" else "Move"
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = if (clipboard.operation == ClipboardOperation.COPY) Icons.Default.ContentCopy else Icons.Default.DriveFileMove,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = "$verb ${clipboard.sourcePaths.size} ${if (clipboard.sourcePaths.size == 1) "item" else "items"}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = onCancel, enabled = !isBusy) {
-                Text("Cancel")
-            }
-            Button(
-                onClick = onPasteHere,
-                enabled = !isBusy,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Paste")
             }
         }
     }

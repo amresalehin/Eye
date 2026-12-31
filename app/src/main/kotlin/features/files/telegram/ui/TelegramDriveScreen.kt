@@ -1041,82 +1041,7 @@ private fun TelegramDriveAccountScreen(
                         }
                     }
 
-                    // Cross-Tab Paste Banner: Local File Explorer -> Telegram Drive
-                    if (localClipboard != null && localClipboard.sourcePaths.isNotEmpty()) {
-                        CrossTabPasteBanner(
-                            title = if (localClipboard.operation == ClipboardOperation.MOVE) {
-                                "Move ${localClipboard.sourcePaths.size} local item(s) to ${currentNode.title}"
-                            } else {
-                                "Paste ${localClipboard.sourcePaths.size} local item(s) to ${currentNode.title}"
-                            },
-                            onPaste = {
-                                val paths = localClipboard.sourcePaths
-                                val isMove = localClipboard.operation == ClipboardOperation.MOVE
-                                onClearLocalClipboard?.invoke()
-                                scope.launch(Dispatchers.IO) {
-                                    var queued = 0
-                                    paths.forEach { path ->
-                                        val f = File(path)
-                                        if (f.isDirectory) {
-                                            repository.uploadLocalFolder(
-                                                folderPath = f.absolutePath,
-                                                targetChatId = currentNode.chatId,
-                                                targetVirtualParentId = currentNode.virtualParentId,
-                                                deleteAfterUpload = isMove,
-                                                onStatus = { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
-                                            )
-                                            queued++
-                                        } else if (f.isFile) {
-                                            repository.uploadFile(
-                                                filePath = f.absolutePath,
-                                                originalFileName = f.name,
-                                                chatId = currentNode.chatId,
-                                                virtualFolderId = currentNode.virtualParentId.takeIf { it != "0" },
-                                                deleteSourceAfter = isMove,
-                                                onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } }
-                                            )
-                                            queued++
-                                        }
-                                    }
-                                    withContext(Dispatchers.Main) {
-                                        onMessage("Uploading $queued item(s) to ${currentNode.title}")
-                                    }
-                                }
-                            },
-                            onCancel = { onClearLocalClipboard?.invoke() }
-                        )
-                    }
-
-                    // Cross-Tab Paste Banner: Telegram Drive -> Telegram Drive folder
-                    val activeCloudClip = cloudClipboard
-                    if (activeCloudClip != null && activeCloudClip.files.isNotEmpty()) {
-                        CrossTabPasteBanner(
-                            title = if (activeCloudClip.isCut) {
-                                "Move ${activeCloudClip.files.size} cloud item(s) to ${currentNode.title}"
-                            } else {
-                                "Copy ${activeCloudClip.files.size} cloud item(s) to ${currentNode.title}"
-                            },
-                            onPaste = {
-                                val targetChat = currentNode.chatId ?: savedChatId
-                                val targetVirtual = currentNode.virtualParentId
-                                if (activeCloudClip.isCut) {
-                                    repository.moveDriveFiles(
-                                        files = activeCloudClip.files,
-                                        targetChatId = targetChat,
-                                        targetVirtualFolderId = targetVirtual
-                                    ) { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
-                                } else {
-                                    repository.copyItemsToFolder(
-                                        files = activeCloudClip.files,
-                                        destChatId = targetChat,
-                                        destVirtualParentId = targetVirtual
-                                    ) { count -> scope.launch(Dispatchers.Main) { onMessage("Copied $count item(s)") } }
-                                }
-                                TelegramCloudClipboard.clear()
-                            },
-                            onCancel = { TelegramCloudClipboard.clear() }
-                        )
-                    }
+                    // Paste action is now rendered directly inside TelegramFloatingTopBar (tap to paste, long-press to clear).
                 }
 
                 when (activeTab) {
@@ -1666,6 +1591,14 @@ private fun TelegramDriveAccountScreen(
             if (selectedIds.isNotEmpty()) selectedIds = emptySet()
         }
 
+        val tgLocalClip = localClipboard?.takeIf { it.sourcePaths.isNotEmpty() }
+        val tgCloudClip = cloudClipboard?.takeIf { it.files.isNotEmpty() }
+        val tgPasteCount = (tgLocalClip?.sourcePaths?.size ?: 0) + (tgCloudClip?.files?.size ?: 0)
+        val tgPasteDesc = when {
+            tgCloudClip != null -> if (tgCloudClip.isCut) "Move ${tgCloudClip.files.size} cloud item(s)" else "Copy ${tgCloudClip.files.size} cloud item(s)"
+            tgLocalClip != null -> if (tgLocalClip.operation == ClipboardOperation.MOVE) "Move ${tgLocalClip.sourcePaths.size} local item(s)" else "Paste ${tgLocalClip.sourcePaths.size} local item(s)"
+            else -> "Paste"
+        }
         TelegramFloatingTopBar(
             title = topBarTitle,
             isReady = authStep == TelegramAuthStep.READY,
@@ -1699,6 +1632,73 @@ private fun TelegramDriveAccountScreen(
                 }
             },
             onOpenViewOptions = { showViewOptionsSheet = true },
+            pasteCount = tgPasteCount,
+            pasteDescription = tgPasteDesc,
+            onPasteClick = if (tgPasteCount > 0) {
+                {
+                    when {
+                        tgCloudClip != null -> {
+                            val targetChat = currentNode.chatId ?: savedChatId
+                            val targetVirtual = currentNode.virtualParentId
+                            if (tgCloudClip.isCut) {
+                                repository.moveDriveFiles(
+                                    files = tgCloudClip.files,
+                                    targetChatId = targetChat,
+                                    targetVirtualFolderId = targetVirtual
+                                ) { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
+                            } else {
+                                repository.copyItemsToFolder(
+                                    files = tgCloudClip.files,
+                                    destChatId = targetChat,
+                                    destVirtualParentId = targetVirtual
+                                ) { count -> scope.launch(Dispatchers.Main) { onMessage("Copied $count item(s)") } }
+                            }
+                            TelegramCloudClipboard.clear()
+                        }
+                        tgLocalClip != null -> {
+                            val paths = tgLocalClip.sourcePaths
+                            val isMove = tgLocalClip.operation == ClipboardOperation.MOVE
+                            onClearLocalClipboard?.invoke()
+                            scope.launch(Dispatchers.IO) {
+                                var queued = 0
+                                paths.forEach { path ->
+                                    val f = File(path)
+                                    if (f.isDirectory) {
+                                        repository.uploadLocalFolder(
+                                            folderPath = f.absolutePath,
+                                            targetChatId = currentNode.chatId,
+                                            targetVirtualParentId = currentNode.virtualParentId,
+                                            deleteAfterUpload = isMove,
+                                            onStatus = { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
+                                        )
+                                        queued++
+                                    } else if (f.isFile) {
+                                        repository.uploadFile(
+                                            filePath = f.absolutePath,
+                                            originalFileName = f.name,
+                                            chatId = currentNode.chatId,
+                                            virtualFolderId = currentNode.virtualParentId.takeIf { it != "0" },
+                                            deleteSourceAfter = isMove,
+                                            onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } }
+                                        )
+                                        queued++
+                                    }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    onMessage("Uploading $queued item(s) to ${currentNode.title}")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else null,
+            onPasteLongClick = if (tgPasteCount > 0) {
+                {
+                    onClearLocalClipboard?.invoke()
+                    TelegramCloudClipboard.clear()
+                    onMessage("Clipboard cleared")
+                }
+            } else null,
             onSync = {
                 when (currentNode.nodeKind) {
                     TelegramNavKind.HOME -> {
@@ -2407,44 +2407,6 @@ private fun TelegramDriveAccountScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CrossTabPasteBanner(
-    title: String,
-    onPaste: () -> Unit,
-    onCancel: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .basicMarquee(iterations = Int.MAX_VALUE)
-            )
-            MonochromePill(label = "Paste", selected = true, onClick = onPaste)
-            IconButton(onClick = onCancel, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Outlined.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
             }
         }
     }

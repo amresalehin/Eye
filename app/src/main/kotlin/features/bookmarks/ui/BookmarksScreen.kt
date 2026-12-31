@@ -352,7 +352,9 @@ fun WebClipBookmarksScreen(
                     },
                     onSaveUrlFromOmnibar = actions::clipUrlAndToast,
                     onAddUrlClick = { dialogs.showAddUrlDialog = true },
-                    onSortClick = { dialogs.showSortSheet = true }
+                    onSortClick = { dialogs.showSortSheet = true },
+                    failedRetryCount = if (activeFilter == "Failed" && displayedResults.isNotEmpty()) displayedResults.size else 0,
+                    onRetryFailed = actions::retryFailedClips
                 )
 
                 if (clips.isNotEmpty() || trashedClips.isNotEmpty() || activeTagFilter != null) {
@@ -372,12 +374,7 @@ fun WebClipBookmarksScreen(
                     }
                 }
 
-                if (activeFilter == "Failed" && displayedResults.isNotEmpty()) {
-                    BookmarksFailedBanner(
-                        failedCount = displayedResults.size,
-                        onRetryAll = actions::retryFailedClips
-                    )
-                }
+                // Failed clip retry is now rendered as a compact pill inside BookmarksTopBar.
 
                 BookmarksHomeFeed(
                     listState = homeListState,

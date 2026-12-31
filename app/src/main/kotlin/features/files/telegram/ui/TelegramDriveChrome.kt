@@ -106,6 +106,8 @@ import com.amresalehin.emre.files.explorer.FilePreviewRequest
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import java.io.File
 import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.ui.unit.sp
 
 internal enum class TelegramViewMode(val label: String) {
     LIST("List"),
@@ -235,6 +237,10 @@ internal fun TelegramFloatingTopBar(
     onOpenExplorerTabs: (() -> Unit)? = null,
     accountCount: Int = 1,
     onOpenAccountSwitcher: (() -> Unit)? = null,
+    pasteCount: Int = 0,
+    pasteDescription: String = "Paste",
+    onPasteClick: (() -> Unit)? = null,
+    onPasteLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -323,6 +329,43 @@ internal fun TelegramFloatingTopBar(
                                     imageVector = if (searchExpanded) Icons.Outlined.Close else Icons.Outlined.Search,
                                     contentDescription = "Search"
                                 )
+                            }
+                        }
+                        if (activeTab == TelegramDriveTab.DRIVE && pasteCount > 0 && onPasteClick != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .combinedClickable(
+                                        onClick = onPasteClick,
+                                        onLongClick = onPasteLongClick
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentPaste,
+                                    contentDescription = pasteDescription,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.inverseSurface,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 3.dp, end = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (pasteCount > 99) "99+" else pasteCount.toString(),
+                                        color = MaterialTheme.colorScheme.inverseOnSurface,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 0.5.dp)
+                                    )
+                                }
                             }
                         }
                         if (activeTab == TelegramDriveTab.DRIVE || activeTab == TelegramDriveTab.MEDIA || activeTab == TelegramDriveTab.STARRED) {
@@ -576,117 +619,6 @@ internal fun TelegramFloatingNavigationBar(
                             )
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun TelegramViewOptionsBottomSheet(
-    viewMode: TelegramViewMode,
-    gridColumns: Int,
-    sortOrder: TelegramSortOrder,
-    filter: TelegramFileFilter,
-    onSelectViewMode: (TelegramViewMode) -> Unit,
-    onSelectGridColumns: (Int) -> Unit,
-    onSelectSortOrder: (TelegramSortOrder) -> Unit,
-    onSelectFilter: (TelegramFileFilter) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = "View options",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
-            )
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Layout",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FileToolScrollableChoicePillRow(
-                        options = TelegramViewMode.entries,
-                        selectedOption = viewMode,
-                        labelFor = { it.label },
-                        onSelect = onSelectViewMode
-                    )
-
-                    if (viewMode == TelegramViewMode.GRID) {
-                        Text(
-                            text = "Columns",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FileToolScrollableChoicePillRow(
-                            options = listOf(2, 3, 4),
-                            selectedOption = gridColumns,
-                            labelFor = { "$it" },
-                            onSelect = onSelectGridColumns
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "Sort",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FileToolScrollableChoicePillRow(
-                        options = TelegramSortOrder.entries,
-                        selectedOption = sortOrder,
-                        labelFor = { it.label },
-                        onSelect = onSelectSortOrder
-                    )
-
-                    Text(
-                        text = "Type",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FileToolScrollableChoicePillRow(
-                        options = TelegramFileFilter.entries,
-                        selectedOption = filter,
-                        labelFor = { it.label },
-                        onSelect = onSelectFilter
-                    )
                 }
             }
         }

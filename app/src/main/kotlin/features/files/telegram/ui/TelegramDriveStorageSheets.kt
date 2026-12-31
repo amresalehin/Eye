@@ -929,8 +929,14 @@ internal fun TelegramStorageTabView(
     val isSelectionMode = selectedIds.isNotEmpty()
     val scope = rememberCoroutineScope()
     var activeSection by remember { mutableStateOf(TelegramStorageSection.OVERVIEW) }
+    var showSmartDupCleanup by remember { mutableStateOf(false) }
 
     val totalCloudBytes by repository.observeTotalCloudStorageUsed().collectAsState(initial = 0L)
+    val chatStorageStats = remember(totalCloudBytes, activeSection) {
+        if (activeSection == TelegramStorageSection.OVERVIEW) repository.getChatStorageStats() else emptyList()
+    }
+    val linkedChatsList by repository.telegramChats.collectAsState()
+    val linkedChatsMap = remember(linkedChatsList) { linkedChatsList.associateBy { it.chatId } }
     val transferSpeeds by transferRepository.transferSpeeds.collectAsState()
     val typeStats by repository.observeCloudFileTypeStats().collectAsState(initial = emptyList())
     val duplicates by repository.observeCloudDuplicates().collectAsState(initial = emptyList())
@@ -1092,6 +1098,57 @@ internal fun TelegramStorageTabView(
                                                 .height(5.dp)
                                                 .clip(CircleShape)
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (chatStorageStats.isNotEmpty()) {
+                        item {
+                            val maxChatBytes = chatStorageStats.maxOfOrNull { it.cloudBytes }?.coerceAtLeast(1L) ?: 1L
+                            SettingsSectionCard(title = "Storage by Chat") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    chatStorageStats.take(8).forEach { stat ->
+                                        val title = linkedChatsMap[stat.chatId]?.title ?: stat.chatTitle
+                                        val fraction = (stat.cloudBytes.toFloat() / maxChatBytes.toFloat()).coerceIn(0.04f, 1f)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = title,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .basicMarquee(iterations = Int.MAX_VALUE)
+                                                )
+                                                Text(
+                                                    text = "${stat.fileCount} · ${TelegramDriveFileUtils.formatSize(stat.cloudBytes)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(6.dp)
+                                                    .clip(RoundedCornerShape(3.dp))
+                                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(fraction)
+                                                        .height(6.dp)
+                                                        .clip(RoundedCornerShape(3.dp))
+                                                        .background(MaterialTheme.colorScheme.onSurface)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1341,13 +1398,9 @@ internal fun TelegramStorageTabView(
                                             fontWeight = FontWeight.Medium
                                         )
                                         MonochromePill(
-                                            label = "Clean all",
+                                            label = "Smart Clean",
                                             selected = true,
-                                            onClick = {
-                                                val extras = duplicates.flatMap { it.items.drop(1) }
-                                                repository.permanentlyDeleteItems(extras)
-                                                onMessage("Removing ${extras.size} duplicate copies")
-                                            }
+                                            onClick = { showSmartDupCleanup = true }
                                         )
                                     }
                                 }
@@ -1765,6 +1818,17 @@ internal fun TelegramStorageTabView(
                 }
             }
         }
+    }
+    if (showSmartDupCleanup) {
+        TelegramSmartDuplicateCleanupDialog(
+            groups = duplicates,
+            onDismiss = { showSmartDupCleanup = false },
+            onCleanup = { mode ->
+                showSmartDupCleanup = false
+                val moved = repository.cleanupDuplicates(duplicates, mode)
+                onMessage("Moved $moved duplicate file(s) to Trash")
+            }
+        )
     }
 }
 

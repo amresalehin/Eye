@@ -89,6 +89,7 @@ internal fun TelegramDriveSettingsTab(
     onImportManifest: () -> Unit,
     onPickBackupFolder: () -> Unit,
     onPickDownloadFolder: () -> Unit,
+    onOpenWatchedFolders: () -> Unit = {},
     onMessage: (String) -> Unit,
     listState: LazyListState = rememberLazyListState()
 ) {
@@ -570,6 +571,11 @@ internal fun TelegramDriveSettingsTab(
                             label = "Import JSON",
                             leadingIcon = Icons.Outlined.Restore,
                             onClick = onImportManifest
+                        ),
+                        TelegramSettingsAction(
+                            label = "Watched Folders",
+                            leadingIcon = Icons.Outlined.Folder,
+                            onClick = onOpenWatchedFolders
                         )
                     )
                 )

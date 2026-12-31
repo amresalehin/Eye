@@ -54,6 +54,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Close
@@ -68,6 +73,8 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
@@ -431,6 +438,61 @@ private fun TelegramDriveAccountScreen(
     var propertiesTarget by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
     var zipInspectTarget by remember { mutableStateOf<Pair<File, String>?>(null) }
     var showAutoOrganizeDialog by remember { mutableStateOf(false) }
+    val smartFilters by repository.smartFilters.collectAsState()
+    val trashItems by repository.observeTrashItems().collectAsState(initial = emptyList())
+    val activeLanShare by repository.activeLanShare.collectAsState()
+    var showLanQrSheet by remember { mutableStateOf(false) }
+    var showUrlFetchDialog by remember { mutableStateOf(false) }
+    var showNoteEditorDialog by remember { mutableStateOf(false) }
+    var showVoiceMemoSheet by remember { mutableStateOf(false) }
+    var zipBuilderTargets by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+    var zipPeekFile by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
+    var inspectorFile by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
+    var convertOcrFile by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
+    var bulkCaptionTargets by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+    var batchRenameTargets by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+    var showSaveSmartFilterDialog by remember { mutableStateOf(false) }
+    var folderCoverEditTarget by remember { mutableStateOf<TelegramDriveItem.Folder?>(null) }
+    var showRclonePullSheet by remember { mutableStateOf(false) }
+    var forwardOrAccountTargets by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+    var showWatchedFoldersSheet by remember { mutableStateOf(false) }
+    var showTrashSheet by remember { mutableStateOf(false) }
+    var shortcutTargets by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+    var audioQueueFiles by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+
+    fun saveClipboardToTelegram() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        if (text.isBlank()) {
+            onMessage("Clipboard is empty")
+            return
+        }
+        val destChat = currentNode.chatId
+        val destFolder = currentNode.virtualParentId
+        val isUrl = (text.startsWith("http://", true) || text.startsWith("https://", true)) &&
+            !text.contains("\n") && !text.contains(" ")
+        if (isUrl) {
+            onMessage("Fetching clipboard URL to cloud...")
+            repository.uploadFromUrl(
+                url = text,
+                chatId = destChat,
+                virtualFolderId = destFolder
+            ) { res ->
+                onMessage(res.fold({ "Queued $it from clipboard" }, { it.message ?: "URL fetch failed" }))
+            }
+        } else {
+            val title = "Clip_${System.currentTimeMillis() / 1000}"
+            repository.createTextNote(
+                title = title,
+                content = text,
+                isMarkdown = true,
+                chatId = destChat,
+                virtualFolderId = destFolder
+            ) { res ->
+                onMessage(res.fold({ "Saved clipboard as $it" }, { it.message ?: "Clipboard save failed" }))
+            }
+        }
+    }
     var showUploadOptionsDialog by remember { mutableStateOf(false) }
     var pendingUploadModeOverride by remember { mutableStateOf<TelegramUploadMode?>(null) }
     var pendingEncryptOverride by remember { mutableStateOf<Boolean?>(null) }
@@ -588,7 +650,7 @@ private fun TelegramDriveAccountScreen(
             val appCtx = context.applicationContext
             TelegramDriveBgScope.launch(Dispatchers.IO) {
                 runCatching {
-                    val json = repository.exportManifestToJson()
+                    val json = repository.exportManifestSnapshotJson()
                     appCtx.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
                 }.onSuccess {
                     withContext(Dispatchers.Main) { onMessage("Manifest exported") }
@@ -608,7 +670,7 @@ private fun TelegramDriveAccountScreen(
                 val text = runCatching {
                     appCtx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 }.getOrNull()
-                val ok = !text.isNullOrBlank() && repository.importManifestFromJson(text)
+                val ok = !text.isNullOrBlank() && repository.importManifestSnapshotJson(text).isSuccess
                 withContext(Dispatchers.Main) {
                     onMessage(if (ok) "Manifest imported" else "Invalid manifest JSON")
                 }
@@ -766,6 +828,17 @@ private fun TelegramDriveAccountScreen(
         val canStream = !file.isEncrypted &&
             (file.isImage || file.isVideo || file.isAudio)
         repository.recordFileOpened(file)
+        if (file.isVideo) {
+            val subCandidates = if (siblingMedia.isNotEmpty()) siblingMedia else items.filterIsInstance<TelegramDriveItem.File>()
+            val matchedSub = TelegramDrivePowerTools.findMatchingSubtitle(file, subCandidates)
+            if (matchedSub != null) {
+                repository.downloadFile(matchedSub) { subFile ->
+                    scope.launch(Dispatchers.Main) {
+                        onMessage("Subtitle ready: ${subFile.name}")
+                    }
+                }
+            }
+        }
         val cloudFilesMap = LinkedHashMap<Long, TelegramDriveItem.File>(siblingMedia.size + 1)
         siblingMedia.forEach { cloudFilesMap[it.id] = it }
         cloudFilesMap[file.id] = file
@@ -1221,6 +1294,30 @@ private fun TelegramDriveAccountScreen(
                                         }
                                     },
                                     onAutoOrganize = { showAutoOrganizeDialog = true },
+                                    smartFilters = smartFilters,
+                                    onOpenSmartFilter = { sf ->
+                                        searchQuery = sf.query
+                                        searchExtFilter = sf.extFilter.orEmpty()
+                                        searchExpanded = sf.query.isNotBlank() || !sf.extFilter.isNullOrBlank()
+                                        navStack.clear()
+                                        navStack.add(
+                                            FolderNavNode(
+                                                chatId = null,
+                                                virtualParentId = "0",
+                                                title = sf.name,
+                                                nodeKind = TelegramNavKind.FOLDER
+                                            )
+                                        )
+                                    },
+                                    onDeleteSmartFilter = { id -> repository.deleteSmartFilter(id) },
+                                    trashCount = trashItems.size,
+                                    onOpenTrash = { showTrashSheet = true },
+                                    onOpenUrlFetch = { showUrlFetchDialog = true },
+                                    onOpenNewNote = { showNoteEditorDialog = true },
+                                    onOpenVoiceMemo = { showVoiceMemoSheet = true },
+                                    onSaveClipboard = { saveClipboardToTelegram() },
+                                    onOpenRclonePull = { showRclonePullSheet = true },
+                                    onOpenWatchedFolders = { showWatchedFoldersSheet = true },
                                     listState = dashboardListState,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -1679,9 +1776,9 @@ private fun TelegramDriveAccountScreen(
                                             onMove = if (item is TelegramDriveItem.File) { { moveTargets = listOf(item) } } else null,
                                             onFolderColor = if (item is TelegramDriveItem.Folder) { { colorTargetFolder = item } } else null,
                                             onInspectZip = if (item is TelegramDriveItem.File && TelegramDriveFileUtils.isZipArchive(item.name, item.mimeType)) {
-                                                { inspectZipCloudFile(item) }
+                                                { zipPeekFile = item }
                                             } else null,
-                                            onProperties = if (item is TelegramDriveItem.File) { { propertiesTarget = item } } else null,
+                                            onProperties = if (item is TelegramDriveItem.File) { { inspectorFile = item } } else null,
                                             onRename = { renameTarget = item },
                                             onShare = {
                                                 when (item) {
@@ -1894,6 +1991,7 @@ private fun TelegramDriveAccountScreen(
                             onImportManifest = { importManifestLauncher.launch(arrayOf("application/json", "*/*")) },
                             onPickBackupFolder = { backupFolderLauncher.launch(null) },
                             onPickDownloadFolder = { downloadFolderLauncher.launch(null) },
+                            onOpenWatchedFolders = { showWatchedFoldersSheet = true },
                             onMessage = onMessage
                         )
                     }
@@ -2165,6 +2263,74 @@ private fun TelegramDriveAccountScreen(
                             )
                         }
                         DropdownMenuItem(
+                            text = { Text("Fetch URL to cloud") },
+                            leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                showUrlFetchDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("New Markdown / Text note") },
+                            leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                showNoteEditorDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Record voice memo") },
+                            leadingIcon = { Icon(Icons.Outlined.Audiotrack, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                showVoiceMemoSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Save clipboard to cloud") },
+                            leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                saveClipboardToTelegram()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Pull from Rclone remote") },
+                            leadingIcon = { Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                showRclonePullSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Play folder audio queue") },
+                            leadingIcon = { Icon(Icons.Outlined.Audiotrack, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                val tracks = items.filterIsInstance<TelegramDriveItem.File>().filter { it.isAudio }
+                                if (tracks.isEmpty()) onMessage("No audio files in this folder")
+                                else audioQueueFiles = tracks
+                            }
+                        )
+                        if (searchQuery.isNotBlank() || hasStructuredSearchFilter) {
+                            DropdownMenuItem(
+                                text = { Text("Pin current search as Smart Filter") },
+                                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                                onClick = {
+                                    showCreateMenu = false
+                                    showSaveSmartFilterDialog = true
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Open Telegram Trash (${trashItems.size})") },
+                            leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                showTrashSheet = true
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Auto-organize Saved Messages") },
                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
                             onClick = {
@@ -2212,6 +2378,19 @@ private fun TelegramDriveAccountScreen(
                             )
                         )
                     }
+                    val singleVirtualFolder = selectedItems.singleOrNull() as? TelegramDriveItem.Folder
+                    if (singleVirtualFolder != null && singleVirtualFolder.isVirtual) {
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Cover/Note",
+                                icon = Icons.Outlined.Image,
+                                onClick = {
+                                    selectedIds = emptySet()
+                                    folderCoverEditTarget = singleVirtualFolder
+                                }
+                            )
+                        )
+                    }
                     add(
                         CatalogueSelectionAction(
                             label = "Star",
@@ -2238,6 +2417,80 @@ private fun TelegramDriveAccountScreen(
                                 onClick = { rcloneCopyTargets = selectedFiles }
                             )
                         )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Tags",
+                                icon = Icons.Outlined.Edit,
+                                onClick = { bulkCaptionTargets = selectedFiles }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Rename",
+                                icon = Icons.Outlined.Edit,
+                                onClick = { batchRenameTargets = selectedFiles }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "ZIP",
+                                icon = Icons.Outlined.Archive,
+                                onClick = { zipBuilderTargets = selectedFiles }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Send",
+                                icon = Icons.Outlined.Send,
+                                onClick = { forwardOrAccountTargets = selectedFiles }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Link",
+                                icon = Icons.Outlined.Folder,
+                                onClick = { shortcutTargets = selectedFiles }
+                            )
+                        )
+                        if (selectedFiles.size == 1) {
+                            val single = selectedFiles.first()
+                            add(
+                                CatalogueSelectionAction(
+                                    label = "LAN QR",
+                                    icon = Icons.Outlined.Share,
+                                    onClick = {
+                                        selectedIds = emptySet()
+                                        repository.startLanShareForFile(single) { res ->
+                                            res.fold(
+                                                onSuccess = { showLanQrSheet = true },
+                                                onFailure = { onMessage(it.message ?: "LAN share failed") }
+                                            )
+                                        }
+                                    }
+                                )
+                            )
+                            add(
+                                CatalogueSelectionAction(
+                                    label = "Convert",
+                                    icon = Icons.Outlined.AutoAwesome,
+                                    onClick = {
+                                        selectedIds = emptySet()
+                                        convertOcrFile = single
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Trash",
+                                icon = Icons.Outlined.Delete,
+                                onClick = {
+                                    repository.moveFilesToTrash(selectedFiles)
+                                    selectedIds = emptySet()
+                                    onMessage("Moved ${selectedFiles.size} file(s) to Trash")
+                                }
+                            )
+                        )
                     }
                     add(
                         CatalogueSelectionAction(
@@ -2256,12 +2509,23 @@ private fun TelegramDriveAccountScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 )
             } else {
-                TelegramFloatingNavigationBar(
-                    activeTab = activeTab,
-                    activeTransfersCount = activeTransfersCount,
-                    onSelectTab = { activeTab = it },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (audioQueueFiles.isNotEmpty()) {
+                        TelegramFolderAudioQueueBar(
+                            queue = audioQueueFiles,
+                            repository = repository,
+                            onClose = { audioQueueFiles = emptyList() }
+                        )
+                    }
+                    TelegramFloatingNavigationBar(
+                        activeTab = activeTab,
+                        activeTransfersCount = activeTransfersCount,
+                        onSelectTab = { activeTab = it }
+                    )
+                }
             }
         }
     }
@@ -2667,6 +2931,263 @@ private fun TelegramDriveAccountScreen(
                 }
                 selectedIds = emptySet()
                 copyTargets = null
+            }
+        )
+    }
+
+    if (showUrlFetchDialog) {
+        TelegramUrlFetchDialog(
+            onDismiss = { showUrlFetchDialog = false },
+            onFetch = { url, customName, enc ->
+                showUrlFetchDialog = false
+                onMessage("Fetching URL to Telegram Drive...")
+                repository.uploadFromUrl(
+                    url = url,
+                    customName = customName,
+                    chatId = currentNode.chatId,
+                    virtualFolderId = currentNode.virtualParentId,
+                    encrypt = enc
+                ) { res ->
+                    onMessage(res.fold({ "Queued $it to cloud" }, { it.message ?: "URL fetch failed" }))
+                }
+            }
+        )
+    }
+
+    if (showNoteEditorDialog) {
+        TelegramMarkdownNoteEditorDialog(
+            onDismiss = { showNoteEditorDialog = false },
+            onSave = { title, content, asMd, enc ->
+                showNoteEditorDialog = false
+                repository.createTextNote(
+                    title = title,
+                    content = content,
+                    isMarkdown = asMd,
+                    chatId = currentNode.chatId,
+                    virtualFolderId = currentNode.virtualParentId,
+                    encrypt = enc
+                ) { res ->
+                    onMessage(res.fold({ "Saved $it to cloud" }, { it.message ?: "Note save failed" }))
+                }
+            }
+        )
+    }
+
+    if (showVoiceMemoSheet) {
+        TelegramVoiceMemoSheet(
+            onDismiss = { showVoiceMemoSheet = false },
+            onUploadVoiceMemo = { file, name, enc ->
+                showVoiceMemoSheet = false
+                repository.uploadFile(
+                    filePath = file.absolutePath,
+                    originalFileName = name,
+                    chatId = currentNode.chatId,
+                    virtualFolderId = currentNode.virtualParentId,
+                    deleteSourceAfter = true,
+                    encryptOnUpload = enc
+                )
+                onMessage("Uploading voice memo $name")
+            }
+        )
+    }
+
+    if (zipBuilderTargets.isNotEmpty()) {
+        val targets = zipBuilderTargets
+        TelegramZipBuilderDialog(
+            selectedCount = targets.size,
+            onDismiss = { zipBuilderTargets = emptyList() },
+            onBuildZip = { archiveName, _ ->
+                zipBuilderTargets = emptyList()
+                selectedIds = emptySet()
+                onMessage("Building $archiveName...")
+                repository.zipCloudFilesAndUpload(
+                    files = targets,
+                    zipName = archiveName,
+                    chatId = currentNode.chatId,
+                    virtualFolderId = currentNode.virtualParentId
+                ) { res ->
+                    onMessage(res.fold({ "Uploaded $it" }, { it.message ?: "Archive build failed" }))
+                }
+            }
+        )
+    }
+
+    zipPeekFile?.let { target ->
+        TelegramCloudZipPeekSheet(
+            file = target,
+            repository = repository,
+            currentChatId = currentNode.chatId,
+            currentVirtualFolderId = currentNode.virtualParentId,
+            onDismiss = { zipPeekFile = null }
+        )
+    }
+
+    if (showLanQrSheet && activeLanShare != null) {
+        TelegramLanQrShareSheet(
+            session = activeLanShare!!,
+            onStop = { repository.stopLanShare() },
+            onDismiss = { showLanQrSheet = false }
+        )
+    }
+
+    inspectorFile?.let { target ->
+        TelegramFileInspectorSheet(
+            file = target,
+            repository = repository,
+            onDismiss = { inspectorFile = null }
+        )
+    }
+
+    convertOcrFile?.let { target ->
+        TelegramCloudConvertAndOcrSheet(
+            file = target,
+            repository = repository,
+            currentChatId = currentNode.chatId,
+            currentVirtualFolderId = currentNode.virtualParentId,
+            onDismiss = { convertOcrFile = null }
+        )
+    }
+
+    if (bulkCaptionTargets.isNotEmpty()) {
+        val targets = bulkCaptionTargets
+        TelegramBulkCaptionTagDialog(
+            files = targets,
+            onDismiss = { bulkCaptionTargets = emptyList() },
+            onApply = { add, rem, cap ->
+                bulkCaptionTargets = emptyList()
+                selectedIds = emptySet()
+                repository.batchEditCaptionsAndTags(targets, add, rem, cap) { updated ->
+                    onMessage("Updated captions/tags on $updated file(s)")
+                }
+            }
+        )
+    }
+
+    if (batchRenameTargets.isNotEmpty()) {
+        val targets = batchRenameTargets
+        TelegramBatchRenameDialog(
+            files = targets,
+            onDismiss = { batchRenameTargets = emptyList() },
+            onApply = { rule ->
+                batchRenameTargets = emptyList()
+                selectedIds = emptySet()
+                val count = repository.batchRenameFiles(targets, rule)
+                onMessage("Renamed $count file(s)")
+            }
+        )
+    }
+
+    if (showSaveSmartFilterDialog) {
+        TelegramSaveSmartFilterDialog(
+            initialQuery = searchQuery,
+            initialFilter = TelegramFileFilter.ALL,
+            onDismiss = { showSaveSmartFilterDialog = false },
+            onSave = { name, q, _ ->
+                showSaveSmartFilterDialog = false
+                repository.saveSmartFilter(
+                    TelegramSmartFilter(
+                        id = "sf_${System.currentTimeMillis()}",
+                        name = name,
+                        query = q,
+                        extFilter = searchExtFilter.takeIf { it.isNotBlank() }
+                    )
+                )
+                onMessage("Pinned Smart Filter $name to Home")
+            }
+        )
+    }
+
+    folderCoverEditTarget?.let { folder ->
+        val folderImages = items.filterIsInstance<TelegramDriveItem.File>().filter { it.isImage }
+        TelegramFolderCoverAndNoteDialog(
+            folder = folder,
+            candidateImages = folderImages,
+            onDismiss = { folderCoverEditTarget = null },
+            onSave = { coverId, coverPath, note ->
+                val vfId = folder.virtualId
+                folderCoverEditTarget = null
+                if (vfId != null) {
+                    repository.updateFolderCoverAndNote(vfId, coverId ?: 0L, coverPath, note.orEmpty())
+                    onMessage("Updated folder cover & note")
+                }
+            }
+        )
+    }
+
+    if (showRclonePullSheet) {
+        TelegramRclonePullSheet(
+            onDismiss = { showRclonePullSheet = false },
+            onPullFiles = { remote, _, entries, enc ->
+                showRclonePullSheet = false
+                onMessage("Pulling ${entries.size} file(s) from $remote...")
+                repository.pullFilesFromRclone(
+                    remoteName = remote,
+                    entries = entries,
+                    targetChatId = currentNode.chatId,
+                    targetVirtualFolderId = currentNode.virtualParentId,
+                    encrypt = enc
+                ) { ok, fail ->
+                    onMessage("Pulled $ok file(s) to Telegram" + if (fail > 0) " ($fail failed)" else "")
+                }
+            }
+        )
+    }
+
+    if (forwardOrAccountTargets.isNotEmpty()) {
+        val targets = forwardOrAccountTargets
+        TelegramForwardOrCrossAccountDialog(
+            selectedCount = targets.size,
+            chats = telegramChats,
+            accounts = accounts,
+            activeAccountId = activeAccountId,
+            onDismiss = { forwardOrAccountTargets = emptyList() },
+            onForwardToChat = { chat ->
+                forwardOrAccountTargets = emptyList()
+                selectedIds = emptySet()
+                repository.forwardFilesToChat(targets, chat.chatId) { _, msg ->
+                    onMessage(msg)
+                }
+            },
+            onCopyToAccount = { acc ->
+                forwardOrAccountTargets = emptyList()
+                selectedIds = emptySet()
+                onMessage("Cross-copying ${targets.size} file(s) to ${acc.displayName}...")
+                repository.copyFilesToAnotherAccount(
+                    files = targets,
+                    targetAccountId = acc.id
+                ) { ok, fail ->
+                    onMessage("Copied $ok file(s) to ${acc.displayName}" + if (fail > 0) " ($fail failed)" else "")
+                }
+            }
+        )
+    }
+
+    if (showWatchedFoldersSheet) {
+        TelegramWatchedFoldersSheet(
+            repository = repository,
+            onDismiss = { showWatchedFoldersSheet = false }
+        )
+    }
+
+    if (showTrashSheet) {
+        TelegramTrashSheet(
+            repository = repository,
+            onDismiss = { showTrashSheet = false }
+        )
+    }
+
+    if (shortcutTargets.isNotEmpty()) {
+        val targets = shortcutTargets
+        val virtualFolders = items.filterIsInstance<TelegramDriveItem.Folder>().filter { it.isVirtual }
+        TelegramAddShortcutFolderDialog(
+            files = targets,
+            folders = virtualFolders,
+            onDismiss = { shortcutTargets = emptyList() },
+            onPickFolder = { vfId ->
+                shortcutTargets = emptyList()
+                selectedIds = emptySet()
+                repository.addFileShortcuts(targets, vfId)
+                onMessage("Added ${targets.size} virtual shortcut(s)")
             }
         )
     }

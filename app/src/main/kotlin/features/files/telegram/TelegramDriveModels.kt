@@ -62,7 +62,9 @@ sealed class TelegramDriveItem {
         val isSecure: Boolean = false,
         val colorKey: String? = null,
         val isPinnedOffline: Boolean = false,
-        val encryptOnUpload: Boolean = false
+        val encryptOnUpload: Boolean = false,
+        val coverThumbPath: String? = null,
+        val note: String = ""
     ) : TelegramDriveItem()
 }
 
@@ -360,7 +362,11 @@ data class TelegramDriveManifest(
     val linkedChatIds: Set<Long> = emptySet(),
     val hiddenChatIds: Set<Long> = emptySet(),
     val pinnedChatIds: Set<Long> = emptySet(),
-    val encryptedFolderChatIds: Set<Long> = emptySet()
+    val encryptedFolderChatIds: Set<Long> = emptySet(),
+    val smartFilters: Map<String, TelegramSmartFilter> = emptyMap(),
+    val fileShortcuts: Map<String, Set<String>> = emptyMap(),
+    val virtualDisplayNames: Map<String, String> = emptyMap(),
+    val trashedOriginalParents: Map<String, String> = emptyMap()
 )
 
 data class VirtualFolder(
@@ -371,7 +377,79 @@ data class VirtualFolder(
     val type: String = "virtual_folder",
     val isSecure: Boolean = false,
     val colorKey: String? = null,
-    val encryptOnUpload: Boolean = false
+    val encryptOnUpload: Boolean = false,
+    val coverFileId: Long = 0L,
+    val coverThumbPath: String? = null,
+    val note: String = ""
+)
+
+data class TelegramSmartFilter(
+    val id: String,
+    val name: String,
+    val query: String = "",
+    val extFilter: String? = null,
+    val minSizeBytes: Long? = null,
+    val maxSizeBytes: Long? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class TelegramWatchedFolderRule(
+    val id: String,
+    val localPath: String,
+    val targetChatId: Long = 0L,
+    val targetVirtualFolderId: String = "0",
+    val targetFolderLabel: String = "Saved Messages",
+    val encryptOnUpload: Boolean = false,
+    val enabled: Boolean = true,
+    val lastSyncedAt: Long = 0L
+)
+
+data class TelegramBatchRenameRule(
+    val prefix: String = "",
+    val suffix: String = "",
+    val findText: String = "",
+    val replaceText: String = "",
+    val useNumbering: Boolean = false,
+    val startNumber: Int = 1
+)
+
+enum class TelegramDuplicateKeepMode(val label: String) {
+    KEEP_NEWEST("Keep Newest"),
+    KEEP_LARGEST("Keep Largest")
+}
+
+data class TelegramFileDetailedInfo(
+    val fileName: String,
+    val sizeBytes: Long,
+    val mimeType: String,
+    val extension: String,
+    val sha256: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMs: Long? = null,
+    val bitrateBps: Long? = null,
+    val cameraModel: String? = null,
+    val dateTaken: String? = null,
+    val gpsLatLon: String? = null,
+    val caption: String = "",
+    val tags: List<String> = emptyList(),
+    val messageLink: String? = null,
+    val localPath: String? = null
+)
+
+data class TelegramLanShareSession(
+    val token: String,
+    val url: String,
+    val fileName: String,
+    val expiresAtMs: Long
+)
+
+data class TelegramChatStorageStat(
+    val chatId: Long,
+    val chatTitle: String,
+    val fileCount: Int,
+    val cloudBytes: Long,
+    val cachedBytes: Long
 )
 
 data class SplitFileMaster(
@@ -576,6 +654,46 @@ object TelegramManifestCodec {
         manifest.encryptedFolderChatIds.forEach { encChatsArr.put(it) }
         root.put("encryptedFolderChatIds", encChatsArr)
 
+        if (manifest.smartFilters.isNotEmpty()) {
+            val sfObj = JSONObject()
+            manifest.smartFilters.forEach { (id, sf) ->
+                sfObj.put(id, JSONObject().apply {
+                    put("id", sf.id)
+                    put("name", sf.name)
+                    put("query", sf.query)
+                    if (!sf.extFilter.isNullOrBlank()) put("extFilter", sf.extFilter)
+                    sf.minSizeBytes?.let { put("minSizeBytes", it) }
+                    sf.maxSizeBytes?.let { put("maxSizeBytes", it) }
+                    put("createdAt", sf.createdAt)
+                })
+            }
+            root.put("smartFilters", sfObj)
+        }
+
+        if (manifest.fileShortcuts.isNotEmpty()) {
+            val scObj = JSONObject()
+            manifest.fileShortcuts.forEach { (fileKey, folders) ->
+                if (folders.isNotEmpty()) {
+                    val arr = JSONArray()
+                    folders.forEach { arr.put(it) }
+                    scObj.put(fileKey, arr)
+                }
+            }
+            root.put("fileShortcuts", scObj)
+        }
+
+        if (manifest.virtualDisplayNames.isNotEmpty()) {
+            val dnObj = JSONObject()
+            manifest.virtualDisplayNames.forEach { (k, v) -> dnObj.put(k, v) }
+            root.put("virtualDisplayNames", dnObj)
+        }
+
+        if (manifest.trashedOriginalParents.isNotEmpty()) {
+            val tpObj = JSONObject()
+            manifest.trashedOriginalParents.forEach { (k, v) -> tpObj.put(k, v) }
+            root.put("trashedOriginalParents", tpObj)
+        }
+
         return root.toString()
     }
 
@@ -689,6 +807,59 @@ object TelegramManifestCodec {
             }
         }
 
+        val smartFilters = linkedMapOf<String, TelegramSmartFilter>()
+        root.optJSONObject("smartFilters")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                obj.optJSONObject(key)?.let { sfJson ->
+                    val id = sfJson.optString("id", key).ifBlank { key }
+                    val name = sfJson.optString("name", "").ifBlank { "Filter" }
+                    smartFilters[id] = TelegramSmartFilter(
+                        id = id,
+                        name = name,
+                        query = sfJson.optString("query", ""),
+                        extFilter = sfJson.optString("extFilter", "").takeIf { it.isNotBlank() },
+                        minSizeBytes = if (sfJson.has("minSizeBytes")) sfJson.optLong("minSizeBytes") else null,
+                        maxSizeBytes = if (sfJson.has("maxSizeBytes")) sfJson.optLong("maxSizeBytes") else null,
+                        createdAt = sfJson.optLong("createdAt", System.currentTimeMillis())
+                    )
+                }
+            }
+        }
+
+        val fileShortcuts = linkedMapOf<String, Set<String>>()
+        root.optJSONObject("fileShortcuts")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val arr = obj.optJSONArray(key) ?: continue
+                val set = linkedSetOf<String>()
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").takeIf { it.isNotBlank() }?.let { set.add(it) }
+                }
+                if (set.isNotEmpty()) fileShortcuts[key] = set
+            }
+        }
+
+        val virtualDisplayNames = linkedMapOf<String, String>()
+        root.optJSONObject("virtualDisplayNames")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                obj.optString(key, "").takeIf { it.isNotBlank() }?.let { virtualDisplayNames[key] = it }
+            }
+        }
+
+        val trashedOriginalParents = linkedMapOf<String, String>()
+        root.optJSONObject("trashedOriginalParents")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                obj.optString(key, "").takeIf { it.isNotBlank() }?.let { trashedOriginalParents[key] = it }
+            }
+        }
+
         return TelegramDriveManifest(
             version = root.optInt("version", 1),
             updatedAt = root.optLong("updatedAt", System.currentTimeMillis() / 1000L),
@@ -703,7 +874,11 @@ object TelegramManifestCodec {
             linkedChatIds = linkedChats,
             hiddenChatIds = hiddenChats,
             pinnedChatIds = pinnedChats,
-            encryptedFolderChatIds = encChats
+            encryptedFolderChatIds = encChats,
+            smartFilters = smartFilters,
+            fileShortcuts = fileShortcuts,
+            virtualDisplayNames = virtualDisplayNames,
+            trashedOriginalParents = trashedOriginalParents
         )
     }
 
@@ -772,6 +947,13 @@ object TelegramManifestCodec {
         val mergedHidden = base.hiddenChatIds.toMutableSet().apply { addAll(other.hiddenChatIds) }
         val mergedPinned = base.pinnedChatIds.toMutableSet().apply { addAll(other.pinnedChatIds) }
         val mergedEncChats = base.encryptedFolderChatIds.toMutableSet().apply { addAll(other.encryptedFolderChatIds) }
+        val mergedSmartFilters = base.smartFilters.toMutableMap().apply { putAll(other.smartFilters) }
+        val mergedShortcuts = base.fileShortcuts.mapValues { it.value.toMutableSet() }.toMutableMap()
+        other.fileShortcuts.forEach { (k, v) ->
+            mergedShortcuts.getOrPut(k) { linkedSetOf() }.addAll(v)
+        }
+        val mergedDisplayNames = base.virtualDisplayNames.toMutableMap().apply { putAll(other.virtualDisplayNames) }
+        val mergedTrashedParents = base.trashedOriginalParents.toMutableMap().apply { putAll(other.trashedOriginalParents) }
 
         return base.copy(
             updatedAt = maxOf(base.updatedAt, other.updatedAt),
@@ -786,7 +968,11 @@ object TelegramManifestCodec {
             linkedChatIds = mergedLinked,
             hiddenChatIds = mergedHidden,
             pinnedChatIds = mergedPinned,
-            encryptedFolderChatIds = mergedEncChats
+            encryptedFolderChatIds = mergedEncChats,
+            smartFilters = mergedSmartFilters,
+            fileShortcuts = mergedShortcuts.mapValues { it.value.toSet() },
+            virtualDisplayNames = mergedDisplayNames,
+            trashedOriginalParents = mergedTrashedParents
         )
     }
 
@@ -799,6 +985,9 @@ object TelegramManifestCodec {
         put("isSecure", vf.isSecure)
         if (!vf.colorKey.isNullOrBlank()) put("colorKey", vf.colorKey)
         if (vf.encryptOnUpload) put("encryptOnUpload", true)
+        if (vf.coverFileId != 0L) put("coverFileId", vf.coverFileId)
+        if (!vf.coverThumbPath.isNullOrBlank()) put("coverThumbPath", vf.coverThumbPath)
+        if (vf.note.isNotBlank()) put("note", vf.note)
     }
 
     private fun decodeVirtualFolderJson(obj: JSONObject, fallbackId: String = ""): VirtualFolder =
@@ -810,7 +999,10 @@ object TelegramManifestCodec {
             type = obj.optString("type", "virtual_folder"),
             isSecure = obj.optBoolean("isSecure", false),
             colorKey = obj.optString("colorKey", "").takeIf { it.isNotBlank() },
-            encryptOnUpload = obj.optBoolean("encryptOnUpload", false)
+            encryptOnUpload = obj.optBoolean("encryptOnUpload", false),
+            coverFileId = obj.optLong("coverFileId", 0L),
+            coverThumbPath = obj.optString("coverThumbPath", "").takeIf { it.isNotBlank() },
+            note = obj.optString("note", "")
         )
 
     private fun encodeSplitMasterJson(master: SplitFileMaster): JSONObject = JSONObject().apply {

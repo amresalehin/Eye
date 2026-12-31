@@ -49,6 +49,13 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,6 +111,17 @@ internal fun TelegramDriveHomeDashboard(
     recentFiles: List<TelegramRecentFile> = emptyList(),
     onOpenRecentFile: (TelegramRecentFile) -> Unit = {},
     onAutoOrganize: () -> Unit = {},
+    smartFilters: List<TelegramSmartFilter> = emptyList(),
+    onOpenSmartFilter: (TelegramSmartFilter) -> Unit = {},
+    onDeleteSmartFilter: (String) -> Unit = {},
+    trashCount: Int = 0,
+    onOpenTrash: () -> Unit = {},
+    onOpenUrlFetch: () -> Unit = {},
+    onOpenNewNote: () -> Unit = {},
+    onOpenVoiceMemo: () -> Unit = {},
+    onSaveClipboard: () -> Unit = {},
+    onOpenRclonePull: () -> Unit = {},
+    onOpenWatchedFolders: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
@@ -325,6 +343,68 @@ internal fun TelegramDriveHomeDashboard(
                                             maxLines = 1,
                                             softWrap = false,
                                             modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1c. Saved Smart Filters Strip
+            if (smartFilters.isNotEmpty()) {
+                item(key = "tg_home_smart_filters_hdr") {
+                    SectionLabel("Smart Filters")
+                }
+                item(key = "tg_home_smart_filters_strip") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(smartFilters, key = { "sf_${it.id}" }) { sf ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                onClick = { onOpenSmartFilter(sf) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Column {
+                                        Text(
+                                            text = sf.name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                        if (sf.query.isNotBlank()) {
+                                            Text(
+                                                text = sf.query,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteSmartFilter(sf.id) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Remove filter",
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -598,7 +678,84 @@ internal fun TelegramDriveHomeDashboard(
                             onClick = onAutoOrganize,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.weight(1f))
+                        CollectionTile(
+                            title = "Trash",
+                            count = if (trashCount > 0) "$trashCount item${if (trashCount == 1) "" else "s"}" else "Restorable",
+                            icon = Icons.Outlined.Delete,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenTrash,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Fetch URL",
+                            count = "Direct to cloud",
+                            icon = Icons.Outlined.Share,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenUrlFetch,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "New Note",
+                            count = "Markdown / Text",
+                            icon = Icons.Outlined.Edit,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenNewNote,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Voice Memo",
+                            count = "Record to cloud",
+                            icon = Icons.Outlined.Audiotrack,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenVoiceMemo,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Clipboard Save",
+                            count = "Text or URL",
+                            icon = Icons.Outlined.ContentCopy,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onSaveClipboard,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Pull Rclone",
+                            count = "Remote → Cloud",
+                            icon = Icons.Outlined.KeyboardArrowDown,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenRclonePull,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Watched Folders",
+                            count = "Auto-sync rules",
+                            icon = Icons.Outlined.Refresh,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenWatchedFolders,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }

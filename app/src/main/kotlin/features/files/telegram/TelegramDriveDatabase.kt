@@ -65,6 +65,7 @@ class TelegramDriveDatabase(
                 caption TEXT NOT NULL DEFAULT '',
                 tags TEXT NOT NULL DEFAULT '',
                 fileExt TEXT NOT NULL DEFAULT '',
+                originalVirtualParentId TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (id, parentChatId)
             )
             """.trimIndent()
@@ -126,6 +127,9 @@ class TelegramDriveDatabase(
             runCatching { db.execSQL("DROP TABLE IF EXISTS drive_items_fts") }
             createFtsTable(db)
             rebuildFtsIndexLocked(db)
+        }
+        if (oldVersion < 8) {
+            runCatching { db.execSQL("ALTER TABLE drive_items ADD COLUMN originalVirtualParentId TEXT NOT NULL DEFAULT ''") }
         }
     }
 
@@ -844,6 +848,173 @@ class TelegramDriveDatabase(
             db.endTransaction()
         }
         notifyItemsChanged()
+    }
+
+    @Synchronized
+    fun updateCaptionAndTags(id: Long, parentChatId: Long, caption: String, tags: String) {
+        val db = writableDatabase
+        val existing = getItemById(id, parentChatId)
+        val cv = ContentValues().apply {
+            put("caption", caption)
+            put("tags", tags)
+        }
+        db.update("drive_items", cv, "id = ? AND parentChatId = ?", arrayOf(id.toString(), parentChatId.toString()))
+        if (existing != null) {
+            upsertFtsEntryLocked(
+                db = db,
+                id = id,
+                parentChatId = parentChatId,
+                name = existing.name,
+                mimeType = existing.mimeType,
+                caption = caption,
+                tags = tags,
+                fileExt = existing.fileExt
+            )
+        }
+        notifyItemsChanged()
+    }
+
+    @Synchronized
+    fun updateDisplayName(id: Long, parentChatId: Long, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return
+        val db = writableDatabase
+        val existing = getItemById(id, parentChatId)
+        val newExt = TelegramDriveFileUtils.extractExtension(trimmed)
+        val cv = ContentValues().apply {
+            put("name", trimmed)
+            put("fileExt", newExt)
+        }
+        db.update("drive_items", cv, "id = ? AND parentChatId = ?", arrayOf(id.toString(), parentChatId.toString()))
+        if (existing != null) {
+            upsertFtsEntryLocked(
+                db = db,
+                id = id,
+                parentChatId = parentChatId,
+                name = trimmed,
+                mimeType = existing.mimeType,
+                caption = existing.caption,
+                tags = existing.tags,
+                fileExt = newExt
+            )
+        }
+        notifyItemsChanged()
+    }
+
+    @Synchronized
+    fun moveItemsToTrash(items: List<Pair<Long, Long>>): Map<String, String> {
+        if (items.isEmpty()) return emptyMap()
+        val db = writableDatabase
+        val savedOrigins = linkedMapOf<String, String>()
+        db.beginTransaction()
+        try {
+            items.forEach { (id, chatId) ->
+                var currentParent = "0"
+                db.rawQuery(
+                    "SELECT virtualParentId FROM drive_items WHERE id = ? AND parentChatId = ? AND isFolder = 0 LIMIT 1",
+                    arrayOf(id.toString(), chatId.toString())
+                ).use { c ->
+                    if (c.moveToFirst()) currentParent = c.getString(0)?.ifBlank { "0" } ?: "0"
+                }
+                if (currentParent != TRASH_VIRTUAL_FOLDER_ID) {
+                    val cv = ContentValues().apply {
+                        put("originalVirtualParentId", currentParent)
+                        put("virtualParentId", TRASH_VIRTUAL_FOLDER_ID)
+                    }
+                    db.update("drive_items", cv, "id = ? AND parentChatId = ? AND isFolder = 0", arrayOf(id.toString(), chatId.toString()))
+                    savedOrigins["${chatId}_${id}"] = currentParent
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (savedOrigins.isNotEmpty()) notifyItemsChanged()
+        return savedOrigins
+    }
+
+    @Synchronized
+    fun restoreItemsFromTrash(items: List<Pair<Long, Long>>): Map<String, String> {
+        if (items.isEmpty()) return emptyMap()
+        val db = writableDatabase
+        val restored = linkedMapOf<String, String>()
+        db.beginTransaction()
+        try {
+            items.forEach { (id, chatId) ->
+                var origin = "0"
+                db.rawQuery(
+                    "SELECT originalVirtualParentId FROM drive_items WHERE id = ? AND parentChatId = ? AND isFolder = 0 LIMIT 1",
+                    arrayOf(id.toString(), chatId.toString())
+                ).use { c ->
+                    if (c.moveToFirst()) origin = c.getString(0)?.ifBlank { "0" } ?: "0"
+                }
+                val target = if (origin.isBlank() || origin == TRASH_VIRTUAL_FOLDER_ID) "0" else origin
+                val cv = ContentValues().apply {
+                    put("virtualParentId", target)
+                    put("originalVirtualParentId", "")
+                }
+                val updated = db.update(
+                    "drive_items",
+                    cv,
+                    "id = ? AND parentChatId = ? AND isFolder = 0 AND virtualParentId = ?",
+                    arrayOf(id.toString(), chatId.toString(), TRASH_VIRTUAL_FOLDER_ID)
+                )
+                if (updated > 0) restored["${chatId}_${id}"] = target
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (restored.isNotEmpty()) notifyItemsChanged()
+        return restored
+    }
+
+    fun getTrashItemsSync(): List<TelegramDriveEntity> {
+        val db = readableDatabase
+        val cursor = db.rawQuery(
+            "SELECT * FROM drive_items WHERE isFolder = 0 AND virtualParentId = ? ORDER BY createdAt DESC",
+            arrayOf(TRASH_VIRTUAL_FOLDER_ID)
+        )
+        return cursor.use { readDriveEntities(it) }
+    }
+
+    fun observeTrashItems(): Flow<List<TelegramDriveEntity>> =
+        itemsRevision.map { getTrashItemsSync() }
+
+    fun getChatStorageStatsSync(): List<TelegramChatStorageStat> {
+        val db = readableDatabase
+        val folderNames = linkedMapOf<Long, String>()
+        db.rawQuery("SELECT id, name FROM drive_items WHERE isFolder = 1 AND isVirtual = 0", null).use { c ->
+            while (c.moveToNext()) {
+                val cid = c.getLong(0)
+                val name = c.getString(1) ?: ""
+                if (cid != 0L && name.isNotBlank()) folderNames[cid] = name
+            }
+        }
+        val stats = mutableListOf<TelegramChatStorageStat>()
+        db.rawQuery(
+            """
+            SELECT parentChatId,
+                   COUNT(*),
+                   COALESCE(SUM(size), 0),
+                   COALESCE(SUM(CASE WHEN localPath IS NOT NULL AND localPath != '' THEN size ELSE 0 END), 0)
+            FROM drive_items
+            WHERE isFolder = 0 AND (splitGroupId IS NULL OR partIndex = 0)
+            GROUP BY parentChatId
+            ORDER BY SUM(size) DESC
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val cid = c.getLong(0)
+                val count = c.getInt(1)
+                val cloudBytes = c.getLong(2)
+                val cachedBytes = c.getLong(3)
+                val title = folderNames[cid] ?: if (cid > 0L) "Saved Messages" else "Chat $cid"
+                stats.add(TelegramChatStorageStat(cid, title, count, cloudBytes, cachedBytes))
+            }
+        }
+        return stats
     }
 
     // ---- Recently Opened Files & Playback / PDF Resume ----
@@ -1805,7 +1976,8 @@ class TelegramDriveDatabase(
 
     companion object {
         private const val DB_NAME = "emre_telegram_drive.db"
-        private const val DB_VERSION = 7
+        private const val DB_VERSION = 8
+        const val TRASH_VIRTUAL_FOLDER_ID = "__tg_trash__"
 
         fun dbNameForAccount(accountId: String): String {
             if (accountId.isBlank() || accountId == TelegramAccountProfile.DEFAULT_ACCOUNT_ID) {

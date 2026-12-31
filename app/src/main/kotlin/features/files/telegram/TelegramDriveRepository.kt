@@ -212,6 +212,58 @@ class TelegramDriveRepository(
 
     private val _activeLanShare = MutableStateFlow<TelegramLanShareSession?>(null)
     val activeLanShare: StateFlow<TelegramLanShareSession?> = _activeLanShare.asStateFlow()
+
+    private val _splitThresholdMode = MutableStateFlow(
+        TelegramSplitThresholdMode.fromKey(secureStore.getString("tg_split_threshold_mode", "2gb"))
+    )
+    val splitThresholdMode: StateFlow<TelegramSplitThresholdMode> = _splitThresholdMode.asStateFlow()
+
+    private val _clipboardDropChatId = MutableStateFlow(
+        secureStore.getString("tg_clipboard_drop_chat_id", "0")?.toLongOrNull() ?: 0L
+    )
+    val clipboardDropChatId: StateFlow<Long> = _clipboardDropChatId.asStateFlow()
+
+    private val _clipboardDropVirtualFolderId = MutableStateFlow(
+        secureStore.getString("tg_clipboard_drop_vf_id", "0").orEmpty().ifBlank { "0" }
+    )
+    val clipboardDropVirtualFolderId: StateFlow<String> = _clipboardDropVirtualFolderId.asStateFlow()
+
+    private val _accountRoutingRules = MutableStateFlow<List<TelegramAccountRoutingRule>>(
+        TelegramAccountRoutingStore.load(context)
+    )
+    val accountRoutingRules: StateFlow<List<TelegramAccountRoutingRule>> = _accountRoutingRules.asStateFlow()
+
+    fun setSplitThresholdMode(mode: TelegramSplitThresholdMode) {
+        _splitThresholdMode.value = mode
+        secureStore.saveString("tg_split_threshold_mode", mode.key)
+    }
+
+    fun setClipboardDropTarget(chatId: Long, virtualFolderId: String = "0") {
+        val vf = virtualFolderId.ifBlank { "0" }
+        _clipboardDropChatId.value = chatId
+        _clipboardDropVirtualFolderId.value = vf
+        secureStore.saveString("tg_clipboard_drop_chat_id", chatId.toString())
+        secureStore.saveString("tg_clipboard_drop_vf_id", vf)
+    }
+
+    fun saveAccountRoutingRule(rule: TelegramAccountRoutingRule) {
+        val next = _accountRoutingRules.value.filterNot { it.id == rule.id } + rule
+        _accountRoutingRules.value = next
+        TelegramAccountRoutingStore.save(context, next)
+    }
+
+    fun deleteAccountRoutingRule(ruleId: String) {
+        val next = _accountRoutingRules.value.filterNot { it.id == ruleId }
+        _accountRoutingRules.value = next
+        TelegramAccountRoutingStore.save(context, next)
+    }
+
+    fun resolveRoutingRuleForFolder(folderName: String?): TelegramAccountRoutingRule? {
+        val key = folderName?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() } ?: return null
+        return _accountRoutingRules.value.firstOrNull {
+            it.folderName.trim().lowercase(Locale.US) == key
+        }
+    }
     private val pendingFilePathLock = Any()
     private val pendingFilePathUpdates = LinkedHashMap<Int, Triple<Int, String, String>>()
     private val pathFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -2433,8 +2485,43 @@ class TelegramDriveRepository(
             return
         }
 
+        // Multi-account folder routing: if this virtual folder matches a rule for another account, delegate cleanly.
+        val vfNameForRouting = virtualFolderId?.takeIf { it.isNotBlank() && it != "0" }?.let { vfId ->
+            synchronized(manifestLock) { currentManifest.virtualFolders[vfId]?.name }
+        }
+        val routingRule = resolveRoutingRuleForFolder(vfNameForRouting)
+        if (routingRule != null && routingRule.targetAccountId != accountId) {
+            val targetRepo = TelegramDriveGraph.getForAccount(context, routingRule.targetAccountId).driveRepository
+            targetRepo.uploadFile(
+                filePath = filePath,
+                originalFileName = originalFileName,
+                chatId = routingRule.targetChatId.takeIf { it != 0L },
+                virtualFolderId = "0",
+                deleteSourceAfter = deleteSourceAfter,
+                uploadMode = uploadMode,
+                encryptOnUpload = encryptOnUpload,
+                onError = onError,
+                onComplete = onComplete
+            )
+            return
+        }
+
+        // Capture prior version in manifest version history if a file with the same name already exists here.
+        runCatching {
+            val targetVf = virtualFolderId?.takeIf { it.isNotBlank() } ?: "0"
+            val existingSameName = database.getFilesInChatSync(targetChatId).firstOrNull { entity ->
+                !entity.isFolder &&
+                    entity.name.equals(originalFileName, ignoreCase = true) &&
+                    (entity.virtualParentId?.takeIf { it.isNotBlank() } ?: "0") == targetVf
+            }
+            if (existingSameName != null) {
+                recordPreviousVersion(existingSameName)
+            }
+        }
+
         val vfTag = if (!virtualFolderId.isNullOrEmpty() && virtualFolderId != "0") "[VF:$virtualFolderId]" else ""
-        if (sourceFile.length() > TelegramDriveFileUtils.MAX_FILE_SIZE) {
+        val splitLimit = _splitThresholdMode.value.chunkBytes
+        if (sourceFile.length() > splitLimit) {
             if (!TelegramDriveFileUtils.hasEnoughSpace(context, sourceFile.length())) {
                 onError("Not enough free space to split large file.")
                 onComplete?.invoke(false)
@@ -2453,7 +2540,8 @@ class TelegramDriveRepository(
                 try {
                     val parts = TelegramDriveFileUtils.splitFile(
                         outputDir = TelegramDriveFileUtils.scopedUploadPartsDir(context, accountId),
-                        sourceFile = sourceFile
+                        sourceFile = sourceFile,
+                        chunkSize = splitLimit
                     ) { progress ->
                         transferRepository.updateTransferManual(
                             prepId,
@@ -2980,7 +3068,17 @@ class TelegramDriveRepository(
         encrypted: Boolean,
         ids: List<Long>
     ) {
-        val master = SplitFileMaster(groupId, name, size, mime, parts, vfId, encrypted, ids)
+        val master = SplitFileMaster(
+            groupId = groupId,
+            originalName = name,
+            totalSize = size,
+            mimeType = mime,
+            totalParts = parts,
+            virtualFolderId = vfId,
+            isEncrypted = encrypted,
+            partMessageIds = ids,
+            chunkSizeBytes = _splitThresholdMode.value.chunkBytes
+        )
         val text = "$FILE_META_PREFIX\n\n${TelegramManifestCodec.encodeSplitMaster(master)}"
         gateway.send(
             TdApi.SendMessage(
@@ -4134,22 +4232,39 @@ class TelegramDriveRepository(
         onProgress: (String) -> Unit = {},
         onComplete: (Int, Int) -> Unit = { _, _ -> }
     ) {
+        syncWatchedFolderRuleTwoWay(
+            ruleId = ruleId,
+            onProgress = onProgress,
+            onComplete = { res -> onComplete(res.uploaded + res.downloaded, res.skipped) }
+        )
+    }
+
+    fun syncWatchedFolderRuleTwoWay(
+        ruleId: String,
+        onProgress: (String) -> Unit = {},
+        onComplete: (TelegramTwoWaySyncResult) -> Unit = {}
+    ) {
         val rule = _watchedFolderRules.value.firstOrNull { it.id == ruleId }
         if (rule == null) {
-            onComplete(0, 0)
+            onComplete(TelegramTwoWaySyncResult(0, 0, 0))
             return
         }
         scope.launch {
             val dir = File(rule.localPath)
             if (!dir.exists() || !dir.isDirectory) {
-                withContext(Dispatchers.Main) { onComplete(0, 0) }
+                withContext(Dispatchers.Main) { onComplete(TelegramTwoWaySyncResult(0, 0, 0)) }
                 return@launch
             }
+            val effectiveChatId = rule.targetChatId.takeIf { it != 0L } ?: savedMessagesChatId
             val files = dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") && it.length() > 0L }.orEmpty()
             var uploaded = 0
+            var downloaded = 0
             var skipped = 0
+            val localNamesLower = mutableSetOf<String>()
+
             files.forEachIndexed { idx, local ->
-                onProgress("Checking ${idx + 1}/${files.size}: ${local.name}")
+                localNamesLower.add(local.name.lowercase(Locale.US))
+                onProgress("Upload ${idx + 1}/${files.size}: ${local.name}")
                 val hash = TelegramDriveFileUtils.computeQuickFileHash(local)
                 if (hash != null && database.isFileBackedUpSync(hash)) {
                     skipped++
@@ -4162,14 +4277,238 @@ class TelegramDriveRepository(
                         encryptOnUpload = rule.encryptOnUpload
                     )
                     if (hash != null) {
-                        database.markFileBackedUp(hash, local.absolutePath, local.name, local.length(), rule.targetChatId.takeIf { it != 0L } ?: savedMessagesChatId)
+                        database.markFileBackedUp(hash, local.absolutePath, local.name, local.length(), effectiveChatId)
                     }
                     uploaded++
                 }
             }
-            saveWatchedFolderRule(rule.copy(lastSyncedAt = System.currentTimeMillis()))
-            withContext(Dispatchers.Main) { onComplete(uploaded, skipped) }
+
+            // Two-Way pull pass: bring down cloud files from the paired Telegram folder missing locally.
+            if (rule.syncDirection == TelegramSyncDirection.TWO_WAY && effectiveChatId != 0L) {
+                val targetVf = rule.targetVirtualFolderId.ifBlank { "0" }
+                val cloudEntities = database.getFilesInChatSync(effectiveChatId).filter { entity ->
+                    !entity.isFolder &&
+                        (targetVf == "0" || (entity.virtualParentId?.ifBlank { "0" } ?: "0") == targetVf)
+                }
+                cloudEntities.forEachIndexed { idx, entity ->
+                    val safeName = entity.name.replace(Regex("[/\\]"), "_").ifBlank { "file_${entity.id}" }
+                    if (safeName.lowercase(Locale.US) in localNamesLower) {
+                        skipped++
+                    } else {
+                        onProgress("Pull ${idx + 1}/${cloudEntities.size}: $safeName")
+                        val domainFile = entity.toDomain() as? TelegramDriveItem.File ?: return@forEachIndexed
+                        val cachedLocal = domainFile.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+                        if (cachedLocal != null && cachedLocal.exists() && cachedLocal.length() > 0L) {
+                            val destFile = File(dir, safeName)
+                            val copied = runCatching {
+                                cachedLocal.copyTo(destFile, overwrite = false)
+                                true
+                            }.getOrDefault(false)
+                            if (copied) {
+                                TelegramDriveFileUtils.computeQuickFileHash(destFile)?.let { h ->
+                                    database.markFileBackedUp(h, destFile.absolutePath, destFile.name, destFile.length(), effectiveChatId)
+                                }
+                                downloaded++
+                            }
+                        } else {
+                            downloadFileToDirectory(
+                                file = domainFile,
+                                destDir = dir,
+                                deleteCloudAfter = false,
+                                onResult = { _ -> }
+                            )
+                            downloaded++
+                        }
+                    }
+                }
+            }
+
+            saveWatchedFolderRule(
+                rule.copy(
+                    lastSyncedAt = System.currentTimeMillis(),
+                    lastPulledCount = downloaded
+                )
+            )
+            withContext(Dispatchers.Main) {
+                onComplete(TelegramTwoWaySyncResult(uploaded = uploaded, downloaded = downloaded, skipped = skipped))
+            }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // File Version History
+    // -------------------------------------------------------------------------
+
+    fun recordPreviousVersion(existing: TelegramDriveEntity, sha256: String? = null) {
+        if (existing.isFolder || existing.id == 0L) return
+        val key = TelegramDriveAdvancedHelpers.versionHistoryKey(
+            chatId = existing.parentChatId,
+            virtualFolderId = existing.virtualParentId,
+            fileName = existing.name
+        )
+        synchronized(manifestLock) {
+            val nextMap = currentManifest.fileVersions.toMutableMap()
+            val list = nextMap[key].orEmpty().toMutableList()
+            if (list.any { it.messageId == existing.id }) return
+            val nextVersionNum = (list.maxOfOrNull { it.versionNumber } ?: 0) + 1
+            list.add(
+                0,
+                TelegramFileVersionEntry(
+                    messageId = existing.id,
+                    chatId = existing.parentChatId,
+                    fileName = existing.name,
+                    sizeBytes = existing.size,
+                    uploadedAt = existing.createdAt,
+                    sha256 = sha256,
+                    versionNumber = nextVersionNum
+                )
+            )
+            nextMap[key] = list.take(25)
+            currentManifest = currentManifest.copy(
+                fileVersions = nextMap,
+                updatedAt = System.currentTimeMillis() / 1000L
+            )
+        }
+        saveCloudManifest()
+    }
+
+    fun getFileVersions(file: TelegramDriveItem.File): List<TelegramFileVersionEntry> {
+        val key = TelegramDriveAdvancedHelpers.versionHistoryKey(
+            chatId = file.parentChatId,
+            virtualFolderId = file.virtualParentId,
+            fileName = file.name
+        )
+        return synchronized(manifestLock) {
+            currentManifest.fileVersions[key].orEmpty().sortedByDescending { it.versionNumber }
+        }
+    }
+
+    fun restoreFileVersion(
+        file: TelegramDriveItem.File,
+        entry: TelegramFileVersionEntry,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        val key = TelegramDriveAdvancedHelpers.versionHistoryKey(
+            chatId = file.parentChatId,
+            virtualFolderId = file.virtualParentId,
+            fileName = file.name
+        )
+        val targetVf = file.virtualParentId?.takeIf { it.isNotBlank() } ?: "0"
+        synchronized(manifestLock) {
+            val nextMap = currentManifest.fileVersions.toMutableMap()
+            val list = nextMap[key].orEmpty().filterNot { it.messageId == entry.messageId }.toMutableList()
+            val nextVer = (list.maxOfOrNull { it.versionNumber } ?: entry.versionNumber) + 1
+            list.add(
+                0,
+                TelegramFileVersionEntry(
+                    messageId = file.id,
+                    chatId = file.parentChatId,
+                    fileName = file.name,
+                    sizeBytes = file.size,
+                    uploadedAt = file.createdAt,
+                    versionNumber = nextVer
+                )
+            )
+            nextMap[key] = list.take(25)
+
+            val nextMappings = currentManifest.fileMappings.toMutableMap()
+            if (targetVf != "0") {
+                nextMappings[entry.messageId.toString()] = targetVf
+            }
+            currentManifest = currentManifest.copy(
+                fileVersions = nextMap,
+                fileMappings = nextMappings,
+                updatedAt = System.currentTimeMillis() / 1000L
+            )
+        }
+        saveCloudManifest()
+        database.notifyItemsChanged()
+        onResult(true)
+    }
+
+    fun deleteFileVersion(file: TelegramDriveItem.File, versionMessageId: Long) {
+        val key = TelegramDriveAdvancedHelpers.versionHistoryKey(
+            chatId = file.parentChatId,
+            virtualFolderId = file.virtualParentId,
+            fileName = file.name
+        )
+        synchronized(manifestLock) {
+            val nextMap = currentManifest.fileVersions.toMutableMap()
+            val updated = nextMap[key].orEmpty().filterNot { it.messageId == versionMessageId }
+            if (updated.isEmpty()) nextMap.remove(key) else nextMap[key] = updated
+            currentManifest = currentManifest.copy(
+                fileVersions = nextMap,
+                updatedAt = System.currentTimeMillis() / 1000L
+            )
+        }
+        saveCloudManifest()
+    }
+
+    // -------------------------------------------------------------------------
+    // Smart Virtual Folders Evaluation
+    // -------------------------------------------------------------------------
+
+    fun evaluateSmartFilter(filter: TelegramSmartFilter): List<TelegramDriveItem.File> {
+        val nowSec = System.currentTimeMillis() / 1000L
+        return database.getAllFilesSync()
+            .asSequence()
+            .filter { !it.isFolder }
+            .mapNotNull { it.toDomain() as? TelegramDriveItem.File }
+            .filter { TelegramDriveAdvancedHelpers.matchesSmartFilter(it, filter, nowSec) }
+            .sortedByDescending { it.createdAt }
+            .toList()
+    }
+
+    fun getSmartFilterCounts(): Map<String, Int> {
+        val filters = _smartFilters.value
+        if (filters.isEmpty()) return emptyMap()
+        val nowSec = System.currentTimeMillis() / 1000L
+        val allFiles = database.getAllFilesSync()
+            .asSequence()
+            .filter { !it.isFolder }
+            .mapNotNull { it.toDomain() as? TelegramDriveItem.File }
+            .toList()
+        return filters.associate { sf ->
+            sf.id to allFiles.count { TelegramDriveAdvancedHelpers.matchesSmartFilter(it, sf, nowSec) }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Multi-Account Unified View
+    // -------------------------------------------------------------------------
+
+    fun loadUnifiedAccountFiles(
+        query: String = "",
+        accountFilterId: String? = null,
+        limit: Int = 250
+    ): List<TelegramUnifiedAccountFile> {
+        val accounts = TelegramDriveGraph.accountsFlow(context).value
+            .filter { accountFilterId.isNullOrBlank() || it.id == accountFilterId }
+        val q = query.trim().lowercase(Locale.US)
+        val merged = mutableListOf<TelegramUnifiedAccountFile>()
+        accounts.forEach { acc ->
+            val accDb = runCatching { TelegramDriveGraph.getForAccount(context, acc.id).database }.getOrNull()
+                ?: return@forEach
+            val entities = runCatching { accDb.getAllFilesSync() }.getOrDefault(emptyList())
+            entities.forEach { entity ->
+                if (entity.isFolder) return@forEach
+                if (q.isNotEmpty()) {
+                    val hit = entity.name.lowercase(Locale.US).contains(q) ||
+                        entity.caption.lowercase(Locale.US).contains(q) ||
+                        entity.tags.lowercase(Locale.US).contains(q)
+                    if (!hit) return@forEach
+                }
+                val domain = entity.toDomain() as? TelegramDriveItem.File ?: return@forEach
+                merged.add(
+                    TelegramUnifiedAccountFile(
+                        accountId = acc.id,
+                        accountLabel = acc.label,
+                        file = domain
+                    )
+                )
+            }
+        }
+        return merged.sortedByDescending { it.file.createdAt }.take(limit)
     }
 
     fun exportManifestSnapshotJson(): String {

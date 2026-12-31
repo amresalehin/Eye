@@ -1318,4 +1318,152 @@ class TelegramDriveUnitTest {
             db.close()
         }
     }
+
+    @Test
+    fun `split threshold modes and SplitFileMaster codec preserve 4GB chunk metadata`() {
+        assertEquals(TelegramSplitThresholdMode.PREMIUM_4GB, TelegramSplitThresholdMode.fromKey("4gb"))
+        assertEquals(TelegramSplitThresholdMode.COMPACT_1GB, TelegramSplitThresholdMode.fromKey("1gb"))
+        assertEquals(TelegramSplitThresholdMode.STANDARD_2GB, TelegramSplitThresholdMode.fromKey("unknown"))
+
+        val master = SplitFileMaster(
+            groupId = "grp_4gb",
+            originalName = "ubuntu.iso",
+            totalSize = 5_000_000_000L,
+            mimeType = "application/octet-stream",
+            totalParts = 2,
+            virtualFolderId = "vf_isos",
+            isEncrypted = false,
+            partMessageIds = listOf(101L, 102L),
+            metadataMessageId = 103L,
+            originalSha256 = "abc123sha",
+            chunkSizeBytes = TelegramSplitThresholdMode.PREMIUM_4GB.chunkBytes
+        )
+        val encoded = TelegramManifestCodec.encodeSplitMaster(master)
+        val decoded = TelegramManifestCodec.decodeSplitMaster(encoded)
+        assertEquals("abc123sha", decoded.originalSha256)
+        assertEquals(TelegramSplitThresholdMode.PREMIUM_4GB.chunkBytes, decoded.chunkSizeBytes)
+        assertEquals(listOf(101L, 102L), decoded.partMessageIds)
+    }
+
+    @Test
+    fun `manifest codec round-trips and merges file version history stacks`() {
+        val key = TelegramDriveAdvancedHelpers.versionHistoryKey(100L, "vf_docs", "Report.PDF")
+        assertEquals("100:vf_docs:report.pdf", key)
+
+        val v1 = TelegramFileVersionEntry(
+            messageId = 10L,
+            chatId = 100L,
+            fileName = "Report.pdf",
+            sizeBytes = 1024L,
+            uploadedAt = 1_700_000_000L,
+            sha256 = "h1",
+            versionNumber = 1
+        )
+        val v2 = TelegramFileVersionEntry(
+            messageId = 20L,
+            chatId = 100L,
+            fileName = "Report.pdf",
+            sizeBytes = 2048L,
+            uploadedAt = 1_700_001_000L,
+            sha256 = "h2",
+            versionNumber = 2
+        )
+
+        val m1 = TelegramDriveManifest(fileVersions = mapOf(key to listOf(v1)))
+        val decoded = TelegramManifestCodec.decodeManifest(TelegramManifestCodec.encodeManifest(m1))
+        assertEquals(1, decoded.fileVersions[key]?.size)
+        assertEquals(10L, decoded.fileVersions[key]?.first()?.messageId)
+
+        val m2 = TelegramDriveManifest(fileVersions = mapOf(key to listOf(v2)))
+        val merged = TelegramManifestCodec.mergeManifests(decoded, m2)
+        val mergedList = merged.fileVersions[key].orEmpty()
+        assertEquals(2, mergedList.size)
+        assertEquals(20L, mergedList.first().messageId)
+    }
+
+    @Test
+    fun `account routing store encodes and decodes folder routing rules`() {
+        val rules = listOf(
+            TelegramAccountRoutingRule(
+                id = "r1",
+                folderName = "Work",
+                targetAccountId = "acc_2",
+                targetAccountLabel = "Work Telegram",
+                targetChatId = -100123L
+            )
+        )
+        val raw = TelegramAccountRoutingStore.encode(rules)
+        val decoded = TelegramAccountRoutingStore.decode(raw)
+        assertEquals(1, decoded.size)
+        assertEquals("Work", decoded.first().folderName)
+        assertEquals("acc_2", decoded.first().targetAccountId)
+        assertEquals(-100123L, decoded.first().targetChatId)
+    }
+
+    @Test
+    fun `smart virtual filter matcher evaluates category age size and hashtag rules`() {
+        val nowSec = 1_750_000_000L
+        val bigRecentVideo = TelegramDriveItem.File(
+            id = 1L,
+            parentChatId = 10L,
+            name = "lecture_4k.mp4",
+            size = 700L * 1024L * 1024L,
+            mimeType = "video/mp4",
+            telegramFileId = 1,
+            createdAt = nowSec - 2L * 86_400L,
+            caption = "Neurology #study",
+            tags = "study"
+        )
+        val oldSmallPdf = TelegramDriveItem.File(
+            id = 2L,
+            parentChatId = 10L,
+            name = "notes.pdf",
+            size = 500_000L,
+            mimeType = "application/pdf",
+            telegramFileId = 2,
+            createdAt = nowSec - 40L * 86_400L,
+            caption = "#study archive",
+            tags = "study"
+        )
+
+        val videoRule = TelegramSmartFilter(
+            id = "sf1",
+            name = "Videos > 500 MB",
+            categoryKey = "videos",
+            minSizeBytes = 500L * 1024L * 1024L,
+            maxAgeDays = 7
+        )
+        assertTrue(TelegramDriveAdvancedHelpers.matchesSmartFilter(bigRecentVideo, videoRule, nowSec))
+        assertFalse(TelegramDriveAdvancedHelpers.matchesSmartFilter(oldSmallPdf, videoRule, nowSec))
+
+        val tagRule = TelegramSmartFilter(id = "sf2", name = "#study", query = "#study")
+        assertTrue(TelegramDriveAdvancedHelpers.matchesSmartFilter(bigRecentVideo, tagRule, nowSec))
+        assertTrue(TelegramDriveAdvancedHelpers.matchesSmartFilter(oldSmallPdf, tagRule, nowSec))
+
+        // Verify extended TelegramSmartFilter fields round-trip in manifest codec
+        val manifest = TelegramDriveManifest(smartFilters = mapOf("sf1" to videoRule))
+        val rt = TelegramManifestCodec.decodeManifest(TelegramManifestCodec.encodeManifest(manifest))
+        val rtFilter = rt.smartFilters["sf1"]
+        assertNotNull(rtFilter)
+        assertEquals("videos", rtFilter?.categoryKey)
+        assertEquals(7, rtFilter?.maxAgeDays)
+        assertTrue(rtFilter?.pinnedToHome == true)
+    }
+
+    @Test
+    fun `two-way sync direction and clipboard payload classifier work accurately`() {
+        assertEquals(TelegramSyncDirection.TWO_WAY, TelegramSyncDirection.fromKey("two_way"))
+        assertEquals(TelegramSyncDirection.UPLOAD_ONLY, TelegramSyncDirection.fromKey("upload"))
+
+        assertEquals(TelegramClipboardDropPayload.Empty, TelegramClipboardDrop.classifyClipboardText("   "))
+        assertEquals(
+            TelegramClipboardDropPayload.Url("https://example.com/file.pdf"),
+            TelegramClipboardDrop.classifyClipboardText("  https://example.com/file.pdf ")
+        )
+        assertEquals(
+            TelegramClipboardDropPayload.MarkdownText("# Notes\nLine 2"),
+            TelegramClipboardDrop.classifyClipboardText("# Notes\nLine 2")
+        )
+    }
+
 }

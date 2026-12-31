@@ -122,6 +122,7 @@ internal fun TelegramDriveSettingsTab(
     var cacheStats by remember { mutableStateOf(TelegramCacheStats()) }
     var cloudBackups by remember { mutableStateOf<List<CloudBackup>>(emptyList()) }
     val uploadMode by repository.uploadMode.collectAsState()
+    val splitThresholdMode by repository.splitThresholdMode.collectAsState()
     val defaultEncryptOnUpload by repository.defaultEncryptOnUpload.collectAsState()
     val rcloneMirrorRemote by repository.rcloneMirrorRemote.collectAsState()
     val rcloneMirrorPath by repository.rcloneMirrorPath.collectAsState()
@@ -344,6 +345,17 @@ internal fun TelegramDriveSettingsTab(
                                 "Upload mode: Compressed Media (fast inline preview)"
                             }
                         )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                FileToolScrollableChoicePillRow(
+                    options = TelegramSplitThresholdMode.entries,
+                    selectedOption = splitThresholdMode,
+                    labelFor = { "Split ${it.label}" },
+                    onSelect = { mode ->
+                        repository.setSplitThresholdMode(mode)
+                        onMessage("Split limit: ${mode.label}")
                     },
                     modifier = Modifier.fillMaxWidth()
                 )

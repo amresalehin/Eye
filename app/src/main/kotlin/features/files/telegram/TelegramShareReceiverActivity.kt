@@ -76,9 +76,16 @@ import java.io.FileOutputStream
 class TelegramShareReceiverActivity : ComponentActivity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pendingClipboardDrop = false
+    private var clipboardDropHandled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (intent?.action == TelegramClipboardDrop.ACTION_CLIPBOARD_DROP) {
+            pendingClipboardDrop = true
+            return
+        }
 
         val uris = extractSharedUris(intent)
         val sharedText = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
@@ -181,6 +188,24 @@ class TelegramShareReceiverActivity : ComponentActivity() {
                         finish()
                     }
                 )
+            }
+        }
+    }
+
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && pendingClipboardDrop && !clipboardDropHandled) {
+            clipboardDropHandled = true
+            val appContext = applicationContext
+            val repo = TelegramDriveGraph.get(appContext).driveRepository
+            TelegramClipboardDrop.executeDrop(
+                context = this,
+                repository = repo,
+                scope = scope
+            ) { _, message ->
+                Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+                finish()
             }
         }
     }

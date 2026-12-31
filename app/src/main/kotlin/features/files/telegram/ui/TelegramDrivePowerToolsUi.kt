@@ -1318,7 +1318,8 @@ internal fun TelegramFolderCoverAndNoteDialog(
 internal fun TelegramFileInspectorSheet(
     file: TelegramDriveItem.File,
     repository: TelegramDriveRepository,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenVersions: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var info by remember(file.id) { mutableStateOf<TelegramFileDetailedInfo?>(null) }
@@ -1341,6 +1342,7 @@ internal fun TelegramFileInspectorSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1348,8 +1350,16 @@ internal fun TelegramFileInspectorSheet(
                 Text(
                     text = "Details",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
                 )
+                if (onOpenVersions != null) {
+                    val vCount = remember(file.id) { repository.getFileVersions(file).size }
+                    EmrePowerPillButton(
+                        text = if (vCount > 0) "Versions ($vCount)" else "Versions",
+                        onClick = onOpenVersions
+                    )
+                }
             }
 
             val d = info
@@ -1740,6 +1750,7 @@ internal fun TelegramWatchedFoldersSheet(
     val rules by repository.watchedFolderRules.collectAsState()
     var newPath by remember { mutableStateOf("/storage/emulated/0/Download") }
     var encrypt by remember { mutableStateOf(false) }
+    var syncDirection by remember { mutableStateOf(TelegramSyncDirection.TWO_WAY) }
     var syncingId by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
@@ -1785,7 +1796,8 @@ internal fun TelegramWatchedFoldersSheet(
                                     id = "wf_${System.currentTimeMillis()}",
                                     localPath = trimmed,
                                     targetFolderLabel = label,
-                                    encryptOnUpload = encrypt
+                                    encryptOnUpload = encrypt,
+                                    syncDirection = syncDirection
                                 )
                             )
                         }
@@ -1793,6 +1805,13 @@ internal fun TelegramWatchedFoldersSheet(
                 )
             }
 
+            FileToolScrollableChoicePillRow(
+                options = TelegramSyncDirection.entries,
+                selectedOption = syncDirection,
+                labelFor = { it.label },
+                onSelect = { syncDirection = it },
+                modifier = Modifier.fillMaxWidth()
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1832,7 +1851,7 @@ internal fun TelegramWatchedFoldersSheet(
                                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Text(
-                                    text = rule.localPath,
+                                    text = "${rule.syncDirection.label} · ${rule.localPath}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -1845,9 +1864,14 @@ internal fun TelegramWatchedFoldersSheet(
                                 IconButton(
                                     onClick = {
                                         syncingId = rule.id
-                                        repository.syncWatchedFolderRule(rule.id) { up, skip ->
+                                        repository.syncWatchedFolderRuleTwoWay(rule.id) { res ->
                                             syncingId = null
-                                            Toast.makeText(context, "$up uploaded · $skip skipped", Toast.LENGTH_SHORT).show()
+                                            val summary = if (rule.syncDirection == TelegramSyncDirection.TWO_WAY) {
+                                                "↑${res.uploaded} · ↓${res.downloaded} · ${res.skipped} skipped"
+                                            } else {
+                                                "↑${res.uploaded} · ${res.skipped} skipped"
+                                            }
+                                            Toast.makeText(context, summary, Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     modifier = Modifier.size(32.dp)
@@ -2346,6 +2370,605 @@ internal fun TelegramFolderAudioQueueBar(
                 },
                 modifier = Modifier.size(30.dp)
             ) { Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(18.dp)) }
+        }
+    }
+}
+
+
+// ============================================================================
+// 19. File Version History Sheet (Emre Style Monochrome)
+// ============================================================================
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TelegramFileVersionHistorySheet(
+    file: TelegramDriveItem.File,
+    repository: TelegramDriveRepository,
+    onDismiss: () -> Unit,
+    onRestored: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    var versions by remember(file.id) { mutableStateOf(repository.getFileVersions(file)) }
+    val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.US) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Versions",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = file.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                        Text(
+                            text = "Current · ${TelegramDriveFileUtils.formatSize(file.size)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (versions.isEmpty()) {
+                Text(
+                    text = "No older versions",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(versions, key = { it.messageId }) { entry ->
+                        val tsMs = if (entry.uploadedAt > 1_000_000_000_000L) entry.uploadedAt else entry.uploadedAt * 1000L
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "v${entry.versionNumber} · ${TelegramDriveFileUtils.formatSize(entry.sizeBytes)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = dateFmt.format(Date(tsMs)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                EmrePowerPillButton(
+                                    text = "Restore",
+                                    primary = true,
+                                    onClick = {
+                                        repository.restoreFileVersion(file, entry) { ok ->
+                                            if (ok) {
+                                                versions = repository.getFileVersions(file)
+                                                Toast.makeText(context, "Restored v${entry.versionNumber}", Toast.LENGTH_SHORT).show()
+                                                onRestored()
+                                            }
+                                        }
+                                    }
+                                )
+                                IconButton(
+                                    onClick = {
+                                        repository.deleteFileVersion(file, entry.messageId)
+                                        versions = repository.getFileVersions(file)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 20. Smart Virtual Folder Creator Dialog (Presets + Category + Age + Size)
+// ============================================================================
+@Composable
+internal fun TelegramSmartVirtualFolderDialog(
+    initialQuery: String = "",
+    onDismiss: () -> Unit,
+    onSave: (TelegramSmartFilter) -> Unit
+) {
+    val presets = remember { TelegramDriveAdvancedHelpers.builtInSmartFilterPresets() }
+    val categories = remember { listOf("Any", "Photos", "Videos", "PDFs", "Audio", "Documents") }
+    val ages = remember { listOf("Any" to null, "7d" to 7, "30d" to 30, "90d" to 90) }
+    val sizes = remember {
+        listOf(
+            "Any" to null,
+            "10 MB" to 10L * 1024L * 1024L,
+            "100 MB" to 100L * 1024L * 1024L,
+            "500 MB" to 500L * 1024L * 1024L
+        )
+    }
+
+    var name by remember { mutableStateOf(initialQuery.ifBlank { "" }) }
+    var query by remember { mutableStateOf(initialQuery) }
+    var selectedCategory by remember { mutableStateOf("Any") }
+    var selectedAge by remember { mutableStateOf(ages.first()) }
+    var selectedSize by remember { mutableStateOf(sizes.first()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Smart Folder",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FileToolScrollableChoicePillRow(
+                    options = presets,
+                    selectedOption = presets.firstOrNull { it.name == name },
+                    labelFor = { it.name },
+                    onSelect = { preset ->
+                        name = preset.name
+                        query = preset.query
+                        selectedCategory = categories.firstOrNull { it.equals(preset.categoryKey, ignoreCase = true) } ?: "Any"
+                        selectedAge = ages.firstOrNull { it.second == preset.maxAgeDays } ?: ages.first()
+                        selectedSize = sizes.firstOrNull { it.second == preset.minSizeBytes } ?: sizes.first()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                EmreTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                EmreTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Query or #tag") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FileToolScrollableChoicePillRow(
+                    options = categories,
+                    selectedOption = selectedCategory,
+                    labelFor = { it },
+                    onSelect = { selectedCategory = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FileToolScrollableChoicePillRow(
+                    options = ages,
+                    selectedOption = selectedAge,
+                    labelFor = { it.first },
+                    onSelect = { selectedAge = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FileToolScrollableChoicePillRow(
+                    options = sizes,
+                    selectedOption = selectedSize,
+                    labelFor = { it.first },
+                    onSelect = { selectedSize = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            EmrePowerPillButton(
+                text = "Pin",
+                primary = true,
+                enabled = name.trim().isNotBlank(),
+                onClick = {
+                    val trimmedName = name.trim()
+                    if (trimmedName.isNotBlank()) {
+                        onSave(
+                            TelegramSmartFilter(
+                                id = "sf_${System.currentTimeMillis()}",
+                                name = trimmedName,
+                                query = query.trim(),
+                                categoryKey = selectedCategory.takeUnless { it == "Any" }?.lowercase(Locale.US),
+                                minSizeBytes = selectedSize.second,
+                                maxAgeDays = selectedAge.second,
+                                pinnedToHome = true
+                            )
+                        )
+                    }
+                }
+            )
+        },
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
+    )
+}
+
+// ============================================================================
+// 21. Smart Virtual Folder Live Results Dialog (Full-Screen Floating Top Bar)
+// ============================================================================
+@Composable
+internal fun TelegramSmartFolderResultsDialog(
+    filter: TelegramSmartFilter,
+    repository: TelegramDriveRepository,
+    onDismiss: () -> Unit,
+    onOpenFile: (TelegramDriveItem.File) -> Unit,
+    onDeleteFilter: (String) -> Unit
+) {
+    var matched by remember(filter.id) { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+    var loading by remember(filter.id) { mutableStateOf(true) }
+
+    LaunchedEffect(filter.id) {
+        loading = true
+        matched = withContext(Dispatchers.IO) { repository.evaluateSmartFilter(filter) }
+        loading = false
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                EmrePowerFloatingTopBar(
+                    title = filter.name,
+                    onClose = onDismiss,
+                    actionLabel = "Delete",
+                    onAction = {
+                        onDeleteFilter(filter.id)
+                        onDismiss()
+                    }
+                )
+
+                if (loading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(strokeWidth = 2.dp)
+                    }
+                } else if (matched.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "No matches",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(matched, key = { "${it.parentChatId}_${it.id}" }) { file ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                onClick = { onOpenFile(file) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = file.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                        Text(
+                                            text = TelegramDriveFileUtils.formatSize(file.size),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 22. Multi-Account Unified View & Folder Routing Dialog (Full-Screen)
+// ============================================================================
+@Composable
+internal fun TelegramUnifiedAccountsDialog(
+    repository: TelegramDriveRepository,
+    onDismiss: () -> Unit,
+    onSelectAccountFile: (accountId: String, file: TelegramDriveItem.File) -> Unit
+) {
+    val context = LocalContext.current
+    val accounts by remember(context) { TelegramDriveGraph.accountsFlow(context) }.collectAsState()
+    val routingRules by repository.accountRoutingRules.collectAsState()
+    var showRouting by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedAccountFilter by remember { mutableStateOf<String?>(null) }
+    var itemsList by remember { mutableStateOf<List<TelegramUnifiedAccountFile>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    // Routing form state
+    var routeFolderName by remember { mutableStateOf("") }
+    var routeTargetAccount by remember(accounts) { mutableStateOf(accounts.firstOrNull()) }
+
+    LaunchedEffect(searchQuery, selectedAccountFilter, showRouting) {
+        if (!showRouting) {
+            loading = true
+            itemsList = withContext(Dispatchers.IO) {
+                repository.loadUnifiedAccountFiles(
+                    query = searchQuery,
+                    accountFilterId = selectedAccountFilter
+                )
+            }
+            loading = false
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                EmrePowerFloatingTopBar(
+                    title = if (showRouting) "Folder Routing" else "All Accounts",
+                    onClose = onDismiss,
+                    actionLabel = if (showRouting) "Files" else "Routing",
+                    onAction = { showRouting = !showRouting }
+                )
+
+                if (showRouting) {
+                    EmreTextField(
+                        value = routeFolderName,
+                        onValueChange = { routeFolderName = it },
+                        label = { Text("Folder name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (accounts.isNotEmpty()) {
+                        FileToolScrollableChoicePillRow(
+                            options = accounts,
+                            selectedOption = routeTargetAccount,
+                            labelFor = { it.label },
+                            onSelect = { routeTargetAccount = it },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        EmrePowerPillButton(
+                            text = "Add Rule",
+                            primary = true,
+                            enabled = routeFolderName.trim().isNotBlank() && routeTargetAccount != null,
+                            onClick = {
+                                val acc = routeTargetAccount ?: return@EmrePowerPillButton
+                                val name = routeFolderName.trim()
+                                if (name.isNotBlank()) {
+                                    repository.saveAccountRoutingRule(
+                                        TelegramAccountRoutingRule(
+                                            id = "route_${System.currentTimeMillis()}",
+                                            folderName = name,
+                                            targetAccountId = acc.id,
+                                            targetAccountLabel = acc.label
+                                        )
+                                    )
+                                    routeFolderName = ""
+                                }
+                            }
+                        )
+                    }
+                    if (routingRules.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "No routing rules",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(routingRules, key = { it.id }) { rule ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = rule.folderName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                            Text(
+                                                text = rule.targetAccountLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { repository.deleteAccountRoutingRule(rule.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.Delete, contentDescription = "Delete", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    EmreTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Search all accounts") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val filterOptions = remember(accounts) {
+                        listOf<Pair<String?, String>>(null to "All") + accounts.map { it.id to it.label }
+                    }
+                    FileToolScrollableChoicePillRow(
+                        options = filterOptions,
+                        selectedOption = filterOptions.firstOrNull { it.first == selectedAccountFilter } ?: filterOptions.first(),
+                        labelFor = { it.second },
+                        onSelect = { selectedAccountFilter = it.first },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (loading) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(strokeWidth = 2.dp)
+                        }
+                    } else if (itemsList.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "No files",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(itemsList, key = { "${it.accountId}_${it.file.parentChatId}_${it.file.id}" }) { entry ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                    onClick = { onSelectAccountFile(entry.accountId, entry.file) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.file.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                            Text(
+                                                text = "${entry.accountLabel} · ${TelegramDriveFileUtils.formatSize(entry.file.size)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

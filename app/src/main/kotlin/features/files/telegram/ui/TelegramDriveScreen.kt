@@ -459,38 +459,21 @@ private fun TelegramDriveAccountScreen(
     var showTrashSheet by remember { mutableStateOf(false) }
     var shortcutTargets by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
     var audioQueueFiles by remember { mutableStateOf<List<TelegramDriveItem.File>>(emptyList()) }
+    var showUnifiedAccountsDialog by remember { mutableStateOf(false) }
+    var activeSmartFolder by remember { mutableStateOf<TelegramSmartFilter?>(null) }
+    var showSmartVirtualFolderCreator by remember { mutableStateOf(false) }
+    var versionHistoryFile by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
+    var smartFilterCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    LaunchedEffect(smartFilters) {
+        smartFilterCounts = withContext(Dispatchers.IO) { repository.getSmartFilterCounts() }
+    }
 
     fun saveClipboardToTelegram() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val text = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-        if (text.isBlank()) {
-            onMessage("Clipboard is empty")
-            return
-        }
-        val destChat = currentNode.chatId
-        val destFolder = currentNode.virtualParentId
-        val isUrl = (text.startsWith("http://", true) || text.startsWith("https://", true)) &&
-            !text.contains("\n") && !text.contains(" ")
-        if (isUrl) {
-            onMessage("Fetching clipboard URL to cloud...")
-            repository.uploadFromUrl(
-                url = text,
-                chatId = destChat,
-                virtualFolderId = destFolder
-            ) { res ->
-                onMessage(res.fold({ "Queued $it from clipboard" }, { it.message ?: "URL fetch failed" }))
-            }
-        } else {
-            val title = "Clip_${System.currentTimeMillis() / 1000}"
-            repository.createTextNote(
-                title = title,
-                content = text,
-                isMarkdown = true,
-                chatId = destChat,
-                virtualFolderId = destFolder
-            ) { res ->
-                onMessage(res.fold({ "Saved clipboard as $it" }, { it.message ?: "Clipboard save failed" }))
-            }
+        TelegramClipboardDrop.executeDrop(
+            context = context,
+            repository = repository
+        ) { _, message ->
+            onMessage(message)
         }
     }
     var showUploadOptionsDialog by remember { mutableStateOf(false) }
@@ -1295,21 +1278,11 @@ private fun TelegramDriveAccountScreen(
                                     },
                                     onAutoOrganize = { showAutoOrganizeDialog = true },
                                     smartFilters = smartFilters,
-                                    onOpenSmartFilter = { sf ->
-                                        searchQuery = sf.query
-                                        searchExtFilter = sf.extFilter.orEmpty()
-                                        searchExpanded = sf.query.isNotBlank() || !sf.extFilter.isNullOrBlank()
-                                        navStack.clear()
-                                        navStack.add(
-                                            FolderNavNode(
-                                                chatId = null,
-                                                virtualParentId = "0",
-                                                title = sf.name,
-                                                nodeKind = TelegramNavKind.FOLDER
-                                            )
-                                        )
-                                    },
+                                    smartFilterCounts = smartFilterCounts,
+                                    onOpenSmartFilter = { sf -> activeSmartFolder = sf },
+                                    onAddSmartFilter = { showSmartVirtualFolderCreator = true },
                                     onDeleteSmartFilter = { id -> repository.deleteSmartFilter(id) },
+                                    onOpenUnifiedAccounts = { showUnifiedAccountsDialog = true },
                                     trashCount = trashItems.size,
                                     onOpenTrash = { showTrashSheet = true },
                                     onOpenUrlFetch = { showUrlFetchDialog = true },
@@ -3034,7 +3007,11 @@ private fun TelegramDriveAccountScreen(
         TelegramFileInspectorSheet(
             file = target,
             repository = repository,
-            onDismiss = { inspectorFile = null }
+            onDismiss = { inspectorFile = null },
+            onOpenVersions = {
+                inspectorFile = null
+                versionHistoryFile = target
+            }
         )
     }
 
@@ -3166,6 +3143,57 @@ private fun TelegramDriveAccountScreen(
         TelegramWatchedFoldersSheet(
             repository = repository,
             onDismiss = { showWatchedFoldersSheet = false }
+        )
+    }
+
+    if (showSmartVirtualFolderCreator) {
+        TelegramSmartVirtualFolderDialog(
+            initialQuery = searchQuery,
+            onDismiss = { showSmartVirtualFolderCreator = false },
+            onSave = { filter ->
+                showSmartVirtualFolderCreator = false
+                repository.saveSmartFilter(filter)
+                onMessage("Pinned ${filter.name}")
+            }
+        )
+    }
+
+    activeSmartFolder?.let { sf ->
+        TelegramSmartFolderResultsDialog(
+            filter = sf,
+            repository = repository,
+            onDismiss = { activeSmartFolder = null },
+            onOpenFile = { file ->
+                activeSmartFolder = null
+                inspectorFile = file
+            },
+            onDeleteFilter = { id ->
+                repository.deleteSmartFilter(id)
+                onMessage("Removed ${sf.name}")
+            }
+        )
+    }
+
+    if (showUnifiedAccountsDialog) {
+        TelegramUnifiedAccountsDialog(
+            repository = repository,
+            onDismiss = { showUnifiedAccountsDialog = false },
+            onSelectAccountFile = { accountId, file ->
+                showUnifiedAccountsDialog = false
+                if (accountId != activeAccountId) {
+                    TelegramDriveGraph.switchAccount(context, accountId)
+                }
+                inspectorFile = file
+            }
+        )
+    }
+
+    versionHistoryFile?.let { target ->
+        TelegramFileVersionHistorySheet(
+            file = target,
+            repository = repository,
+            onDismiss = { versionHistoryFile = null },
+            onRestored = { versionHistoryFile = null }
         )
     }
 

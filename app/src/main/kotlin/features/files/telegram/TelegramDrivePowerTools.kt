@@ -758,7 +758,9 @@ object TelegramWatchedFoldersStore {
                             targetFolderLabel = o.optString("targetFolderLabel", "Saved Messages").ifBlank { "Saved Messages" },
                             encryptOnUpload = o.optBoolean("encryptOnUpload", false),
                             enabled = o.optBoolean("enabled", true),
-                            lastSyncedAt = o.optLong("lastSyncedAt", 0L)
+                            lastSyncedAt = o.optLong("lastSyncedAt", 0L),
+                            syncDirection = TelegramSyncDirection.fromKey(o.optString("syncDirection", "upload")),
+                            lastPulledCount = o.optInt("lastPulledCount", 0)
                         )
                     )
                 }
@@ -778,8 +780,172 @@ object TelegramWatchedFoldersStore {
                 put("encryptOnUpload", r.encryptOnUpload)
                 put("enabled", r.enabled)
                 put("lastSyncedAt", r.lastSyncedAt)
+                put("syncDirection", r.syncDirection.key)
+                put("lastPulledCount", r.lastPulledCount)
             })
         }
         secureStore.saveString(KEY_WATCHED_RULES, arr.toString())
+    }
+}
+
+
+/**
+ * Shared helpers for File Version History, Smart Virtual Folders, and Multi-Account Routing.
+ */
+object TelegramDriveAdvancedHelpers {
+
+    fun versionHistoryKey(chatId: Long, virtualFolderId: String?, fileName: String): String {
+        val vf = virtualFolderId?.takeIf { it.isNotBlank() } ?: "0"
+        return "$chatId:$vf:${fileName.trim().lowercase(Locale.US)}"
+    }
+
+    fun builtInSmartFilterPresets(nowMs: Long = System.currentTimeMillis()): List<TelegramSmartFilter> = listOf(
+        TelegramSmartFilter(
+            id = "preset_last_7d",
+            name = "Last 7 Days",
+            maxAgeDays = 7,
+            createdAt = nowMs,
+            pinnedToHome = true
+        ),
+        TelegramSmartFilter(
+            id = "preset_large_videos",
+            name = "Videos > 500 MB",
+            categoryKey = "videos",
+            minSizeBytes = 500L * 1024L * 1024L,
+            createdAt = nowMs,
+            pinnedToHome = true
+        ),
+        TelegramSmartFilter(
+            id = "preset_large_pdfs",
+            name = "Large PDFs",
+            extFilter = "pdf",
+            minSizeBytes = 10L * 1024L * 1024L,
+            createdAt = nowMs,
+            pinnedToHome = true
+        ),
+        TelegramSmartFilter(
+            id = "preset_study_notes",
+            name = "#study",
+            query = "#study",
+            createdAt = nowMs,
+            pinnedToHome = true
+        )
+    )
+
+    fun matchesSmartFilter(
+        file: TelegramDriveItem.File,
+        filter: TelegramSmartFilter,
+        nowSec: Long = System.currentTimeMillis() / 1000L
+    ): Boolean {
+        val ext = file.name.substringAfterLast('.', "").lowercase(Locale.US)
+        val mime = file.mimeType.lowercase(Locale.US)
+
+        filter.categoryKey?.takeIf { it.isNotBlank() }?.lowercase(Locale.US)?.let { cat ->
+            val ok = when (cat) {
+                "photos", "images" -> mime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "webp", "heic", "gif", "bmp")
+                "videos" -> mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "webm", "avi", "m4v", "3gp")
+                "pdfs" -> mime == "application/pdf" || ext == "pdf"
+                "audio" -> mime.startsWith("audio/") || ext in setOf("mp3", "m4a", "flac", "wav", "ogg", "opus", "aac")
+                "documents" -> ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "csv", "epub")
+                "archives" -> ext in setOf("zip", "rar", "7z", "tar", "gz", "cbz", "cbr")
+                else -> true
+            }
+            if (!ok) return false
+        }
+
+        filter.extFilter?.takeIf { it.isNotBlank() }?.let { wanted ->
+            val allowed = wanted.split(',', ' ').map { it.trim().trimStart('.').lowercase(Locale.US) }.filter { it.isNotBlank() }
+            if (allowed.isNotEmpty() && ext !in allowed) return false
+        }
+
+        filter.minSizeBytes?.let { minB ->
+            if (file.size < minB) return false
+        }
+        filter.maxSizeBytes?.let { maxB ->
+            if (file.size > maxB) return false
+        }
+
+        filter.maxAgeDays?.takeIf { it > 0 }?.let { days ->
+            val cutoffSec = nowSec - days.toLong() * 86_400L
+            val createdSec = if (file.createdAt > 1_000_000_000_000L) file.createdAt / 1000L else file.createdAt
+            if (createdSec < cutoffSec) return false
+        }
+
+        val q = filter.query.trim()
+        if (q.isNotEmpty()) {
+            val tokens = q.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val haystackName = file.name.lowercase(Locale.US)
+            val haystackCaption = file.caption.lowercase(Locale.US)
+            val haystackTags = file.tags.lowercase(Locale.US)
+            for (tok in tokens) {
+                val lower = tok.lowercase(Locale.US)
+                if (lower.startsWith("#")) {
+                    val tagBody = lower.removePrefix("#")
+                    if (!haystackTags.contains(tagBody) && !haystackCaption.contains(lower)) return false
+                } else {
+                    if (!haystackName.contains(lower) && !haystackCaption.contains(lower) && !haystackTags.contains(lower)) {
+                        return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+}
+
+/**
+ * Shared cross-account persistence for Folder -> Target Account routing rules.
+ */
+object TelegramAccountRoutingStore {
+    private const val PREFS_NAME = "emre_tg_account_routing_v1"
+    private const val KEY_RULES = "routing_rules"
+
+    fun load(context: Context): List<TelegramAccountRoutingRule> {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_RULES, "").orEmpty()
+        return decode(raw)
+    }
+
+    fun save(context: Context, rules: List<TelegramAccountRoutingRule>) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_RULES, encode(rules)).apply()
+    }
+
+    fun encode(rules: List<TelegramAccountRoutingRule>): String {
+        val arr = JSONArray()
+        rules.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("id", r.id)
+                put("folderName", r.folderName)
+                put("targetAccountId", r.targetAccountId)
+                put("targetAccountLabel", r.targetAccountLabel)
+                put("targetChatId", r.targetChatId)
+            })
+        }
+        return arr.toString()
+    }
+
+    fun decode(raw: String): List<TelegramAccountRoutingRule> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id", "").ifBlank { continue }
+                    val folderName = o.optString("folderName", "").ifBlank { continue }
+                    val targetAccountId = o.optString("targetAccountId", "").ifBlank { continue }
+                    add(
+                        TelegramAccountRoutingRule(
+                            id = id,
+                            folderName = folderName,
+                            targetAccountId = targetAccountId,
+                            targetAccountLabel = o.optString("targetAccountLabel", targetAccountId),
+                            targetChatId = o.optLong("targetChatId", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 }

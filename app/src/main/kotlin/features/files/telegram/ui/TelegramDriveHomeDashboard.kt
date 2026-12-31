@@ -53,6 +53,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -112,8 +113,11 @@ internal fun TelegramDriveHomeDashboard(
     onOpenRecentFile: (TelegramRecentFile) -> Unit = {},
     onAutoOrganize: () -> Unit = {},
     smartFilters: List<TelegramSmartFilter> = emptyList(),
+    smartFilterCounts: Map<String, Int> = emptyMap(),
     onOpenSmartFilter: (TelegramSmartFilter) -> Unit = {},
+    onAddSmartFilter: () -> Unit = {},
     onDeleteSmartFilter: (String) -> Unit = {},
+    onOpenUnifiedAccounts: () -> Unit = {},
     trashCount: Int = 0,
     onOpenTrash: () -> Unit = {},
     onOpenUrlFetch: () -> Unit = {},
@@ -352,61 +356,77 @@ internal fun TelegramDriveHomeDashboard(
                 }
             }
 
-            // 1c. Saved Smart Filters Strip
-            if (smartFilters.isNotEmpty()) {
-                item(key = "tg_home_smart_filters_hdr") {
-                    SectionLabel("Smart Filters")
-                }
-                item(key = "tg_home_smart_filters_strip") {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(smartFilters, key = { "sf_${it.id}" }) { sf ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                                onClick = { onOpenSmartFilter(sf) }
+            // 1c. Smart Virtual Folders Strip (always accessible with + New)
+            item(key = "tg_home_smart_filters_hdr") {
+                SectionLabel("Smart Folders")
+            }
+            item(key = "tg_home_smart_filters_strip") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item(key = "sf_add_new") {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            onClick = onAddSmartFilter
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = "New Smart Folder",
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "New",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    items(smartFilters.filter { it.pinnedToHome }, key = { "sf_${it.id}" }) { sf ->
+                        val count = smartFilterCounts[sf.id]
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            onClick = { onOpenSmartFilter(sf) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (count != null) "${sf.name} · $count" else sf.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
+                                IconButton(
+                                    onClick = { onDeleteSmartFilter(sf.id) },
+                                    modifier = Modifier.size(22.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Search,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurface
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Remove",
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Column {
-                                        Text(
-                                            text = sf.name,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1
-                                        )
-                                        if (sf.query.isNotBlank()) {
-                                            Text(
-                                                text = sf.query,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = { onDeleteSmartFilter(sf.id) },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = "Remove filter",
-                                            modifier = Modifier.size(14.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -749,11 +769,34 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "Watched Folders",
-                            count = "Auto-sync rules",
+                            count = "Two-Way",
                             icon = Icons.Outlined.Refresh,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
                             onClick = onOpenWatchedFolders,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "All Accounts",
+                            count = "Unified",
+                            icon = Icons.Outlined.Person,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenUnifiedAccounts,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Clipboard Drop",
+                            count = "One-tap",
+                            icon = Icons.Outlined.Description,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onSaveClipboard,
                             modifier = Modifier.weight(1f)
                         )
                     }

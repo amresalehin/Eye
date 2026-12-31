@@ -342,6 +342,8 @@ internal fun TelegramMediaTimelineView(
             }
             HomeFastScrollbar(
                 listState = listState,
+                topContentPadding = 6.dp,
+                bottomContentPadding = 112.dp,
                 sections = listSections,
                 previewSections = listSections,
                 thumbColor = MaterialTheme.colorScheme.primary
@@ -557,6 +559,8 @@ internal fun TelegramMediaTimelineView(
                     }
                     HomeFastScrollbar(
                         listState = mosaicListState,
+                        topContentPadding = 6.dp,
+                        bottomContentPadding = 112.dp,
                         sections = mosaicSections,
                         previewSections = mosaicSections,
                         thumbColor = MaterialTheme.colorScheme.primary
@@ -810,6 +814,7 @@ private fun telegramMosaicRowHeight(
     return ((containerWidth - totalGap) / aspectSum).coerceIn(72.dp, 220.dp)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TelegramMediaGridTile(
     file: TelegramDriveItem.File,
@@ -1409,7 +1414,7 @@ internal fun TelegramStorageTabView(
                                 actions = listOf(
                                     CatalogueSelectionAction(
                                         label = "Keep 1",
-                                        icon = Icons.Outlined.Delete,
+                                        icon = Icons.Outlined.DeleteOutline,
                                         isDestructive = true,
                                         onClick = {
                                             val extras = duplicates

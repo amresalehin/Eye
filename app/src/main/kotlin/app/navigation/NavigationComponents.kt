@@ -26,6 +26,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,10 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
+import androidx.compose.material.icons.outlined.CompareArrows
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -60,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -467,12 +473,127 @@ fun SideNavigationDrawer(
     }
 }
 
+private data class HomeSelectionAction(
+    val label: String,
+    val icon: ImageVector,
+    val isDestructive: Boolean = false,
+    val testTag: String,
+    val onClick: () -> Unit
+)
+
+/**
+ * Floating top selection bar matching [FloatingSearchPill] and CollectionSelectionTopBar.
+ * Owns selection state controls (Close, count, Select All, plus optional secondary tools)
+ * so [HomeSelectionToolbar] at the bottom can stay dedicated to thumb-zone item actions.
+ */
 @Composable
-fun HomeSelectionToolbar(
-    selectedUris: Set<String>,
-    totalCount: Int,
+fun HomeSelectionTopBar(
+    selectedCount: Int,
+    allSelected: Boolean,
     onClose: () -> Unit,
     onSelectAllToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    onInvertSelection: (() -> Unit)? = null,
+    onEditMetadata: (() -> Unit)? = null
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("home_selection_top_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("selection_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Exit selection",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = "$selectedCount selected",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp)
+                    .basicMarquee(iterations = Int.MAX_VALUE)
+            )
+            if (onEditMetadata != null) {
+                IconButton(
+                    onClick = onEditMetadata,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("selection_edit_metadata_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = "Bulk edit metadata",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            if (onInvertSelection != null) {
+                IconButton(
+                    onClick = onInvertSelection,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("selection_invert_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CompareArrows,
+                        contentDescription = "Invert selection",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            IconButton(
+                onClick = onSelectAllToggle,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("selection_select_all_button")
+            ) {
+                Icon(
+                    imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                    contentDescription = if (allSelected) "Deselect all" else "Select all",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Floating bottom action bar for gallery multi-select, matching CollectionSelectionActionBar
+ * and [FloatingNavigationBar]. Dedicated to labeled item actions (horizontally scrollable
+ * when more than 4 actions are visible) while [HomeSelectionTopBar] handles selection state.
+ */
+@Composable
+fun HomeSelectionToolbar(
     onShare: () -> Unit,
     onMoveToLocked: () -> Unit,
     onMoveToBin: () -> Unit,
@@ -485,186 +606,169 @@ fun HomeSelectionToolbar(
     onOpenVideoEditor: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val actions = buildList {
+        add(
+            HomeSelectionAction(
+                label = "Share",
+                icon = Icons.Outlined.Share,
+                testTag = "selection_share_button",
+                onClick = onShare
+            )
+        )
+        add(
+            HomeSelectionAction(
+                label = "Album",
+                icon = Icons.Default.CreateNewFolder,
+                testTag = "selection_album_button",
+                onClick = onAddToAlbum
+            )
+        )
+        if (onRemoveFromAlbum != null) {
+            add(
+                HomeSelectionAction(
+                    label = "Remove",
+                    icon = Icons.Default.Remove,
+                    testTag = "selection_remove_from_album_button",
+                    onClick = onRemoveFromAlbum
+                )
+            )
+        }
+        add(
+            HomeSelectionAction(
+                label = "Lock",
+                icon = Icons.Outlined.Lock,
+                testTag = "selection_lock_button",
+                onClick = onMoveToLocked
+            )
+        )
+        add(
+            HomeSelectionAction(
+                label = "Bin",
+                icon = Icons.Outlined.Delete,
+                isDestructive = true,
+                testTag = "selection_bin_button",
+                onClick = onMoveToBin
+            )
+        )
+        if (onOpenImageStudio != null) {
+            add(
+                HomeSelectionAction(
+                    label = "Studio",
+                    icon = Icons.Outlined.Tune,
+                    testTag = "selection_image_toolbox_button",
+                    onClick = onOpenImageStudio
+                )
+            )
+        }
+        if (onBatchGrade != null) {
+            add(
+                HomeSelectionAction(
+                    label = "Grade",
+                    icon = Icons.Outlined.AutoAwesome,
+                    testTag = "selection_batch_grade_button",
+                    onClick = onBatchGrade
+                )
+            )
+        }
+        if (onExportPdfOrCollage != null) {
+            add(
+                HomeSelectionAction(
+                    label = "Export",
+                    icon = Icons.Outlined.AutoAwesomeMosaic,
+                    testTag = "selection_export_collage_button",
+                    onClick = onExportPdfOrCollage
+                )
+            )
+        }
+        if (onOpenVideoEditor != null) {
+            add(
+                HomeSelectionAction(
+                    label = "Video",
+                    icon = Icons.Default.VideoLibrary,
+                    testTag = "selection_video_editor_button",
+                    onClick = onOpenVideoEditor
+                )
+            )
+        }
+        if (onEditMetadata != null) {
+            add(
+                HomeSelectionAction(
+                    label = "Metadata",
+                    icon = Icons.Outlined.Edit,
+                    testTag = "selection_edit_metadata_button",
+                    onClick = onEditMetadata
+                )
+            )
+        }
+    }
+
+    val useScrollable = actions.size > 4
     Surface(
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        tonalElevation = 8.dp,
-        shadowElevation = 12.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp)
             .testTag("floating_selection_toolbar")
     ) {
-        Row(
-            modifier = Modifier
+        val rowModifier = if (useScrollable) {
+            Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp)
+        } else {
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp)
+        }
+        Row(
+            modifier = rowModifier,
+            horizontalArrangement = if (useScrollable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left side: Cancel selection, count, select/deselect all
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(40.dp).testTag("selection_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Exit selection",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+            actions.forEach { action ->
+                val tint = if (action.isDestructive) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
                 }
-                Text(
-                    text = "${selectedUris.size}",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                IconButton(
-                    onClick = onSelectAllToggle,
-                    modifier = Modifier.size(40.dp).testTag("selection_select_all_button")
+                val itemModifier = (if (useScrollable) Modifier.widthIn(min = 68.dp) else Modifier.weight(1f))
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp)
+                    .testTag(action.testTag)
+                Surface(
+                    onClick = action.onClick,
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Transparent,
+                    modifier = itemModifier
                 ) {
-                    val allSelected = selectedUris.size == totalCount && totalCount > 0
-                    Icon(
-                        imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                        contentDescription = if (allSelected) "Deselect all" else "Select all",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            // Right side: Action icons (Share, Lock, Bin, Add to Album)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (onBatchGrade != null) {
-                    IconButton(
-                        onClick = onBatchGrade,
-                        modifier = Modifier.size(40.dp).testTag("selection_batch_grade_button")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = "Batch grade / Paste look",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
+                            imageVector = action.icon,
+                            contentDescription = action.label,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = action.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = tint,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
-                }
-                if (onExportPdfOrCollage != null) {
-                    IconButton(
-                        onClick = onExportPdfOrCollage,
-                        modifier = Modifier.size(40.dp).testTag("selection_export_collage_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesomeMosaic,
-                            contentDescription = "Export PDF or Collage",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                if (onOpenImageStudio != null) {
-                    IconButton(
-                        onClick = onOpenImageStudio,
-                        modifier = Modifier.size(40.dp).testTag("selection_image_toolbox_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Edit in Image Studio",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                if (onOpenVideoEditor != null) {
-                    IconButton(
-                        onClick = onOpenVideoEditor,
-                        modifier = Modifier.size(40.dp).testTag("selection_video_editor_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VideoLibrary,
-                            contentDescription = "Edit in Video Editor",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                if (onEditMetadata != null) {
-                    IconButton(
-                        onClick = onEditMetadata,
-                        modifier = Modifier.size(40.dp).testTag("selection_edit_metadata_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = "Bulk edit metadata",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onShare,
-                    modifier = Modifier.size(40.dp).testTag("selection_share_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Share,
-                        contentDescription = "Share selected",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onMoveToLocked,
-                    modifier = Modifier.size(40.dp).testTag("selection_lock_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = "Lock selected",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onMoveToBin,
-                    modifier = Modifier.size(40.dp).testTag("selection_bin_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Move to Bin",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-                if (onRemoveFromAlbum != null) {
-                    IconButton(
-                        onClick = onRemoveFromAlbum,
-                        modifier = Modifier.size(40.dp).testTag("selection_remove_from_album_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Remove,
-                            contentDescription = "Remove from album",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onAddToAlbum,
-                    modifier = Modifier.size(40.dp).testTag("selection_album_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CreateNewFolder,
-                        contentDescription = "Add to album",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
                 }
             }
         }

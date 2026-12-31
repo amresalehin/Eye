@@ -59,6 +59,8 @@ import com.amresalehin.emre.files.explorer.FileToolFloatingTopBar
 import com.amresalehin.emre.files.explorer.fastScrollInitialLabel
 import com.amresalehin.emre.files.explorer.resolveFileTypeIcon
 import com.amresalehin.emre.gallery.home.FastScrollSection
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.SelectAll
 
 private const val MAX_PREVIEW_IMAGE_BYTES = 25L * 1024L * 1024L
 private const val MAX_PREVIEW_VIDEO_BYTES = 512L * 1024L * 1024L
@@ -186,14 +188,13 @@ internal fun RcloneTopBar(
         actions = {
             when {
                 inSelectionMode && activeRemote != null -> {
+                    val allSelected = state.entries.isNotEmpty() && state.selectedEntryPaths.size >= state.entries.size
                     IconButton(onClick = { state.toggleSelectAll() }) {
-                        Icon(Icons.Default.SelectAll, contentDescription = "Select all", tint = MaterialTheme.colorScheme.onSurface)
-                    }
-                    IconButton(onClick = { state.downloadSelectedFiles() }) {
-                        Icon(Icons.Default.Download, contentDescription = "Download selected", tint = MaterialTheme.colorScheme.onSurface)
-                    }
-                    IconButton(onClick = { state.pendingBatchDelete = true }) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.onSurface)
+                        Icon(
+                            imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                            contentDescription = if (allSelected) "Deselect all" else "Select all",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
 

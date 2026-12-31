@@ -126,6 +126,7 @@ import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.gallery.map.CustomPlaceStore
 import com.amresalehin.emre.gallery.map.PhotoMapLocationCache
 import com.amresalehin.emre.gallery.viewer.FaceCropThumbnail
+import com.amresalehin.emre.navigation.HomeSelectionTopBar
 import com.amresalehin.emre.navigation.HomeSelectionToolbar
 import com.amresalehin.emre.navigation.SearchStage
 import com.amresalehin.emre.notes.InAppMarkdownNoteDialog
@@ -863,7 +864,11 @@ fun SearchScreen(
                             onChangeImage = launchReverseImagePicker,
                             onClear = { reverseImageQueryUri = null },
                             onOpenMedia = onOpenMedia,
-                            isDark = isDark
+                            isDark = isDark,
+                            onShareSelected = onShareSelected,
+                            onMoveSelectedToLocked = onMoveSelectedToLocked,
+                            onMoveSelectedToBin = onMoveSelectedToBin,
+                            onAddSelectedToAlbum = onAddSelectedToAlbum
                         )
                     }
 
@@ -2866,15 +2871,14 @@ private fun SubmittedResultsContent(
         AnimatedVisibility(
             visible = selectionMode,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp),
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 }
         ) {
-            HomeSelectionToolbar(
-                selectedUris = selectedResultUris,
-                totalCount = results.size,
+            HomeSelectionTopBar(
+                selectedCount = selectedResultUris.size,
+                allSelected = results.isNotEmpty() && selectedResultUris.size == results.size,
                 onClose = { selectedResultUris = emptySet() },
                 onSelectAllToggle = {
                     selectedResultUris = if (selectedResultUris.size == results.size) {
@@ -2882,7 +2886,20 @@ private fun SubmittedResultsContent(
                     } else {
                         results.map { it.uri }.toSet()
                     }
-                },
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = selectionMode,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
+        ) {
+            HomeSelectionToolbar(
                 onShare = {
                     onShareSelected(results.filter { it.uri in selectedResultUris })
                 },

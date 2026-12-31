@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -73,6 +74,9 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CompareArrows
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Language
@@ -110,7 +114,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -923,12 +926,125 @@ fun FilesQuickToolsRow(
     }
 }
 
+private data class FilesSelectionAction(
+    val label: String,
+    val icon: ImageVector,
+    val isDestructive: Boolean = false,
+    val testTag: String,
+    val onClick: () -> Unit
+)
+
+/**
+ * Floating top selection bar for Files, matching CollectionSelectionTopBar and HomeSelectionTopBar.
+ * Holds Close, count, Properties, Invert, and Select All so the bottom bar stays dedicated to file actions.
+ */
 @Composable
-fun FilesSelectionFloatingBar(
+fun FilesSelectionTopBar(
     selectedCount: Int,
     allSelected: Boolean,
     onClose: () -> Unit,
     onSelectAllToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    onInvertSelection: (() -> Unit)? = null,
+    onMultiProperties: (() -> Unit)? = null
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .testTag("files_selection_top_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("files_selection_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Exit selection",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = "$selectedCount selected",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp)
+                    .basicMarquee(iterations = Int.MAX_VALUE)
+            )
+            if (onMultiProperties != null) {
+                IconButton(
+                    onClick = onMultiProperties,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("files_selection_properties_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Selection properties",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            if (onInvertSelection != null) {
+                IconButton(
+                    onClick = onInvertSelection,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .testTag("files_selection_invert_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CompareArrows,
+                        contentDescription = "Invert selection",
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            IconButton(
+                onClick = onSelectAllToggle,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("files_selection_select_all_button")
+            ) {
+                Icon(
+                    imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                    contentDescription = if (allSelected) "Deselect all" else "Select all",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Floating bottom action bar for Files multi-select, matching CollectionSelectionActionBar
+ * and FloatingNavigationBar. Dedicated to labeled file operations.
+ */
+@Composable
+fun FilesSelectionFloatingBar(
     onCopy: () -> Unit,
     onMove: () -> Unit,
     onBatchRename: () -> Unit,
@@ -936,195 +1052,137 @@ fun FilesSelectionFloatingBar(
     onShare: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    onInvertSelection: (() -> Unit)? = null,
-    onMultiProperties: (() -> Unit)? = null,
     onUploadToTelegramDrive: (() -> Unit)? = null
 ) {
+    val actions = buildList {
+        add(
+            FilesSelectionAction(
+                label = "Copy",
+                icon = Icons.Outlined.ContentCopy,
+                testTag = "files_selection_copy_button",
+                onClick = onCopy
+            )
+        )
+        add(
+            FilesSelectionAction(
+                label = "Move",
+                icon = Icons.Outlined.DriveFileMove,
+                testTag = "files_selection_move_button",
+                onClick = onMove
+            )
+        )
+        add(
+            FilesSelectionAction(
+                label = "Rename",
+                icon = Icons.Outlined.Edit,
+                testTag = "files_selection_rename_button",
+                onClick = onBatchRename
+            )
+        )
+        add(
+            FilesSelectionAction(
+                label = "Zip",
+                icon = Icons.Outlined.Archive,
+                testTag = "files_selection_compress_button",
+                onClick = onCompressZip
+            )
+        )
+        if (onUploadToTelegramDrive != null) {
+            add(
+                FilesSelectionAction(
+                    label = "Telegram",
+                    icon = TelegramDriveIcons.TelegramLogo,
+                    testTag = "files_selection_telegram_upload_button",
+                    onClick = onUploadToTelegramDrive
+                )
+            )
+        }
+        add(
+            FilesSelectionAction(
+                label = "Share",
+                icon = Icons.Outlined.Share,
+                testTag = "files_selection_share_button",
+                onClick = onShare
+            )
+        )
+        add(
+            FilesSelectionAction(
+                label = "Delete",
+                icon = Icons.Outlined.Delete,
+                isDestructive = true,
+                testTag = "files_selection_delete_button",
+                onClick = onDelete
+            )
+        )
+    }
+
+    val useScrollable = actions.size > 4
     Surface(
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        tonalElevation = 8.dp,
-        shadowElevation = 12.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 6.dp,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
             .height(64.dp)
             .testTag("files_selection_floating_bar")
     ) {
-        Row(
-            modifier = Modifier
+        val rowModifier = if (useScrollable) {
+            Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp)
+        } else {
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp)
+        }
+        Row(
+            modifier = rowModifier,
+            horizontalArrangement = if (useScrollable) Arrangement.spacedBy(4.dp) else Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Exit selection",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+            actions.forEach { action ->
+                val tint = if (action.isDestructive) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
                 }
-                Text(
-                    text = "$selectedCount",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                IconButton(
-                    onClick = onSelectAllToggle,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_select_all_button")
+                val itemModifier = (if (useScrollable) Modifier.widthIn(min = 68.dp) else Modifier.weight(1f))
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp)
+                    .testTag(action.testTag)
+                Surface(
+                    onClick = action.onClick,
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Transparent,
+                    modifier = itemModifier
                 ) {
-                    Icon(
-                        imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                        contentDescription = if (allSelected) "Deselect all" else "Select all",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                if (onInvertSelection != null) {
-                    IconButton(
-                        onClick = onInvertSelection,
+                    Column(
                         modifier = Modifier
-                            .size(38.dp)
-                            .testTag("files_selection_invert_button")
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CompareArrows,
-                            contentDescription = "Invert selection",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
+                            imageVector = action.icon,
+                            contentDescription = action.label,
+                            tint = tint,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = action.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = tint,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                         )
                     }
-                }
-            }
-
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                IconButton(
-                    onClick = onCopy,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_copy_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy selected",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onMove,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_move_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DriveFileMove,
-                        contentDescription = "Move selected",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onBatchRename,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_rename_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Batch rename",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onCompressZip,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_compress_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Archive,
-                        contentDescription = "Compress to ZIP",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                if (onMultiProperties != null) {
-                    IconButton(
-                        onClick = onMultiProperties,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("files_selection_properties_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Info,
-                            contentDescription = "Selection properties",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                if (onUploadToTelegramDrive != null) {
-                    IconButton(
-                        onClick = onUploadToTelegramDrive,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("files_selection_telegram_upload_button")
-                    ) {
-                        Icon(
-                            imageVector = TelegramDriveIcons.TelegramLogo,
-                            contentDescription = "Upload to Telegram Drive",
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onShare,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_share_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Share,
-                        contentDescription = "Share selected",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("files_selection_delete_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Delete,
-                        contentDescription = "Delete selected",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.error
-                    )
                 }
             }
         }

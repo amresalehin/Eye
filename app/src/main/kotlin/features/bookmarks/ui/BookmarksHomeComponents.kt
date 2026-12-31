@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -91,13 +90,13 @@ import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 @Composable
 internal fun BookmarksTopBar(
     isSelectionMode: Boolean,
-    isInTrashView: Boolean,
     selectedCount: Int,
-    isCapturingBulkScreenshots: Boolean,
+    allSelected: Boolean,
     searchQuery: String,
     isSearchFocused: Boolean,
     omnibarUrl: String?,
@@ -107,13 +106,7 @@ internal fun BookmarksTopBar(
     onClipboardCandidateChange: (String?) -> Unit,
     onBack: () -> Unit,
     onCancelSelection: () -> Unit,
-    onRestoreSelected: () -> Unit,
-    onDeleteSelectedForever: () -> Unit,
-    onBulkToggleRead: () -> Unit,
-    onBulkTagClick: () -> Unit,
-    onBulkCaptureScreenshots: () -> Unit,
-    onBulkToggleArchive: () -> Unit,
-    onBulkMoveToTrash: () -> Unit,
+    onToggleSelectAll: () -> Unit,
     onSaveUrlFromOmnibar: (String) -> Unit,
     onAddUrlClick: () -> Unit,
     onSortClick: () -> Unit
@@ -128,125 +121,12 @@ internal fun BookmarksTopBar(
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         if (isSelectionMode) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onCancelSelection,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Cancel selection",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Text(
-                        text = "$selectedCount selected",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp)
-                    )
-                    if (isInTrashView) {
-                        IconButton(
-                            onClick = onRestoreSelected,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Restore selected bookmarks",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onDeleteSelectedForever,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = "Delete selected permanently",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    } else {
-                        IconButton(
-                            onClick = onBulkToggleRead,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CheckBox,
-                                contentDescription = "Mark read/unread",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onBulkTagClick,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.LocalOffer,
-                                contentDescription = "Bulk add tags",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(
-                            enabled = !isCapturingBulkScreenshots,
-                            onClick = onBulkCaptureScreenshots,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("bookmarks_bulk_screenshot_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CameraAlt,
-                                contentDescription = "Capture screenshot",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onBulkToggleArchive,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Archive,
-                                contentDescription = "Toggle archive",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onBulkMoveToTrash,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Delete,
-                                contentDescription = "Move selected bookmarks to Trash",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
+            CollectionSelectionTopBar(
+                selectedCount = selectedCount,
+                allSelected = allSelected,
+                onClose = onCancelSelection,
+                onToggleSelectAll = onToggleSelectAll
+            )
         } else {
             Surface(
                 shape = RoundedCornerShape(22.dp),

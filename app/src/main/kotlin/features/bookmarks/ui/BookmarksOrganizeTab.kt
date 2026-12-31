@@ -52,11 +52,22 @@ import androidx.compose.ui.unit.dp
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.notes.TagSourceFilter
 import java.util.Locale
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 /**
  * Unified Organize hub for Bookmarks (Lists, Smart Lists, Tags, Highlights, and Bin),
  * keeping primary navigation focused and moving collection management out of Settings.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun BookmarksOrganizeTab(
     selectedSection: OrganizeSection,
@@ -208,12 +219,24 @@ internal fun BookmarksOrganizeTab(
 
         when (selectedSection) {
             OrganizeSection.LISTS -> {
+                var selectedOrganizeKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+                val isListSelectionMode = selectedOrganizeKeys.isNotEmpty()
+                val allOrganizeKeys = remember(lists, smartLists) {
+                    lists.map { "list:${it.id}" } + smartLists.map { "smart:${it.id}" }
+                }
+                BackHandler(enabled = isListSelectionMode) { selectedOrganizeKeys = emptySet() }
+
+                Box(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .padding(bottom = 104.dp),
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = if (isListSelectionMode) 68.dp else 8.dp,
+                            bottom = 104.dp
+                        ),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     // Lists card
@@ -249,10 +272,35 @@ internal fun BookmarksOrganizeTab(
                                     val targetIds = WebClipperEngine.collectListAndDescendantIds(lists, list.id)
                                     val itemCount = activeClips.count { c -> c.listIds.any { it in targetIds } }
                                     val displayPath = WebClipperEngine.formatListDisplayPath(lists, list.id)
+                                    val listKey = "list:${list.id}"
+                                    val isRowSelected = listKey in selectedOrganizeKeys
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onOpenListFilter(list) }
+                                            .background(
+                                                if (isRowSelected) MaterialTheme.colorScheme.surfaceContainerHighest
+                                                else androidx.compose.ui.graphics.Color.Transparent
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (isListSelectionMode) {
+                                                        selectedOrganizeKeys = if (isRowSelected) {
+                                                            selectedOrganizeKeys - listKey
+                                                        } else {
+                                                            selectedOrganizeKeys + listKey
+                                                        }
+                                                    } else {
+                                                        onOpenListFilter(list)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    selectedOrganizeKeys = if (isRowSelected) {
+                                                        selectedOrganizeKeys - listKey
+                                                    } else {
+                                                        selectedOrganizeKeys + listKey
+                                                    }
+                                                }
+                                            )
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -352,10 +400,35 @@ internal fun BookmarksOrganizeTab(
                                         if (smart.pinnedOnly) add("Pinned")
                                         smart.maxReadingMinutes?.let { add("≤${it}m") }
                                     }.joinToString(" • ")
+                                    val smartKey = "smart:${smart.id}"
+                                    val isSmartSelected = smartKey in selectedOrganizeKeys
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { onOpenSmartListFilter(smart) }
+                                            .background(
+                                                if (isSmartSelected) MaterialTheme.colorScheme.surfaceContainerHighest
+                                                else androidx.compose.ui.graphics.Color.Transparent
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (isListSelectionMode) {
+                                                        selectedOrganizeKeys = if (isSmartSelected) {
+                                                            selectedOrganizeKeys - smartKey
+                                                        } else {
+                                                            selectedOrganizeKeys + smartKey
+                                                        }
+                                                    } else {
+                                                        onOpenSmartListFilter(smart)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    selectedOrganizeKeys = if (isSmartSelected) {
+                                                        selectedOrganizeKeys - smartKey
+                                                    } else {
+                                                        selectedOrganizeKeys + smartKey
+                                                    }
+                                                }
+                                            )
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -425,6 +498,44 @@ internal fun BookmarksOrganizeTab(
                             }
                         }
                     }
+                }
+                if (isListSelectionMode) {
+                    CollectionSelectionTopBar(
+                        selectedCount = selectedOrganizeKeys.size,
+                        allSelected = allOrganizeKeys.isNotEmpty() && selectedOrganizeKeys.size == allOrganizeKeys.size,
+                        onClose = { selectedOrganizeKeys = emptySet() },
+                        onToggleSelectAll = {
+                            selectedOrganizeKeys = if (selectedOrganizeKeys.size == allOrganizeKeys.size) {
+                                emptySet()
+                            } else {
+                                allOrganizeKeys.toSet()
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                    CollectionSelectionActionBar(
+                        actions = listOf(
+                            CatalogueSelectionAction(
+                                label = "Delete",
+                                icon = Icons.Outlined.Delete,
+                                isDestructive = true,
+                                onClick = {
+                                    val selectedLists = lists.filter { "list:${it.id}" in selectedOrganizeKeys }
+                                    val selectedSmarts = smartLists.filter { "smart:${it.id}" in selectedOrganizeKeys }
+                                    selectedOrganizeKeys = emptySet()
+                                    selectedLists.forEach(onDeleteListClick)
+                                    selectedSmarts.forEach(onDeleteSmartListClick)
+                                }
+                            )
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
                 }
             }
 

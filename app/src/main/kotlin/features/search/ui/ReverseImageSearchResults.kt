@@ -44,7 +44,25 @@ import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.media.SimilarMediaMatch
 import com.amresalehin.emre.core.media.ThumbnailUtils
 import kotlin.math.roundToInt
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.amresalehin.emre.navigation.HomeSelectionToolbar
+import com.amresalehin.emre.navigation.HomeSelectionTopBar
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ReverseImageSearchResultsContent(
     queryImageUri: String,
@@ -54,7 +72,11 @@ internal fun ReverseImageSearchResultsContent(
     onChangeImage: () -> Unit,
     onClear: () -> Unit,
     onOpenMedia: (MediaItem, List<MediaItem>) -> Unit,
-    isDark: Boolean
+    isDark: Boolean,
+    onShareSelected: (List<MediaItem>) -> Unit = {},
+    onMoveSelectedToLocked: (List<MediaItem>) -> Unit = {},
+    onMoveSelectedToBin: (List<MediaItem>) -> Unit = {},
+    onAddSelectedToAlbum: (List<MediaItem>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val textColor = searchPrimaryTextColor(isDark)
@@ -62,7 +84,15 @@ internal fun ReverseImageSearchResultsContent(
     val cardSurface = searchCardSurfaceColor(isDark)
     val dividerColor = searchDividerColor(isDark)
     val methodLabel = matches.firstOrNull()?.method
+    var selectedUris by remember(queryImageUri) { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedUris.isNotEmpty()
+    val matchItems = remember(matches) { matches.map { it.item } }
 
+    BackHandler(enabled = isSelectionMode) {
+        selectedUris = emptySet()
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -203,25 +233,40 @@ internal fun ReverseImageSearchResultsContent(
             }
 
             else -> {
-                val matchItems = matches.map { it.item }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(gridColumns.coerceIn(2, 5)),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = if (isSelectionMode) 96.dp else 24.dp),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
                     items(matches, key = { it.item.uri }) { match ->
                         val pct = (match.similarity * 100f).roundToInt().coerceIn(1, 100)
+                        val isSelected = match.item.uri in selectedUris
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(cardSurface)
-                                .clickable { onOpenMedia(match.item, matchItems) }
+                                .then(
+                                    if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(10.dp))
+                                    else Modifier
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedUris = if (isSelected) selectedUris - match.item.uri else selectedUris + match.item.uri
+                                        } else {
+                                            onOpenMedia(match.item, matchItems)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedUris = if (isSelected) selectedUris - match.item.uri else selectedUris + match.item.uri
+                                    }
+                                )
                         ) {
                             AsyncImage(
                                 model = ThumbnailUtils.buildThumbnailRequest(
@@ -254,6 +299,53 @@ internal fun ReverseImageSearchResultsContent(
                     }
                 }
             }
+        }
+    }
+
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+        ) {
+            HomeSelectionTopBar(
+                selectedCount = selectedUris.size,
+                allSelected = matchItems.isNotEmpty() && selectedUris.size == matchItems.size,
+                onClose = { selectedUris = emptySet() },
+                onSelectAllToggle = {
+                    selectedUris = if (selectedUris.size == matchItems.size) emptySet() else matchItems.map { it.uri }.toSet()
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 4.dp, vertical = 12.dp)
+        ) {
+            HomeSelectionToolbar(
+                onShare = { onShareSelected(matchItems.filter { it.uri in selectedUris }) },
+                onMoveToLocked = {
+                    val targets = matchItems.filter { it.uri in selectedUris }
+                    selectedUris = emptySet()
+                    onMoveSelectedToLocked(targets)
+                },
+                onMoveToBin = {
+                    val targets = matchItems.filter { it.uri in selectedUris }
+                    selectedUris = emptySet()
+                    onMoveSelectedToBin(targets)
+                },
+                onAddToAlbum = {
+                    val targets = matchItems.filter { it.uri in selectedUris }
+                    selectedUris = emptySet()
+                    onAddSelectedToAlbum(targets)
+                }
+            )
         }
     }
 }

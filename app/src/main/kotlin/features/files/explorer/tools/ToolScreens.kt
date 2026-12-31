@@ -77,6 +77,12 @@ import com.amresalehin.emre.core.ui.LocalScreenBackActive
 import com.amresalehin.emre.gallery.home.FastScrollSection
 import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.SelectAll
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
 
 private fun distributeAdaptivePillWidths(
     naturalWidths: List<Int>,
@@ -431,6 +437,7 @@ internal fun FileToolFloatingTopBar(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FilesRecycleBinScreen(
     onRestore: (List<String>) -> Unit,
@@ -443,10 +450,16 @@ fun FilesRecycleBinScreen(
     val listState = rememberLazyListState()
 
     var items by remember { mutableStateOf<List<TrashedFileItem>>(emptyList()) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedIds.isNotEmpty()
     var loading by remember { mutableStateOf(true) }
     var showLoadingSpinner by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var showEmptyConfirm by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedIds = emptySet()
+    }
 
     LaunchedEffect(loading) {
         if (loading) {
@@ -510,15 +523,30 @@ fun FilesRecycleBinScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             FileToolFloatingTopBar(
-                title = "Recycle Bin",
-                subtitle = if (loading) {
-                    "Loading…"
-                } else {
-                    "${items.size} items · ${if (totalTrashBytes > 0L) formatBytes(totalTrashBytes) else "0 B"}"
+                title = if (isSelectionMode) "${selectedIds.size} selected" else "Recycle Bin",
+                subtitle = when {
+                    isSelectionMode -> null
+                    loading -> "Loading…"
+                    else -> "${items.size} items · ${if (totalTrashBytes > 0L) formatBytes(totalTrashBytes) else "0 B"}"
                 },
-                onBack = onBack,
+                onBack = {
+                    if (isSelectionMode) selectedIds = emptySet() else onBack()
+                },
                 actions = {
-                    if (items.isNotEmpty()) {
+                    if (isSelectionMode) {
+                        val allSelected = items.isNotEmpty() && selectedIds.size == items.size
+                        IconButton(
+                            onClick = {
+                                selectedIds = if (allSelected) emptySet() else items.map { it.id }.toSet()
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                                contentDescription = if (allSelected) "Deselect all" else "Select all",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    } else if (items.isNotEmpty()) {
                         TextButton(
                             onClick = { showEmptyConfirm = true },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -528,6 +556,38 @@ fun FilesRecycleBinScreen(
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (isSelectionMode) {
+                CollectionSelectionActionBar(
+                    actions = listOf(
+                        CatalogueSelectionAction(
+                            label = "Restore",
+                            icon = Icons.Outlined.Restore,
+                            onClick = {
+                                val targets = selectedIds.toList()
+                                selectedIds = emptySet()
+                                items = items.filterNot { it.id in targets }
+                                onRestore(targets)
+                            }
+                        ),
+                        CatalogueSelectionAction(
+                            label = "Delete",
+                            icon = Icons.Outlined.Delete,
+                            isDestructive = true,
+                            onClick = {
+                                val targets = selectedIds.toList()
+                                selectedIds = emptySet()
+                                items = items.filterNot { it.id in targets }
+                                onDeletePermanently(targets)
+                            }
+                        )
+                    ),
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -600,10 +660,24 @@ fun FilesRecycleBinScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(items, key = { it.id }) { item ->
+                            val isSelected = item.id in selectedIds
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier.fillMaxWidth()
+                                color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface) else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                        }
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier

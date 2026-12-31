@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.amresalehin.emre.people.ui
 
 import androidx.activity.compose.BackHandler
@@ -178,6 +179,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import com.amresalehin.emre.gallery.home.JustifiedMosaicRow
 import com.amresalehin.emre.gallery.home.TrueMosaicRow
 import com.amresalehin.emre.gallery.home.packTrueMosaicRows
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 
 private enum class PersonPhotoFilter(val label: String) {
     ALL("All"),
@@ -1335,6 +1341,10 @@ private fun PeopleGridView(
                     val safeMergeSuggestions = remember(mergeSuggestions) {
                         mergeSuggestions.distinctBy { "${it.target.id}_${it.source.id}" }
                     }
+                    var selectedMergeKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    val isMergeSelectionMode = selectedMergeKeys.isNotEmpty()
+                    BackHandler(enabled = isMergeSelectionMode) { selectedMergeKeys = emptySet() }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             flingBehavior = rememberGalleryFlingBehavior(),
@@ -1342,7 +1352,7 @@ private fun PeopleGridView(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = 4.dp,
+                                top = if (isMergeSelectionMode) 68.dp else 4.dp,
                                 bottom = bottomClearance + 16.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1352,9 +1362,39 @@ private fun PeopleGridView(
                                 safeMergeSuggestions,
                                 key = { "${it.target.id}_${it.source.id}" }
                             ) { s ->
+                                val mergeKey = "${s.target.id}_${s.source.id}"
+                                val isMergeSelected = mergeKey in selectedMergeKeys
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                    color = if (isMergeSelected) {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = if (isMergeSelected) {
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface)
+                                    } else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isMergeSelectionMode) {
+                                                    selectedMergeKeys = if (isMergeSelected) {
+                                                        selectedMergeKeys - mergeKey
+                                                    } else {
+                                                        selectedMergeKeys + mergeKey
+                                                    }
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedMergeKeys = if (isMergeSelected) {
+                                                    selectedMergeKeys - mergeKey
+                                                } else {
+                                                    selectedMergeKeys + mergeKey
+                                                }
+                                            }
+                                        )
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -1409,6 +1449,49 @@ private fun PeopleGridView(
                                     }
                                 }
                             }
+                        }
+                        if (isMergeSelectionMode) {
+                            CollectionSelectionTopBar(
+                                selectedCount = selectedMergeKeys.size,
+                                allSelected = safeMergeSuggestions.isNotEmpty() && selectedMergeKeys.size == safeMergeSuggestions.size,
+                                onClose = { selectedMergeKeys = emptySet() },
+                                onToggleSelectAll = {
+                                    selectedMergeKeys = if (selectedMergeKeys.size == safeMergeSuggestions.size) {
+                                        emptySet()
+                                    } else {
+                                        safeMergeSuggestions.map { "${it.target.id}_${it.source.id}" }.toSet()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                            CollectionSelectionActionBar(
+                                actions = listOf(
+                                    CatalogueSelectionAction(
+                                        label = "Merge",
+                                        icon = Icons.Outlined.CompareArrows,
+                                        onClick = {
+                                            val targets = safeMergeSuggestions.filter { "${it.target.id}_${it.source.id}" in selectedMergeKeys }
+                                            selectedMergeKeys = emptySet()
+                                            targets.forEach(onAcceptMerge)
+                                        }
+                                    ),
+                                    CatalogueSelectionAction(
+                                        label = "Different",
+                                        icon = Icons.Outlined.Close,
+                                        onClick = {
+                                            val targets = safeMergeSuggestions.filter { "${it.target.id}_${it.source.id}" in selectedMergeKeys }
+                                            selectedMergeKeys = emptySet()
+                                            targets.forEach(onDismissSuggestion)
+                                        }
+                                    )
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .padding(bottom = bottomClearance)
+                            )
                         }
                         HomeFastScrollbar(
                             listState = mergeListState,
@@ -2346,6 +2429,10 @@ private fun PersonDetailView(
                     val safeReviewSuggestions = remember(reviewSuggestions) {
                         reviewSuggestions.distinctBy { "${it.face.mediaUri}#${it.face.faceIndex}" }
                     }
+                    var selectedReviewKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    val isReviewSelectionMode = selectedReviewKeys.isNotEmpty()
+                    BackHandler(enabled = isReviewSelectionMode) { selectedReviewKeys = emptySet() }
+
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             flingBehavior = rememberGalleryFlingBehavior(),
@@ -2353,7 +2440,7 @@ private fun PersonDetailView(
                             contentPadding = PaddingValues(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = 6.dp,
+                                top = if (isReviewSelectionMode) 68.dp else 6.dp,
                                 bottom = bottomClearance + 16.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -2365,6 +2452,8 @@ private fun PersonDetailView(
                                 safeReviewSuggestions,
                                 key = { "${it.face.mediaUri}#${it.face.faceIndex}" }
                             ) { suggestion ->
+                                val reviewKey = "${suggestion.face.mediaUri}#${suggestion.face.faceIndex}"
+                                val isReviewSelected = reviewKey in selectedReviewKeys
                                 val photoItem = photoByUri[suggestion.face.mediaUri]
                                 val faceBounds = remember(suggestion.face) {
                                     android.graphics.RectF(
@@ -2376,7 +2465,35 @@ private fun PersonDetailView(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                                    color = if (isReviewSelected) {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = if (isReviewSelected) {
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface)
+                                    } else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isReviewSelectionMode) {
+                                                    selectedReviewKeys = if (isReviewSelected) {
+                                                        selectedReviewKeys - reviewKey
+                                                    } else {
+                                                        selectedReviewKeys + reviewKey
+                                                    }
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedReviewKeys = if (isReviewSelected) {
+                                                    selectedReviewKeys - reviewKey
+                                                } else {
+                                                    selectedReviewKeys + reviewKey
+                                                }
+                                            }
+                                        )
                                 ) {
                                     Column(
                                         modifier = Modifier
@@ -2456,6 +2573,49 @@ private fun PersonDetailView(
                                     }
                                 }
                             }
+                        }
+                        if (isReviewSelectionMode) {
+                            CollectionSelectionTopBar(
+                                selectedCount = selectedReviewKeys.size,
+                                allSelected = safeReviewSuggestions.isNotEmpty() && selectedReviewKeys.size == safeReviewSuggestions.size,
+                                onClose = { selectedReviewKeys = emptySet() },
+                                onToggleSelectAll = {
+                                    selectedReviewKeys = if (selectedReviewKeys.size == safeReviewSuggestions.size) {
+                                        emptySet()
+                                    } else {
+                                        safeReviewSuggestions.map { "${it.face.mediaUri}#${it.face.faceIndex}" }.toSet()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                            CollectionSelectionActionBar(
+                                actions = listOf(
+                                    CatalogueSelectionAction(
+                                        label = "Same person",
+                                        icon = Icons.Outlined.Check,
+                                        onClick = {
+                                            val targets = safeReviewSuggestions.filter { "${it.face.mediaUri}#${it.face.faceIndex}" in selectedReviewKeys }
+                                            selectedReviewKeys = emptySet()
+                                            targets.forEach(onConfirmReviewSuggestion)
+                                        }
+                                    ),
+                                    CatalogueSelectionAction(
+                                        label = "Different",
+                                        icon = Icons.Outlined.Close,
+                                        onClick = {
+                                            val targets = safeReviewSuggestions.filter { "${it.face.mediaUri}#${it.face.faceIndex}" in selectedReviewKeys }
+                                            selectedReviewKeys = emptySet()
+                                            targets.forEach(onDismissReviewSuggestion)
+                                        }
+                                    )
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .padding(bottom = bottomClearance)
+                            )
                         }
                         HomeFastScrollbar(
                             listState = reviewListState,

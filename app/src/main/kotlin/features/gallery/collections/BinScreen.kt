@@ -103,6 +103,13 @@ import com.amresalehin.emre.gallery.home.JustifiedMosaicRow
 import com.amresalehin.emre.gallery.home.TrueMosaicRow
 import com.amresalehin.emre.gallery.home.packTrueMosaicRows
 import com.amresalehin.emre.gallery.locked.*
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.navigationBarsPadding
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 /**
  * Filters Bin contents by filename, path, URI, MIME type, and media kind.
@@ -300,17 +307,32 @@ fun BinScreen(
         handleBack()
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            if (selectionMode) {
+                CollectionSelectionTopBar(
+                    selectedCount = selectedUris.size,
+                    allSelected = allVisibleItemsSelected,
+                    onClose = { selectedUris = emptySet() },
+                    onToggleSelectAll = {
+                        selectedUris = if (allVisibleItemsSelected) {
+                            selectedUris - visibleUris
+                        } else {
+                            selectedUris + visibleUris
+                        }
+                    }
+                )
+            } else {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -428,69 +450,6 @@ fun BinScreen(
                     }
                 }
             }
-        }
-
-        // Selection Action Bar
-        AnimatedVisibility(
-            visible = selectionMode,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { selectedUris = emptySet() }) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Exit selection")
-                    }
-                    Text(
-                        "${selectedUris.size} selected",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = {
-                            selectedUris = if (allVisibleItemsSelected) {
-                                selectedUris - visibleUris
-                            } else {
-                                selectedUris + visibleUris
-                            }
-                        },
-                        enabled = visibleUris.isNotEmpty()
-                    ) {
-                        Text(if (allVisibleItemsSelected) "Deselect all" else "Select all")
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            onRestoreBatch(selectedUris)
-                            selectedUris = emptySet()
-                        },
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Restore")
-                    }
-                    IconButton(
-                        onClick = { confirmBatchDeletePermanently = true },
-                        modifier = Modifier.testTag("bin_delete_selected_permanently")
-                    ) {
-                        Icon(
-                            Icons.Outlined.DeleteForever,
-                            contentDescription = "Delete selected permanently",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
             }
         }
 
@@ -769,7 +728,7 @@ fun BinScreen(
                         }
                     }
                     CollectionBackToTopButton(
-                        visible = showBackToTop,
+                        visible = showBackToTop && !selectionMode,
                         onClick = {
                             scrollScope.launch {
                                 if (useHomeRows) rowListState.scrollToItem(0)
@@ -780,6 +739,37 @@ fun BinScreen(
                     }
                 }
             }
+        }
+    }
+
+        AnimatedVisibility(
+            visible = selectionMode,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            CollectionSelectionActionBar(
+                actions = listOf(
+                    CatalogueSelectionAction(
+                        label = "Restore",
+                        icon = Icons.Outlined.Restore,
+                        onClick = {
+                            onRestoreBatch(selectedUris)
+                            selectedUris = emptySet()
+                        }
+                    ),
+                    CatalogueSelectionAction(
+                        label = "Delete",
+                        icon = Icons.Outlined.DeleteForever,
+                        isDestructive = true,
+                        testTag = "bin_delete_selected_permanently",
+                        onClick = { confirmBatchDeletePermanently = true }
+                    )
+                )
+            )
         }
     }
 

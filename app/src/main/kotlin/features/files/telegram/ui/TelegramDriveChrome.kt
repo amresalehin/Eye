@@ -105,6 +105,7 @@ import com.amresalehin.emre.files.explorer.FileExplorerThumbnailFetcher
 import com.amresalehin.emre.files.explorer.FilePreviewRequest
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import java.io.File
+import androidx.compose.material.icons.outlined.Deselect
 
 internal enum class TelegramViewMode(val label: String) {
     LIST("List"),
@@ -218,16 +219,13 @@ internal fun TelegramFloatingTopBar(
     isReady: Boolean,
     activeTab: TelegramDriveTab,
     selectedCount: Int,
-    canMoveSelected: Boolean,
+    allSelected: Boolean = false,
     searchExpanded: Boolean,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onToggleSearch: () -> Unit,
     onNavigateBack: () -> Unit,
     onSelectAll: () -> Unit,
-    onStarSelected: () -> Unit,
-    onMoveSelected: () -> Unit,
-    onDeleteSelected: () -> Unit,
     onOpenViewOptions: () -> Unit,
     onSync: () -> Unit,
     isLoading: Boolean = false,
@@ -313,18 +311,10 @@ internal fun TelegramFloatingTopBar(
                 if (isReady) {
                     if (selectedCount > 0) {
                         IconButton(onClick = onSelectAll) {
-                            Icon(Icons.Outlined.SelectAll, contentDescription = "Select all")
-                        }
-                        IconButton(onClick = onStarSelected) {
-                            Icon(Icons.Outlined.Star, contentDescription = "Star selected")
-                        }
-                        if (canMoveSelected) {
-                            IconButton(onClick = onMoveSelected) {
-                                Icon(Icons.Outlined.DriveFileMove, contentDescription = "Move selected")
-                            }
-                        }
-                        IconButton(onClick = onDeleteSelected) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete selected")
+                            Icon(
+                                imageVector = if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll,
+                                contentDescription = if (allSelected) "Deselect all" else "Select all"
+                            )
                         }
                     } else {
                         if (activeTab == TelegramDriveTab.DRIVE) {

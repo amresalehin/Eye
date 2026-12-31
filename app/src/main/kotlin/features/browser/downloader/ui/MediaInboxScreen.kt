@@ -106,6 +106,9 @@ import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.gallery.home.ObserveScrollBusy
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 enum class DownloaderViewMode {
     SEARCH_PAGE,
@@ -249,75 +252,20 @@ fun MediaInboxScreen(
                                     .padding(horizontal = 16.dp, vertical = 8.dp)
                             ) {
                                 if (isSelectionMode) {
-                                    // Selection mode toolbar
-                                    Surface(
-                                        shape = RoundedCornerShape(26.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        tonalElevation = 6.dp,
-                                        shadowElevation = 8.dp,
-                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(52.dp)
-                                            .testTag("inbox_selection_toolbar")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            IconButton(
-                                                onClick = { selectedStackIds = emptySet() },
-                                                modifier = Modifier.size(38.dp).testTag("selection_close_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Close,
-                                                    contentDescription = "Exit selection",
-                                                    tint = MaterialTheme.colorScheme.onSurface
-                                                )
+                                    val allSelected = filteredStacks.isNotEmpty() && filteredStacks.all { it.id in selectedStackIds }
+                                    CollectionSelectionTopBar(
+                                        selectedCount = selectedStackIds.size,
+                                        allSelected = allSelected,
+                                        onClose = { selectedStackIds = emptySet() },
+                                        onToggleSelectAll = {
+                                            selectedStackIds = if (allSelected) {
+                                                emptySet()
+                                            } else {
+                                                filteredStacks.map { it.id }.toSet()
                                             }
-
-                                            Spacer(Modifier.width(4.dp))
-
-                                            Text(
-                                                text = "${selectedStackIds.size} selected",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.weight(1f).testTag("selection_count_text")
-                                            )
-
-                                            val allSelected = filteredStacks.isNotEmpty() && filteredStacks.all { it.id in selectedStackIds }
-                                            IconButton(
-                                                onClick = {
-                                                    selectedStackIds = if (allSelected) {
-                                                        emptySet()
-                                                    } else {
-                                                        filteredStacks.map { it.id }.toSet()
-                                                    }
-                                                },
-                                                modifier = Modifier.size(38.dp).testTag("selection_select_all_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (allSelected) Icons.Default.Deselect else Icons.Default.SelectAll,
-                                                    contentDescription = if (allSelected) "Deselect all" else "Select all",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-
-                                            IconButton(
-                                                onClick = { showDeleteConfirmationDialog = true },
-                                                modifier = Modifier.size(38.dp).testTag("selection_delete_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Delete,
-                                                    contentDescription = "Delete selected stacks",
-                                                    tint = MaterialTheme.colorScheme.error
-                                                )
-                                            }
-                                        }
-                                    }
+                                        },
+                                        modifier = Modifier.testTag("inbox_selection_toolbar")
+                                    )
                                 } else {
                                     // One Unified Search Bar
                                     Surface(
@@ -625,7 +573,27 @@ fun MediaInboxScreen(
                 }
             }
 
-
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+                exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                CollectionSelectionActionBar(
+                    actions = listOf(
+                        CatalogueSelectionAction(
+                            label = "Delete",
+                            icon = Icons.Outlined.Delete,
+                            isDestructive = true,
+                            testTag = "selection_delete_button",
+                            onClick = { showDeleteConfirmationDialog = true }
+                        )
+                    )
+                )
+            }
         }
 
     // Delete Confirmation Dialog for selected stacks

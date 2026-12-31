@@ -34,6 +34,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.Alignment
 import com.amresalehin.emre.files.explorer.FileViewerMode
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.outlined.Delete
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,14 +209,36 @@ internal fun RcloneScreen(
                     )
                 },
                 bottomBar = {
-                    if (activeRemote == null) {
-                        RcloneBottomNavigationBar(
-                            activeTab = state.activeTab,
-                            onSelectTab = { state.activeTab = it },
-                            modifier = Modifier
-                                .navigationBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                        )
+                    when {
+                        inSelectionMode && activeRemote != null -> {
+                            CollectionSelectionActionBar(
+                                actions = listOf(
+                                    CatalogueSelectionAction(
+                                        label = "Download",
+                                        icon = Icons.Default.Download,
+                                        onClick = { state.downloadSelectedFiles() }
+                                    ),
+                                    CatalogueSelectionAction(
+                                        label = "Delete",
+                                        icon = Icons.Outlined.Delete,
+                                        isDestructive = true,
+                                        onClick = { state.pendingBatchDelete = true }
+                                    )
+                                ),
+                                modifier = Modifier
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
+                        activeRemote == null -> {
+                            RcloneBottomNavigationBar(
+                                activeTab = state.activeTab,
+                                onSelectTab = { state.activeTab = it },
+                                modifier = Modifier
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
                     }
                 },
                 floatingActionButton = {

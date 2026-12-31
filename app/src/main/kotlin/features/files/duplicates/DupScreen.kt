@@ -144,6 +144,8 @@ import com.amresalehin.emre.files.converter.*
 import com.amresalehin.emre.files.disktree.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1769,7 +1771,11 @@ private fun DuplicateGroupCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !isRef) { onTogglePath(file.path) }
+                        .combinedClickable(
+                            enabled = !isRef,
+                            onClick = { onTogglePath(file.path) },
+                            onLongClick = { onTogglePath(file.path) }
+                        )
                         .padding(vertical = 4.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1910,7 +1916,11 @@ private fun CleanupFlatItemRow(
         border = cardBorder,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !item.isReference, onClick = onToggle)
+            .combinedClickable(
+                enabled = !item.isReference,
+                onClick = onToggle,
+                onLongClick = onToggle
+            )
     ) {
         Row(
             modifier = Modifier

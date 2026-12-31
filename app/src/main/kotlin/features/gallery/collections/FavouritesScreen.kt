@@ -102,6 +102,13 @@ import com.amresalehin.emre.gallery.home.JustifiedMosaicRow
 import com.amresalehin.emre.gallery.home.TrueMosaicRow
 import com.amresalehin.emre.gallery.home.packTrueMosaicRows
 import com.amresalehin.emre.gallery.locked.*
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.navigationBarsPadding
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 fun filterFavouriteItems(items: List<MediaItem>, query: String): List<MediaItem> {
     val normalizedQuery = query.trim()
@@ -288,13 +295,28 @@ fun FavouritesScreen(
         handleBack()
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            if (selectionMode) {
+                CollectionSelectionTopBar(
+                    selectedCount = selectedUris.size,
+                    allSelected = allVisibleItemsSelected,
+                    onClose = { selectedUris = emptySet() },
+                    onToggleSelectAll = {
+                        selectedUris = if (allVisibleItemsSelected) {
+                            selectedUris - visibleUris
+                        } else {
+                            selectedUris + visibleUris
+                        }
+                    }
+                )
+            } else {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -386,64 +408,6 @@ fun FavouritesScreen(
                     }
                 }
             }
-        }
-
-        AnimatedVisibility(
-            visible = selectionMode,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { selectedUris = emptySet() },
-                        modifier = Modifier.testTag("favourites_selection_close")
-                    ) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Exit selection")
-                    }
-                    Text(
-                        "${selectedUris.size} selected",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    TextButton(
-                        onClick = {
-                            selectedUris = if (allVisibleItemsSelected) {
-                                selectedUris - visibleUris
-                            } else {
-                                selectedUris + visibleUris
-                            }
-                        },
-                        enabled = visibleUris.isNotEmpty(),
-                        modifier = Modifier.testTag("favourites_select_all")
-                    ) {
-                        Text(if (allVisibleItemsSelected) "Deselect all" else "Select all")
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            val targets = visibleItems.filter { it.uri in selectedUris }
-                            selectedUris = emptySet()
-                            targets.forEach(onRemoveFavourite)
-                        },
-                        enabled = selectedUris.isNotEmpty(),
-                        modifier = Modifier.testTag("favourites_remove_selected"),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Remove")
-                    }
-                }
             }
         }
 
@@ -689,7 +653,7 @@ fun FavouritesScreen(
                         }
                     }
                     CollectionBackToTopButton(
-                        visible = showBackToTop,
+                        visible = showBackToTop && !selectionMode,
                         onClick = {
                             scrollScope.launch {
                                 if (useHomeRows) rowListState.scrollToItem(0)
@@ -700,6 +664,32 @@ fun FavouritesScreen(
                     }
                 }
             }
+        }
+    }
+
+        AnimatedVisibility(
+            visible = selectionMode,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            CollectionSelectionActionBar(
+                actions = listOf(
+                    CatalogueSelectionAction(
+                        label = "Remove",
+                        icon = Icons.Outlined.FavoriteBorder,
+                        testTag = "favourites_remove_selected",
+                        onClick = {
+                            val targets = visibleItems.filter { it.uri in selectedUris }
+                            selectedUris = emptySet()
+                            targets.forEach(onRemoveFavourite)
+                        }
+                    )
+                )
+            )
         }
     }
 }

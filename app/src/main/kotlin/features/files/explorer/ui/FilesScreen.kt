@@ -1255,13 +1255,39 @@ fun FilesScreen(
                     "Search full storage, contents, ext:pdf…"
                 else -> "Search in $currentFolderName…"
             }
-            FilesFloatingTopBar(
-                title = currentFolderName,
-                subtitle = when {
-                    isSelectionMode -> "${selectedPaths.size} selected"
-                    isOnLanding -> null
-                    else -> "${entries.size} ${if (entries.size == 1) "item" else "items"}"
-                },
+            if (isSelectionMode) {
+                val selectedEntries = remember(entries, selectedPaths) {
+                    entries.filter { it.path in selectedPaths }
+                }
+                FilesSelectionTopBar(
+                    selectedCount = selectedPaths.size,
+                    allSelected = selectedPaths.size == entries.size && entries.isNotEmpty(),
+                    onClose = { selectedPaths = emptySet() },
+                    onSelectAllToggle = {
+                        selectedPaths = if (selectedPaths.size == entries.size) {
+                            emptySet()
+                        } else {
+                            entries.mapTo(HashSet()) { it.path }
+                        }
+                    },
+                    onInvertSelection = {
+                        val allPaths = entries.mapTo(HashSet()) { it.path }
+                        selectedPaths = allPaths - selectedPaths
+                    },
+                    onMultiProperties = {
+                        if (selectedEntries.isNotEmpty()) {
+                            multiPropertiesTargets = selectedEntries
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            } else {
+                FilesFloatingTopBar(
+                    title = currentFolderName,
+                    subtitle = when {
+                        isOnLanding -> null
+                        else -> "${entries.size} ${if (entries.size == 1) "item" else "items"}"
+                    },
                 canNavigateUp = !isOnLanding,
                 isSearchActive = isSearchActive,
                 searchQuery = searchQuery,
@@ -1328,6 +1354,7 @@ fun FilesScreen(
                 onNewTab = { openNewTab() },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
+            }
 
             // Permission fallback banner
             if (!hasAllFiles) {
@@ -2192,16 +2219,6 @@ fun FilesScreen(
                 entries.filter { it.path in selectedPaths }
             }
             FilesSelectionFloatingBar(
-                selectedCount = selectedPaths.size,
-                allSelected = selectedPaths.size == entries.size && entries.isNotEmpty(),
-                onClose = { selectedPaths = emptySet() },
-                onSelectAllToggle = {
-                    selectedPaths = if (selectedPaths.size == entries.size) {
-                        emptySet()
-                    } else {
-                        entries.mapTo(HashSet()) { it.path }
-                    }
-                },
                 onCopy = {
                     clipboard = FileClipboard(ClipboardOperation.COPY, selectedPaths.toList())
                     selectedPaths = emptySet()
@@ -2225,15 +2242,6 @@ fun FilesScreen(
                 },
                 onDelete = {
                     deleteTargets = selectedEntries
-                },
-                onInvertSelection = {
-                    val allPaths = entries.mapTo(HashSet()) { it.path }
-                    selectedPaths = allPaths - selectedPaths
-                },
-                onMultiProperties = {
-                    if (selectedEntries.isNotEmpty()) {
-                        multiPropertiesTargets = selectedEntries
-                    }
                 },
                 onUploadToTelegramDrive = {
                     val uploadFiles = selectedEntries.filter { !it.isDirectory }

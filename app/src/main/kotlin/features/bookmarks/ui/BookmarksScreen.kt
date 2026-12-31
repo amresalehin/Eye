@@ -50,6 +50,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Refresh
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
 
 /**
  * Minimal, strictly monochrome Bookmarks & Read-It-Later hub matching Emre's design language.
@@ -316,11 +325,15 @@ fun WebClipBookmarksScreen(
     ) {
         if (activeTab == BookmarkTab.LIBRARY) {
             Column(modifier = Modifier.fillMaxSize()) {
+                val selectableClipPaths = remember(isInTrashView, trashedClips, clips) {
+                    (if (isInTrashView) trashedClips else clips).map { it.file.absolutePath }.toSet()
+                }
+                val allVisibleSelected = selectableClipPaths.isNotEmpty() &&
+                    selectableClipPaths.all { it in selectedPaths }
                 BookmarksTopBar(
                     isSelectionMode = isSelectionMode,
-                    isInTrashView = isInTrashView,
                     selectedCount = selectedPaths.size,
-                    isCapturingBulkScreenshots = isCapturingBulkScreenshots,
+                    allSelected = allVisibleSelected,
                     searchQuery = searchQuery,
                     isSearchFocused = isSearchFocused,
                     omnibarUrl = omnibarUrl,
@@ -330,38 +343,12 @@ fun WebClipBookmarksScreen(
                     onClipboardCandidateChange = { clipboardUrlCandidate = it },
                     onBack = onBack,
                     onCancelSelection = { selectedPaths = emptySet() },
-                    onRestoreSelected = {
-                        val targets = trashedClips.filter { it.file.absolutePath in selectedPaths }
-                        selectedPaths = emptySet()
-                        actions.bulkRestore(targets)
-                    },
-                    onDeleteSelectedForever = { dialogs.showDeleteConfirm = true },
-                    onBulkToggleRead = {
-                        val targets = clips.filter { it.file.absolutePath in selectedPaths }
-                        selectedPaths = emptySet()
-                        actions.bulkToggleRead(targets)
-                    },
-                    onBulkTagClick = { dialogs.showBulkTagDialog = true },
-                    onBulkCaptureScreenshots = {
-                        val targets = clips.filter {
-                            it.file.absolutePath in selectedPaths && !it.url.isNullOrBlank()
-                        }
-                        if (targets.isEmpty()) {
-                            Toast.makeText(context, "No URL bookmarks selected", Toast.LENGTH_SHORT).show()
+                    onToggleSelectAll = {
+                        selectedPaths = if (allVisibleSelected) {
+                            emptySet()
                         } else {
-                            selectedPaths = emptySet()
-                            actions.bulkCaptureScreenshots(targets)
+                            selectableClipPaths
                         }
-                    },
-                    onBulkToggleArchive = {
-                        val targets = clips.filter { it.file.absolutePath in selectedPaths }
-                        selectedPaths = emptySet()
-                        actions.bulkToggleArchive(targets)
-                    },
-                    onBulkMoveToTrash = {
-                        val targets = clips.filter { it.file.absolutePath in selectedPaths }
-                        selectedPaths = emptySet()
-                        actions.trashWithUndo(targets)
                     },
                     onSaveUrlFromOmnibar = actions::clipUrlAndToast,
                     onAddUrlClick = { dialogs.showAddUrlDialog = true },
@@ -507,15 +494,108 @@ fun WebClipBookmarksScreen(
             )
         }
 
-        if (activeReaderClip == null && !isSelectionMode) {
-            BookmarksBottomNavigationBar(
-                activeTab = activeTab,
-                onSelectTab = { tab -> activeTab = tab },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            )
+        if (activeReaderClip == null) {
+            if (isSelectionMode) {
+                val bookmarkSelectionActions = if (isInTrashView) {
+                    listOf(
+                        CatalogueSelectionAction(
+                            label = "Restore",
+                            icon = Icons.Outlined.Refresh,
+                            onClick = {
+                                val targets = trashedClips.filter { it.file.absolutePath in selectedPaths }
+                                selectedPaths = emptySet()
+                                actions.bulkRestore(targets)
+                            }
+                        ),
+                        CatalogueSelectionAction(
+                            label = "Delete",
+                            icon = Icons.Outlined.Delete,
+                            isDestructive = true,
+                            onClick = { dialogs.showDeleteConfirm = true }
+                        )
+                    )
+                } else {
+                    buildList {
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Read",
+                                icon = Icons.Filled.CheckBox,
+                                onClick = {
+                                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                                    selectedPaths = emptySet()
+                                    actions.bulkToggleRead(targets)
+                                }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Tag",
+                                icon = Icons.Filled.LocalOffer,
+                                onClick = { dialogs.showBulkTagDialog = true }
+                            )
+                        )
+                        if (!isCapturingBulkScreenshots) {
+                            add(
+                                CatalogueSelectionAction(
+                                    label = "Capture",
+                                    icon = Icons.Filled.CameraAlt,
+                                    testTag = "bookmarks_bulk_screenshot_btn",
+                                    onClick = {
+                                        val targets = clips.filter {
+                                            it.file.absolutePath in selectedPaths && !it.url.isNullOrBlank()
+                                        }
+                                        if (targets.isEmpty()) {
+                                            Toast.makeText(context, "No URL bookmarks selected", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            selectedPaths = emptySet()
+                                            actions.bulkCaptureScreenshots(targets)
+                                        }
+                                    }
+                                )
+                            )
+                        }
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Archive",
+                                icon = Icons.Outlined.Archive,
+                                onClick = {
+                                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                                    selectedPaths = emptySet()
+                                    actions.bulkToggleArchive(targets)
+                                }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Trash",
+                                icon = Icons.Outlined.Delete,
+                                isDestructive = true,
+                                onClick = {
+                                    val targets = clips.filter { it.file.absolutePath in selectedPaths }
+                                    selectedPaths = emptySet()
+                                    actions.trashWithUndo(targets)
+                                }
+                            )
+                        )
+                    }
+                }
+                CollectionSelectionActionBar(
+                    actions = bookmarkSelectionActions,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            } else {
+                BookmarksBottomNavigationBar(
+                    activeTab = activeTab,
+                    onSelectTab = { tab -> activeTab = tab },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
         }
 
         GalleryFloatingSnackbarHost(

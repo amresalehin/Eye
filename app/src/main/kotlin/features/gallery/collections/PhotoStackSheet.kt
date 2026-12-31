@@ -31,8 +31,12 @@ import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.media.ThumbnailUtils
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
 import com.amresalehin.emre.gallery.locked.*
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.outlined.Check
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun PhotoStackSheet(
     stack: PhotoStack,
@@ -52,6 +56,8 @@ fun PhotoStackSheet(
         PhotoStackActionPlanner.resolveSelectedItem(stack, selectedUri)
     }
     var pendingKeepPlan by remember(stack.id) { mutableStateOf<KeepBestShotPlan?>(null) }
+    var selectedBatchUris by remember(stack.id) { mutableStateOf<Set<String>>(emptySet()) }
+    val isBatchSelecting = selectedBatchUris.isNotEmpty()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
@@ -169,7 +175,22 @@ fun PhotoStackSheet(
                 }
             }
 
-            // Filmstrip selector
+            if (isBatchSelecting) {
+                CollectionSelectionTopBar(
+                    selectedCount = selectedBatchUris.size,
+                    allSelected = selectedBatchUris.size == stack.items.size,
+                    onClose = { selectedBatchUris = emptySet() },
+                    onToggleSelectAll = {
+                        selectedBatchUris = if (selectedBatchUris.size == stack.items.size) {
+                            emptySet()
+                        } else {
+                            stack.items.map { it.uri }.toSet()
+                        }
+                    }
+                )
+            }
+
+            // Filmstrip selector (tap to preview, long-tap to multi-select)
             LazyRow(
                 flingBehavior = rememberGalleryFlingBehavior(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -177,12 +198,32 @@ fun PhotoStackSheet(
             ) {
                 itemsIndexed(stack.items, key = { _, item -> item.uri }) { _, item ->
                     val isSelected = item.uri == selectedItem.uri
+                    val isBatchChecked = item.uri in selectedBatchUris
                     val isTopPick = item.uri == stack.topPick.uri
                     Box(
                         modifier = Modifier
                             .size(68.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { selectedUri = item.uri }
+                            .combinedClickable(
+                                onClick = {
+                                    if (isBatchSelecting) {
+                                        selectedBatchUris = if (isBatchChecked) {
+                                            selectedBatchUris - item.uri
+                                        } else {
+                                            selectedBatchUris + item.uri
+                                        }
+                                    } else {
+                                        selectedUri = item.uri
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedBatchUris = if (isBatchChecked) {
+                                        selectedBatchUris - item.uri
+                                    } else {
+                                        selectedBatchUris + item.uri
+                                    }
+                                }
+                            )
                     ) {
                         AsyncImage(
                             model = ThumbnailUtils.buildThumbnailRequest(context, item.uri, 160, 160),
@@ -197,6 +238,28 @@ fun PhotoStackSheet(
                                 border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary),
                                 modifier = Modifier.fillMaxSize()
                             ) {}
+                        }
+                        if (isBatchSelecting) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isBatchChecked) MaterialTheme.colorScheme.inverseSurface else Color.Black.copy(alpha = 0.45f),
+                                border = if (isBatchChecked) null else BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp)
+                                    .size(20.dp)
+                            ) {
+                                if (isBatchChecked) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (isTopPick) {
                             Surface(
@@ -220,7 +283,40 @@ fun PhotoStackSheet(
             }
 
             // Actions row
-            Row(
+            if (isBatchSelecting) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val unselectedToBin = stack.items.map { it.uri }.toSet() - selectedBatchUris
+                    FilledTonalButton(
+                        onClick = {
+                            if (unselectedToBin.isNotEmpty()) {
+                                onKeepOnlyTopPick(unselectedToBin)
+                                selectedBatchUris = emptySet()
+                                onDismiss()
+                            }
+                        },
+                        enabled = unselectedToBin.isNotEmpty(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Keep selected", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val targets = selectedBatchUris
+                            selectedBatchUris = emptySet()
+                            onKeepOnlyTopPick(targets)
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bin selected", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            } else Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

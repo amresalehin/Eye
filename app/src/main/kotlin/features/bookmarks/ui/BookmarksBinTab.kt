@@ -42,8 +42,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun BookmarksBinTab(
     trashedClips: List<WebClipRecord>,
@@ -56,13 +73,33 @@ internal fun BookmarksBinTab(
     onDeleteClipForever: (WebClipRecord) -> Unit,
     embedded: Boolean = false
 ) {
-    Column(
+    var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedPaths.isNotEmpty()
+    val allPaths = remember(trashedClips) { trashedClips.map { it.file.absolutePath }.toSet() }
+    val allSelected = allPaths.isNotEmpty() && allPaths.all { it in selectedPaths }
+
+    BackHandler(enabled = isSelectionMode) {
+        selectedPaths = emptySet()
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("bookmarks_bin_screen")
     ) {
-        if (!embedded) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isSelectionMode) {
+            CollectionSelectionTopBar(
+                selectedCount = selectedPaths.size,
+                allSelected = allSelected,
+                onClose = { selectedPaths = emptySet() },
+                onToggleSelectAll = {
+                    selectedPaths = if (allSelected) emptySet() else allPaths
+                },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        } else if (!embedded) {
         // Emre floating circular back button + truly centered title pill + right action pill
         Box(
             modifier = Modifier
@@ -161,14 +198,30 @@ internal fun BookmarksBinTab(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(trashedClips, key = { it.file.absolutePath }) { clip ->
+                        val clipPath = clip.file.absolutePath
+                        val isSelected = clipPath in selectedPaths
                         Surface(
                             shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                            color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(18.dp))
-                                .clickable { onOpenClip(clip) }
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedPaths = if (isSelected) selectedPaths - clipPath else selectedPaths + clipPath
+                                        } else {
+                                            onOpenClip(clip)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedPaths = if (isSelected) selectedPaths - clipPath else selectedPaths + clipPath
+                                    }
+                                )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -222,6 +275,41 @@ internal fun BookmarksBinTab(
                     }
                 }
             }
+        }
+    }
+
+        AnimatedVisibility(
+            visible = isSelectionMode,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            CollectionSelectionActionBar(
+                actions = listOf(
+                    CatalogueSelectionAction(
+                        label = "Restore",
+                        icon = Icons.Outlined.Refresh,
+                        onClick = {
+                            val targets = trashedClips.filter { it.file.absolutePath in selectedPaths }
+                            selectedPaths = emptySet()
+                            targets.forEach(onRestoreClip)
+                        }
+                    ),
+                    CatalogueSelectionAction(
+                        label = "Delete",
+                        icon = Icons.Outlined.Delete,
+                        isDestructive = true,
+                        onClick = {
+                            val targets = trashedClips.filter { it.file.absolutePath in selectedPaths }
+                            selectedPaths = emptySet()
+                            targets.forEach(onDeleteClipForever)
+                        }
+                    )
+                )
+            )
         }
     }
 }

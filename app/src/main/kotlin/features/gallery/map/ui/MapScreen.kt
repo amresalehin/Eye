@@ -59,6 +59,7 @@ import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import com.amresalehin.emre.core.media.hasMediaLocationPermission
 import com.amresalehin.emre.navigation.GalleryFloatingSnackbarHost
+import com.amresalehin.emre.navigation.HomeSelectionTopBar
 import com.amresalehin.emre.navigation.HomeSelectionToolbar
 
 const val WORLD_VIEW_LAT_NORTH = 85.0511
@@ -1751,6 +1752,29 @@ fun PhotoMapScreen(
         AnimatedVisibility(
             visible = selectedMediaUris.isNotEmpty(),
             modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 }
+        ) {
+            val poolUris = remember(selectablePool) { selectablePool.mapTo(LinkedHashSet()) { it.uri } }
+            HomeSelectionTopBar(
+                selectedCount = selectedMediaUris.size,
+                allSelected = poolUris.isNotEmpty() && selectedMediaUris.containsAll(poolUris),
+                onClose = { selectedMediaUris = emptySet() },
+                onSelectAllToggle = {
+                    selectedMediaUris = if (poolUris.isNotEmpty() && selectedMediaUris.containsAll(poolUris)) {
+                        emptySet()
+                    } else {
+                        poolUris
+                    }
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = selectedMediaUris.isNotEmpty(),
+            modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
@@ -1759,17 +1783,6 @@ fun PhotoMapScreen(
             exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
         ) {
             HomeSelectionToolbar(
-                selectedUris = selectedMediaUris,
-                totalCount = selectablePool.size,
-                onClose = { selectedMediaUris = emptySet() },
-                onSelectAllToggle = {
-                    val poolUris = selectablePool.mapTo(LinkedHashSet()) { it.uri }
-                    selectedMediaUris = if (poolUris.isNotEmpty() && selectedMediaUris.containsAll(poolUris)) {
-                        emptySet()
-                    } else {
-                        poolUris
-                    }
-                },
                 onShare = {
                     if (selectedItems.isNotEmpty()) {
                         onShareSelected(selectedItems)

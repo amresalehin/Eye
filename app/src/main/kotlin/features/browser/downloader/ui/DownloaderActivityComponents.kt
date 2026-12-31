@@ -69,6 +69,13 @@ import com.amresalehin.emre.core.media.formatBytes
 import com.amresalehin.emre.core.media.formatDuration
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 /**
  * Returns a display-friendly format badge text (e.g. JPG, PNG, MP4, WEBP).
@@ -303,10 +310,36 @@ fun DownloaderActivityPage(
         }
     }
 
+    var selectedActivityIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedActivityIds.isNotEmpty()
+    BackHandler(enabled = isSelectionMode) { selectedActivityIds = emptySet() }
+
     Scaffold(
         modifier = modifier.fillMaxSize().testTag("downloader_activity_page"),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
+            if (isSelectionMode) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
+                    CollectionSelectionTopBar(
+                        selectedCount = selectedActivityIds.size,
+                        allSelected = filteredList.isNotEmpty() && selectedActivityIds.size == filteredList.size,
+                        onClose = { selectedActivityIds = emptySet() },
+                        onToggleSelectAll = {
+                            selectedActivityIds = if (selectedActivityIds.size == filteredList.size) {
+                                emptySet()
+                            } else {
+                                filteredList.map { it.id }.toSet()
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            } else {
             Surface(
                 color = MaterialTheme.colorScheme.background,
                 modifier = Modifier
@@ -421,7 +454,68 @@ fun DownloaderActivityPage(
                     }
                 }
             }
+            }
         },
+        bottomBar = {
+            if (isSelectionMode) {
+                val selectedItems = filteredList.filter { it.id in selectedActivityIds }
+                val hasFailed = selectedItems.any { it.isFailed }
+                val hasActive = selectedItems.any { !it.isFailed && !it.isFinished }
+                val anyPaused = selectedItems.any { !it.isFailed && !it.isFinished && it.isPaused }
+                val actions = buildList {
+                    if (hasFailed) {
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Retry",
+                                icon = Icons.Outlined.Refresh,
+                                onClick = {
+                                    val targets = selectedItems.filter { it.isFailed }
+                                    selectedActivityIds = emptySet()
+                                    targets.forEach { DownloadActivityManager.retryDownload(context, it.id) }
+                                }
+                            )
+                        )
+                    }
+                    if (hasActive) {
+                        add(
+                            CatalogueSelectionAction(
+                                label = if (anyPaused) "Resume" else "Pause",
+                                icon = if (anyPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                                onClick = {
+                                    val targets = selectedItems.filter { !it.isFailed && !it.isFinished }
+                                    selectedActivityIds = emptySet()
+                                    targets.forEach {
+                                        if (anyPaused) DownloadActivityManager.resumeDownload(context, it.id)
+                                        else DownloadActivityManager.pauseDownload(context, it.id)
+                                    }
+                                }
+                            )
+                        )
+                    }
+                    add(
+                        CatalogueSelectionAction(
+                            label = "Delete",
+                            icon = Icons.Outlined.DeleteOutline,
+                            isDestructive = true,
+                            onClick = {
+                                val targets = selectedActivityIds.toList()
+                                selectedActivityIds = emptySet()
+                                targets.forEach { DownloadActivityManager.deleteActivity(it) }
+                            }
+                        )
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CollectionSelectionActionBar(actions = actions)
+                }
+            }
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -519,9 +613,19 @@ fun DownloaderActivityPage(
                     if (selectedFilter == "All" || selectedFilter == "Downloading") {
                         if (downloadingItems.isNotEmpty()) {
                             itemsIndexed(downloadingItems, key = { index, item -> "active_${item.id}_$index" }) { _, item ->
+                                val isRowSelected = item.id in selectedActivityIds
                                 ActiveDownloadRow(
                                     item = item,
                                     currentTimeMillis = currentTimeMillis,
+                                    isSelected = isRowSelected,
+                                    onSelectClick = if (isSelectionMode) {
+                                        {
+                                            selectedActivityIds = if (isRowSelected) selectedActivityIds - item.id else selectedActivityIds + item.id
+                                        }
+                                    } else null,
+                                    onLongClick = {
+                                        selectedActivityIds = if (isRowSelected) selectedActivityIds - item.id else selectedActivityIds + item.id
+                                    },
                                     onPauseResume = {
                                         if (item.isPaused) {
                                             DownloadActivityManager.resumeDownload(context, item.id)
@@ -538,9 +642,19 @@ fun DownloaderActivityPage(
                     if (selectedFilter == "All" || selectedFilter == "Failed") {
                         if (failedItems.isNotEmpty()) {
                             itemsIndexed(failedItems, key = { index, item -> "failed_${item.id}_$index" }) { _, item ->
+                                val isRowSelected = item.id in selectedActivityIds
                                 FailedDownloadRow(
                                     item = item,
                                     currentTimeMillis = currentTimeMillis,
+                                    isSelected = isRowSelected,
+                                    onSelectClick = if (isSelectionMode) {
+                                        {
+                                            selectedActivityIds = if (isRowSelected) selectedActivityIds - item.id else selectedActivityIds + item.id
+                                        }
+                                    } else null,
+                                    onLongClick = {
+                                        selectedActivityIds = if (isRowSelected) selectedActivityIds - item.id else selectedActivityIds + item.id
+                                    },
                                     onRetry = {
                                         DownloadActivityManager.retryDownload(context, item.id)
                                     },
@@ -566,10 +680,19 @@ fun DownloaderActivityPage(
                                 )
                             }
                             itemsIndexed(finishedItems, key = { index, item -> "finished_${item.id}_$index" }) { _, item ->
+                                val isRowSelected = item.id in selectedActivityIds
                                 FinishedDownloadRow(
                                     item = item,
+                                    isSelected = isRowSelected,
                                     onClick = {
-                                        onOpenMedia?.invoke(item)
+                                        if (isSelectionMode) {
+                                            selectedActivityIds = if (isRowSelected) selectedActivityIds - item.id else selectedActivityIds + item.id
+                                        } else {
+                                            onOpenMedia?.invoke(item)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedActivityIds = if (isRowSelected) selectedActivityIds - item.id else selectedActivityIds + item.id
                                     }
                                 )
                             }
@@ -863,15 +986,31 @@ private fun DownloadActivityPreviewPlaceholder(item: DownloadActivityItem) {
 /**
  * Row displaying an active downloading item matching image_ae11436d.png
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ActiveDownloadRow(
     item: DownloadActivityItem,
     onPauseResume: () -> Unit,
     modifier: Modifier = Modifier,
-    currentTimeMillis: Long = System.currentTimeMillis()
+    currentTimeMillis: Long = System.currentTimeMillis(),
+    isSelected: Boolean = false,
+    onSelectClick: (() -> Unit)? = null,
+    onLongClick: () -> Unit = {}
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
+            .then(
+                if (isSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(14.dp))
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = { onSelectClick?.invoke() },
+                onLongClick = onLongClick
+            )
+            .padding(if (isSelected) 6.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1010,13 +1149,17 @@ private fun ActiveDownloadRow(
 /**
  * Row displaying a failed item matching image_ae11436d.png with Retry and Delete buttons
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FailedDownloadRow(
     item: DownloadActivityItem,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    currentTimeMillis: Long = System.currentTimeMillis()
+    currentTimeMillis: Long = System.currentTimeMillis(),
+    isSelected: Boolean = false,
+    onSelectClick: (() -> Unit)? = null,
+    onLongClick: () -> Unit = {}
 ) {
     var showErrorDetails by remember(item.id, item.errorMessage) { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
@@ -1055,7 +1198,19 @@ private fun FailedDownloadRow(
     }
 
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
+            .then(
+                if (isSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(14.dp))
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = { onSelectClick?.invoke() },
+                onLongClick = onLongClick
+            )
+            .padding(if (isSelected) 6.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -1182,16 +1337,29 @@ private fun FailedDownloadRow(
 /**
  * Row displaying a finished past download item matching image_ae11436d.png with green checkmark
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FinishedDownloadRow(
     item: DownloadActivityItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSelected: Boolean = false,
+    onLongClick: () -> Unit = {}
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else Color.Transparent)
+            .then(
+                if (isSelected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(14.dp))
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(if (isSelected) 6.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {

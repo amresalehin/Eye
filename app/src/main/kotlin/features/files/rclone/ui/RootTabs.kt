@@ -62,6 +62,15 @@ import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.gallery.home.HomeFastScrollStateScrollbar
 import com.amresalehin.emre.gallery.home.HomeFastScrollbar
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.ui.draw.clip
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 @Composable
 internal fun RcloneRemotesTab(
@@ -150,20 +159,40 @@ internal fun RcloneRemotesTab(
     }
 
     val remotesListState = rememberLazyListState()
+    var selectedRemoteNames by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isRemoteSelectionMode = selectedRemoteNames.isNotEmpty()
+    BackHandler(enabled = isRemoteSelectionMode) { selectedRemoteNames = emptySet() }
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = remotesListState,
             flingBehavior = rememberGalleryFlingBehavior(),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 92.dp),
+            contentPadding = PaddingValues(
+                start = 14.dp,
+                end = 14.dp,
+                top = if (isRemoteSelectionMode) 68.dp else 8.dp,
+                bottom = 92.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(filteredRemotes, key = { it.name }) { remote ->
                 val isServing = activeServers.containsKey(remote.name)
+                val isSelected = remote.name in selectedRemoteNames
                 RcloneRemoteCard(
                     remote = remote,
                     isServing = isServing,
-                    onOpen = { onOpenRemote(remote) },
+                    isSelected = isSelected,
+                    onOpen = {
+                        if (isRemoteSelectionMode) {
+                            selectedRemoteNames = if (isSelected) selectedRemoteNames - remote.name else selectedRemoteNames + remote.name
+                        } else {
+                            onOpenRemote(remote)
+                        }
+                    },
+                    onLongClick = {
+                        selectedRemoteNames = if (isSelected) selectedRemoteNames - remote.name else selectedRemoteNames + remote.name
+                    },
                     onDetails = { onRemoteDetails(remote) },
                     onEdit = { onEditRemote(remote) },
                     onNewTask = { onNewTaskForRemote(remote) },
@@ -171,6 +200,41 @@ internal fun RcloneRemotesTab(
                     onDelete = { onDeleteRemote(remote) }
                 )
             }
+        }
+        if (isRemoteSelectionMode) {
+            CollectionSelectionTopBar(
+                selectedCount = selectedRemoteNames.size,
+                allSelected = filteredRemotes.isNotEmpty() && selectedRemoteNames.size == filteredRemotes.size,
+                onClose = { selectedRemoteNames = emptySet() },
+                onToggleSelectAll = {
+                    selectedRemoteNames = if (selectedRemoteNames.size == filteredRemotes.size) {
+                        emptySet()
+                    } else {
+                        filteredRemotes.map { it.name }.toSet()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+            CollectionSelectionActionBar(
+                actions = listOf(
+                    CatalogueSelectionAction(
+                        label = "Delete",
+                        icon = Icons.Outlined.Delete,
+                        isDestructive = true,
+                        onClick = {
+                            val targets = filteredRemotes.filter { it.name in selectedRemoteNames }
+                            selectedRemoteNames = emptySet()
+                            targets.forEach(onDeleteRemote)
+                        }
+                    )
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
         }
         HomeFastScrollbar(
             listState = remotesListState,
@@ -181,11 +245,14 @@ internal fun RcloneRemotesTab(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RcloneRemoteCard(
     remote: RcloneRemote,
     isServing: Boolean,
+    isSelected: Boolean = false,
     onOpen: () -> Unit,
+    onLongClick: () -> Unit = {},
     onDetails: () -> Unit,
     onEdit: () -> Unit,
     onNewTask: () -> Unit,
@@ -196,10 +263,15 @@ private fun RcloneRemoteCard(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth()
+        color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(onClick = onOpen, onLongClick = onLongClick)
     ) {
         Row(
             modifier = Modifier
@@ -371,6 +443,9 @@ internal fun RcloneTasksTab(
     }
 
     val tasksListState = rememberLazyListState()
+    var selectedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isTaskSelectionMode = selectedTaskIds.isNotEmpty()
+    BackHandler(enabled = isTaskSelectionMode) { selectedTaskIds = emptySet() }
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = tasksListState,
@@ -397,14 +472,69 @@ internal fun RcloneTasksTab(
                 }
             }
             items(savedTasks, key = { it.id }) { task ->
+                val isSelected = task.id in selectedTaskIds
                 RcloneSavedTaskCard(
                     task = task,
                     isBusy = isTransferBusy,
-                    onRun = { onRunTask(task) },
+                    isSelected = isSelected,
+                    onRun = {
+                        if (isTaskSelectionMode) {
+                            selectedTaskIds = if (isSelected) selectedTaskIds - task.id else selectedTaskIds + task.id
+                        } else {
+                            onRunTask(task)
+                        }
+                    },
+                    onLongClick = {
+                        selectedTaskIds = if (isSelected) selectedTaskIds - task.id else selectedTaskIds + task.id
+                    },
                     onEdit = { onEditTask(task) },
                     onDelete = { onDeleteTask(task) }
                 )
             }
+        }
+        if (isTaskSelectionMode) {
+            CollectionSelectionTopBar(
+                selectedCount = selectedTaskIds.size,
+                allSelected = savedTasks.isNotEmpty() && selectedTaskIds.size == savedTasks.size,
+                onClose = { selectedTaskIds = emptySet() },
+                onToggleSelectAll = {
+                    selectedTaskIds = if (selectedTaskIds.size == savedTasks.size) {
+                        emptySet()
+                    } else {
+                        savedTasks.map { it.id }.toSet()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+            CollectionSelectionActionBar(
+                actions = listOf(
+                    CatalogueSelectionAction(
+                        label = "Run",
+                        icon = Icons.Outlined.PlayArrow,
+                        onClick = {
+                            val targets = savedTasks.filter { it.id in selectedTaskIds }
+                            selectedTaskIds = emptySet()
+                            targets.forEach(onRunTask)
+                        }
+                    ),
+                    CatalogueSelectionAction(
+                        label = "Delete",
+                        icon = Icons.Outlined.Delete,
+                        isDestructive = true,
+                        onClick = {
+                            val targets = savedTasks.filter { it.id in selectedTaskIds }
+                            selectedTaskIds = emptySet()
+                            targets.forEach(onDeleteTask)
+                        }
+                    )
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            )
         }
         HomeFastScrollbar(
             listState = tasksListState,
@@ -415,11 +545,14 @@ internal fun RcloneTasksTab(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RcloneSavedTaskCard(
     task: RcloneSavedTask,
     isBusy: Boolean,
+    isSelected: Boolean = false,
     onRun: () -> Unit,
+    onLongClick: () -> Unit = {},
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -427,9 +560,26 @@ private fun RcloneSavedTaskCard(
 
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth()
+        color = if (isSelected) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(
+                onClick = onRun,
+                onLongClick = onLongClick
+            )
     ) {
         Row(
             modifier = Modifier

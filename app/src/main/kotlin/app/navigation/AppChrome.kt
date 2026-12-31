@@ -134,10 +134,12 @@ fun BoxScope.GalleryChromeAndOverlays(
         }
     }
 
+    val isHomeSelectionMode = navState.homeSelectedUris.isNotEmpty()
     val showSearchBar = baseDestination in setOf(Destination.HOME, Destination.ALBUMS) &&
         showEdgeBlurs &&
         activeCollectionMediaType == null
-    if (showSearchBar) {
+    val showTopBarContainer = (showSearchBar || isHomeSelectionMode) && showEdgeBlurs
+    if (showTopBarContainer) {
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -156,16 +158,49 @@ fun BoxScope.GalleryChromeAndOverlays(
                         alpha = (1f - pp * 1.15f).coerceIn(0f, 1f)
                     }
             ) {
-                FloatingSearchPill(
-                    label = when (baseDestination) {
-                        Destination.ALBUMS -> "Search folders, albums…"
-                        else -> "Search photos, people, places…"
-                    },
-                    showMoreOptions = baseDestination == Destination.HOME,
-                    onMenuClick = onOpenSidePanel,
-                    onOptionsClick = onOpenViewOptions,
-                    onClick = onOpenSearch
-                )
+                AnimatedVisibility(
+                    visible = showSearchBar && !isHomeSelectionMode,
+                    enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { -it / 2 },
+                    exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 2 }
+                ) {
+                    FloatingSearchPill(
+                        label = when (baseDestination) {
+                            Destination.ALBUMS -> "Search folders, albums…"
+                            else -> "Search photos, people, places…"
+                        },
+                        showMoreOptions = baseDestination == Destination.HOME,
+                        onMenuClick = onOpenSidePanel,
+                        onOptionsClick = onOpenViewOptions,
+                        onClick = onOpenSearch
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isHomeSelectionMode,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+                    exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 2 }
+                ) {
+                    HomeSelectionTopBar(
+                        selectedCount = navState.homeSelectedUris.size,
+                        allSelected = navState.homeSelectedUris.size == visibleMediaForCurrentFilter.size &&
+                            visibleMediaForCurrentFilter.isNotEmpty(),
+                        onClose = { onSelectionChange(emptySet()) },
+                        onSelectAllToggle = {
+                            val updated = if (navState.homeSelectedUris.size == visibleMediaForCurrentFilter.size) {
+                                emptySet()
+                            } else {
+                                visibleMediaForCurrentFilter.map { it.uri }.toSet()
+                            }
+                            onSelectionChange(updated)
+                        },
+                        onEditMetadata = {
+                            val selected = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris }
+                            if (selected.isNotEmpty()) {
+                                bulkMetadataEditItems = selected
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -205,7 +240,7 @@ fun BoxScope.GalleryChromeAndOverlays(
                     }
             ) {
                 AnimatedVisibility(
-                    visible = navState.albumFilter == null && shouldShowMainNavigation,
+                    visible = navState.albumFilter == null && shouldShowMainNavigation && !isHomeSelectionMode,
                     enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 2 },
                     exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 2 }
                 ) {
@@ -232,17 +267,6 @@ fun BoxScope.GalleryChromeAndOverlays(
                     exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
                 ) {
                     HomeSelectionToolbar(
-                        selectedUris = navState.homeSelectedUris,
-                        totalCount = visibleMediaForCurrentFilter.size,
-                        onClose = { onSelectionChange(emptySet()) },
-                        onSelectAllToggle = {
-                            val updated = if (navState.homeSelectedUris.size == visibleMediaForCurrentFilter.size) {
-                                emptySet()
-                            } else {
-                                visibleMediaForCurrentFilter.map { it.uri }.toSet()
-                            }
-                            onSelectionChange(updated)
-                        },
                         onBatchGrade = if (visibleMediaForCurrentFilter.any { it.uri in navState.homeSelectedUris && !it.isVideo }) {
                             {
                                 val selectedImages = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris && !it.isVideo }
@@ -277,12 +301,6 @@ fun BoxScope.GalleryChromeAndOverlays(
                                 }
                             }
                         } else null,
-                        onEditMetadata = {
-                            val selected = visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris }
-                            if (selected.isNotEmpty()) {
-                                bulkMetadataEditItems = selected
-                            }
-                        },
                         onShare = {
                             onShareSelected(visibleMediaForCurrentFilter.filter { it.uri in navState.homeSelectedUris })
                         },

@@ -106,6 +106,27 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.activity.compose.BackHandler
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import com.amresalehin.emre.core.catalog.RandomSortOrder
+import kotlin.math.abs
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.amresalehin.emre.gallery.home.HomeFastScrollbar
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.fillMaxHeight
 
 internal enum class TelegramMediaFilter(val label: String) {
     ALL("All"),
@@ -135,10 +156,15 @@ internal enum class TelegramMediaGrouping(val label: String) {
 internal fun TelegramMediaTimelineView(
     allFiles: List<TelegramDriveItem.File>,
     gridColumns: Int,
+    gridStyle: String = "square",
+    listView: Boolean = false,
     mediaFilter: TelegramMediaFilter = TelegramMediaFilter.ALL,
     sortOrder: TelegramSortOrder = TelegramSortOrder.DATE_DESC,
+    sortKey: String = "",
     groupByMonth: Boolean = true,
+    groupBy: String = "",
     isLoading: Boolean = false,
+    selectedIds: Set<Long> = emptySet(),
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>> = EmptyLiveThumbnailPathsFlow,
     liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>> = EmptyLiveFileProgressFlow,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
@@ -146,9 +172,31 @@ internal fun TelegramMediaTimelineView(
     onOpenFile: (TelegramDriveItem.File) -> Unit,
     onLongPressFile: (TelegramDriveItem.File) -> Unit
 ) {
+    val isSelectionMode = selectedIds.isNotEmpty()
+    val safeColumns = gridColumns.coerceIn(1, 6)
+    val effectiveStyle = when (gridStyle.trim().lowercase()) {
+        "masonry" -> "masonry"
+        "mosaic" -> "mosaic"
+        else -> "square"
+    }
+    val effectiveSortKey = sortKey.ifBlank {
+        when (sortOrder) {
+            TelegramSortOrder.DATE_DESC -> "date_taken_desc"
+            TelegramSortOrder.DATE_ASC -> "date_taken_asc"
+            TelegramSortOrder.NAME_ASC -> "name_asc"
+            TelegramSortOrder.NAME_DESC -> "name_desc"
+            TelegramSortOrder.SIZE_DESC -> "size_desc"
+            TelegramSortOrder.SIZE_ASC -> "size_asc"
+        }
+    }
+    val effectiveGroupBy = groupBy.ifBlank { if (groupByMonth) "month" else "none" }
+        .trim().lowercase()
+    val dayFormatter = remember { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()) }
     val monthFormatter = remember { SimpleDateFormat("MMMM yyyy", Locale.getDefault()) }
+    val yearFormatter = remember { SimpleDateFormat("yyyy", Locale.getDefault()) }
+    val shuffleVersion by RandomSortOrder.seed.collectAsState()
 
-    val filteredMedia = remember(allFiles, mediaFilter, sortOrder) {
+    val filteredMedia = remember(allFiles, mediaFilter, effectiveSortKey, shuffleVersion) {
         val filtered = allFiles.filter { file ->
             when (mediaFilter) {
                 TelegramMediaFilter.ALL -> file.isMedia
@@ -156,29 +204,34 @@ internal fun TelegramMediaTimelineView(
                 TelegramMediaFilter.VIDEOS -> file.isVideo
             }
         }
-        when (sortOrder) {
-            TelegramSortOrder.DATE_DESC -> filtered.sortedByDescending { it.createdAt }
-            TelegramSortOrder.DATE_ASC -> filtered.sortedBy { it.createdAt }
-            TelegramSortOrder.SIZE_DESC -> filtered.sortedByDescending { it.size }
-            TelegramSortOrder.SIZE_ASC -> filtered.sortedBy { it.size }
-            TelegramSortOrder.NAME_ASC -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-            TelegramSortOrder.NAME_DESC -> filtered.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+        when {
+            RandomSortOrder.isRandom(effectiveSortKey) -> filtered.sortedBy {
+                RandomSortOrder.hashKey("${it.parentChatId}_${it.id}", shuffleVersion)
+            }
+            effectiveSortKey == "date_taken_asc" || effectiveSortKey == "date_added_asc" -> filtered.sortedBy { it.createdAt }
+            effectiveSortKey == "size_desc" -> filtered.sortedByDescending { it.size }
+            effectiveSortKey == "size_asc" -> filtered.sortedBy { it.size }
+            effectiveSortKey == "name_asc" -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            effectiveSortKey == "name_desc" -> filtered.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+            else -> filtered.sortedByDescending { it.createdAt }
         }
     }
 
-    val showMonthHeaders = groupByMonth &&
-        (sortOrder == TelegramSortOrder.DATE_DESC || sortOrder == TelegramSortOrder.DATE_ASC)
-
-    val groupedByMonth = remember(filteredMedia, showMonthHeaders) {
-        if (!showMonthHeaders) {
+    val showGroupHeaders = effectiveGroupBy != "none" && !RandomSortOrder.isRandom(effectiveSortKey)
+    val groupedMedia = remember(filteredMedia, showGroupHeaders, effectiveGroupBy) {
+        if (!showGroupHeaders) {
             emptyList()
         } else {
             val map = linkedMapOf<String, MutableList<TelegramDriveItem.File>>()
             filteredMedia.forEach { file ->
-                val label = if (file.createdAt > 0L) {
-                    monthFormatter.format(Date(file.createdAt))
-                } else {
-                    "Earlier"
+                val label = when (effectiveGroupBy) {
+                    "day" -> if (file.createdAt > 0L) dayFormatter.format(Date(file.createdAt)) else "Earlier"
+                    "year" -> if (file.createdAt > 0L) yearFormatter.format(Date(file.createdAt)) else "Earlier"
+                    "initial" -> {
+                        val first = file.name.trim().firstOrNull()?.uppercaseChar()
+                        if (first != null && first.isLetter()) first.toString() else "#"
+                    }
+                    else -> if (file.createdAt > 0L) monthFormatter.format(Date(file.createdAt)) else "Earlier"
                 }
                 map.getOrPut(label) { mutableListOf() }.add(file)
             }
@@ -209,30 +262,147 @@ internal fun TelegramMediaTimelineView(
                     )
                 }
             }
+        } else if (listView) {
+            val listState = rememberLazyListState()
+            LazyColumn(
+                state = listState,
+                flingBehavior = rememberGalleryFlingBehavior(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (showGroupHeaders) {
+                    groupedMedia.forEach { (groupLabel, itemsInGroup) ->
+                        item(key = "lhdr_$groupLabel") {
+                            TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                        }
+                        items(itemsInGroup, key = { "ll_${it.parentChatId}_${it.id}" }) { file ->
+                            TelegramMediaListRow(
+                                file = file,
+                                selected = file.id in selectedIds,
+                                selectionMode = isSelectionMode,
+                                dateText = if (file.createdAt > 0L) dayFormatter.format(Date(file.createdAt)) else "",
+                                liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                liveFileProgressFlow = liveFileProgressFlow,
+                                onRequestThumbnail = onRequestThumbnail,
+                                onCancelThumbnail = onCancelThumbnail,
+                                onOpenFile = onOpenFile,
+                                onLongPressFile = onLongPressFile
+                            )
+                        }
+                    }
+                } else {
+                    items(filteredMedia, key = { "ll_${it.parentChatId}_${it.id}" }) { file ->
+                        TelegramMediaListRow(
+                            file = file,
+                            selected = file.id in selectedIds,
+                            selectionMode = isSelectionMode,
+                            dateText = if (file.createdAt > 0L) dayFormatter.format(Date(file.createdAt)) else "",
+                            liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                            liveFileProgressFlow = liveFileProgressFlow,
+                            onRequestThumbnail = onRequestThumbnail,
+                            onCancelThumbnail = onCancelThumbnail,
+                            onOpenFile = onOpenFile,
+                            onLongPressFile = onLongPressFile
+                        )
+                    }
+                }
+            }
+            val listSections = remember(groupedMedia, showGroupHeaders) {
+                if (!showGroupHeaders) emptyList()
+                else {
+                    val out = ArrayList<FastScrollSection>(groupedMedia.size)
+                    var idx = 0
+                    groupedMedia.forEach { (label, groupItems) ->
+                        out += FastScrollSection(itemIndex = idx, label = label)
+                        idx += 1 + groupItems.size
+                    }
+                    out
+                }
+            }
+            HomeFastScrollbar(
+                listState = listState,
+                sections = listSections,
+                previewSections = listSections,
+                thumbColor = MaterialTheme.colorScheme.primary
+            )
+        } else if (effectiveStyle == "masonry") {
+            val staggeredState = rememberLazyStaggeredGridState()
+            val masonryRatios = remember { listOf(0.72f, 0.90f, 1.0f, 1.35f) }
+            LazyVerticalStaggeredGrid(
+                state = staggeredState,
+                columns = StaggeredGridCells.Fixed(safeColumns),
+                flingBehavior = rememberGalleryFlingBehavior(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 112.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalItemSpacing = 4.dp,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (showGroupHeaders) {
+                    groupedMedia.forEach { (groupLabel, itemsInGroup) ->
+                        item(
+                            key = "mhdr_$groupLabel",
+                            span = StaggeredGridItemSpan.FullLine
+                        ) {
+                            TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                        }
+                        staggeredItems(itemsInGroup, key = { "ms_${it.parentChatId}_${it.id}" }) { file ->
+                            val ratio = masonryRatios[abs(file.id.hashCode()) % masonryRatios.size]
+                            TelegramMediaGridTile(
+                                file = file,
+                                aspectRatio = ratio,
+                                selected = file.id in selectedIds,
+                                selectionMode = isSelectionMode,
+                                liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                liveFileProgressFlow = liveFileProgressFlow,
+                                onRequestThumbnail = onRequestThumbnail,
+                                onCancelThumbnail = onCancelThumbnail,
+                                onOpenFile = onOpenFile,
+                                onLongPressFile = onLongPressFile
+                            )
+                        }
+                    }
+                } else {
+                    staggeredItems(filteredMedia, key = { "ms_${it.parentChatId}_${it.id}" }) { file ->
+                        val ratio = masonryRatios[abs(file.id.hashCode()) % masonryRatios.size]
+                        TelegramMediaGridTile(
+                            file = file,
+                            aspectRatio = ratio,
+                            selected = file.id in selectedIds,
+                            selectionMode = isSelectionMode,
+                            liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                            liveFileProgressFlow = liveFileProgressFlow,
+                            onRequestThumbnail = onRequestThumbnail,
+                            onCancelThumbnail = onCancelThumbnail,
+                            onOpenFile = onOpenFile,
+                            onLongPressFile = onLongPressFile
+                        )
+                    }
+                }
+            }
         } else {
             val mediaGridState = rememberLazyGridState()
-            val mediaSections = remember(groupedByMonth, filteredMedia, showMonthHeaders, sortOrder) {
-                if (showMonthHeaders) {
-                    val list = ArrayList<FastScrollSection>(groupedByMonth.size)
+            val mediaSections = remember(groupedMedia, filteredMedia, showGroupHeaders, effectiveSortKey) {
+                if (showGroupHeaders) {
+                    val list = ArrayList<FastScrollSection>(groupedMedia.size)
                     var idx = 0
-                    groupedByMonth.forEach { (monthLabel, itemsInMonth) ->
-                        list += FastScrollSection(itemIndex = idx, label = monthLabel)
-                        idx += 1 + itemsInMonth.size
+                    groupedMedia.forEach { (label, itemsInGroup) ->
+                        list += FastScrollSection(itemIndex = idx, label = label)
+                        idx += 1 + itemsInGroup.size
                     }
                     list
                 } else {
                     val list = ArrayList<FastScrollSection>()
                     var lastLabel: String? = null
                     filteredMedia.forEachIndexed { index, file ->
-                        val label = when (sortOrder) {
-                            TelegramSortOrder.NAME_ASC, TelegramSortOrder.NAME_DESC -> {
+                        val label = when {
+                            effectiveSortKey.startsWith("name") -> {
                                 val first = file.name.trim().firstOrNull()?.uppercaseChar()
                                 if (first != null && first.isLetter()) first.toString() else "#"
                             }
-                            TelegramSortOrder.SIZE_DESC, TelegramSortOrder.SIZE_ASC ->
+                            effectiveSortKey.startsWith("size") ->
                                 TelegramDriveFileUtils.formatSize(file.size)
-                            TelegramSortOrder.DATE_DESC, TelegramSortOrder.DATE_ASC ->
-                                if (file.createdAt > 0L) monthFormatter.format(Date(file.createdAt)) else "Earlier"
+                            else -> if (file.createdAt > 0L) monthFormatter.format(Date(file.createdAt)) else "Earlier"
                         }
                         if (label != lastLabel) {
                             list += FastScrollSection(itemIndex = index, label = label)
@@ -242,91 +412,341 @@ internal fun TelegramMediaTimelineView(
                     list
                 }
             }
-            LazyVerticalGrid(
-                state = mediaGridState,
-                columns = GridCells.Fixed(gridColumns.coerceIn(2, 6)),
-                flingBehavior = rememberGalleryFlingBehavior(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 112.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                if (showMonthHeaders) {
-                    groupedByMonth.forEach { (monthLabel, itemsInMonth) ->
-                        item(
-                            key = "hdr_$monthLabel",
-                            span = { GridItemSpan(maxLineSpan) }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+            if (effectiveStyle == "mosaic") {
+                val mosaicListState = rememberLazyListState()
+                val mosaicSections = remember(groupedMedia, showGroupHeaders, safeColumns) {
+                    if (!showGroupHeaders) emptyList()
+                    else {
+                        val out = ArrayList<FastScrollSection>(groupedMedia.size)
+                        var idx = 0
+                        groupedMedia.forEach { (label, groupItems) ->
+                            out += FastScrollSection(itemIndex = idx, label = label)
+                            idx += 1 + groupItems.chunked(safeColumns).size
+                        }
+                        out
+                    }
+                }
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val containerWidth = (maxWidth - 24.dp).coerceAtLeast(120.dp)
+                    LazyColumn(
+                        state = mosaicListState,
+                        flingBehavior = rememberGalleryFlingBehavior(),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 112.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (showGroupHeaders) {
+                            groupedMedia.forEach { (groupLabel, itemsInGroup) ->
+                                item(key = "qhdr_$groupLabel") {
+                                    TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                                }
+                                val rows = itemsInGroup.chunked(safeColumns)
+                                items(rows.size, key = { r -> "qrow_${groupLabel}_$r" }) { r ->
+                                    val rowItems = rows[r]
+                                    val aspects = telegramMosaicAspectRatios(rowItems, r)
+                                    val rowH = telegramMosaicRowHeight(containerWidth, rowItems.size, aspects)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(rowH),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        rowItems.forEachIndexed { i, file ->
+                                            TelegramMediaGridTile(
+                                                file = file,
+                                                aspectRatio = aspects[i],
+                                                selected = file.id in selectedIds,
+                                                selectionMode = isSelectionMode,
+                                                liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                                liveFileProgressFlow = liveFileProgressFlow,
+                                                onRequestThumbnail = onRequestThumbnail,
+                                                onCancelThumbnail = onCancelThumbnail,
+                                                onOpenFile = onOpenFile,
+                                                onLongPressFile = onLongPressFile,
+                                                fillHeight = true,
+                                                modifier = Modifier
+                                                    .weight(aspects[i])
+                                                    .fillMaxHeight()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            val rows = filteredMedia.chunked(safeColumns)
+                            items(rows.size, key = { r -> "qrow_flat_$r" }) { r ->
+                                val rowItems = rows[r]
+                                val aspects = telegramMosaicAspectRatios(rowItems, r)
+                                val rowH = telegramMosaicRowHeight(containerWidth, rowItems.size, aspects)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(rowH),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    rowItems.forEachIndexed { i, file ->
+                                        TelegramMediaGridTile(
+                                            file = file,
+                                            aspectRatio = aspects[i],
+                                            selected = file.id in selectedIds,
+                                            selectionMode = isSelectionMode,
+                                            liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                            liveFileProgressFlow = liveFileProgressFlow,
+                                            onRequestThumbnail = onRequestThumbnail,
+                                            onCancelThumbnail = onCancelThumbnail,
+                                            onOpenFile = onOpenFile,
+                                            onLongPressFile = onLongPressFile,
+                                            fillHeight = true,
+                                            modifier = Modifier
+                                                .weight(aspects[i])
+                                                .fillMaxHeight()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HomeFastScrollbar(
+                        listState = mosaicListState,
+                        sections = mosaicSections,
+                        previewSections = mosaicSections,
+                        thumbColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    state = mediaGridState,
+                    columns = GridCells.Fixed(safeColumns),
+                    flingBehavior = rememberGalleryFlingBehavior(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 112.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (showGroupHeaders) {
+                        groupedMedia.forEach { (groupLabel, itemsInGroup) ->
+                            item(
+                                key = "hdr_$groupLabel",
+                                span = { GridItemSpan(maxLineSpan) }
                             ) {
-                                Text(
-                                    text = monthLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${itemsInMonth.size}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                            }
+                            items(
+                                count = itemsInGroup.size,
+                                key = { idx -> "tl_${itemsInGroup[idx].parentChatId}_${itemsInGroup[idx].id}" }
+                            ) { idx ->
+                                val file = itemsInGroup[idx]
+                                TelegramMediaGridTile(
+                                    file = file,
+                                    aspectRatio = 1f,
+                                    selected = file.id in selectedIds,
+                                    selectionMode = isSelectionMode,
+                                    liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                                    liveFileProgressFlow = liveFileProgressFlow,
+                                    onRequestThumbnail = onRequestThumbnail,
+                                    onCancelThumbnail = onCancelThumbnail,
+                                    onOpenFile = onOpenFile,
+                                    onLongPressFile = onLongPressFile
                                 )
                             }
                         }
-
-                        items(itemsInMonth, key = { "tl_${it.parentChatId}_${it.id}" }) { file ->
+                    } else {
+                        items(
+                            count = filteredMedia.size,
+                            key = { idx -> "tl_${filteredMedia[idx].parentChatId}_${filteredMedia[idx].id}" }
+                        ) { idx ->
+                            val file = filteredMedia[idx]
                             TelegramMediaGridTile(
                                 file = file,
+                                aspectRatio = 1f,
+                                selected = file.id in selectedIds,
+                                selectionMode = isSelectionMode,
                                 liveThumbnailPathsFlow = liveThumbnailPathsFlow,
                                 liveFileProgressFlow = liveFileProgressFlow,
                                 onRequestThumbnail = onRequestThumbnail,
                                 onCancelThumbnail = onCancelThumbnail,
-                                onOpenFile = onOpenFile
+                                onOpenFile = onOpenFile,
+                                onLongPressFile = onLongPressFile
                             )
                         }
                     }
-                } else {
-                    items(filteredMedia, key = { "tl_${it.parentChatId}_${it.id}" }) { file ->
-                        TelegramMediaGridTile(
-                            file = file,
-                            liveThumbnailPathsFlow = liveThumbnailPathsFlow,
-                            liveFileProgressFlow = liveFileProgressFlow,
-                            onRequestThumbnail = onRequestThumbnail,
-                            onCancelThumbnail = onCancelThumbnail,
-                            onOpenFile = onOpenFile
-                        )
-                    }
                 }
+                HomeFastGridScrollbar(
+                    gridState = mediaGridState,
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    sections = mediaSections,
+                    previewSections = mediaSections
+                )
             }
-            HomeFastGridScrollbar(
-                gridState = mediaGridState,
-                thumbColor = MaterialTheme.colorScheme.primary,
-                sections = mediaSections,
-                previewSections = mediaSections
-            )
         }
     }
 }
 
 @Composable
-private fun TelegramMediaGridTile(
+private fun TelegramMediaGroupHeader(label: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TelegramMediaListRow(
     file: TelegramDriveItem.File,
+    selected: Boolean,
+    selectionMode: Boolean,
+    dateText: String,
     liveThumbnailPathsFlow: StateFlow<Map<Int, String>>,
     liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>>,
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit,
     onCancelThumbnail: (TelegramDriveItem.File) -> Unit,
-    onOpenFile: (TelegramDriveItem.File) -> Unit
+    onOpenFile: (TelegramDriveItem.File) -> Unit,
+    onLongPressFile: (TelegramDriveItem.File) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = { if (selectionMode) onLongPressFile(file) else onOpenFile(file) },
+                onLongClick = { onLongPressFile(file) }
+            )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                TelegramFileThumbnail(
+                    item = file,
+                    onRequestThumbnail = onRequestThumbnail,
+                    liveThumbnailPathsFlow = liveThumbnailPathsFlow,
+                    liveFileProgressFlow = liveFileProgressFlow,
+                    onCancelThumbnail = onCancelThumbnail,
+                    decodeSizePx = 160,
+                    iconSize = 22.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = file.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                )
+                val meta = listOfNotNull(
+                    if (file.isVideo) "Video" else "Photo",
+                    TelegramDriveFileUtils.formatSize(file.size),
+                    dateText.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            if (selectionMode) {
+                Icon(
+                    imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun telegramMosaicAspectRatios(
+    items: List<TelegramDriveItem.File>,
+    rowIndex: Int
+): List<Float> = items.mapIndexed { index, item ->
+    when ((item.id.hashCode() + rowIndex + index).mod(4)) {
+        0 -> 0.72f
+        1 -> 0.9f
+        2 -> 1.0f
+        else -> 1.35f
+    }
+}
+
+private fun telegramMosaicRowHeight(
+    containerWidth: Dp,
+    itemCount: Int,
+    aspectRatios: List<Float>
+): Dp {
+    val totalGap = 4.dp * (itemCount - 1).coerceAtLeast(0)
+    val aspectSum = aspectRatios.sum().coerceAtLeast(0.1f)
+    return ((containerWidth - totalGap) / aspectSum).coerceIn(72.dp, 220.dp)
+}
+
+@Composable
+private fun TelegramMediaGridTile(
+    file: TelegramDriveItem.File,
+    selected: Boolean,
+    selectionMode: Boolean,
+    liveThumbnailPathsFlow: StateFlow<Map<Int, String>>,
+    liveFileProgressFlow: StateFlow<Map<Int, TelegramLiveFileProgress>>,
+    onRequestThumbnail: (TelegramDriveItem.File) -> Unit,
+    onCancelThumbnail: (TelegramDriveItem.File) -> Unit,
+    onOpenFile: (TelegramDriveItem.File) -> Unit,
+    onLongPressFile: (TelegramDriveItem.File) -> Unit,
+    aspectRatio: Float = 1f,
+    fillHeight: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = Modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(10.dp))
+        modifier = modifier
+            .then(if (fillHeight) Modifier else Modifier.aspectRatio(aspectRatio))
+            .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { onOpenFile(file) },
+            .then(
+                if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(6.dp))
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = { if (selectionMode) onLongPressFile(file) else onOpenFile(file) },
+                onLongClick = { onLongPressFile(file) }
+            ),
         contentAlignment = Alignment.Center
     ) {
         TelegramFileThumbnail(
@@ -364,6 +784,29 @@ private fun TelegramMediaGridTile(
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White
                     )
+                }
+            }
+        }
+
+        if (selectionMode) {
+            Surface(
+                shape = CircleShape,
+                color = if (selected) MaterialTheme.colorScheme.inverseSurface else Color.Black.copy(alpha = 0.45f),
+                border = if (selected) null else BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(22.dp)
+            ) {
+                if (selected) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -496,16 +939,20 @@ internal fun TelegramMediaViewOptionsBottomSheet(
  * Telefy-style Storage Manager, Cleaner, Transfers, Duplicates, Large Files,
  * Free Up Space, and One-Tap Phone Backup tab in Emre monochrome design.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TelegramStorageTabView(
     repository: TelegramDriveRepository,
     transferRepository: TelegramTransferRepository,
     transfers: List<TelegramTransferInfo>,
+    selectedIds: Set<Long> = emptySet(),
+    onToggleSelectFile: (TelegramDriveItem.File) -> Unit = {},
     onJumpToCategory: (TelegramFileFilter) -> Unit,
     onOpenFile: (TelegramDriveItem.File) -> Unit,
     onPickBackupFolder: () -> Unit,
     onMessage: (String) -> Unit
 ) {
+    val isSelectionMode = selectedIds.isNotEmpty()
     val scope = rememberCoroutineScope()
     var activeSection by remember { mutableStateOf(TelegramStorageSection.OVERVIEW) }
 
@@ -852,75 +1299,164 @@ internal fun TelegramStorageTabView(
                         )
                     }
                 } else {
+                    var selectedDupKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    val isDupSelectionMode = selectedDupKeys.isNotEmpty()
+                    BackHandler(enabled = isDupSelectionMode) { selectedDupKeys = emptySet() }
                     val totalReclaimable = duplicates.sumOf { it.reclaimableBytes }
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        item {
-                            SettingsSectionCard(title = "Duplicates") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = if (isDupSelectionMode) 68.dp else 8.dp,
+                                bottom = 112.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item {
+                                SettingsSectionCard(title = "Duplicates") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${duplicates.size} groups · ${TelegramDriveFileUtils.formatSize(totalReclaimable)}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        MonochromePill(
+                                            label = "Clean all",
+                                            selected = true,
+                                            onClick = {
+                                                val extras = duplicates.flatMap { it.items.drop(1) }
+                                                repository.permanentlyDeleteItems(extras)
+                                                onMessage("Removing ${extras.size} duplicate copies")
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            items(duplicates, key = { it.key }) { group ->
+                                val isGroupSelected = group.key in selectedDupKeys
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isGroupSelected) {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isGroupSelected) 1.5.dp else 1.dp,
+                                        color = if (isGroupSelected) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isDupSelectionMode) {
+                                                    selectedDupKeys = if (isGroupSelected) {
+                                                        selectedDupKeys - group.key
+                                                    } else {
+                                                        selectedDupKeys + group.key
+                                                    }
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedDupKeys = if (isGroupSelected) {
+                                                    selectedDupKeys - group.key
+                                                } else {
+                                                    selectedDupKeys + group.key
+                                                }
+                                            }
+                                        )
                                 ) {
-                                    Text(
-                                        text = "${duplicates.size} groups · ${TelegramDriveFileUtils.formatSize(totalReclaimable)}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    MonochromePill(
-                                        label = "Clean all",
-                                        selected = true,
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = group.displayName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                            Text(
+                                                text = "${group.items.size} copies · ${TelegramDriveFileUtils.formatSize(group.fileSize)} each",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        if (isDupSelectionMode) {
+                                            Icon(
+                                                imageVector = if (isGroupSelected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                                contentDescription = null,
+                                                tint = if (isGroupSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        } else {
+                                            MonochromePill(
+                                                label = "Keep 1",
+                                                selected = false,
+                                                onClick = {
+                                                    val extras = group.items.drop(1)
+                                                    repository.permanentlyDeleteItems(extras)
+                                                    onMessage("Deleted ${extras.size} duplicate${if (extras.size == 1) "" else "s"}")
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (isDupSelectionMode) {
+                            CollectionSelectionTopBar(
+                                selectedCount = selectedDupKeys.size,
+                                allSelected = selectedDupKeys.size == duplicates.size,
+                                onClose = { selectedDupKeys = emptySet() },
+                                onToggleSelectAll = {
+                                    selectedDupKeys = if (selectedDupKeys.size == duplicates.size) {
+                                        emptySet()
+                                    } else {
+                                        duplicates.map { it.key }.toSet()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                            CollectionSelectionActionBar(
+                                actions = listOf(
+                                    CatalogueSelectionAction(
+                                        label = "Keep 1",
+                                        icon = Icons.Outlined.Delete,
+                                        isDestructive = true,
                                         onClick = {
-                                            val extras = duplicates.flatMap { it.items.drop(1) }
+                                            val extras = duplicates
+                                                .filter { it.key in selectedDupKeys }
+                                                .flatMap { it.items.drop(1) }
+                                            selectedDupKeys = emptySet()
                                             repository.permanentlyDeleteItems(extras)
                                             onMessage("Removing ${extras.size} duplicate copies")
                                         }
                                     )
-                                }
-                            }
-                        }
-                        items(duplicates, key = { it.key }) { group ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = group.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                        )
-                                        Text(
-                                            text = "${group.items.size} copies · ${TelegramDriveFileUtils.formatSize(group.fileSize)} each",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    MonochromePill(
-                                        label = "Keep 1",
-                                        selected = false,
-                                        onClick = {
-                                            val extras = group.items.drop(1)
-                                            repository.permanentlyDeleteItems(extras)
-                                            onMessage("Deleted ${extras.size} duplicate${if (extras.size == 1) "" else "s"}")
-                                        }
-                                    )
-                                }
-                            }
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
                         }
                     }
                 }
@@ -945,13 +1481,21 @@ internal fun TelegramStorageTabView(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(largeFiles, key = { "lg_${it.parentChatId}_${it.id}" }) { file ->
+                            val isSelected = file.id in selectedIds
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                color = if (isSelected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onOpenFile(file) }
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .combinedClickable(
+                                        onClick = { if (isSelectionMode) onToggleSelectFile(file) else onOpenFile(file) },
+                                        onLongClick = { onToggleSelectFile(file) }
+                                    )
                             ) {
                                 Row(
                                     modifier = Modifier

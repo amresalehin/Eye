@@ -77,6 +77,10 @@ import com.amresalehin.emre.files.explorer.FileViewerScreen
 import com.amresalehin.emre.files.duplicates.FolderPickerDialog
 import com.amresalehin.emre.ai.agent.*
 import com.amresalehin.emre.ai.documents.*
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
 
 internal fun isInAppEditableTextFile(file: File): Boolean {
     val ext = SidecarTagCodec.extractFileExtension(file.name)
@@ -1076,6 +1080,7 @@ internal fun VaultWorkspaceEditorDialog(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VaultChatHistoryDialog(
     workspaceName: String,
@@ -1091,18 +1096,41 @@ internal fun VaultChatHistoryDialog(
 ) {
     var renamingThread by remember { mutableStateOf<VaultChatThread?>(null) }
     var renameInput by remember { mutableStateOf("") }
+    var selectedThreadIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedThreadIds.isNotEmpty()
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (isSelectionMode) selectedThreadIds = emptySet() else onDismiss()
+        },
         shape = RoundedCornerShape(24.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = {
-            Text(
-                text = "$workspaceName Chats",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isSelectionMode) "${selectedThreadIds.size} selected" else "$workspaceName Chats",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (isSelectionMode) {
+                    TextButton(
+                        onClick = {
+                            selectedThreadIds = if (selectedThreadIds.size == threads.size) {
+                                emptySet()
+                            } else {
+                                threads.map { it.id }.toSet()
+                            }
+                        }
+                    ) {
+                        Text(if (selectedThreadIds.size == threads.size) "Deselect" else "Select all")
+                    }
+                }
+            }
         },
         text = {
             Column(
@@ -1121,21 +1149,45 @@ internal fun VaultChatHistoryDialog(
                 } else {
                     threads.forEach { thread ->
                         val isCurrent = thread.id == activeThreadId
+                        val isSelected = thread.id in selectedThreadIds
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isCurrent) {
-                                MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.12f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
+                            color = when {
+                                isSelected -> MaterialTheme.colorScheme.surfaceContainerHighest
+                                isCurrent -> MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.12f)
+                                else -> MaterialTheme.colorScheme.surfaceContainer
                             },
                             border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isCurrent) 0.55f else 0.3f)
+                                if (isSelected) 1.5.dp else 1.dp,
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isCurrent) 0.55f else 0.3f)
+                                }
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectThread(thread) }
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedThreadIds = if (isSelected) {
+                                                selectedThreadIds - thread.id
+                                            } else {
+                                                selectedThreadIds + thread.id
+                                            }
+                                        } else {
+                                            onSelectThread(thread)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedThreadIds = if (isSelected) {
+                                            selectedThreadIds - thread.id
+                                        } else {
+                                            selectedThreadIds + thread.id
+                                        }
+                                    }
+                                )
                         ) {
                             Row(
                                 modifier = Modifier
@@ -1205,6 +1257,33 @@ internal fun VaultChatHistoryDialog(
             }
         },
         confirmButton = {
+            if (isSelectionMode) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = {
+                            val targets = threads.filter { it.id in selectedThreadIds }
+                            selectedThreadIds = emptySet()
+                            targets.forEach(onExportThread)
+                        }
+                    ) {
+                        Text("Export")
+                    }
+                    Button(
+                        onClick = {
+                            val targets = threads.filter { it.id in selectedThreadIds }
+                            selectedThreadIds = emptySet()
+                            targets.forEach(onDeleteThread)
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text("Delete (${selectedThreadIds.size})")
+                    }
+                }
+            } else {
             Button(
                 onClick = onNewChat,
                 shape = CircleShape,
@@ -1214,6 +1293,7 @@ internal fun VaultChatHistoryDialog(
                 )
             ) {
                 Text("New Chat")
+            }
             }
         },
         dismissButton = {

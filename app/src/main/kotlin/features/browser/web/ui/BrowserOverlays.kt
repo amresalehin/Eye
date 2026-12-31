@@ -60,6 +60,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import java.net.URL
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.ui.draw.clip
+import com.amresalehin.emre.gallery.albums.CatalogueSelectionAction
+import com.amresalehin.emre.gallery.albums.CollectionSelectionActionBar
+import com.amresalehin.emre.gallery.albums.CollectionSelectionTopBar
 
 @Composable
 internal fun BrowserPullToRefreshIndicator(
@@ -340,7 +348,7 @@ internal fun BrowserFullscreenCustomViewOverlay(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun BrowserTabSwitcherSheet(
     tabs: List<BrowserTabSession>,
@@ -350,6 +358,9 @@ internal fun BrowserTabSwitcherSheet(
     onCloseTab: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var selectedTabIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    val isSelectionMode = selectedTabIds.isNotEmpty()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -363,39 +374,55 @@ internal fun BrowserTabSwitcherSheet(
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 18.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "Tabs",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        "${tabs.size} open",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            if (isSelectionMode) {
+                CollectionSelectionTopBar(
+                    selectedCount = selectedTabIds.size,
+                    allSelected = tabs.isNotEmpty() && selectedTabIds.size == tabs.size,
+                    onClose = { selectedTabIds = emptySet() },
+                    onToggleSelectAll = {
+                        selectedTabIds = if (selectedTabIds.size == tabs.size) {
+                            emptySet()
+                        } else {
+                            tabs.map { it.id }.toSet()
+                        }
+                    },
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Tabs",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "${tabs.size} open",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Close tabs overview")
+                    }
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Close tabs overview")
-                }
-            }
 
-            FilledTonalButton(
-                onClick = onCreateTab,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-                    .testTag("browser_new_tab_button")
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("New tab")
+                FilledTonalButton(
+                    onClick = onCreateTab,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                        .testTag("browser_new_tab_button")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("New tab")
+                }
             }
 
             LazyVerticalGrid(
@@ -409,23 +436,55 @@ internal fun BrowserTabSwitcherSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(tabs, key = { it.id }) { tab ->
+                    val isSelected = tab.id in selectedTabIds
                     BrowserTabGridCard(
                         tab = tab,
                         isActive = tab.id == activeTabId,
-                        onActivate = { onActivateTab(tab.id) },
+                        isSelected = isSelected,
+                        onActivate = {
+                            if (isSelectionMode) {
+                                selectedTabIds = if (isSelected) selectedTabIds - tab.id else selectedTabIds + tab.id
+                            } else {
+                                onActivateTab(tab.id)
+                            }
+                        },
+                        onLongClick = {
+                            selectedTabIds = if (isSelected) selectedTabIds - tab.id else selectedTabIds + tab.id
+                        },
                         onClose = { onCloseTab(tab.id) }
                     )
                 }
+            }
+
+            if (isSelectionMode) {
+                Spacer(Modifier.height(12.dp))
+                CollectionSelectionActionBar(
+                    actions = listOf(
+                        CatalogueSelectionAction(
+                            label = "Close tabs",
+                            icon = Icons.Outlined.Close,
+                            isDestructive = true,
+                            onClick = {
+                                val targets = selectedTabIds.toList()
+                                selectedTabIds = emptySet()
+                                targets.forEach(onCloseTab)
+                            }
+                        )
+                    )
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BrowserTabGridCard(
     tab: BrowserTabSession,
     isActive: Boolean,
+    isSelected: Boolean = false,
     onActivate: () -> Unit,
+    onLongClick: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val displayTitle = tab.title.ifBlank {
@@ -447,20 +506,24 @@ private fun BrowserTabGridCard(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 142.dp)
-            .clickable(onClick = onActivate)
+            .clip(RoundedCornerShape(18.dp))
+            .combinedClickable(
+                onClick = onActivate,
+                onLongClick = onLongClick
+            )
             .testTag("browser_tab_${tab.id}"),
         shape = RoundedCornerShape(18.dp),
-        color = if (isActive) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+        color = when {
+            isSelected -> MaterialTheme.colorScheme.surfaceContainerHighest
+            isActive -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
         border = BorderStroke(
-            1.dp,
-            if (isActive) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            if (isSelected) 1.5.dp else 1.dp,
+            when {
+                isSelected -> MaterialTheme.colorScheme.onSurface
+                isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
             }
         ),
         tonalElevation = if (isActive) 1.dp else 0.dp

@@ -35,12 +35,25 @@ internal class FaceClusterCache(
     val mergeSuggestionsCacheByEngine = ConcurrentHashMap<String, MergeSuggestionsCacheEntry>()
     val reviewSuggestionsCacheByPerson = ConcurrentHashMap<String, ReviewSuggestionsCacheEntry>()
     val personFacesCache = ConcurrentHashMap<String, List<StoredFace>>()
+    val recentCorrectionsCacheByEngine = ConcurrentHashMap<String, Pair<Long, List<CorrectionEntry>>>()
+    val groupingRequiredCacheByEngine = ConcurrentHashMap<String, Pair<Long, Boolean>>()
+    val mediaFacesCache = ConcurrentHashMap<String, Pair<Long, List<DetectedMediaFace>>>()
+    val mediaIndexedInfoCache = ConcurrentHashMap<String, Pair<Long, FaceClusterStore.MediaIndexedInfo?>>()
+
+    fun trimMediaCachesIfNeeded() {
+        if (mediaFacesCache.size > 256) mediaFacesCache.clear()
+        if (mediaIndexedInfoCache.size > 256) mediaIndexedInfoCache.clear()
+    }
 
     fun invalidateCaches(engineId: String? = null) {
         if (engineId == null) {
             visibleCacheByEngine.clear()
             mergeSuggestionsCacheByEngine.clear()
             reviewSuggestionsCacheByPerson.clear()
+            recentCorrectionsCacheByEngine.clear()
+            groupingRequiredCacheByEngine.clear()
+            mediaFacesCache.clear()
+            mediaIndexedInfoCache.clear()
             runCatching {
                 val db = writableDb()
                 db.delete("people_summary_snapshot", null, null)
@@ -53,6 +66,10 @@ internal class FaceClusterCache(
             visibleCacheByEngine.remove(engineId)
             mergeSuggestionsCacheByEngine.remove(engineId)
             reviewSuggestionsCacheByPerson.entries.removeIf { it.value.engineId == engineId }
+            recentCorrectionsCacheByEngine.remove(engineId)
+            groupingRequiredCacheByEngine.remove(engineId)
+            mediaFacesCache.keys.removeIf { it.startsWith("$engineId|") }
+            mediaIndexedInfoCache.keys.removeIf { it.startsWith("$engineId|") }
             runCatching {
                 val db = writableDb()
                 db.delete("people_summary_snapshot", "engine_id = ?", arrayOf(engineId))

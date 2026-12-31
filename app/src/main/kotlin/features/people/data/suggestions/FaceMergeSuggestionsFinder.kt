@@ -9,6 +9,7 @@ import com.amresalehin.emre.people.data.FaceStoreEvents
 import com.amresalehin.emre.people.data.MergeSuggestion
 import com.amresalehin.emre.people.data.MergeSuggestionsCacheEntry
 import com.amresalehin.emre.people.data.PersonSummary
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Computes and caches cross-person Merge Suggestions using pairwise L2-normalized centroid
@@ -23,6 +24,7 @@ internal class FaceMergeSuggestionsFinder(
     private val persistence: FaceSuggestionsPersistence,
     private val defaultMergeMaxDistance: (String) -> Double
 ) {
+    private val computeLocks = ConcurrentHashMap<String, Any>()
     fun getCachedMergeSuggestions(engineId: String): List<MergeSuggestion>? {
         val entry = cache.mergeSuggestionsCacheByEngine[engineId] ?: return null
         val v = FaceStoreEvents.currentVersion()
@@ -54,6 +56,32 @@ internal class FaceMergeSuggestionsFinder(
                 return cached.items
             }
         }
+        val engineLock = computeLocks.computeIfAbsent(engineId) { Any() }
+        return synchronized(engineLock) {
+            val vLocked = FaceStoreEvents.currentVersion()
+            if (isDefaultQuery) {
+                val cachedAfterLock = cache.mergeSuggestionsCacheByEngine[engineId]
+                if (cachedAfterLock != null &&
+                    cachedAfterLock.version == vLocked &&
+                    cachedAfterLock.minFaces == minFaces &&
+                    cachedAfterLock.maxDistanceBits == maxDistBits
+                ) {
+                    return@synchronized cachedAfterLock.items
+                }
+            }
+            computeMergeSuggestionsLocked(engineId, vLocked, minFaces, maxDistance, maxDistBits, limit, isDefaultQuery)
+        }
+    }
+
+    private fun computeMergeSuggestionsLocked(
+        engineId: String,
+        v: Long,
+        minFaces: Int,
+        maxDistance: Double,
+        maxDistBits: Long,
+        limit: Int,
+        isDefaultQuery: Boolean
+    ): List<MergeSuggestion> {
         val visible = queryDao.loadVisiblePeopleCached(engineId).filter { it.entityType != "pet" }
         if (visible.size < 2) {
             if (isDefaultQuery && FaceStoreEvents.currentVersion() == v) {
@@ -119,6 +147,14 @@ internal class FaceMergeSuggestionsFinder(
                 if (embB.size != dim) continue
                 var dot = 0f
                 var k = 0
+                val limit4 = dim - 3
+                while (k < limit4) {
+                    dot += embA[k] * embB[k] +
+                        embA[k + 1] * embB[k + 1] +
+                        embA[k + 2] * embB[k + 2] +
+                        embA[k + 3] * embB[k + 3]
+                    k += 4
+                }
                 while (k < dim) {
                     dot += embA[k] * embB[k]
                     k++

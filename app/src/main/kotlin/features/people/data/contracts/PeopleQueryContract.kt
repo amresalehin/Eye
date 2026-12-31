@@ -19,6 +19,8 @@ interface FaceClusterPeopleQueryContract : FaceClusterStoreContext {
     fun loadAllPeople(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)) : List<PersonSummary>
     fun getCachedFacesForPerson(personId: String) : List<StoredFace>?
     fun facesForPerson(personId: String) : List<StoredFace>
+    fun prewarmFacesForPeople(personIds: List<String>)
+    fun getCachedFacesForMedia(mediaUri: String, engineId: String = YoloFaceConstants.ENGINE_ID): List<DetectedMediaFace>?
     fun mediaUrisForPerson(personId: String) : Set<String>
     fun facesForMedia(
         mediaUri: String,
@@ -56,6 +58,8 @@ internal class FaceClusterPeopleQueryAdapter(
     override fun loadAllPeople(engineId: String) : List<PersonSummary> = queryDao.loadAllPeople(engineId)
     override fun getCachedFacesForPerson(personId: String) : List<StoredFace>? = cache.getCachedFacesForPerson(personId)
     override fun facesForPerson(personId: String) : List<StoredFace> = queryDao.facesForPerson(personId)
+    override fun prewarmFacesForPeople(personIds: List<String>) = queryDao.prewarmFacesForPeople(personIds)
+    override fun getCachedFacesForMedia(mediaUri: String, engineId: String): List<DetectedMediaFace>? = queryDao.getCachedFacesForMedia(mediaUri, engineId)
     override fun mediaUrisForPerson(personId: String) : Set<String> = queryDao.mediaUrisForPerson(personId)
     override fun facesForMedia(
         mediaUri: String,

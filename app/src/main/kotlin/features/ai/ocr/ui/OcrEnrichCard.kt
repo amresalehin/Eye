@@ -130,34 +130,21 @@ fun OcrEnrichCard(
     var showResetDialog by remember { mutableStateOf(false) }
     var isResetting by remember { mutableStateOf(false) }
     var counts by remember { mutableStateOf(OcrEnrichCounts()) }
+    var countsLoaded by remember { mutableStateOf(false) }
     var isAiReady by remember { mutableStateOf(false) }
 
-    LaunchedEffect(context, restoreVersion, refreshTrigger, isTaskActive) {
-        counts = withContext(Dispatchers.IO) {
-            val rawMap = runCatching { TesseractOcr.readRawOcrTextMapForEnrichment(context) }
-                .getOrDefault(emptyMap())
-            val enrichedUris = runCatching { TesseractOcr.enrichedMediaUris(context) }
-                .getOrDefault(emptySet())
-            OcrEnrichCounts(
-                totalEligible = rawMap.size,
-                enrichedItems = rawMap.keys.count { it in enrichedUris }
-            )
-        }
-    }
-    LaunchedEffect(context, ocrDataVersion, isTaskActive) {
+    LaunchedEffect(context, restoreVersion, refreshTrigger, ocrDataVersion, isTaskActive) {
         // While enrichment is actively running, liveTotal/liveProcessed come from enrichTask;
-        // avoid re-scanning ocr_results on every single commit.
-        if (isTaskActive) return@LaunchedEffect
-        counts = withContext(Dispatchers.IO) {
-            val rawMap = runCatching { TesseractOcr.readRawOcrTextMapForEnrichment(context) }
-                .getOrDefault(emptyMap())
-            val enrichedUris = runCatching { TesseractOcr.enrichedMediaUris(context) }
-                .getOrDefault(emptySet())
-            OcrEnrichCounts(
-                totalEligible = rawMap.size,
-                enrichedItems = rawMap.keys.count { it in enrichedUris }
-            )
+        // avoid re-querying ocr_results on every single commit.
+        if (isTaskActive && countsLoaded) return@LaunchedEffect
+        val (totalEligible, enrichedItems) = withContext(Dispatchers.IO) {
+            runCatching { TesseractOcr.countOcrEnrichmentProgress(context) }.getOrDefault(0 to 0)
         }
+        counts = OcrEnrichCounts(
+            totalEligible = totalEligible,
+            enrichedItems = enrichedItems
+        )
+        countsLoaded = true
     }
 
     LaunchedEffect(context, aiConfig, allProviders, featureAssignments, modelInventoryVersion, restoreVersion, refreshTrigger) {
@@ -258,6 +245,7 @@ fun OcrEnrichCard(
                     append(" failed")
                 }
             }
+            !countsLoaded -> "Loading…"
             else -> "No OCR text found"
         }
 

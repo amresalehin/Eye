@@ -70,7 +70,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -650,4 +654,63 @@ internal fun formatHistoryRelativeTime(timestampMs: Long, nowMs: Long = System.c
         day < 30L -> "${day}d ago"
         else -> "${day / 30L}mo ago"
     }
+}
+
+/**
+ * Clean monochrome merge icon: two converging curved paths joining into a single upward arrow.
+ */
+internal val PeopleMergeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "PeopleMerge",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        // Upward arrowhead
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(8.5f, 7.5f)
+            lineTo(12f, 4f)
+            lineTo(15.5f, 7.5f)
+        }
+        // Center stem
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 4.5f)
+            lineTo(12f, 13.5f)
+        }
+        // Left converging branch
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(6.5f, 19.5f)
+            curveTo(6.5f, 15.8f, 9.2f, 14.2f, 12f, 12.2f)
+        }
+        // Right converging branch
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(17.5f, 19.5f)
+            curveTo(17.5f, 15.8f, 14.8f, 14.2f, 12f, 12.2f)
+        }
+    }.build()
 }

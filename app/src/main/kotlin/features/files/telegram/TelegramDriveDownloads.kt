@@ -46,16 +46,22 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+/**
+ * Fast RAM-only check for an already-completed local file path (zero disk stat() syscalls).
+ */
+fun TelegramDriveRepository.getFastCompletedLocalPath(file: TelegramDriveItem.File): String? {
+    if (file.isEncrypted || file.isSplit) return null
+    return _liveThumbnailPaths.value[file.telegramFileId]?.takeIf { it.isNotEmpty() }
+        ?: streamServer.getCompletedLocalPath(file.telegramFileId)
+}
+
 fun TelegramDriveRepository.registerLazyStreamUrl(file: TelegramDriveItem.File): String? {
     if (file.isEncrypted || file.isSplit) return null
     val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
-    val verifiedPath = _liveThumbnailPaths.value[file.telegramFileId]?.takeIf { it.isNotEmpty() }
-    val localFile = verifiedPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
-        ?: file.localPath?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { f ->
-            f.exists() && f.length() > 0L && (file.size <= 0L || f.length() >= (file.size * 90L) / 100L)
-        }
-    if (localFile != null) {
-        return streamServer.registerLocalFile(localFile, effectiveMime, file.name)
+    // Pure RAM lookup only (never run File.exists()/length() across 400 siblings on the main thread).
+    val fastPath = getFastCompletedLocalPath(file)
+    if (fastPath != null) {
+        return streamServer.registerLocalFile(File(fastPath), effectiveMime, file.name)
     }
     if (file.telegramFileId > 0) {
         return streamServer.registerTdlibStream(
@@ -69,6 +75,35 @@ fun TelegramDriveRepository.registerLazyStreamUrl(file: TelegramDriveItem.File):
         )
     }
     return null
+}
+
+/**
+ * Quietly prefetches +/-2 adjacent photos at background priority (24) while viewing Telegram media
+ * so swiping left/right between photos is instantaneous from local disk.
+ */
+fun TelegramDriveRepository.prefetchNeighborMedia(
+    centerFile: TelegramDriveItem.File,
+    siblingMedia: List<TelegramDriveItem.File>
+) {
+    if (!gateway.isAvailable || siblingMedia.size <= 1) return
+    val idx = siblingMedia.indexOfFirst { it.id == centerFile.id && it.parentChatId == centerFile.parentChatId }
+    if (idx < 0) return
+    val neighborOffsets = intArrayOf(1, -1, 2, -2)
+    for (offset in neighborOffsets) {
+        val target = siblingMedia.getOrNull(idx + offset) ?: continue
+        if (target.isEncrypted || target.isSplit || !target.isImage) continue
+        if (target.telegramFileId <= 0) continue
+        if (getFastCompletedLocalPath(target) != null) continue
+        if (target.size > 15L * 1024L * 1024L) continue
+        gateway.send(TdApi.DownloadFile(target.telegramFileId, 24, 0L, 0L, false)) { res ->
+            if (res is TdApi.File) {
+                streamServer.notifyFileUpdate(res)
+                if (res.local.isDownloadingCompleted && res.local.path.isNotEmpty()) {
+                    publishCompletedFile(res)
+                }
+            }
+        }
+    }
 }
 
 fun TelegramDriveRepository.prepareStreamUrl(
@@ -114,6 +149,12 @@ fun TelegramDriveRepository.prepareStreamUrl(
         return
     }
     clearPendingThumbnails()
+    val fastCompleted = getFastCompletedLocalPath(file)?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+    if (fastCompleted != null) {
+        val localUrl = streamServer.registerLocalFile(fastCompleted, effectiveMime, file.name)
+        onReady(localUrl)
+        return
+    }
     if (file.telegramFileId > 0) {
         streamServer.cancelOtherStreams(file.telegramFileId)
         val streamUrl = streamServer.registerTdlibStream(
@@ -203,6 +244,7 @@ fun TelegramDriveRepository.prepareStreamUrl(
 
 fun TelegramDriveRepository.downloadFile(
     file: TelegramDriveItem.File,
+    startForegroundService: Boolean = true,
     onError: (String) -> Unit = {},
     onReady: (File) -> Unit = {}
 ) {
@@ -210,19 +252,23 @@ fun TelegramDriveRepository.downloadFile(
         onError("Unlock Telegram Vault in Settings before downloading encrypted files.")
         return
     }
-    startTransferService()
 
     if (file.isSplit && !file.splitGroupId.isNullOrEmpty()) {
+        if (startForegroundService) startTransferService()
         downloadSplitFile(file, onError, onReady)
         return
     }
 
-    // If already cached locally (in DB or live in-memory map), return immediately
+    // If already cached locally (in DB, TDLib stream cache, or live in-memory map), return immediately
     val verifiedCompleted = _liveThumbnailPaths.value[file.telegramFileId]
         ?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+        ?: streamServer.getCompletedLocalPath(file.telegramFileId)?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
         ?: file.localPath?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { f ->
             f.exists() && f.length() > 0L && (file.size <= 0L || f.length() >= (file.size * 90L) / 100L)
         }
+    if (verifiedCompleted == null && startForegroundService) {
+        startTransferService()
+    }
     if (verifiedCompleted != null) {
         prepareLocalFileForUse(file, verifiedCompleted, onError, onReady)
         return

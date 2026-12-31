@@ -462,12 +462,31 @@ fun ViewerDetailsDrawer(
         FaceEngineRegistry.getFactory(selectedDrawerEngineId)
     }
 
-    var detectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }
-    var allDetectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<List<DetectedMediaFace>>(emptyList()) }
-    var mediaIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<FaceClusterStore.MediaIndexedInfo?>(null) }
-    var groupingRequired by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf(false) }
+    val initialCachedFaces = remember(item.uri, selectedDrawerEngineId, restoreVersion) {
+        faceStore.getCachedFacesForMedia(item.uri, selectedDrawerEngineId)
+    }
+    val initialCachedInfo = remember(item.uri, selectedDrawerEngineId, restoreVersion) {
+        faceStore.getCachedMediaIndexedInfo(item.uri, selectedDrawerEngineId)
+    }
+    val initialCachedGrouping = remember(selectedDrawerEngineId, restoreVersion) {
+        faceStore.getCachedGroupingRequired(selectedDrawerEngineId)
+    }
+    var detectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
+        mutableStateOf(initialCachedFaces.orEmpty())
+    }
+    var allDetectedFaces by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
+        mutableStateOf(initialCachedFaces.orEmpty())
+    }
+    var mediaIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
+        mutableStateOf(initialCachedInfo.second)
+    }
+    var groupingRequired by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
+        mutableStateOf(initialCachedGrouping ?: false)
+    }
     var groupingError by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf<String?>(null) }
-    var isLoadingIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) { mutableStateOf(true) }
+    var isLoadingIndexInfo by remember(item.uri, selectedDrawerEngineId, restoreVersion) {
+        mutableStateOf(initialCachedFaces == null && !initialCachedInfo.first)
+    }
 
     var singleScanJob by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<Job?>(null) }
     var scanPhase by remember(item.uri, selectedDrawerEngineId) { mutableStateOf<String?>(null) }

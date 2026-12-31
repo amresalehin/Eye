@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Tune
@@ -115,16 +116,21 @@ private fun PeopleSheetActionRow(
 ) {
     val contentColor = when {
         destructive -> MaterialTheme.colorScheme.error
-        selected -> MaterialTheme.colorScheme.primary
+        selected -> MaterialTheme.colorScheme.onSecondaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+            MaterialTheme.colorScheme.secondaryContainer
         } else {
-            Color.Transparent
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = when {
+            destructive -> BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
+            selected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         },
         modifier = modifier.fillMaxWidth()
     ) {
@@ -235,7 +241,7 @@ internal fun PersonActionsBottomSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Person identity header
             Row(
@@ -301,7 +307,7 @@ internal fun PersonActionsBottomSheet(
                 onClick = { onDismiss(); onTogglePin() }
             )
             PeopleSheetActionRow(
-                icon = Icons.Outlined.CompareArrows,
+                icon = PeopleMergeIcon,
                 label = "Merge with another person",
                 onClick = { onDismiss(); onMerge() }
             )
@@ -490,7 +496,7 @@ internal fun FaceOptionsBottomSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -1223,14 +1229,18 @@ internal fun ManageFactsBottomSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PeopleViewOptionsBottomSheet(
+    activeTab: PeopleTab = PeopleTab.HOME,
     gridColumns: Int,
     sortMode: PeopleSortMode,
+    mergeSortMode: PeopleMergeSortMode = PeopleMergeSortMode.BEST_MATCH,
     selectedCategory: String,
     hasPets: Boolean,
     hiddenCount: Int,
     historyCount: Int,
     onGridColumnsChange: (Int) -> Unit,
     onSortModeChange: (PeopleSortMode) -> Unit,
+    onMergeSortModeChange: (PeopleMergeSortMode) -> Unit = {},
+    onRefreshMergeSuggestions: () -> Unit = {},
     onCategoryChange: (String) -> Unit,
     onOpenHidden: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -1239,11 +1249,14 @@ internal fun PeopleViewOptionsBottomSheet(
 ) {
     var tempColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(2, 5)) }
     var tempSortMode by remember(sortMode) { mutableStateOf(sortMode) }
+    var tempMergeSortMode by remember(mergeSortMode) { mutableStateOf(mergeSortMode) }
     var tempCategory by remember(selectedCategory) { mutableStateOf(selectedCategory) }
+    val isMergeTab = activeTab == PeopleTab.MERGE
 
     val applyChanges = {
         onGridColumnsChange(tempColumns)
         onSortModeChange(tempSortMode)
+        onMergeSortModeChange(tempMergeSortMode)
         onCategoryChange(tempCategory)
     }
 
@@ -1270,6 +1283,76 @@ internal fun PeopleViewOptionsBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            if (isMergeTab) {
+                Text(
+                    text = "Sort Suggestions",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val mergeSortOptions = listOf(
+                    Triple(PeopleMergeSortMode.BEST_MATCH, "Best match", Icons.Outlined.AutoAwesome),
+                    Triple(PeopleMergeSortMode.MOST_PHOTOS, "Most photos", Icons.Outlined.Photo)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    mergeSortOptions.forEach { (mode, label, icon) ->
+                        val isSelected = tempMergeSortMode == mode
+                        Surface(
+                            onClick = { tempMergeSortMode = mode },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = if (isSelected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                            } else {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(74.dp)
+                                .testTag("people_merge_sort_card_${mode.name.lowercase(Locale.ROOT)}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                            }
+                        }
+                    }
+                }
+                PeopleSheetActionRow(
+                    icon = Icons.Outlined.Refresh,
+                    label = "Refresh suggestions",
+                    subtitle = "Re-scan clusters for new merge pairs",
+                    onClick = {
+                        applyChanges()
+                        onRefreshMergeSuggestions()
+                    },
+                    modifier = Modifier.testTag("people_merge_refresh_button")
+                )
+            } else {
             // 1. Columns section
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1425,8 +1508,10 @@ internal fun PeopleViewOptionsBottomSheet(
                 }
             }
 
+            }
+
             // 3. Manage section (Hidden people, Edit history, Face indexing)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Manage",
                     style = MaterialTheme.typography.titleMedium,
@@ -1476,6 +1561,7 @@ internal fun PeopleViewOptionsBottomSheet(
                     onClick = {
                         tempColumns = 3
                         tempSortMode = PeopleSortMode.COUNT
+                        tempMergeSortMode = PeopleMergeSortMode.BEST_MATCH
                         tempCategory = "all"
                     }
                 )

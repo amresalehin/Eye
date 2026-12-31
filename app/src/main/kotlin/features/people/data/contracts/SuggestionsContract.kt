@@ -51,6 +51,9 @@ interface FaceClusterSuggestionsContract : FaceClusterStoreContext {
     fun warmPersistedSuggestionsIntoMemory(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
     )
+    fun precomputeReviewSuggestionsOnly(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext))
+    fun invalidateMergeSuggestions(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext))
+    fun getCachedRecentCorrections(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)): List<CorrectionEntry>?
     fun precomputeAllSuggestions(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
     )
@@ -59,7 +62,7 @@ interface FaceClusterSuggestionsContract : FaceClusterStoreContext {
     ) : Long?
     fun getRecentCorrections(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        limit: Int = 200
+        limit: Int = Int.MAX_VALUE
     ) : List<CorrectionEntry>
     fun undoLastCorrection(engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)) : String?
     fun undoCorrection(
@@ -107,6 +110,9 @@ internal class FaceClusterSuggestionsAdapter(
         engineId: String) : Boolean = suggestionsEngine.hasPersistedReviewSuggestions(engineId)
     override fun warmPersistedSuggestionsIntoMemory(
         engineId: String) = suggestionsEngine.warmPersistedSuggestionsIntoMemory(engineId)
+    override fun precomputeReviewSuggestionsOnly(engineId: String) = suggestionsEngine.precomputeReviewSuggestionsOnly(engineId)
+    override fun invalidateMergeSuggestions(engineId: String) = suggestionsEngine.invalidateMergeSuggestions(engineId)
+    override fun getCachedRecentCorrections(engineId: String): List<CorrectionEntry>? = correctionsDao.getCachedRecentCorrections(engineId)
     override fun precomputeAllSuggestions(
         engineId: String) = suggestionsEngine.precomputeAllSuggestions(engineId)
     override fun latestCorrectionId(

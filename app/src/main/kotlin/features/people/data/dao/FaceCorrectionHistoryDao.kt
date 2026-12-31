@@ -35,7 +35,8 @@ internal class FaceCorrectionHistoryDao(
                 put("created_at", System.currentTimeMillis())
             }
         )
-        // Correction history retained without an arbitrary 25-row trim.
+        cache.recentCorrectionsCacheByEngine.remove(engineId)
+        // Correction history retained without an arbitrary trim.
     }
 
     private data class FacePreviewRef(
@@ -143,79 +144,339 @@ internal class FaceCorrectionHistoryDao(
         }
     }
 
+    fun getCachedRecentCorrections(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ): List<CorrectionEntry>? {
+        val currentVersion = FaceStoreEvents.currentVersion()
+        val cached = cache.recentCorrectionsCacheByEngine[engineId]
+        return if (cached != null && cached.first == currentVersion) cached.second else null
+    }
+
     fun getRecentCorrections(
         engineId: String = FaceRecognitionSettings.getActiveEngine(appContext),
-        limit: Int = 200
+        limit: Int = Int.MAX_VALUE
     ): List<CorrectionEntry> {
+        val currentVersion = FaceStoreEvents.currentVersion()
+        val cached = cache.recentCorrectionsCacheByEngine[engineId]
+        if (cached != null && cached.first == currentVersion) {
+            return if (limit in 1 until cached.second.size) cached.second.take(limit) else cached.second
+        }
+
         val db = readableDb()
-        val list = ArrayList<CorrectionEntry>()
-        db.rawQuery(
-            "SELECT id, action_type, description, created_at, payload FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT ?",
+        data class ParsedRow(
+            val id: Long,
+            val actionType: String,
+            val description: String,
+            val createdAt: Long,
+            val payload: JSONObject?
+        )
+
+        val rows = ArrayList<ParsedRow>()
+        val sql = if (limit in 1 until Int.MAX_VALUE) {
+            "SELECT id, action_type, description, created_at, payload FROM correction_history WHERE engine_id = ? ORDER BY id DESC LIMIT ?"
+        } else {
+            "SELECT id, action_type, description, created_at, payload FROM correction_history WHERE engine_id = ? ORDER BY id DESC"
+        }
+        val args = if (limit in 1 until Int.MAX_VALUE) {
             arrayOf(engineId, limit.toString())
-        ).use { c ->
+        } else {
+            arrayOf(engineId)
+        }
+        db.rawQuery(sql, args).use { c ->
             while (c.moveToNext()) {
-                val id = c.getLong(0)
-                val actionType = c.getString(1)
-                val description = c.getString(2)
-                val createdAt = c.getLong(3)
                 val payload = runCatching { JSONObject(c.getString(4)) }.getOrNull()
-                var primary: FacePreviewRef? = null
-                var secondary: FacePreviewRef? = null
-                if (payload != null) {
-                    when (actionType) {
-                        "rename" -> {
-                            primary = resolvePersonPreview(db, engineId, payload.optString("personId"))
-                        }
-                        "merge" -> {
-                            val srcCover = if (payload.isNull("sourceCover")) null else payload.optString("sourceCover")
-                            val movedArr = payload.optJSONArray("movedClusters")
-                            val firstMovedCluster = if (movedArr != null && movedArr.length() > 0) movedArr.optString(0) else null
-                            val srcPreview = resolveFacePreview(db, engineId, srcCover)
-                                ?: resolvePersonPreview(db, engineId, payload.optString("sourcePersonId"))
-                                ?: resolveClusterPreview(db, engineId, firstMovedCluster)
-                            val dstPreview = resolvePersonPreview(db, engineId, payload.optString("targetPersonId"))
-                            if (srcPreview != null && dstPreview != null &&
-                                (srcPreview.mediaUri != dstPreview.mediaUri || srcPreview.faceIndex != dstPreview.faceIndex)
-                            ) {
-                                primary = srcPreview
-                                secondary = dstPreview
-                            } else {
-                                primary = dstPreview ?: srcPreview
-                            }
-                        }
-                        "remove_face" -> {
-                            primary = resolveFacePreview(db, engineId, payload.optString("faceId"))
-                                ?: resolvePersonPreview(db, engineId, payload.optString("newPersonId"))
-                        }
-                        "assign_face" -> {
-                            primary = resolveFacePreview(db, engineId, payload.optString("faceId"))
-                            val targetPreview = resolveClusterPreview(db, engineId, payload.optString("newCluster"))
-                            if (primary == null) {
-                                primary = targetPreview
-                            } else if (targetPreview != null &&
-                                (targetPreview.mediaUri != primary.mediaUri || targetPreview.faceIndex != primary.faceIndex)
-                            ) {
-                                secondary = targetPreview
-                            }
-                        }
-                    }
-                }
-                list.add(
-                    CorrectionEntry(
-                        id = id,
-                        actionType = actionType,
-                        description = description,
-                        createdAt = createdAt,
-                        engineId = engineId,
-                        previewMediaUri = primary?.mediaUri,
-                        previewFaceIndex = primary?.faceIndex,
-                        previewBounds = primary?.bounds,
-                        secondaryPreviewMediaUri = secondary?.mediaUri,
-                        secondaryPreviewFaceIndex = secondary?.faceIndex,
-                        secondaryPreviewBounds = secondary?.bounds
+                rows.add(
+                    ParsedRow(
+                        id = c.getLong(0),
+                        actionType = c.getString(1),
+                        description = c.getString(2),
+                        createdAt = c.getLong(3),
+                        payload = payload
                     )
                 )
             }
+        }
+        if (rows.isEmpty()) {
+            if (limit == Int.MAX_VALUE) {
+                cache.recentCorrectionsCacheByEngine[engineId] = currentVersion to emptyList()
+            }
+            return emptyList()
+        }
+
+        // Collect all referenced entity IDs in one pass
+        val neededFaceIds = LinkedHashSet<String>()
+        val neededPersonIds = LinkedHashSet<String>()
+        val neededClusterIds = LinkedHashSet<String>()
+
+        for (r in rows) {
+            val payload = r.payload ?: continue
+            when (r.actionType) {
+                "rename" -> {
+                    payload.optString("personId").takeIf { it.isNotBlank() }?.let { neededPersonIds.add(it) }
+                }
+                "merge" -> {
+                    if (!payload.isNull("sourceCover")) {
+                        payload.optString("sourceCover").takeIf { it.isNotBlank() }?.let { neededFaceIds.add(it) }
+                    }
+                    payload.optString("sourcePersonId").takeIf { it.isNotBlank() }?.let { neededPersonIds.add(it) }
+                    payload.optString("targetPersonId").takeIf { it.isNotBlank() }?.let { neededPersonIds.add(it) }
+                    val movedArr = payload.optJSONArray("movedClusters")
+                    if (movedArr != null && movedArr.length() > 0) {
+                        movedArr.optString(0).takeIf { it.isNotBlank() }?.let { neededClusterIds.add(it) }
+                    }
+                }
+                "remove_face" -> {
+                    payload.optString("faceId").takeIf { it.isNotBlank() }?.let { neededFaceIds.add(it) }
+                    payload.optString("newPersonId").takeIf { it.isNotBlank() }?.let { neededPersonIds.add(it) }
+                    payload.optString("oldPersonId").takeIf { it.isNotBlank() }?.let { neededPersonIds.add(it) }
+                }
+                "assign_face" -> {
+                    payload.optString("faceId").takeIf { it.isNotBlank() }?.let { neededFaceIds.add(it) }
+                    payload.optString("newCluster").takeIf { it.isNotBlank() }?.let { neededClusterIds.add(it) }
+                    payload.optString("targetPersonId").takeIf { it.isNotBlank() }?.let { neededPersonIds.add(it) }
+                }
+            }
+        }
+
+        // 1. Seed person previews from already-warm RAM visible people cache (zero SQLite cost)
+        val personPreviewMap = HashMap<String, FacePreviewRef>(neededPersonIds.size * 2)
+        cache.visibleCacheByEngine[engineId]?.third?.forEach { p ->
+            if (p.id in neededPersonIds && p.portraitUri != null && p.portraitFaceIndex != null) {
+                personPreviewMap[p.id] = FacePreviewRef(p.portraitUri, p.portraitFaceIndex, p.portraitBounds)
+            }
+        }
+
+        // 2. Batch-map clusterId -> personId
+        val clusterToPerson = HashMap<String, String>(neededClusterIds.size * 2)
+        if (neededClusterIds.isNotEmpty()) {
+            for (chunk in neededClusterIds.chunked(200)) {
+                val ph = chunk.joinToString(",") { "?" }
+                val qArgs = Array(chunk.size + 1) { if (it == 0) engineId else chunk[it - 1] }
+                db.rawQuery(
+                    "SELECT cluster_id, person_id FROM cluster_person WHERE engine_id = ? AND cluster_id IN ($ph)",
+                    qArgs
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val cid = c.getString(0) ?: continue
+                        val pid = if (c.isNull(1)) null else c.getString(1)
+                        if (!pid.isNullOrBlank()) {
+                            clusterToPerson[cid] = pid
+                            if (pid !in personPreviewMap) neededPersonIds.add(pid)
+                        }
+                    }
+                }
+            }
+            // Check RAM cache again for newly discovered personIds from clusters
+            cache.visibleCacheByEngine[engineId]?.third?.forEach { p ->
+                if (p.id in neededPersonIds && p.id !in personPreviewMap && p.portraitUri != null && p.portraitFaceIndex != null) {
+                    personPreviewMap[p.id] = FacePreviewRef(p.portraitUri, p.portraitFaceIndex, p.portraitBounds)
+                }
+            }
+        }
+
+        // 3. Batch-resolve remaining person cover_face_ids from people table
+        val unresolvedPersons = neededPersonIds.filter { it !in personPreviewMap }
+        val personCoverFaceId = HashMap<String, String>(unresolvedPersons.size * 2)
+        if (unresolvedPersons.isNotEmpty()) {
+            for (chunk in unresolvedPersons.chunked(200)) {
+                val ph = chunk.joinToString(",") { "?" }
+                val qArgs = Array(chunk.size + 1) { if (it == 0) engineId else chunk[it - 1] }
+                db.rawQuery(
+                    "SELECT person_id, cover_face_id FROM people WHERE engine_id = ? AND person_id IN ($ph) AND cover_face_id IS NOT NULL AND cover_face_id != ''",
+                    qArgs
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val pid = c.getString(0) ?: continue
+                        val fid = c.getString(1) ?: continue
+                        personCoverFaceId[pid] = fid
+                        neededFaceIds.add(fid)
+                    }
+                }
+            }
+        }
+
+        // 4. Batch-resolve all face_ids in chunked IN (...) queries
+        val facePreviewMap = HashMap<String, FacePreviewRef>(neededFaceIds.size * 2)
+        if (neededFaceIds.isNotEmpty()) {
+            for (chunk in neededFaceIds.chunked(200)) {
+                val ph = chunk.joinToString(",") { "?" }
+                val qArgs = Array(chunk.size + 1) { if (it == 0) engineId else chunk[it - 1] }
+                db.rawQuery(
+                    "SELECT face_id, media_uri, face_index, box_left, box_top, box_right, box_bottom FROM faces WHERE engine_id = ? AND face_id IN ($ph)",
+                    qArgs
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val fid = c.getString(0) ?: continue
+                        val bounds = RectF(c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6))
+                            .takeIf { it.width() > 0f && it.height() > 0f }
+                        facePreviewMap[fid] = FacePreviewRef(c.getString(1), c.getInt(2), bounds)
+                    }
+                }
+            }
+        }
+        for ((pid, fid) in personCoverFaceId) {
+            facePreviewMap[fid]?.let { personPreviewMap[pid] = it }
+        }
+
+        // 5. Single batched fallback for any still-unresolved persons (no per-row ORDER BY!)
+        val stillMissingPersons = neededPersonIds.filter { it !in personPreviewMap }
+        if (stillMissingPersons.isNotEmpty()) {
+            for (chunk in stillMissingPersons.chunked(200)) {
+                val ph = chunk.joinToString(",") { "?" }
+                val qArgs = Array(chunk.size + 1) { if (it == 0) engineId else chunk[it - 1] }
+                db.rawQuery(
+                    """
+                    SELECT cp.person_id, f.media_uri, f.face_index, f.box_left, f.box_top, f.box_right, f.box_bottom
+                    FROM cluster_person cp
+                    JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id AND fc.engine_id = cp.engine_id
+                    JOIN faces f ON fc.face_id = f.face_id AND f.engine_id = cp.engine_id
+                    WHERE cp.engine_id = ? AND cp.person_id IN ($ph)
+                    GROUP BY cp.person_id
+                    """.trimIndent(),
+                    qArgs
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val pid = c.getString(0) ?: continue
+                        if (pid in personPreviewMap) continue
+                        val bounds = RectF(c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6))
+                            .takeIf { it.width() > 0f && it.height() > 0f }
+                        personPreviewMap[pid] = FacePreviewRef(c.getString(1), c.getInt(2), bounds)
+                    }
+                }
+            }
+        }
+
+        // 6. Single batched fallback for any clusters not mapped to a resolved person
+        val clusterPreviewMap = HashMap<String, FacePreviewRef>(neededClusterIds.size * 2)
+        val missingClusters = neededClusterIds.filter { cid ->
+            val pid = clusterToPerson[cid]
+            val pRef = pid?.let { personPreviewMap[it] }
+            if (pRef != null) {
+                clusterPreviewMap[cid] = pRef
+                false
+            } else {
+                true
+            }
+        }
+        if (missingClusters.isNotEmpty()) {
+            for (chunk in missingClusters.chunked(200)) {
+                val ph = chunk.joinToString(",") { "?" }
+                val qArgs = Array(chunk.size + 1) { if (it == 0) engineId else chunk[it - 1] }
+                db.rawQuery(
+                    """
+                    SELECT fc.cluster_id, f.media_uri, f.face_index, f.box_left, f.box_top, f.box_right, f.box_bottom
+                    FROM face_clusters fc
+                    JOIN faces f ON fc.face_id = f.face_id AND f.engine_id = fc.engine_id
+                    WHERE fc.engine_id = ? AND fc.cluster_id IN ($ph)
+                    GROUP BY fc.cluster_id
+                    """.trimIndent(),
+                    qArgs
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val cid = c.getString(0) ?: continue
+                        if (cid in clusterPreviewMap) continue
+                        val bounds = RectF(c.getFloat(3), c.getFloat(4), c.getFloat(5), c.getFloat(6))
+                            .takeIf { it.width() > 0f && it.height() > 0f }
+                        clusterPreviewMap[cid] = FacePreviewRef(c.getString(1), c.getInt(2), bounds)
+                    }
+                }
+            }
+        }
+
+        fun lookupFace(faceId: String?): FacePreviewRef? {
+            if (faceId.isNullOrBlank()) return null
+            facePreviewMap[faceId]?.let { return it }
+            val splitIdx = faceId.lastIndexOf('#')
+            if (splitIdx > 0) {
+                val uri = faceId.substring(0, splitIdx)
+                val idx = faceId.substring(splitIdx + 1).toIntOrNull()
+                if (idx != null) return FacePreviewRef(uri, idx, null)
+            }
+            return null
+        }
+
+        val list = ArrayList<CorrectionEntry>(rows.size)
+        for (r in rows) {
+            val payload = r.payload
+            var primary: FacePreviewRef? = null
+            var secondary: FacePreviewRef? = null
+            var primaryPid: String? = null
+            var secondaryPid: String? = null
+            if (payload != null) {
+                when (r.actionType) {
+                    "rename" -> {
+                        val pid = payload.optString("personId").takeIf { it.isNotBlank() }
+                        primaryPid = pid
+                        primary = pid?.let { personPreviewMap[it] }
+                    }
+                    "merge" -> {
+                        val srcCover = if (payload.isNull("sourceCover")) null else payload.optString("sourceCover")
+                        val movedArr = payload.optJSONArray("movedClusters")
+                        val firstMovedCluster = if (movedArr != null && movedArr.length() > 0) movedArr.optString(0) else null
+                        val srcPid = payload.optString("sourcePersonId").takeIf { it.isNotBlank() }
+                        val dstPid = payload.optString("targetPersonId").takeIf { it.isNotBlank() }
+                        primaryPid = dstPid ?: srcPid
+                        secondaryPid = if (dstPid != null && srcPid != dstPid) srcPid else null
+                        val srcPreview = lookupFace(srcCover)
+                            ?: srcPid?.let { personPreviewMap[it] }
+                            ?: firstMovedCluster?.let { clusterPreviewMap[it] }
+                        val dstPreview = dstPid?.let { personPreviewMap[it] }
+                        if (srcPreview != null && dstPreview != null &&
+                            (srcPreview.mediaUri != dstPreview.mediaUri || srcPreview.faceIndex != dstPreview.faceIndex)
+                        ) {
+                            primary = srcPreview
+                            secondary = dstPreview
+                        } else {
+                            primary = dstPreview ?: srcPreview
+                        }
+                    }
+                    "remove_face" -> {
+                        val newPid = payload.optString("newPersonId").takeIf { it.isNotBlank() }
+                        val oldPid = payload.optString("oldPersonId").takeIf { it.isNotBlank() }
+                        primaryPid = newPid ?: oldPid
+                        secondaryPid = if (newPid != null && oldPid != newPid) oldPid else null
+                        primary = lookupFace(payload.optString("faceId"))
+                            ?: newPid?.let { personPreviewMap[it] }
+                    }
+                    "assign_face" -> {
+                        val newCluster = payload.optString("newCluster").takeIf { it.isNotBlank() }
+                        val targetPid = payload.optString("targetPersonId").takeIf { it.isNotBlank() }
+                            ?: newCluster?.let { clusterToPerson[it] }
+                        primaryPid = targetPid
+                        primary = lookupFace(payload.optString("faceId"))
+                        val targetPreview = targetPid?.let { personPreviewMap[it] }
+                            ?: newCluster?.let { clusterPreviewMap[it] }
+                        if (primary == null) {
+                            primary = targetPreview
+                        } else if (targetPreview != null &&
+                            (targetPreview.mediaUri != primary.mediaUri || targetPreview.faceIndex != primary.faceIndex)
+                        ) {
+                            secondary = targetPreview
+                        }
+                    }
+                }
+            }
+            list.add(
+                CorrectionEntry(
+                    id = r.id,
+                    actionType = r.actionType,
+                    description = r.description,
+                    createdAt = r.createdAt,
+                    engineId = engineId,
+                    previewMediaUri = primary?.mediaUri,
+                    previewFaceIndex = primary?.faceIndex,
+                    previewBounds = primary?.bounds,
+                    secondaryPreviewMediaUri = secondary?.mediaUri,
+                    secondaryPreviewFaceIndex = secondary?.faceIndex,
+                    secondaryPreviewBounds = secondary?.bounds,
+                    primaryPersonId = primaryPid,
+                    secondaryPersonId = secondaryPid
+                )
+            )
+        }
+
+        if (limit == Int.MAX_VALUE && FaceStoreEvents.currentVersion() == currentVersion) {
+            cache.recentCorrectionsCacheByEngine[engineId] = currentVersion to list
         }
         return list
     }

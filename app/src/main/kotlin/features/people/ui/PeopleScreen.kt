@@ -196,6 +196,11 @@ internal enum class PeopleSortMode(val label: String) {
     RECENT("Recent")
 }
 
+internal enum class PeopleMergeSortMode(val label: String) {
+    BEST_MATCH("Best match"),
+    MOST_PHOTOS("Most photos")
+}
+
 internal enum class PersonDateFilter(val label: String) {
     ANY("Any date"),
     LAST_7("7 days"),
@@ -274,7 +279,9 @@ fun PeopleScreen(
     var isLoadingMergeSuggestions by remember(restoreVersion, activeEngineId) {
         mutableStateOf(store.getCachedMergeSuggestions(activeEngineId) == null)
     }
-    var recentCorrections by remember(restoreVersion, activeEngineId) { mutableStateOf<List<CorrectionEntry>>(emptyList()) }
+    var recentCorrections by remember(restoreVersion, activeEngineId) {
+        mutableStateOf(store.getCachedRecentCorrections(activeEngineId).orEmpty())
+    }
     val hasUndoHistory = recentCorrections.isNotEmpty()
     var queryMatchedPersonIds by remember { mutableStateOf<Set<String>?>(null) }
 
@@ -285,6 +292,10 @@ fun PeopleScreen(
     var personMediaUris by remember(selectedPersonId, storeVersion, restoreVersion) {
         val cached = selectedPersonId?.let { store.getCachedFacesForPerson(it) }.orEmpty()
         mutableStateOf<Set<String>>(cached.mapTo(LinkedHashSet()) { it.mediaUri })
+    }
+    var isLoadingPersonFaces by remember(selectedPersonId, storeVersion, restoreVersion) {
+        val needsLoad = selectedPersonId != null && store.getCachedFacesForPerson(selectedPersonId!!) == null
+        mutableStateOf(needsLoad)
     }
     var personRelations by remember(selectedPersonId) { mutableStateOf<List<PersonRelation>>(emptyList()) }
     var personFacts by remember(selectedPersonId) { mutableStateOf<List<PersonFact>>(emptyList()) }
@@ -466,14 +477,24 @@ fun PeopleScreen(
         if (visiblePeople != vis) {
             visiblePeople = vis
         }
-        // Stage 2: lightweight hidden people + recent corrections (fast indexed queries)
+        // Stage 2: lightweight hidden people + uncapped recent corrections (batched indexed queries)
         val (hid, history) = withContext(Dispatchers.IO) {
             val h = runCatching { store.loadHiddenPeople(activeEngineId) }.getOrDefault(emptyList())
-            val rec = runCatching { store.getRecentCorrections(activeEngineId, limit = 25) }.getOrDefault(emptyList())
+            val rec = runCatching { store.getRecentCorrections(activeEngineId) }.getOrDefault(emptyList())
             h to rec
         }
         hiddenPeople = hid
         recentCorrections = history
+    }
+
+    // Background-prewarm face lists for the top 16 visible people so tapping any opens in 0ms
+    LaunchedEffect(visiblePeople, activeEngineId, isVisible, selectedPersonId) {
+        if (!isVisible || selectedPersonId != null || visiblePeople.isEmpty()) return@LaunchedEffect
+        delay(180L)
+        val topIds = visiblePeople.take(16).map { it.id }
+        withContext(Dispatchers.IO) {
+            runCatching { store.prewarmFacesForPeople(topIds) }
+        }
     }
 
     // Cooperatively warm visible people avatars in the background (uncapped, scroll-idle-aware, cancellable)
@@ -511,13 +532,18 @@ fun PeopleScreen(
                 isLoadingPersonReviewSuggestions = false
             }
         }
-        if (!mergeReady || !reviewReady) {
-            withContext(Dispatchers.Default) {
-                runCatching { store.precomputeAllSuggestions(activeEngineId) }
+        if (!mergeReady) {
+            val computedMerge = withContext(Dispatchers.Default) {
+                runCatching { store.findMergeSuggestions(activeEngineId) }.getOrNull()
             }
-            store.getCachedMergeSuggestions(activeEngineId)?.let { warmed ->
-                mergeSuggestions = warmed
+            if (computedMerge != null) {
+                mergeSuggestions = computedMerge
                 isLoadingMergeSuggestions = false
+            }
+        }
+        if (!reviewReady) {
+            withContext(Dispatchers.Default) {
+                runCatching { store.precomputeReviewSuggestionsOnly(activeEngineId) }
             }
             selectedPersonId?.let { pid ->
                 store.getCachedReviewSuggestionsForPerson(pid, activeEngineId)?.let { warmed ->
@@ -606,6 +632,7 @@ fun PeopleScreen(
         if (pid == null) {
             personFaces = emptyList()
             personMediaUris = emptySet()
+            isLoadingPersonFaces = false
             personRelations = emptyList()
             personFacts = emptyList()
             personCoAppearances = emptyList()
@@ -616,14 +643,25 @@ fun PeopleScreen(
             // Stage 1: only query faces if not already served synchronously from cache
             val cachedFaces = store.getCachedFacesForPerson(pid)
             if (cachedFaces == null) {
-                val (faces, uris) = withContext(Dispatchers.IO) {
-                    val loaded = runCatching { store.facesForPerson(pid) }.getOrDefault(emptyList())
-                    val uriSet = if (loaded.isNotEmpty()) loaded.mapTo(LinkedHashSet()) { it.mediaUri }
-                        else runCatching { store.mediaUrisForPerson(pid) }.getOrDefault(emptySet())
-                    loaded to uriSet
+                isLoadingPersonFaces = true
+                try {
+                    val (faces, uris) = withContext(Dispatchers.IO) {
+                        val loaded = runCatching { store.facesForPerson(pid) }.getOrDefault(emptyList())
+                        val uriSet = if (loaded.isNotEmpty()) loaded.mapTo(LinkedHashSet()) { it.mediaUri }
+                            else runCatching { store.mediaUrisForPerson(pid) }.getOrDefault(emptySet())
+                        loaded to uriSet
+                    }
+                    if (selectedPersonId == pid) {
+                        personFaces = faces
+                        personMediaUris = uris
+                    }
+                } finally {
+                    if (selectedPersonId == pid) {
+                        isLoadingPersonFaces = false
+                    }
                 }
-                personFaces = faces
-                personMediaUris = uris
+            } else {
+                isLoadingPersonFaces = false
             }
             // Stage 2: lightweight relations/facts + deferred solo/group split (never blocks first frame)
             val (rels, facts) = withContext(Dispatchers.IO) {
@@ -710,6 +748,7 @@ fun PeopleScreen(
                     person = currentSelectedPerson,
                     faces = personFaces,
                     mediaUris = personMediaUris,
+                    isLoadingFaces = isLoadingPersonFaces,
                     relations = personRelations,
                     facts = personFacts,
                     coAppearances = personCoAppearances,
@@ -868,6 +907,32 @@ fun PeopleScreen(
                     mergeSuggestions = mergeSuggestions,
                     isLoadingMergeSuggestions = isLoadingMergeSuggestions,
                     recentCorrections = recentCorrections,
+                    onOpenCorrection = { entry ->
+                        val targetId = listOfNotNull(entry.primaryPersonId, entry.secondaryPersonId)
+                            .firstOrNull { id -> allPeople.any { it.id == id } }
+                        if (targetId != null) {
+                            selectedPersonId = targetId
+                        } else {
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar("Person is no longer in library (merged or removed)")
+                            }
+                        }
+                    },
+                    onRefreshMergeSuggestions = {
+                        scope.launch {
+                            isLoadingMergeSuggestions = true
+                            try {
+                                val refreshed = withContext(Dispatchers.Default) {
+                                    store.invalidateMergeSuggestions(activeEngineId)
+                                    store.findMergeSuggestions(activeEngineId)
+                                }
+                                mergeSuggestions = refreshed
+                            } finally {
+                                isLoadingMergeSuggestions = false
+                            }
+                        }
+                    },
                     onUndoCorrection = { entry ->
                         scope.launch {
                             val undone = withContext(Dispatchers.IO) { store.undoCorrection(entry.id, activeEngineId) }
@@ -1081,6 +1146,8 @@ private fun PeopleGridView(
     mergeSuggestions: List<MergeSuggestion>,
     isLoadingMergeSuggestions: Boolean,
     recentCorrections: List<CorrectionEntry>,
+    onOpenCorrection: (CorrectionEntry) -> Unit,
+    onRefreshMergeSuggestions: () -> Unit,
     onUndoCorrection: (CorrectionEntry) -> Unit,
     onAcceptMerge: (MergeSuggestion) -> Unit,
     onDismissSuggestion: (MergeSuggestion) -> Unit,
@@ -1101,6 +1168,7 @@ private fun PeopleGridView(
 
     var selectedCategory by remember { mutableStateOf("all") }
     var sortMode by remember { mutableStateOf(PeopleSortMode.COUNT) }
+    var mergeSortMode by remember { mutableStateOf(PeopleMergeSortMode.BEST_MATCH) }
     var peopleGridColumns by remember { mutableIntStateOf(3) }
     var showViewOptionsSheet by remember { mutableStateOf(false) }
     var selectedPersonIds by remember(activeTab) { mutableStateOf<Set<String>>(emptySet()) }
@@ -1343,7 +1411,7 @@ private fun PeopleGridView(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.CompareArrows,
+                                imageVector = PeopleMergeIcon,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(38.dp)
@@ -1357,8 +1425,14 @@ private fun PeopleGridView(
                         }
                     }
                 } else {
-                    val safeMergeSuggestions = remember(mergeSuggestions) {
-                        mergeSuggestions.distinctBy { "${it.target.id}_${it.source.id}" }
+                    val safeMergeSuggestions = remember(mergeSuggestions, mergeSortMode) {
+                        val deduped = mergeSuggestions.distinctBy { "${it.target.id}_${it.source.id}" }
+                        when (mergeSortMode) {
+                            PeopleMergeSortMode.BEST_MATCH -> deduped.sortedBy { it.distance }
+                            PeopleMergeSortMode.MOST_PHOTOS -> deduped.sortedByDescending {
+                                it.target.faceCount + it.source.faceCount
+                            }
+                        }
                     }
                     var selectedMergeKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
                     val isMergeSelectionMode = selectedMergeKeys.isNotEmpty()
@@ -1383,36 +1457,33 @@ private fun PeopleGridView(
                             ) { s ->
                                 val mergeKey = "${s.target.id}_${s.source.id}"
                                 val isMergeSelected = mergeKey in selectedMergeKeys
+                                val toggleMergeSelection = {
+                                    selectedMergeKeys = if (isMergeSelected) {
+                                        selectedMergeKeys - mergeKey
+                                    } else {
+                                        selectedMergeKeys + mergeKey
+                                    }
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = if (isMergeSelected) {
-                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                        MaterialTheme.colorScheme.secondaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainerLow
                                     },
                                     border = if (isMergeSelected) {
-                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface)
-                                    } else null,
+                                        BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                                    } else {
+                                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
                                         .combinedClickable(
                                             onClick = {
-                                                if (isMergeSelectionMode) {
-                                                    selectedMergeKeys = if (isMergeSelected) {
-                                                        selectedMergeKeys - mergeKey
-                                                    } else {
-                                                        selectedMergeKeys + mergeKey
-                                                    }
-                                                }
+                                                if (isMergeSelectionMode) toggleMergeSelection()
                                             },
-                                            onLongClick = {
-                                                selectedMergeKeys = if (isMergeSelected) {
-                                                    selectedMergeKeys - mergeKey
-                                                } else {
-                                                    selectedMergeKeys + mergeKey
-                                                }
-                                            }
+                                            onLongClick = toggleMergeSelection
                                         )
                                 ) {
                                     Column(
@@ -1423,27 +1494,48 @@ private fun PeopleGridView(
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceEvenly,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
+                                                    .weight(1f)
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { onOpenPerson(s.target) }
-                                                    .padding(4.dp)
+                                                    .clickable {
+                                                        if (isMergeSelectionMode) toggleMergeSelection()
+                                                        else onOpenPerson(s.target)
+                                                    }
+                                                    .padding(vertical = 4.dp, horizontal = 4.dp)
                                             ) {
                                                 SuggestionAvatar(s.target)
                                             }
-                                            Icon(
-                                                imageVector = Icons.Outlined.CompareArrows,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                modifier = Modifier.padding(horizontal = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = PeopleMergeIcon,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Text(
+                                                    text = "${((1f - s.distance) * 100f).roundToInt().coerceIn(1, 99)}%",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                             Box(
+                                                contentAlignment = Alignment.Center,
                                                 modifier = Modifier
+                                                    .weight(1f)
                                                     .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { onOpenPerson(s.source) }
-                                                    .padding(4.dp)
+                                                    .clickable {
+                                                        if (isMergeSelectionMode) toggleMergeSelection()
+                                                        else onOpenPerson(s.source)
+                                                    }
+                                                    .padding(vertical = 4.dp, horizontal = 4.dp)
                                             ) {
                                                 SuggestionAvatar(s.source)
                                             }
@@ -1452,18 +1544,49 @@ private fun PeopleGridView(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            PeopleMinimalPill(
-                                                label = "Merge",
-                                                selected = true,
-                                                onClick = { onAcceptMerge(s) },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            PeopleMinimalPill(
-                                                label = "Different",
-                                                selected = false,
-                                                onClick = { onDismissSuggestion(s) },
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                            Surface(
+                                                onClick = {
+                                                    if (isMergeSelectionMode) toggleMergeSelection()
+                                                    else onAcceptMerge(s)
+                                                },
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.inverseSurface,
+                                                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(38.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "Merge",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                onClick = {
+                                                    if (isMergeSelectionMode) toggleMergeSelection()
+                                                    else onDismissSuggestion(s)
+                                                },
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(38.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "Different",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1489,7 +1612,7 @@ private fun PeopleGridView(
                                 actions = listOf(
                                     CatalogueSelectionAction(
                                         label = "Merge",
-                                        icon = Icons.Outlined.CompareArrows,
+                                        icon = PeopleMergeIcon,
                                         onClick = {
                                             val targets = safeMergeSuggestions.filter { "${it.target.id}_${it.source.id}" in selectedMergeKeys }
                                             selectedMergeKeys = emptySet()
@@ -1562,8 +1685,10 @@ private fun PeopleGridView(
                         items(recentCorrections, key = { it.id }) { entry ->
                             val isLatest = entry.id == recentCorrections.firstOrNull()?.id
                             Surface(
+                                onClick = { onOpenCorrection(entry) },
                                 shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
                                 Row(
                                     modifier = Modifier
@@ -1882,7 +2007,7 @@ private fun PeopleGridView(
                     ),
                     PeopleSelectionAction(
                         label = "Merge",
-                        icon = Icons.Outlined.CompareArrows,
+                        icon = PeopleMergeIcon,
                         testTag = "people_selection_merge",
                         onClick = {
                             val targets = selectedPeople
@@ -1922,14 +2047,21 @@ private fun PeopleGridView(
 
     if (showViewOptionsSheet) {
         PeopleViewOptionsBottomSheet(
+            activeTab = activeTab,
             gridColumns = peopleGridColumns,
             sortMode = sortMode,
+            mergeSortMode = mergeSortMode,
             selectedCategory = selectedCategory,
             hasPets = hasPets,
             hiddenCount = hiddenCount,
             historyCount = recentCorrections.size,
             onGridColumnsChange = { peopleGridColumns = it },
             onSortModeChange = { sortMode = it },
+            onMergeSortModeChange = { mergeSortMode = it },
+            onRefreshMergeSuggestions = {
+                showViewOptionsSheet = false
+                onRefreshMergeSuggestions()
+            },
             onCategoryChange = { selectedCategory = it },
             onOpenHidden = {
                 showViewOptionsSheet = false
@@ -1954,6 +2086,7 @@ private fun PersonDetailView(
     person: PersonSummary,
     faces: List<StoredFace>,
     mediaUris: Set<String>,
+    isLoadingFaces: Boolean = false,
     relations: List<PersonRelation>,
     facts: List<PersonFact>,
     coAppearances: List<CoAppearanceSummary>,
@@ -2224,10 +2357,15 @@ private fun PersonDetailView(
                         val sp = person.petSpecies.replaceFirstChar { it.uppercase() }
                         if (sp.isNotBlank()) "$sp · " else "Pet · "
                     } else ""
+                    val displayCount = if (isLoadingFaces && orderedMedia.isEmpty()) {
+                        person.faceCount
+                    } else {
+                        orderedMedia.size
+                    }
                     val subtitleText = when (detailTab) {
-                        PersonDetailTab.FACES -> "$petBadge${orderedMedia.size} faces"
+                        PersonDetailTab.FACES -> "$petBadge$displayCount faces"
                         PersonDetailTab.REVIEW -> "$petBadge${reviewSuggestions.size} to review"
-                        PersonDetailTab.PHOTOS -> "$petBadge${orderedMedia.size} photos"
+                        PersonDetailTab.PHOTOS -> "$petBadge$displayCount photos"
                     }
                     Text(
                         text = subtitleText,
@@ -2589,6 +2727,18 @@ private fun PersonDetailView(
                             thumbColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            } else if (orderedItems.isEmpty() && isLoadingFaces) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomClearance),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(30.dp)
+                    )
                 }
             } else if (orderedItems.isEmpty()) {
                 Box(

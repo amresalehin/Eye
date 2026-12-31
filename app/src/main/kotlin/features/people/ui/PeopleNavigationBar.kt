@@ -82,7 +82,7 @@ import java.util.Locale
 
 internal enum class PeopleTab(val label: String, val icon: ImageVector) {
     HOME("People", Icons.Outlined.Face),
-    MERGE("Merge", Icons.Outlined.CompareArrows),
+    MERGE("Merge", PeopleMergeIcon),
     HIDDEN("Hidden", Icons.Outlined.VisibilityOff),
     HISTORY("History", Icons.Outlined.History)
 }

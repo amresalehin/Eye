@@ -402,16 +402,29 @@ internal class FaceIngestionDao(
         return set
     }
 
+    fun getCachedMediaIndexedInfo(
+        mediaUri: String,
+        engineId: String = YoloFaceConstants.ENGINE_ID
+    ): Pair<Boolean, FaceClusterStore.MediaIndexedInfo?> {
+        val v = FaceStoreEvents.currentVersion()
+        val entry = cache.mediaIndexedInfoCache["$engineId|$mediaUri"]
+        return if (entry != null && entry.first == v) true to entry.second else false to null
+    }
+
     fun getMediaIndexedInfo(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): FaceClusterStore.MediaIndexedInfo? {
+        val v = FaceStoreEvents.currentVersion()
+        val key = "$engineId|$mediaUri"
+        cache.mediaIndexedInfoCache[key]?.let { if (it.first == v) return it.second }
+        var result: FaceClusterStore.MediaIndexedInfo? = null
         readableDb().rawQuery(
             "SELECT media_uri, status, face_count, error_message, indexed_at FROM indexed_media WHERE media_uri = ? AND engine_id = ?",
             arrayOf(mediaUri, engineId)
         ).use { c ->
             if (c.moveToFirst()) {
-                return FaceClusterStore.MediaIndexedInfo(
+                result = FaceClusterStore.MediaIndexedInfo(
                     mediaUri = c.getString(0),
                     engineId = engineId,
                     status = c.getString(1),
@@ -421,7 +434,11 @@ internal class FaceIngestionDao(
                 )
             }
         }
-        return null
+        if (FaceStoreEvents.currentVersion() == v) {
+            cache.trimMediaCachesIfNeeded()
+            cache.mediaIndexedInfoCache[key] = v to result
+        }
+        return result
     }
 
     fun getEngineIndexingSnapshot(
@@ -485,11 +502,33 @@ internal class FaceIngestionDao(
     fun summaries(engineId: String = YoloFaceConstants.ENGINE_ID): List<FaceClusterSummary> =
         queryDao.loadVisiblePeopleCached(engineId).map { FaceClusterSummary(it.id, it.displayName, it.faceCount, it.sampleUri) }
 
+    fun getCachedGroupingRequired(engineId: String = YoloFaceConstants.ENGINE_ID): Boolean? {
+        val v = FaceStoreEvents.currentVersion()
+        val entry = cache.groupingRequiredCacheByEngine[engineId]
+        return if (entry != null && entry.first == v) entry.second else null
+    }
+
     fun isGroupingRequired(
         engineId: String = YoloFaceConstants.ENGINE_ID,
         @Suppress("UNUSED_PARAMETER") modelVersion: String = YoloFaceConstants.MODEL_VERSION,
         @Suppress("UNUSED_PARAMETER") strategyVersion: String = FaceClustering.STRATEGY_VERSION
-    ): Boolean = unassignedFaceCount(engineId) > 0 || getFaceMeta(readableDb(), metaKey(engineId, FACE_KEY_GROUPING_DIRTY)) == "1"
+    ): Boolean {
+        val v = FaceStoreEvents.currentVersion()
+        cache.groupingRequiredCacheByEngine[engineId]?.let { if (it.first == v) return it.second }
+        val db = readableDb()
+        val required = if (getFaceMeta(db, metaKey(engineId, FACE_KEY_GROUPING_DIRTY)) == "1") {
+            true
+        } else {
+            db.rawQuery(
+                "SELECT 1 FROM faces f LEFT JOIN face_clusters fc ON f.face_id = fc.face_id WHERE f.engine_id = ? AND fc.face_id IS NULL LIMIT 1",
+                arrayOf(engineId)
+            ).use { it.moveToFirst() }
+        }
+        if (FaceStoreEvents.currentVersion() == v) {
+            cache.groupingRequiredCacheByEngine[engineId] = v to required
+        }
+        return required
+    }
 
     fun groupingFailure(
         engineId: String = YoloFaceConstants.ENGINE_ID,
@@ -503,6 +542,7 @@ internal class FaceIngestionDao(
         @Suppress("UNUSED_PARAMETER") strategyVersion: String = FaceClustering.STRATEGY_VERSION
     ) {
         setFaceMeta(writableDb(), metaKey(engineId, FACE_KEY_GROUPING_DIRTY), "1")
+        cache.groupingRequiredCacheByEngine.remove(engineId)
         setFaceMeta(writableDb(), metaKey(engineId, FACE_KEY_GROUPING_ERROR), "")
     }
 
@@ -514,6 +554,7 @@ internal class FaceIngestionDao(
         @Suppress("UNUSED_PARAMETER") faceCount: Int = 0
     ) {
         setFaceMeta(writableDb(), metaKey(engineId, FACE_KEY_GROUPING_DIRTY), "0")
+        cache.groupingRequiredCacheByEngine.remove(engineId)
         setFaceMeta(writableDb(), metaKey(engineId, FACE_KEY_GROUPING_ERROR), "")
     }
 

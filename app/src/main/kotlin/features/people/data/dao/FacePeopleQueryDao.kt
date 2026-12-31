@@ -426,18 +426,17 @@ internal class FacePeopleQueryDao(
     fun facesForPerson(personId: String): List<StoredFace> {
         cache.personFacesCache[personId]?.let { return it }
         val sql = """
-            SELECT f.media_uri, f.face_index, fc.cluster_id, f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways, f.engine_id
-            FROM faces f
-            JOIN face_clusters fc ON f.face_id = fc.face_id
-            JOIN cluster_person cp ON fc.cluster_id = cp.cluster_id
+            SELECT f.media_uri, f.face_index, fc.cluster_id, f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways, f.engine_id, f.creation_time
+            FROM cluster_person cp
+            CROSS JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id
+            CROSS JOIN faces f ON fc.face_id = f.face_id
             WHERE cp.person_id = ?
-            ORDER BY f.creation_time DESC
         """.trimIndent()
-        val list = ArrayList<StoredFace>()
+        val rows = ArrayList<Pair<Long, StoredFace>>()
         readableDb().rawQuery(sql, arrayOf(personId)).use { c ->
             while (c.moveToNext()) {
-                list.add(
-                    StoredFace(
+                rows.add(
+                    c.getLong(11) to StoredFace(
                         mediaUri = c.getString(0),
                         faceIndex = c.getInt(1),
                         clusterId = c.getString(2),
@@ -455,8 +454,56 @@ internal class FacePeopleQueryDao(
                 )
             }
         }
+        rows.sortByDescending { it.first }
+        val list = rows.map { it.second }
         cache.personFacesCache[personId] = list
         return list
+    }
+
+    fun prewarmFacesForPeople(personIds: List<String>) {
+        val missing = personIds.filter { it.isNotBlank() && !cache.personFacesCache.containsKey(it) }
+        if (missing.isEmpty()) return
+        val db = readableDb()
+        for (chunk in missing.chunked(24)) {
+            val ph = chunk.joinToString(",") { "?" }
+            val sql = """
+                SELECT cp.person_id, f.media_uri, f.face_index, fc.cluster_id, f.box_left, f.box_top, f.box_right, f.box_bottom, f.score, f.blur, f.is_sideways, f.engine_id, f.creation_time
+                FROM cluster_person cp
+                CROSS JOIN face_clusters fc ON cp.cluster_id = fc.cluster_id
+                CROSS JOIN faces f ON fc.face_id = f.face_id
+                WHERE cp.person_id IN ($ph)
+            """.trimIndent()
+            val grouped = HashMap<String, ArrayList<Pair<Long, StoredFace>>>(chunk.size * 2)
+            for (pid in chunk) grouped[pid] = ArrayList()
+            db.rawQuery(sql, chunk.toTypedArray()).use { c ->
+                while (c.moveToNext()) {
+                    val pid = c.getString(0) ?: continue
+                    grouped[pid]?.add(
+                        c.getLong(12) to StoredFace(
+                            mediaUri = c.getString(1),
+                            faceIndex = c.getInt(2),
+                            clusterId = c.getString(3),
+                            embedding = FloatArray(0),
+                            personId = pid,
+                            boxLeft = c.getFloat(4),
+                            boxTop = c.getFloat(5),
+                            boxRight = c.getFloat(6),
+                            boxBottom = c.getFloat(7),
+                            confidence = c.getFloat(8),
+                            blurValue = c.getFloat(9),
+                            isSideways = c.getInt(10) != 0,
+                            engineId = c.getString(11)
+                        )
+                    )
+                }
+            }
+            for ((pid, rows) in grouped) {
+                if (!cache.personFacesCache.containsKey(pid)) {
+                    rows.sortByDescending { it.first }
+                    cache.personFacesCache[pid] = rows.map { it.second }
+                }
+            }
+        }
     }
 
     fun mediaUrisForPerson(personId: String): Set<String> {
@@ -481,10 +528,22 @@ internal class FacePeopleQueryDao(
         return out
     }
 
+    fun getCachedFacesForMedia(
+        mediaUri: String,
+        engineId: String = YoloFaceConstants.ENGINE_ID
+    ): List<DetectedMediaFace>? {
+        val v = FaceStoreEvents.currentVersion()
+        val entry = cache.mediaFacesCache["$engineId|$mediaUri"]
+        return if (entry != null && entry.first == v) entry.second else null
+    }
+
     fun facesForMedia(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
     ): List<DetectedMediaFace> {
+        val v = FaceStoreEvents.currentVersion()
+        val key = "$engineId|$mediaUri"
+        cache.mediaFacesCache[key]?.let { if (it.first == v) return it.second }
         val sql = """
             SELECT f.media_uri, f.face_index, COALESCE(fc.cluster_id, ''), COALESCE(p.display_name, ''), p.person_id,
                    f.box_left, f.box_top, f.box_right, f.box_bottom
@@ -515,6 +574,10 @@ internal class FacePeopleQueryDao(
                     )
                 )
             }
+        }
+        if (FaceStoreEvents.currentVersion() == v) {
+            cache.trimMediaCachesIfNeeded()
+            cache.mediaFacesCache[key] = v to out
         }
         return out
     }

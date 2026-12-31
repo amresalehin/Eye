@@ -123,9 +123,79 @@ fun FileViewerScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val entry = request.entry
-    val isRclonePreviewCache = remember(entry.path) { RcloneEngine.isPreviewCachePath(context, entry.path) || TelegramDriveFileUtils.isPreviewCachePath(context, entry.path) }
+    var resolvedEntry by remember(request) { mutableStateOf(request.entry) }
     var activeMode by remember(request) { mutableStateOf(request.mode) }
+
+    val isPendingTelegram = remember(resolvedEntry.path) {
+        com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.isPendingPath(resolvedEntry.path)
+    }
+    if (isPendingTelegram) {
+        val pendingSession = remember(resolvedEntry.path) {
+            com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.get(resolvedEntry.path)
+        }
+        if (pendingSession == null) {
+            LaunchedEffect(resolvedEntry.path) { onBack() }
+            return
+        }
+        val pendingState by pendingSession.state.collectAsState()
+        LaunchedEffect(pendingState) {
+            val ready = pendingState as? com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.PendingState.Ready
+                ?: return@LaunchedEffect
+            com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.remove(pendingSession.pendingPath)
+            val localEntry = FileExplorerEngine.toFileEntry(ready.localFile)
+            val strategy = FileExplorerHardening.resolveOpenStrategy(localEntry)
+            when (strategy) {
+                FileOpenStrategy.PDF_VIEWER, FileOpenStrategy.DOCUMENT_VIEWER -> {
+                    resolvedEntry = localEntry
+                    activeMode = FileViewerMode.DOCUMENT
+                }
+                FileOpenStrategy.AUDIO_PLAYER -> {
+                    resolvedEntry = localEntry
+                    activeMode = FileViewerMode.AUDIO
+                }
+                FileOpenStrategy.ZIP_BROWSER -> {
+                    resolvedEntry = localEntry
+                    activeMode = FileViewerMode.ZIP
+                }
+                FileOpenStrategy.APK_INSPECTOR -> {
+                    resolvedEntry = localEntry
+                    activeMode = FileViewerMode.APK
+                }
+                FileOpenStrategy.TEXT_EDITOR -> {
+                    resolvedEntry = localEntry
+                    activeMode = FileViewerMode.TEXT
+                }
+                FileOpenStrategy.HEX_OR_EXTERNAL -> {
+                    if (FileExplorerEngine.openWithSystemApp(context, localEntry)) {
+                        onBack()
+                    } else {
+                        resolvedEntry = localEntry
+                        activeMode = FileViewerMode.HEX
+                    }
+                }
+                FileOpenStrategy.GALLERY_VIEWER -> {
+                    if (FileExplorerEngine.openWithSystemApp(context, localEntry)) {
+                        onBack()
+                    } else {
+                        resolvedEntry = localEntry
+                        activeMode = FileViewerMode.HEX
+                    }
+                }
+            }
+        }
+        TelegramPendingFileLoadingView(
+            session = pendingSession,
+            state = pendingState,
+            onBack = {
+                pendingSession.onCancel()
+                onBack()
+            }
+        )
+        return
+    }
+
+    val entry = resolvedEntry
+    val isRclonePreviewCache = remember(entry.path) { RcloneEngine.isPreviewCachePath(context, entry.path) || TelegramDriveFileUtils.isPreviewCachePath(context, entry.path) }
 
     val openExternal: () -> Unit = {
         if (!FileExplorerEngine.openWithSystemApp(context, entry)) {
@@ -2186,6 +2256,155 @@ private fun TextEditorContent(
                                     bottom = contentPadding.calculateBottomPadding()
                                 )
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun TelegramPendingFileLoadingView(
+    session: com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.PendingSession,
+    state: com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.PendingState,
+    onBack: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    onClick = onBack
+                ) {
+                    Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Text(
+                    text = session.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 28.dp)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when (state) {
+                        is com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.PendingState.Downloading -> {
+                            Icon(
+                                imageVector = Icons.Filled.InsertDriveFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(34.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = session.displayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = state.statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (state.progress > 0f) {
+                                LinearProgressIndicator(
+                                    progress = { state.progress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                )
+                                val pct = (state.progress * 100f).toInt().coerceIn(0, 100)
+                                val sizeLabel = if (state.totalBytes > 0L) {
+                                    "${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes)} · $pct%"
+                                } else {
+                                    "$pct%"
+                                }
+                                Text(
+                                    text = sizeLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                )
+                                if (session.sizeBytes > 0L) {
+                                    Text(
+                                        text = formatBytes(session.sizeBytes),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        is com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.PendingState.Error -> {
+                            Icon(
+                                imageVector = Icons.Filled.ErrorOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(34.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(onClick = onBack) {
+                                    Text("Back")
+                                }
+                                Button(onClick = session.onRetry) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                        is com.amresalehin.emre.files.telegram.TelegramPendingFileBridge.PendingState.Ready -> {
+                            CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                        }
                     }
                 }
             }

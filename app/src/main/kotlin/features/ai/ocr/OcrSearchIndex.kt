@@ -505,6 +505,28 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    fun readNonEmptyUris(): List<String> = rwLock.read {
+        val out = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT uri FROM ocr_search_documents WHERE LENGTH(TRIM(text)) > 0 ORDER BY uri ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+            }
+        }
+        out
+    }
+
+    fun readTextForUri(uri: String): String = rwLock.read {
+        readableDatabase.rawQuery(
+            "SELECT text FROM ocr_search_documents WHERE uri = ? LIMIT 1",
+            arrayOf(uri)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.trim().orEmpty() else ""
+        }
+    }
+
     fun indexedUris(): Set<String> = rwLock.read { indexedUris(readableDatabase) }
 
     private fun indexedUris(db: SQLiteDatabase): Set<String> {

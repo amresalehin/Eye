@@ -44,6 +44,8 @@ interface FaceClusterIngestionContract {
         engineId: String = YoloFaceConstants.ENGINE_ID
     ) : Int
     fun getIndexedMediaUris(engineId: String = YoloFaceConstants.ENGINE_ID) : Set<String>
+    fun getCachedMediaIndexedInfo(mediaUri: String, engineId: String = YoloFaceConstants.ENGINE_ID): Pair<Boolean, FaceClusterStore.MediaIndexedInfo?>
+    fun getCachedGroupingRequired(engineId: String = YoloFaceConstants.ENGINE_ID): Boolean?
     fun getMediaIndexedInfo(
         mediaUri: String,
         engineId: String = YoloFaceConstants.ENGINE_ID
@@ -131,6 +133,8 @@ internal class FaceClusterIngestionAdapter(
         uris: Collection<String>,
         engineId: String) : Int = ingestionDao.failedMediaCount(uris, engineId)
     override fun getIndexedMediaUris(engineId: String) : Set<String> = ingestionDao.getIndexedMediaUris(engineId)
+    override fun getCachedMediaIndexedInfo(mediaUri: String, engineId: String): Pair<Boolean, FaceClusterStore.MediaIndexedInfo?> = ingestionDao.getCachedMediaIndexedInfo(mediaUri, engineId)
+    override fun getCachedGroupingRequired(engineId: String): Boolean? = ingestionDao.getCachedGroupingRequired(engineId)
     override fun getMediaIndexedInfo(
         mediaUri: String,
         engineId: String) : FaceClusterStore.MediaIndexedInfo? = ingestionDao.getMediaIndexedInfo(mediaUri, engineId)

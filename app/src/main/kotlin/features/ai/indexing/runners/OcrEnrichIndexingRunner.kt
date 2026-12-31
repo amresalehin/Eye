@@ -31,15 +31,15 @@ internal class OcrEnrichIndexingRunner(
             throw IllegalStateException("No AI provider or local model configured for Fix OCR.")
         }
 
-        val rawTextMap = TesseractOcr.readRawOcrTextMapForEnrichment(appCtx)
+        val allEligibleUris = TesseractOcr.readRawOcrMediaUrisForEnrichment(appCtx)
         val alreadyEnriched = if (rescanAll) {
             emptySet()
         } else {
             TesseractOcr.enrichedMediaUris(appCtx)
         }
-        val targets = rawTextMap.entries.filter { (uri, _) -> rescanAll || uri !in alreadyEnriched }
+        val targets = allEligibleUris.filter { uri -> rescanAll || uri !in alreadyEnriched }
 
-        val totalEligible = rawTextMap.size
+        val totalEligible = allEligibleUris.size
         val totalTargets = targets.size
         val initialProcessed = if (rescanAll) 0 else (totalEligible - totalTargets).coerceAtLeast(0)
 
@@ -69,7 +69,7 @@ internal class OcrEnrichIndexingRunner(
             pendingSaves.clear()
         }
 
-        val firstLabel = targets.first().key.substringAfterLast('/').ifBlank { "Item" }
+        val firstLabel = targets.first().substringAfterLast('/').ifBlank { "Item" }
         runnerContext.updateState(
             task = TASK_OCR_ENRICH,
             running = true,
@@ -91,8 +91,12 @@ internal class OcrEnrichIndexingRunner(
         )
 
         try {
-            for ((index, entry) in targets.withIndex()) {
-                val (mediaUriStr, rawText) = entry
+            for ((index, mediaUriStr) in targets.withIndex()) {
+                val rawText = TesseractOcr.readRawOcrTextForMedia(appCtx, mediaUriStr)
+                if (rawText.isBlank()) {
+                    processed++
+                    continue
+                }
                 if (runnerContext.isPaused(TASK_OCR_ENRICH)) {
                     flushPendingSaves()
                 }

@@ -549,6 +549,10 @@ class TelegramDriveRepository(
         streamServer.onStreamFinished = {
             enforceStorageBudget(force = false)
         }
+        // Pre-bind loopback HTTP stream server eagerly on IO so first video/photo tap has 0ms socket startup
+        scope.launch {
+            runCatching { streamServer.ensureStarted() }
+        }
         scope.launch {
             TelegramDriveFileUtils.sweepOrphanTempFiles(context, activeTransferPaths(), accountId = accountId)
             TelegramDriveFileUtils.pruneDirectoryByLru(

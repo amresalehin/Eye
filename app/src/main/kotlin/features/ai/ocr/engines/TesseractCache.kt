@@ -276,8 +276,47 @@ internal object TesseractOcrCacheManager {
         return imported
     }
 
-    fun readRawOcrTextMapForEnrichment(context: Context): Map<String, String> =
-        runCatching { OcrResultStore.get(context).readRawOcrTextMapForEnrichment() }.getOrDefault(emptyMap())
+    fun countOcrEnrichmentProgress(context: Context): Pair<Int, Int> {
+        val (storeTotal, storeDone) = runCatching {
+            OcrResultStore.get(context).countEnrichmentProgress()
+        }.getOrDefault(0 to 0)
+        if (storeTotal > 0) return storeTotal to storeDone
+        // Fallback: if ocr_results has no raw rows yet but OcrSearchIndex holds indexed OCR text
+        // (e.g. restored or legacy index), report those URIs so Fix OCR can still process them.
+        val searchUris = runCatching { OcrSearchIndex.get(context).readNonEmptyUris() }.getOrDefault(emptyList())
+        if (searchUris.isEmpty()) return 0 to 0
+        val enriched = enrichedMediaUris(context)
+        return searchUris.size to searchUris.count { it in enriched }
+    }
+
+    fun readRawOcrMediaUrisForEnrichment(context: Context): List<String> {
+        val storeUris = runCatching {
+            OcrResultStore.get(context).readRawOcrMediaUrisForEnrichment()
+        }.getOrDefault(emptyList())
+        if (storeUris.isNotEmpty()) return storeUris
+        return runCatching { OcrSearchIndex.get(context).readNonEmptyUris() }.getOrDefault(emptyList())
+    }
+
+    fun readRawOcrTextForMedia(context: Context, mediaUri: String): String {
+        val fromStore = runCatching {
+            OcrResultStore.get(context).readRawOcrTextForMedia(mediaUri)
+        }.getOrDefault("")
+        if (fromStore.isNotBlank()) return fromStore
+        return runCatching { OcrSearchIndex.get(context).readTextForUri(mediaUri) }.getOrDefault("")
+    }
+
+    fun readRawOcrTextMapForEnrichment(context: Context): Map<String, String> {
+        val fromStore = runCatching { OcrResultStore.get(context).readRawOcrTextMapForEnrichment() }.getOrDefault(emptyMap())
+        if (fromStore.isNotEmpty()) return fromStore
+        val uris = runCatching { OcrSearchIndex.get(context).readNonEmptyUris() }.getOrDefault(emptyList())
+        if (uris.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, String>(uris.size)
+        for (uri in uris) {
+            val txt = runCatching { OcrSearchIndex.get(context).readTextForUri(uri) }.getOrDefault("")
+            if (txt.isNotBlank()) out[uri] = txt
+        }
+        return out
+    }
 
     fun enrichedMediaUris(context: Context): Set<String> =
         runCatching { OcrResultStore.get(context).enrichedMediaUris() }.getOrDefault(emptySet())

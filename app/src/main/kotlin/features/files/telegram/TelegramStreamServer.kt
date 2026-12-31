@@ -65,6 +65,14 @@ class TelegramStreamServer(
         val end = if (totalLength > offset) totalLength else Long.MAX_VALUE
         activeDownloadWindows[fileId] = ActiveDownloadWindow(offset, end, System.currentTimeMillis())
     }
+
+    fun getCompletedLocalPath(fileId: Int): String? {
+        if (fileId <= 0) return null
+        val fid = refreshedFileIds[fileId] ?: fileId
+        val cached = latestTdFiles[fid] ?: return null
+        if (!cached.local.isDownloadingCompleted) return null
+        return cached.local.path.takeIf { it.isNotEmpty() }
+    }
     sealed class StreamSource {
         abstract val totalSize: Long
         abstract val mimeType: String
@@ -294,12 +302,18 @@ class TelegramStreamServer(
                     return
                 }
 
-                val effectiveSource: StreamSource = if (source is StreamSource.TdlibSource &&
-                    (source.mimeType.startsWith("image/", ignoreCase = true) || resolveTotalLength(source) <= 0L)
-                ) {
-                    val localCompleted = downloadCompleteSync(source)
-                    if (localCompleted != null && localCompleted.exists() && localCompleted.length() > 0L) {
-                        StreamSource.LocalFileSource(localCompleted, source.mimeType, source.fileName)
+                val effectiveSource: StreamSource = if (source is StreamSource.TdlibSource) {
+                    val completedPath = getCompletedLocalPath(source.fileId)
+                    val completedLocal = completedPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                    if (completedLocal != null) {
+                        StreamSource.LocalFileSource(completedLocal, source.mimeType, source.fileName)
+                    } else if (source.mimeType.startsWith("image/", ignoreCase = true) || resolveTotalLength(source) <= 0L) {
+                        val localCompleted = downloadCompleteSync(source)
+                        if (localCompleted != null && localCompleted.exists() && localCompleted.length() > 0L) {
+                            StreamSource.LocalFileSource(localCompleted, source.mimeType, source.fileName)
+                        } else {
+                            source
+                        }
                     } else {
                         source
                     }
@@ -702,14 +716,17 @@ class TelegramStreamServer(
     }
 
     private fun waitForAvailableBytes(fileId: Int, position: Long, totalLength: Long): Pair<TdApi.File, Long>? {
-        val deadline = System.currentTimeMillis() + CHUNK_WAIT_TIMEOUT_MS
-        var lastGetFileMs = 0L
+        val startMs = System.currentTimeMillis()
+        val deadline = startMs + CHUNK_WAIT_TIMEOUT_MS
+        // Skip the blocking GetFile round-trip on iteration 0 when we already have a live TDLib file entry
+        val initialCached = latestTdFiles[fileId]
+        var lastGetFileMs = if (initialCached != null && initialCached.local.path.isNotEmpty()) startMs else 0L
         var lastPrefixQueryMs = 0L
         while (running.get() && System.currentTimeMillis() < deadline) {
             if (failedFileIds.containsKey(fileId)) return null
             val now = System.currentTimeMillis()
             val cached = latestTdFiles[fileId]
-            val tdFile = if (cached != null && now - lastGetFileMs < 400L) {
+            val tdFile = if (cached != null && cached.local.path.isNotEmpty() && now - lastGetFileMs < 400L) {
                 cached
             } else {
                 lastGetFileMs = now
@@ -724,8 +741,8 @@ class TelegramStreamServer(
                 if (position in start until end) {
                     return tdFile to (end - position)
                 }
-                // Check TDLib's arbitrary-offset downloaded prefix (handles backward seeks / multi-range downloads)
-                if (now - lastPrefixQueryMs >= 150L) {
+                // Immediately check TDLib's arbitrary-offset downloaded prefix (handles post-moov seek back to 0..N)
+                if (now - lastPrefixQueryMs >= 100L) {
                     lastPrefixQueryMs = now
                     val prefixSize = getDownloadedPrefixSync(fileId, position)
                     if (prefixSize > 0L) {

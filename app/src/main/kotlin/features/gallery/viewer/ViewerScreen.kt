@@ -303,9 +303,15 @@ fun ViewerScreen(
         sessionPlayIntent = sessionPlayIntent,
         initialDurationMs = item.durationMillis,
         trackProgress = isStoryMode,
-        canInitializePlayer = hasCompletedEnterTransition,
+        canInitializePlayer = hasCompletedEnterTransition || isRemoteStream,
         onPlayIntentChange = { sessionPlayIntent = it }
     )
+
+    // Telegram Drive neighbor prefetching for instant swipe between photos
+    LaunchedEffect(item.id, hasCompletedEnterTransition, isRemoteStream) {
+        if (!hasCompletedEnterTransition || !isRemoteStream) return@LaunchedEffect
+        com.amresalehin.emre.files.telegram.TelegramViewerCloudBridge.currentActions?.onPrefetchNeighbors?.invoke(item.id)
+    }
 
     // Telegram Drive playback resume & periodic position save
     LaunchedEffect(item.id, isPlayableMedia) {
@@ -2451,13 +2457,40 @@ private fun ZoomableMediaItem(
                                 )
                             }
                         } else {
-                            val isLoopbackVideoStream = isVideo &&
-                                item.uri.startsWith("http://127.0.0.1:", ignoreCase = true)
+                            val isLoopbackStream = item.uri.startsWith("http://127.0.0.1:", ignoreCase = true)
+                            val isLoopbackVideoStream = isVideo && isLoopbackStream
+                            var fullResStreamLoaded by remember(item.uri) { mutableStateOf(false) }
+                            val telegramInstantThumbPath = remember(item.id, isLoopbackStream) {
+                                if (isLoopbackStream) {
+                                    com.amresalehin.emre.files.telegram.TelegramViewerCloudBridge.resolveThumbnailPath(item.id)
+                                } else null
+                            }
+                            val telegramInstantMiniBytes = remember(item.id, isLoopbackStream, telegramInstantThumbPath) {
+                                if (isLoopbackStream && telegramInstantThumbPath == null) {
+                                    com.amresalehin.emre.files.telegram.TelegramViewerCloudBridge.resolveMiniThumbnailBytes(item.id)
+                                } else null
+                            }
+                            // Instant Frame-0 preview underlay for Telegram photos & videos using already-cached local thumbnails
+                            val showTelegramInstantUnderlay = isLoopbackStream &&
+                                (telegramInstantThumbPath != null || telegramInstantMiniBytes != null) &&
+                                (if (isVideo) videoState?.isPlaying != true else !fullResStreamLoaded)
+                            if (showTelegramInstantUnderlay) {
+                                val thumbModel: Any? = remember(telegramInstantThumbPath, telegramInstantMiniBytes) {
+                                    telegramInstantThumbPath?.let { java.io.File(it) } ?: telegramInstantMiniBytes
+                                }
+                                AsyncImage(
+                                    model = thumbModel,
+                                    contentDescription = item.name,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
                             if (!isLoopbackVideoStream && (!isGif || !isGifPlaybackReady)) {
                                 AsyncImage(
                                     model = imageRequest,
                                     contentDescription = item.name,
                                     onSuccess = { state ->
+                                        fullResStreamLoaded = true
                                         val d = state.result.drawable
                                         val w = if (d.intrinsicWidth > 0) d.intrinsicWidth.toFloat() else state.painter.intrinsicSize.width
                                         val h = if (d.intrinsicHeight > 0) d.intrinsicHeight.toFloat() else state.painter.intrinsicSize.height

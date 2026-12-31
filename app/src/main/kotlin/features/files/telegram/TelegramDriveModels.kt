@@ -339,13 +339,63 @@ object TelegramViewerCloudBridge {
         val getResumePositionMs: (Long) -> Long = { 0L },
         val onSavePlaybackPosition: (Long, Long, Long) -> Unit = { _, _, _ -> },
         val getResumePdfPage: (Long) -> Int = { 0 },
-        val onSavePdfPage: (Long, Int, Int) -> Unit = { _, _, _ -> }
+        val onSavePdfPage: (Long, Int, Int) -> Unit = { _, _, _ -> },
+        val resolveThumbnailPath: (Long) -> String? = { null },
+        val resolveMiniThumbnailBytes: (Long) -> ByteArray? = { null },
+        val onPrefetchNeighbors: (Long) -> Unit = {}
     )
 
     @Volatile
     var currentActions: Actions? = null
 
     fun resolveFile(mediaId: Long): TelegramDriveItem.File? = currentActions?.filesById?.get(mediaId)
+    fun resolveThumbnailPath(mediaId: Long): String? = currentActions?.resolveThumbnailPath?.invoke(mediaId)
+    fun resolveMiniThumbnailBytes(mediaId: Long): ByteArray? = currentActions?.resolveMiniThumbnailBytes?.invoke(mediaId)
+}
+
+/**
+ * Instant-open bridge for non-media Telegram Drive files (PDF, DOCX, TXT, ZIP, APK, etc.).
+ * Allows FileViewerScreen to open immediately on tap (0ms) with live download progress and
+ * seamlessly swap in-place to the real file viewer the moment the bytes land on disk.
+ */
+object TelegramPendingFileBridge {
+    const val PENDING_PREFIX = "tg-pending://"
+
+    sealed class PendingState {
+        data class Downloading(
+            val progress: Float = 0f,
+            val downloadedBytes: Long = 0L,
+            val totalBytes: Long = 0L,
+            val statusText: String = "Downloading from Telegram…"
+        ) : PendingState()
+
+        data class Ready(val localFile: java.io.File) : PendingState()
+        data class Error(val message: String) : PendingState()
+    }
+
+    data class PendingSession(
+        val pendingPath: String,
+        val displayName: String,
+        val mimeType: String,
+        val sizeBytes: Long,
+        val state: kotlinx.coroutines.flow.StateFlow<PendingState>,
+        val onRetry: () -> Unit,
+        val onCancel: () -> Unit
+    )
+
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, PendingSession>()
+
+    fun isPendingPath(path: String): Boolean = path.startsWith(PENDING_PREFIX)
+
+    fun register(session: PendingSession) {
+        sessions[session.pendingPath] = session
+    }
+
+    fun get(path: String): PendingSession? = sessions[path]
+
+    fun remove(path: String) {
+        sessions.remove(path)
+    }
 }
 
 data class TelegramDriveManifest(

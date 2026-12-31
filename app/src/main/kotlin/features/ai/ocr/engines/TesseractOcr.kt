@@ -83,6 +83,15 @@ object TesseractOcr {
     fun countCachedResults(context: Context, mediaUris: Collection<String>): Int =
         TesseractOcrCacheManager.countCachedResults(context, mediaUris)
 
+    fun countOcrEnrichmentProgress(context: Context): Pair<Int, Int> =
+        TesseractOcrCacheManager.countOcrEnrichmentProgress(context)
+
+    fun readRawOcrMediaUrisForEnrichment(context: Context): List<String> =
+        TesseractOcrCacheManager.readRawOcrMediaUrisForEnrichment(context)
+
+    fun readRawOcrTextForMedia(context: Context, mediaUri: String): String =
+        TesseractOcrCacheManager.readRawOcrTextForMedia(context, mediaUri)
+
     fun readRawOcrTextMapForEnrichment(context: Context): Map<String, String> =
         TesseractOcrCacheManager.readRawOcrTextMapForEnrichment(context)
 

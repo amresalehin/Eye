@@ -208,29 +208,97 @@ internal class OcrResultStore(
     }
 
     /**
-     * Reads all non-blank SUCCESS raw OCR text (excluding `ai_ocr_enrichment` rows)
-     * in one streaming scan for batch OCR enrichment.
+     * Fast, zero-RAM-text count of `(totalEligible, enrichedEligible)` media URIs for Fix OCR.
+     * Never reads `recognized_text` into a CursorWindow and never runs a temp-table `ORDER BY`,
+     * preventing CursorWindow overflow or OOM on large OCR libraries.
      */
-    fun readRawOcrTextMapForEnrichment(): Map<String, String> = rwLock.read {
-        val builders = LinkedHashMap<String, StringBuilder>()
+    fun countEnrichmentProgress(): Pair<Int, Int> = rwLock.read {
+        val eligibleUris = HashSet<String>()
         readableDatabase.rawQuery(
-            "SELECT media_uri, recognized_text FROM ocr_results " +
-                "WHERE engine_id != 'ai_ocr_enrichment' AND status = 'SUCCESS' AND TRIM(recognized_text) != '' " +
-                "ORDER BY media_uri ASC, updated_at ASC, rowid ASC",
+            "SELECT DISTINCT media_uri FROM ocr_results " +
+                "WHERE LOWER(COALESCE(engine_id, '')) != 'ai_ocr_enrichment' " +
+                "AND UPPER(COALESCE(status, '')) = 'SUCCESS' " +
+                "AND LENGTH(TRIM(recognized_text)) > 0",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { eligibleUris.add(it) }
+            }
+        }
+        if (eligibleUris.isEmpty()) return@read 0 to 0
+        var enrichedCount = 0
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT media_uri FROM ocr_results " +
+                "WHERE LOWER(COALESCE(engine_id, '')) = 'ai_ocr_enrichment' " +
+                "AND LOWER(COALESCE(language_code, '')) = 'enriched' " +
+                "AND UPPER(COALESCE(status, '')) IN ('SUCCESS', 'EMPTY')",
             null
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 val uri = cursor.getString(0) ?: continue
-                val txt = cursor.getString(1)?.trim() ?: continue
+                if (uri in eligibleUris) enrichedCount++
+            }
+        }
+        eligibleUris.size to enrichedCount
+    }
+
+    /**
+     * Returns all distinct media URIs that have non-blank raw OCR text eligible for Fix OCR,
+     * without loading `recognized_text` blobs into memory.
+     */
+    fun readRawOcrMediaUrisForEnrichment(): List<String> = rwLock.read {
+        val uris = ArrayList<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT media_uri FROM ocr_results " +
+                "WHERE LOWER(COALESCE(engine_id, '')) != 'ai_ocr_enrichment' " +
+                "AND UPPER(COALESCE(status, '')) = 'SUCCESS' " +
+                "AND LENGTH(TRIM(recognized_text)) > 0 " +
+                "ORDER BY media_uri ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { uris.add(it) }
+            }
+        }
+        uris
+    }
+
+    /**
+     * Reads merged raw non-enrichment SUCCESS OCR text for a single [mediaUri] via the primary key index.
+     */
+    fun readRawOcrTextForMedia(mediaUri: String): String = rwLock.read {
+        val sb = StringBuilder()
+        readableDatabase.rawQuery(
+            "SELECT recognized_text FROM ocr_results " +
+                "WHERE media_uri = ? " +
+                "AND LOWER(COALESCE(engine_id, '')) != 'ai_ocr_enrichment' " +
+                "AND UPPER(COALESCE(status, '')) = 'SUCCESS' " +
+                "AND LENGTH(TRIM(recognized_text)) > 0 " +
+                "ORDER BY updated_at ASC, rowid ASC",
+            arrayOf(mediaUri)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val txt = cursor.getString(0)?.trim() ?: continue
                 if (txt.isEmpty()) continue
-                val sb = builders.getOrPut(uri) { StringBuilder(txt.length) }
                 if (sb.isNotEmpty()) sb.append("\n\n")
                 sb.append(txt)
             }
         }
-        val out = LinkedHashMap<String, String>(builders.size)
-        for ((uri, sb) in builders) {
-            out[uri] = sb.toString()
+        sb.toString()
+    }
+
+    /**
+     * Reads all non-blank SUCCESS raw OCR text (excluding `ai_ocr_enrichment` rows)
+     * safely per-URI so huge text blobs never overflow Android's 2MB CursorWindow.
+     */
+    fun readRawOcrTextMapForEnrichment(): Map<String, String> = rwLock.read {
+        val uris = readRawOcrMediaUrisForEnrichment()
+        val out = LinkedHashMap<String, String>(uris.size)
+        for (uri in uris) {
+            val txt = runCatching { readRawOcrTextForMedia(uri) }.getOrDefault("")
+            if (txt.isNotBlank()) {
+                out[uri] = txt
+            }
         }
         out
     }
@@ -240,8 +308,9 @@ internal class OcrResultStore(
         val uris = HashSet<String>()
         readableDatabase.rawQuery(
             "SELECT DISTINCT media_uri FROM ocr_results " +
-                "WHERE engine_id = 'ai_ocr_enrichment' AND language_code = 'enriched' " +
-                "AND status IN ('SUCCESS', 'EMPTY')",
+                "WHERE LOWER(COALESCE(engine_id, '')) = 'ai_ocr_enrichment' " +
+                "AND LOWER(COALESCE(language_code, '')) = 'enriched' " +
+                "AND UPPER(COALESCE(status, '')) IN ('SUCCESS', 'EMPTY')",
             null
         ).use { cursor ->
             while (cursor.moveToNext()) {

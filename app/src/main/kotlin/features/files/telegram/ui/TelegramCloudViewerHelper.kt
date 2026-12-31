@@ -235,17 +235,6 @@ internal object TelegramCloudViewerHelper {
         val canStream = !file.isEncrypted &&
             (file.isImage || file.isVideo || file.isAudio)
         repository.recordFileOpened(file)
-        if (file.isVideo) {
-            val subCandidates = if (siblingMedia.isNotEmpty()) siblingMedia else fallbackItems.filterIsInstance<TelegramDriveItem.File>()
-            val matchedSub = TelegramDrivePowerTools.findMatchingSubtitle(file, subCandidates)
-            if (matchedSub != null) {
-                repository.downloadFile(matchedSub) { subFile ->
-                    scope.launch(Dispatchers.Main) {
-                        onMessage("Subtitle ready: ${subFile.name}")
-                    }
-                }
-            }
-        }
         val cloudFilesMap = LinkedHashMap<Long, TelegramDriveItem.File>(siblingMedia.size + 1)
         siblingMedia.forEach { cloudFilesMap[it.id] = it }
         cloudFilesMap[file.id] = file
@@ -284,12 +273,45 @@ internal object TelegramCloudViewerHelper {
             onSavePdfPage = { targetId, page, total ->
                 val target = cloudFilesMap[targetId]
                 if (target != null) repository.savePdfPage(target.id, target.parentChatId, page, total)
+            },
+            resolveThumbnailPath = { targetId ->
+                val target = cloudFilesMap[targetId]
+                if (target == null) null
+                else {
+                    val liveMap = repository.liveThumbnailPaths.value
+                    liveMap[target.telegramFileId]?.takeIf { it.isNotEmpty() }
+                        ?: target.thumbnailFileId?.let { liveMap[it] }?.takeIf { it.isNotEmpty() }
+                        ?: target.thumbnailPath?.takeIf { it.isNotEmpty() }
+                        ?: target.localPath?.takeIf { it.isNotEmpty() }
+                }
+            },
+            resolveMiniThumbnailBytes = { null },
+            onPrefetchNeighbors = { targetId ->
+                val target = cloudFilesMap[targetId]
+                if (target != null && siblingMedia.size > 1) {
+                    repository.prefetchNeighborMedia(target, siblingMedia)
+                }
             }
         )
-        val verifiedCompletedPath = repository.liveThumbnailPaths.value[file.telegramFileId]
-            ?.takeIf { it.isNotEmpty() }
+
+        fun scheduleDeferredSubtitleIfVideo() {
+            if (!file.isVideo) return
+            val subCandidates = if (siblingMedia.isNotEmpty()) siblingMedia else fallbackItems.filterIsInstance<TelegramDriveItem.File>()
+            val matchedSub = TelegramDrivePowerTools.findMatchingSubtitle(file, subCandidates) ?: return
+            scope.launch(Dispatchers.IO) {
+                // Delay briefly so subtitle download never competes with video first-frame buffering
+                kotlinx.coroutines.delay(900L)
+                repository.downloadFile(matchedSub, startForegroundService = false) { subFile ->
+                    scope.launch(Dispatchers.Main) {
+                        onMessage("Subtitle ready: ${subFile.name}")
+                    }
+                }
+            }
+        }
+
+        val fastRamPath = repository.getFastCompletedLocalPath(file)
         val dbLocalPath = file.localPath?.takeIf { it.isNotEmpty() }
-        val cachedLocalFile = verifiedCompletedPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+        val cachedLocalFile = fastRamPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
             ?: dbLocalPath?.let(::File)?.takeIf { f ->
                 f.exists() && f.length() > 0L && (file.size <= 0L || f.length() >= (file.size * 90L) / 100L)
             }
@@ -300,6 +322,7 @@ internal object TelegramCloudViewerHelper {
                     val tappedItem = buildViewerMediaItem(file, localUrl)
                     val playlist = buildSwipeablePlaylist(repository, file, tappedItem, siblingMedia)
                     onOpenMediaInViewer(tappedItem, playlist)
+                    scheduleDeferredSubtitleIfVideo()
                     return
                 }
             }
@@ -312,41 +335,126 @@ internal object TelegramCloudViewerHelper {
                 onOpenFileInViewer = onOpenFileInViewer,
                 onMessage = onMessage
             )
+            scheduleDeferredSubtitleIfVideo()
             return
         }
 
         if (canStream) {
+            val mainLooper = android.os.Looper.getMainLooper()
             repository.prepareStreamUrl(
                 file = file,
                 onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } },
                 onReady = { streamUrl ->
-                    scope.launch(Dispatchers.Main) {
+                    val launchViewer = {
                         val streamItem = buildViewerMediaItem(file, streamUrl)
                         val playlist = buildSwipeablePlaylist(repository, file, streamItem, siblingMedia)
                         onOpenMediaInViewer(streamItem, playlist)
+                        scheduleDeferredSubtitleIfVideo()
+                    }
+                    if (android.os.Looper.myLooper() === mainLooper) {
+                        launchViewer()
+                    } else {
+                        scope.launch(Dispatchers.Main) { launchViewer() }
                     }
                 }
             )
             return
         }
 
-        onMessage("Preparing ${file.name}…")
-        repository.downloadFile(
-            file = file,
-            onError = { err -> scope.launch(Dispatchers.Main) { onMessage(err) } },
-            onReady = { localFile ->
-                scope.launch(Dispatchers.Main) {
-                    openLocalFileInEmreViewer(
-                        context = context,
-                        localFile = localFile,
-                        displayName = file.name,
-                        mimeType = file.mimeType,
-                        onOpenMediaInViewer = onOpenMediaInViewer,
-                        onOpenFileInViewer = onOpenFileInViewer,
-                        onMessage = onMessage
-                    )
+        // Non-media (PDF, DOCX, TXT, ZIP, APK, etc.) & encrypted/split files:
+        // Open FileViewerScreen IMMEDIATELY on tap (0ms) with live download progress and
+        // seamlessly swap to the real viewer in-place the moment the download completes.
+        val effectiveMime = file.mimeType.ifBlank { TelegramDriveFileUtils.getMimeType(file.name) }
+        val ext = if (file.name.contains('.')) file.name.substringAfterLast('.') else ""
+        val pendingPath = "${TelegramPendingFileBridge.PENDING_PREFIX}${repository.accountId}/${file.parentChatId}/${file.id}/${file.name}"
+        val pendingEntry = FileEntry(
+            path = pendingPath,
+            name = file.name,
+            isDirectory = false,
+            sizeBytes = file.size,
+            lastModifiedMillis = file.createdAt,
+            extension = ext,
+            mimeType = effectiveMime
+        )
+        val strategy = FileExplorerHardening.resolveOpenStrategy(pendingEntry)
+        val targetMode = when (strategy) {
+            FileOpenStrategy.PDF_VIEWER, FileOpenStrategy.DOCUMENT_VIEWER -> FileViewerMode.DOCUMENT
+            FileOpenStrategy.AUDIO_PLAYER -> FileViewerMode.AUDIO
+            FileOpenStrategy.ZIP_BROWSER -> FileViewerMode.ZIP
+            FileOpenStrategy.APK_INSPECTOR -> FileViewerMode.APK
+            FileOpenStrategy.TEXT_EDITOR -> FileViewerMode.TEXT
+            FileOpenStrategy.GALLERY_VIEWER, FileOpenStrategy.HEX_OR_EXTERNAL -> FileViewerMode.HEX
+        }
+        val existingSession = TelegramPendingFileBridge.get(pendingPath)
+        if (existingSession != null && existingSession.state.value !is TelegramPendingFileBridge.PendingState.Error) {
+            onOpenFileInViewer(pendingEntry, targetMode)
+            return
+        }
+
+        val pendingState = kotlinx.coroutines.flow.MutableStateFlow<TelegramPendingFileBridge.PendingState>(
+            TelegramPendingFileBridge.PendingState.Downloading(
+                progress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = file.size,
+                statusText = if (file.isEncrypted) "Downloading & decrypting…" else "Opening from Telegram…"
+            )
+        )
+        var progressJob: kotlinx.coroutines.Job? = null
+
+        fun startPendingDownload() {
+            progressJob?.cancel()
+            pendingState.value = TelegramPendingFileBridge.PendingState.Downloading(
+                progress = 0f,
+                downloadedBytes = 0L,
+                totalBytes = file.size,
+                statusText = if (file.isEncrypted) "Downloading & decrypting…" else "Opening from Telegram…"
+            )
+            if (file.telegramFileId > 0) {
+                progressJob = scope.launch {
+                    repository.liveFileProgress.collect { progressMap ->
+                        val p = progressMap[file.telegramFileId] ?: return@collect
+                        if (pendingState.value is TelegramPendingFileBridge.PendingState.Downloading) {
+                            val frac = p.fraction.coerceIn(0f, 1f)
+                            pendingState.value = TelegramPendingFileBridge.PendingState.Downloading(
+                                progress = frac,
+                                downloadedBytes = p.downloadedBytes,
+                                totalBytes = p.totalBytes.takeIf { it > 0L } ?: file.size,
+                                statusText = if (file.isEncrypted) "Downloading & decrypting…" else "Downloading from Telegram…"
+                            )
+                        }
+                    }
                 }
             }
+            val needsForegroundService = file.size > 10L * 1024L * 1024L || file.isSplit
+            repository.downloadFile(
+                file = file,
+                startForegroundService = needsForegroundService,
+                onError = { err ->
+                    progressJob?.cancel()
+                    pendingState.value = TelegramPendingFileBridge.PendingState.Error(err)
+                },
+                onReady = { localFile ->
+                    progressJob?.cancel()
+                    pendingState.value = TelegramPendingFileBridge.PendingState.Ready(localFile)
+                }
+            )
+        }
+
+        TelegramPendingFileBridge.register(
+            TelegramPendingFileBridge.PendingSession(
+                pendingPath = pendingPath,
+                displayName = file.name,
+                mimeType = effectiveMime,
+                sizeBytes = file.size,
+                state = pendingState,
+                onRetry = { startPendingDownload() },
+                onCancel = {
+                    progressJob?.cancel()
+                    TelegramPendingFileBridge.remove(pendingPath)
+                }
+            )
         )
+        startPendingDownload()
+        onOpenFileInViewer(pendingEntry, targetMode)
     }
 }

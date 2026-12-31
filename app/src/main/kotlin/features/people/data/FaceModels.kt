@@ -142,7 +142,9 @@ data class CorrectionEntry(
     val previewBounds: RectF? = null,
     val secondaryPreviewMediaUri: String? = null,
     val secondaryPreviewFaceIndex: Int? = null,
-    val secondaryPreviewBounds: RectF? = null
+    val secondaryPreviewBounds: RectF? = null,
+    val primaryPersonId: String? = null,
+    val secondaryPersonId: String? = null
 )
 
 data class StoredFace(

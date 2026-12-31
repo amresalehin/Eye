@@ -15,8 +15,8 @@ import com.amresalehin.emre.people.data.suggestions.FaceSuggestionsPersistence
 internal class FaceSuggestionsEngine(
     private val appContext: Context,
     readableDb: () -> SQLiteDatabase,
-    writableDb: () -> SQLiteDatabase,
-    cache: FaceClusterCache,
+    private val writableDb: () -> SQLiteDatabase,
+    private val cache: FaceClusterCache,
     queryDao: FacePeopleQueryDao,
     private val mutationDao: FacePersonMutationDao
 ) {
@@ -77,6 +77,23 @@ internal class FaceSuggestionsEngine(
     ) {
         runCatching { findMergeSuggestions(engineId = engineId) }
         runCatching { reviewFinder.precomputeReviewSuggestionsForEngine(engineId = engineId) }
+    }
+
+    fun precomputeReviewSuggestionsOnly(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ) {
+        runCatching { reviewFinder.precomputeReviewSuggestionsForEngine(engineId = engineId) }
+    }
+
+    fun invalidateMergeSuggestions(
+        engineId: String = FaceRecognitionSettings.getActiveEngine(appContext)
+    ) {
+        cache.mergeSuggestionsCacheByEngine.remove(engineId)
+        runCatching {
+            val db = writableDb()
+            db.delete("precomputed_merge_suggestions", "engine_id = ?", arrayOf(engineId))
+            db.delete("ml_meta", "key = ?", arrayOf(metaKey(engineId, "merge_suggestions_meta")))
+        }
     }
 
     fun getCachedMergeSuggestions(

@@ -53,7 +53,9 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DriveFileMove
@@ -257,7 +259,15 @@ private fun TelegramDriveAccountScreen(
     var activeTab by remember { mutableStateOf(TelegramDriveTab.DRIVE) }
     var searchExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var searchExtFilter by remember { mutableStateOf("") }
+    var searchSizeFilter by remember { mutableStateOf("Any") }
     var scopeSearchToFolder by remember { mutableStateOf(false) }
+    val recentFiles by remember(repository) { repository.observeRecentOpenedFiles(12) }.collectAsState(initial = emptyList())
+    val activeUploadMode by repository.uploadMode.collectAsState()
+    val defaultEncryptOnUpload by repository.defaultEncryptOnUpload.collectAsState()
+    val rcloneMirrorRemote by repository.rcloneMirrorRemote.collectAsState()
+    val rcloneMirrorPath by repository.rcloneMirrorPath.collectAsState()
+    val hasStructuredSearchFilter = searchExtFilter.isNotBlank() || searchSizeFilter != "Any"
     val navStack = remember {
         mutableStateListOf(
             FolderNavNode(
@@ -271,7 +281,8 @@ private fun TelegramDriveAccountScreen(
     val currentNode = navStack.last()
     val isOnTelegramHome = activeTab == TelegramDriveTab.DRIVE &&
         currentNode.nodeKind == TelegramNavKind.HOME &&
-        searchQuery.isBlank()
+        searchQuery.isBlank() &&
+        !hasStructuredSearchFilter
 
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showCreateMenu by remember { mutableStateOf(false) }
@@ -419,9 +430,20 @@ private fun TelegramDriveAccountScreen(
     var colorTargetFolder by remember { mutableStateOf<TelegramDriveItem.Folder?>(null) }
     var propertiesTarget by remember { mutableStateOf<TelegramDriveItem.File?>(null) }
     var zipInspectTarget by remember { mutableStateOf<Pair<File, String>?>(null) }
+    var showAutoOrganizeDialog by remember { mutableStateOf(false) }
+    var showUploadOptionsDialog by remember { mutableStateOf(false) }
+    var pendingUploadModeOverride by remember { mutableStateOf<TelegramUploadMode?>(null) }
+    var pendingEncryptOverride by remember { mutableStateOf<Boolean?>(null) }
+    var rcloneCopyTargets by remember { mutableStateOf<List<TelegramDriveItem.File>?>(null) }
 
+    val searchSizeBounds = when (searchSizeFilter) {
+        "< 10 MB" -> null to (10L * 1024L * 1024L)
+        "10–100 MB" -> (10L * 1024L * 1024L) to (100L * 1024L * 1024L)
+        "> 100 MB" -> (100L * 1024L * 1024L) to null
+        else -> null to null
+    }
     val needsItems = activeTab == TelegramDriveTab.DRIVE &&
-        (currentNode.nodeKind == TelegramNavKind.FOLDER || searchQuery.isNotBlank())
+        (currentNode.nodeKind == TelegramNavKind.FOLDER || searchQuery.isNotBlank() || hasStructuredSearchFilter)
     val itemsState = remember(currentNode) {
         mutableStateOf(
             if (needsItems) {
@@ -432,20 +454,24 @@ private fun TelegramDriveAccountScreen(
         )
     }
     var settledSearchQuery by remember(currentNode) { mutableStateOf("") }
-    LaunchedEffect(needsItems, currentNode, searchQuery, savedChatId, scopeSearchToFolder) {
+    LaunchedEffect(needsItems, currentNode, searchQuery, searchExtFilter, searchSizeFilter, savedChatId, scopeSearchToFolder) {
         if (needsItems) {
             repository.observeItems(
                 chatId = currentNode.chatId,
                 virtualParentId = currentNode.virtualParentId,
                 searchQuery = searchQuery,
-                scopeSearchToFolder = scopeSearchToFolder && currentNode.nodeKind == TelegramNavKind.FOLDER
+                scopeSearchToFolder = scopeSearchToFolder && currentNode.nodeKind == TelegramNavKind.FOLDER,
+                extFilter = searchExtFilter,
+                minSizeBytes = searchSizeBounds.first,
+                maxSizeBytes = searchSizeBounds.second
             ).collect {
                 itemsState.value = it
-                settledSearchQuery = searchQuery
+                settledSearchQuery = "$searchQuery|$searchExtFilter|$searchSizeFilter"
             }
         }
     }
-    val isSearchPending = searchQuery.isNotBlank() && settledSearchQuery != searchQuery
+    val currentSearchSignature = "$searchQuery|$searchExtFilter|$searchSizeFilter"
+    val isSearchPending = (searchQuery.isNotBlank() || hasStructuredSearchFilter) && settledSearchQuery != currentSearchSignature
     val isLoadingItems = (needsItems && itemsState.value == null) || isSearchPending
     val items = itemsState.value.orEmpty()
 
@@ -506,6 +532,11 @@ private fun TelegramDriveAccountScreen(
     val uploadPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
+        val chosenMode = pendingUploadModeOverride ?: activeUploadMode
+        val chosenEncrypt = pendingEncryptOverride
+            ?: (defaultEncryptOnUpload || repository.isFolderEncryptOnUpload(currentNode.chatId, currentNode.virtualParentId))
+        pendingUploadModeOverride = null
+        pendingEncryptOverride = null
         if (uris.isNotEmpty()) {
             val appCtx = context.applicationContext
             TelegramDriveBgScope.launch(Dispatchers.IO) {
@@ -518,6 +549,8 @@ private fun TelegramDriveAccountScreen(
                             chatId = currentNode.chatId,
                             virtualFolderId = currentNode.virtualParentId.takeIf { it != "0" },
                             deleteSourceAfter = true,
+                            uploadMode = chosenMode,
+                            encryptOnUpload = chosenEncrypt,
                             onError = { msg -> scope.launch(Dispatchers.Main) { onMessage(msg) } }
                         )
                     }
@@ -732,6 +765,7 @@ private fun TelegramDriveAccountScreen(
         }
         val canStream = !file.isEncrypted &&
             (file.isImage || file.isVideo || file.isAudio)
+        repository.recordFileOpened(file)
         val cloudFilesMap = LinkedHashMap<Long, TelegramDriveItem.File>(siblingMedia.size + 1)
         siblingMedia.forEach { cloudFilesMap[it.id] = it }
         cloudFilesMap[file.id] = file
@@ -754,7 +788,23 @@ private fun TelegramDriveAccountScreen(
                 onMessage(if (target.isStarred) "Unstarred ${target.name}" else "Starred ${target.name}")
             },
             onShare = { target -> shareTarget = target },
-            onDelete = { target -> deleteConfirmItems = listOf(target) }
+            onDelete = { target -> deleteConfirmItems = listOf(target) },
+            getResumePositionMs = { targetId ->
+                val target = cloudFilesMap[targetId]
+                if (target != null) repository.getResumeState(target.id, target.parentChatId)?.resumePositionMs ?: 0L else 0L
+            },
+            onSavePlaybackPosition = { targetId, posMs, durMs ->
+                val target = cloudFilesMap[targetId]
+                if (target != null) repository.savePlaybackPosition(target.id, target.parentChatId, posMs, durMs)
+            },
+            getResumePdfPage = { targetId ->
+                val target = cloudFilesMap[targetId]
+                if (target != null) repository.getResumeState(target.id, target.parentChatId)?.resumePage ?: 0 else 0
+            },
+            onSavePdfPage = { targetId, page, total ->
+                val target = cloudFilesMap[targetId]
+                if (target != null) repository.savePdfPage(target.id, target.parentChatId, page, total)
+            }
         )
         val verifiedCompletedPath = repository.liveThumbnailPaths.value[file.telegramFileId]
             ?.takeIf { it.isNotEmpty() }
@@ -1022,23 +1072,45 @@ private fun TelegramDriveAccountScreen(
                 }
 
                 if (activeTab == TelegramDriveTab.DRIVE) {
-                    val showSearchScopeRow = searchExpanded && searchQuery.isNotBlank() && currentNode.nodeKind == TelegramNavKind.FOLDER
-                    val showFilterPillRow = !showSearchScopeRow && currentNode.nodeKind == TelegramNavKind.FOLDER
+                    val showSearchControls = searchExpanded
+                    val showSearchScopeRow = searchExpanded && (searchQuery.isNotBlank() || hasStructuredSearchFilter) && currentNode.nodeKind == TelegramNavKind.FOLDER
+                    val showFilterPillRow = !showSearchControls && currentNode.nodeKind == TelegramNavKind.FOLDER
                     AnimatedVisibility(
-                        visible = showSearchScopeRow || (showFilterPillRow && headerChromeVisible),
+                        visible = showSearchControls || (showFilterPillRow && headerChromeVisible),
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
-                        if (showSearchScopeRow) {
-                            FileToolScrollableChoicePillRow(
-                                options = listOf("All Telegram", "This folder"),
-                                selectedOption = if (scopeSearchToFolder) "This folder" else "All Telegram",
-                                labelFor = { it },
-                                onSelect = { chosen -> scopeSearchToFolder = chosen == "This folder" },
+                        if (showSearchControls) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (showSearchScopeRow) {
+                                    FileToolScrollableChoicePillRow(
+                                        options = listOf("All Telegram", "This folder"),
+                                        selectedOption = if (scopeSearchToFolder) "This folder" else "All Telegram",
+                                        labelFor = { it },
+                                        onSelect = { chosen -> scopeSearchToFolder = chosen == "This folder" },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                FileToolScrollableChoicePillRow(
+                                    options = listOf("All", "pdf", "jpg", "mp4", "mp3", "zip"),
+                                    selectedOption = searchExtFilter.ifBlank { "All" },
+                                    labelFor = { if (it == "All") "All Types" else ".${it.uppercase()}" },
+                                    onSelect = { chosen -> searchExtFilter = if (chosen == "All") "" else chosen },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                FileToolScrollableChoicePillRow(
+                                    options = listOf("Any", "< 10 MB", "10–100 MB", "> 100 MB"),
+                                    selectedOption = searchSizeFilter,
+                                    labelFor = { if (it == "Any") "Any Size" else it },
+                                    onSelect = { searchSizeFilter = it },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         } else if (showFilterPillRow) {
                             FileToolScrollableChoicePillRow(
                                 options = TelegramFileFilter.entries.map { it.label },
@@ -1068,6 +1140,7 @@ private fun TelegramDriveAccountScreen(
                                     homeSummary = homeSummary,
                                     allFoldersCount = allFolders.size,
                                     telegramChats = telegramChats,
+                                    recentFiles = recentFiles,
                                     isVaultUnlocked = isVaultUnlocked,
                                     isRefreshing = isSyncing,
                                     onRefresh = {
@@ -1135,6 +1208,19 @@ private fun TelegramDriveAccountScreen(
                                     onOpenFreeUpSpace = {
                                         activeTab = TelegramDriveTab.STORAGE
                                     },
+                                    onOpenRecentFile = { recent ->
+                                        scope.launch(Dispatchers.IO) {
+                                            val file = repository.getFileById(recent.fileId, recent.parentChatId)
+                                            withContext(Dispatchers.Main) {
+                                                if (file != null) {
+                                                    openCloudFileInEmre(file)
+                                                } else {
+                                                    onMessage("File is no longer indexed")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onAutoOrganize = { showAutoOrganizeDialog = true },
                                     listState = dashboardListState,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -1532,11 +1618,32 @@ private fun TelegramDriveAccountScreen(
                                             onLongClick = {
                                                 selectedIds = selectedIds + item.id
                                             },
-                                            onTogglePinnedOffline = if (item is TelegramDriveItem.File) {
-                                                {
-                                                    repository.togglePinnedOffline(item) { msg ->
-                                                        scope.launch(Dispatchers.Main) { onMessage(msg) }
+                                            onTogglePinnedOffline = {
+                                                when (item) {
+                                                    is TelegramDriveItem.File -> {
+                                                        repository.togglePinnedOffline(item) { msg ->
+                                                            scope.launch(Dispatchers.Main) { onMessage(msg) }
+                                                        }
                                                     }
+                                                    is TelegramDriveItem.Folder -> {
+                                                        repository.toggleFolderPinnedOffline(item) { msg ->
+                                                            scope.launch(Dispatchers.Main) { onMessage(msg) }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onToggleFolderEncrypt = if (item is TelegramDriveItem.Folder && !item.isSecure) {
+                                                {
+                                                    val next = !item.encryptOnUpload
+                                                    repository.setFolderEncryptOnUpload(
+                                                        chatId = if (item.isVirtual) null else item.telegramChatId,
+                                                        virtualFolderId = if (item.isVirtual) item.virtualId else null,
+                                                        enabled = next
+                                                    )
+                                                    onMessage(
+                                                        if (next) "Uploads to ${item.name} will be encrypted"
+                                                        else "Encryption disabled for ${item.name}"
+                                                    )
                                                 }
                                             } else null,
                                             onDownload = {
@@ -1830,7 +1937,11 @@ private fun TelegramDriveAccountScreen(
             onSearchQueryChange = { searchQuery = it },
             onToggleSearch = {
                 searchExpanded = !searchExpanded
-                if (!searchExpanded) searchQuery = ""
+                if (!searchExpanded) {
+                    searchQuery = ""
+                    searchExtFilter = ""
+                    searchSizeFilter = "Any"
+                }
             },
             onNavigateBack = {
                 when {
@@ -1838,6 +1949,8 @@ private fun TelegramDriveAccountScreen(
                     searchExpanded -> {
                         searchExpanded = false
                         searchQuery = ""
+                        searchExtFilter = ""
+                        searchSizeFilter = "Any"
                     }
                     activeTab != TelegramDriveTab.DRIVE -> activeTab = TelegramDriveTab.DRIVE
                     navStack.size > 1 -> navStack.removeAt(navStack.lastIndex)
@@ -1983,6 +2096,14 @@ private fun TelegramDriveAccountScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Upload options…") },
+                            leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                showUploadOptionsDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Upload folder") },
                             onClick = {
                                 showCreateMenu = false
@@ -2044,6 +2165,14 @@ private fun TelegramDriveAccountScreen(
                             )
                         }
                         DropdownMenuItem(
+                            text = { Text("Auto-organize Saved Messages") },
+                            leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
+                            onClick = {
+                                showCreateMenu = false
+                                showAutoOrganizeDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Backup whole phone") },
                             onClick = {
                                 showCreateMenu = false
@@ -2100,6 +2229,13 @@ private fun TelegramDriveAccountScreen(
                                 label = "Move",
                                 icon = Icons.Outlined.DriveFileMove,
                                 onClick = { moveTargets = selectedFiles }
+                            )
+                        )
+                        add(
+                            CatalogueSelectionAction(
+                                label = "Rclone",
+                                icon = Icons.Outlined.FolderCopy,
+                                onClick = { rcloneCopyTargets = selectedFiles }
                             )
                         )
                     }
@@ -2535,6 +2671,161 @@ private fun TelegramDriveAccountScreen(
         )
     }
 
+    if (showAutoOrganizeDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoOrganizeDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Auto-Organize Saved Messages") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MoveDestinationRow(
+                        title = "By Year / Month",
+                        subtitle = "Sort loose files into 2026 / December folders",
+                        isSecure = false,
+                        onClick = {
+                            showAutoOrganizeDialog = false
+                            repository.autoOrganizeSavedMessages(TelegramAutoOrganizeMode.BY_YEAR_MONTH) { res ->
+                                scope.launch(Dispatchers.Main) {
+                                    onMessage(
+                                        if (res.movedCount == 0) "No loose files to organize"
+                                        else "Organized ${res.movedCount} files into ${res.createdFoldersCount} virtual folder(s)"
+                                    )
+                                }
+                            }
+                        }
+                    )
+                    MoveDestinationRow(
+                        title = "By Category",
+                        subtitle = "Photos, Videos, PDFs, Audio, Archives, Documents",
+                        isSecure = false,
+                        onClick = {
+                            showAutoOrganizeDialog = false
+                            repository.autoOrganizeSavedMessages(TelegramAutoOrganizeMode.BY_CATEGORY) { res ->
+                                scope.launch(Dispatchers.Main) {
+                                    onMessage(
+                                        if (res.movedCount == 0) "No loose files to organize"
+                                        else "Organized ${res.movedCount} files into ${res.createdFoldersCount} virtual folder(s)"
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showAutoOrganizeDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showUploadOptionsDialog) {
+        var dialogMode by remember { mutableStateOf(activeUploadMode) }
+        val currentFolderEnc = repository.isFolderEncryptOnUpload(currentNode.chatId, currentNode.virtualParentId)
+        var dialogEncrypt by remember { mutableStateOf(defaultEncryptOnUpload || currentFolderEnc) }
+        var dialogFolderEncrypt by remember { mutableStateOf(currentFolderEnc) }
+        AlertDialog(
+            onDismissRequest = { showUploadOptionsDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("Upload Options") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FileToolScrollableChoicePillRow(
+                        options = TelegramUploadMode.entries.toList(),
+                        selectedOption = dialogMode,
+                        labelFor = { it.label },
+                        onSelect = { dialogMode = it },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        onClick = { dialogEncrypt = !dialogEncrypt },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (dialogEncrypt) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (dialogEncrypt) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Encrypt this upload", style = MaterialTheme.typography.bodyMedium)
+                            Text(if (dialogEncrypt) "On" else "Off", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (currentNode.nodeKind == TelegramNavKind.FOLDER && (currentNode.chatId != null || currentNode.virtualParentId != "0")) {
+                        Surface(
+                            onClick = {
+                                dialogFolderEncrypt = !dialogFolderEncrypt
+                                repository.setFolderEncryptOnUpload(
+                                    chatId = if (currentNode.virtualParentId == "0") currentNode.chatId else null,
+                                    virtualFolderId = currentNode.virtualParentId.takeIf { it != "0" },
+                                    enabled = dialogFolderEncrypt
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (dialogFolderEncrypt) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (dialogFolderEncrypt) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Always encrypt this folder", style = MaterialTheme.typography.bodyMedium)
+                                Text(if (dialogFolderEncrypt) "On" else "Off", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingUploadModeOverride = dialogMode
+                        pendingEncryptOverride = dialogEncrypt
+                        showUploadOptionsDialog = false
+                        uploadPickerLauncher.launch(arrayOf("*/*"))
+                    }
+                ) {
+                    Text("Choose Files")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUploadOptionsDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    rcloneCopyTargets?.let { filesToRclone ->
+        TelegramRcloneDestinationDialog(
+            title = if (filesToRclone.size == 1) "Copy to Rclone" else "Copy ${filesToRclone.size} Files to Rclone",
+            initialRemote = rcloneMirrorRemote,
+            initialPath = rcloneMirrorPath,
+            confirmLabel = "Copy",
+            onDismiss = { rcloneCopyTargets = null },
+            onConfirm = { remote, path ->
+                rcloneCopyTargets = null
+                selectedIds = emptySet()
+                onMessage("Copying ${filesToRclone.size} file(s) to $remote…")
+                repository.copyFilesToRclone(
+                    files = filesToRclone,
+                    remoteName = remote,
+                    remotePath = path,
+                    onComplete = { copied, failed ->
+                        scope.launch(Dispatchers.Main) {
+                            onMessage(
+                                if (failed == 0) "Copied $copied file(s) to $remote"
+                                else "Copied $copied file(s) to $remote ($failed failed)"
+                            )
+                        }
+                    }
+                )
+            }
+        )
+    }
+
     if (showAccountSwitcherSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAccountSwitcherSheet = false },
@@ -2783,6 +3074,7 @@ private fun DriveItemRow(
     onInspectZip: (() -> Unit)? = null,
     onProperties: (() -> Unit)? = null,
     onTogglePinnedOffline: (() -> Unit)? = null,
+    onToggleFolderEncrypt: (() -> Unit)? = null,
     onRename: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
@@ -2867,6 +3159,8 @@ private fun DriveItemRow(
                             append(if (item.isVirtual) "Virtual folder" else "Channel folder")
                         }
                         if (item.isSecure) append(" · Encrypted")
+                        else if (item.encryptOnUpload) append(" · Encrypt uploads")
+                        if (item.isPinnedOffline) append(" · Offline")
                     }
                     is TelegramDriveItem.File -> buildString {
                         append(TelegramDriveFileUtils.formatSize(item.size))
@@ -2882,7 +3176,11 @@ private fun DriveItemRow(
                 )
             }
 
-            if (item is TelegramDriveItem.File && item.isPinnedOffline) {
+            val isItemPinnedOffline = when (item) {
+                is TelegramDriveItem.File -> item.isPinnedOffline
+                is TelegramDriveItem.Folder -> item.isPinnedOffline
+            }
+            if (isItemPinnedOffline) {
                 Icon(
                     imageVector = Icons.Outlined.CheckCircle,
                     contentDescription = "Pinned offline",
@@ -2923,11 +3221,18 @@ private fun DriveItemRow(
                         text = { Text(if (item.isStarred) "Unstar" else "Star") },
                         onClick = { menuExpanded = false; onToggleStar() }
                     )
-                    if (onTogglePinnedOffline != null && item is TelegramDriveItem.File) {
+                    if (onTogglePinnedOffline != null) {
                         DropdownMenuItem(
-                            text = { Text(if (item.isPinnedOffline) "Remove offline pin" else "Keep offline") },
+                            text = { Text(if (isItemPinnedOffline) "Remove offline pin" else "Keep offline") },
                             leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null) },
                             onClick = { menuExpanded = false; onTogglePinnedOffline() }
+                        )
+                    }
+                    if (onToggleFolderEncrypt != null && item is TelegramDriveItem.Folder) {
+                        DropdownMenuItem(
+                            text = { Text(if (item.encryptOnUpload) "Disable folder encryption" else "Encrypt on upload") },
+                            leadingIcon = { Icon(if (item.encryptOnUpload) Icons.Outlined.LockOpen else Icons.Outlined.Lock, contentDescription = null) },
+                            onClick = { menuExpanded = false; onToggleFolderEncrypt() }
                         )
                     }
                     if (onCopyClipboard != null) {

@@ -134,6 +134,7 @@ internal enum class TelegramFileFilter(val label: String) {
     APKS("APKs"),
     ARCHIVES("Archives"),
     RECENT("Recent"),
+    OFFLINE("Offline"),
     ENCRYPTED("Vault")
 }
 
@@ -172,6 +173,10 @@ internal fun applyTelegramViewOptions(
         TelegramFileFilter.RECENT -> {
             val cutoff = System.currentTimeMillis() - 14L * 24L * 60L * 60L * 1000L
             items.filter { it is TelegramDriveItem.File && it.createdAt >= cutoff }
+        }
+        TelegramFileFilter.OFFLINE -> items.filter {
+            (it is TelegramDriveItem.File && it.isPinnedOffline) ||
+                (it is TelegramDriveItem.Folder && it.isPinnedOffline)
         }
         TelegramFileFilter.ENCRYPTED -> items.filter {
             (it is TelegramDriveItem.File && it.isEncrypted) ||

@@ -70,6 +70,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.amresalehin.emre.core.ui.EmreTextField
+import com.amresalehin.emre.files.rclone.RcloneEngine
+import com.amresalehin.emre.files.rclone.RcloneRemote
 import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -118,9 +120,16 @@ internal fun TelegramDriveSettingsTab(
 
     var cacheStats by remember { mutableStateOf(TelegramCacheStats()) }
     var cloudBackups by remember { mutableStateOf<List<CloudBackup>>(emptyList()) }
+    val uploadMode by repository.uploadMode.collectAsState()
+    val defaultEncryptOnUpload by repository.defaultEncryptOnUpload.collectAsState()
+    val rcloneMirrorRemote by repository.rcloneMirrorRemote.collectAsState()
+    val rcloneMirrorPath by repository.rcloneMirrorPath.collectAsState()
+    val rcloneMirrorEnabled by repository.rcloneMirrorEnabled.collectAsState()
+
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showBackupDestDialog by remember { mutableStateOf(false) }
+    var showRcloneMirrorDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         repository.getScopedCacheStats { cacheStats = it }
@@ -306,6 +315,76 @@ internal fun TelegramDriveSettingsTab(
                         }
                     }
                 }
+            }
+        }
+
+        // ---- Uploads & Rclone Mirror Card ----
+        item {
+            val mirrorLabel = remember(rcloneMirrorRemote, rcloneMirrorPath) {
+                if (rcloneMirrorRemote.isBlank()) {
+                    "Not set"
+                } else if (rcloneMirrorPath.isBlank()) {
+                    "$rcloneMirrorRemote:"
+                } else {
+                    "$rcloneMirrorRemote:$rcloneMirrorPath"
+                }
+            }
+            SettingsSectionCard(title = "Uploads & Mirror", status = uploadMode.label) {
+                FileToolScrollableChoicePillRow(
+                    options = TelegramUploadMode.entries,
+                    selectedOption = uploadMode,
+                    labelFor = { it.label },
+                    onSelect = { mode ->
+                        repository.setUploadMode(mode)
+                        onMessage(
+                            if (mode == TelegramUploadMode.ORIGINAL) {
+                                "Upload mode: Original (Document, preserves EXIF)"
+                            } else {
+                                "Upload mode: Compressed Media (fast inline preview)"
+                            }
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                TelegramSettingsActionGrid(
+                    actions = listOf(
+                        TelegramSettingsAction(
+                            label = "Encrypt Uploads",
+                            selected = defaultEncryptOnUpload,
+                            leadingIcon = if (defaultEncryptOnUpload) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                            onClick = {
+                                val next = !defaultEncryptOnUpload
+                                if (next && !isVaultUnlocked) {
+                                    showPasswordDialog = true
+                                    onMessage("Unlock Vault to encrypt uploads")
+                                } else {
+                                    repository.setDefaultEncryptOnUpload(next)
+                                    onMessage(if (next) "Encrypt on upload enabled" else "Encrypt on upload disabled")
+                                }
+                            }
+                        ),
+                        TelegramSettingsAction(
+                            label = if (rcloneMirrorRemote.isBlank()) "Mirror Remote" else mirrorLabel,
+                            leadingIcon = Icons.Outlined.Storage,
+                            onClick = { showRcloneMirrorDialog = true }
+                        ),
+                        TelegramSettingsAction(
+                            label = "Auto Mirror",
+                            selected = rcloneMirrorEnabled,
+                            leadingIcon = Icons.Outlined.Refresh,
+                            onClick = {
+                                if (rcloneMirrorRemote.isBlank()) {
+                                    showRcloneMirrorDialog = true
+                                } else {
+                                    val next = !rcloneMirrorEnabled
+                                    repository.setRcloneMirrorEnabled(next)
+                                    onMessage(if (next) "Auto-mirror to $mirrorLabel enabled" else "Auto-mirror disabled")
+                                }
+                            }
+                        )
+                    )
+                )
             }
         }
 
@@ -757,6 +836,154 @@ internal fun TelegramDriveSettingsTab(
             }
         )
     }
+
+    if (showRcloneMirrorDialog) {
+        TelegramRcloneDestinationDialog(
+            title = "Rclone Mirror Destination",
+            initialRemote = rcloneMirrorRemote,
+            initialPath = rcloneMirrorPath,
+            allowClear = rcloneMirrorRemote.isNotBlank(),
+            onDismiss = { showRcloneMirrorDialog = false },
+            onClear = {
+                repository.setRcloneMirrorDestination("", "")
+                showRcloneMirrorDialog = false
+                onMessage("Rclone mirror destination cleared")
+            },
+            onConfirm = { remote, path ->
+                repository.setRcloneMirrorDestination(remote, path)
+                showRcloneMirrorDialog = false
+                val target = if (path.isBlank()) "$remote:" else "$remote:$path"
+                onMessage("Mirror destination set to $target")
+            }
+        )
+    }
+}
+
+@Composable
+internal fun TelegramRcloneDestinationDialog(
+    title: String,
+    initialRemote: String = "",
+    initialPath: String = "",
+    confirmLabel: String = "Save",
+    allowClear: Boolean = false,
+    onDismiss: () -> Unit,
+    onClear: (() -> Unit)? = null,
+    onConfirm: (remoteName: String, remotePath: String) -> Unit
+) {
+    val context = LocalContext.current
+    var remotes by remember { mutableStateOf<List<RcloneRemote>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var selectedRemote by remember { mutableStateOf(initialRemote) }
+    var remotePath by remember { mutableStateOf(initialPath) }
+
+    LaunchedEffect(Unit) {
+        isLoading = true
+        remotes = RcloneEngine.listRemotes(context).getOrDefault(emptyList())
+        if (selectedRemote.isBlank() && remotes.isNotEmpty()) {
+            selectedRemote = remotes.first().name
+        }
+        isLoading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when {
+                    isLoading -> {
+                        Text(
+                            text = "Loading Rclone remotes…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    remotes.isEmpty() -> {
+                        Text(
+                            text = "No Rclone remotes configured yet. Add one in Cloud Drives (Rclone) first.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 200.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(remotes, key = { it.name }) { remote ->
+                                val isSel = selectedRemote.equals(remote.name, ignoreCase = true)
+                                Surface(
+                                    onClick = { selectedRemote = remote.name },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSel) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = if (isSel) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = remote.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                            )
+                                            Text(
+                                                text = remote.type,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isSel) {
+                                                    MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.78f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                maxLines = 1
+                                            )
+                                        }
+                                        if (isSel) {
+                                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        EmreTextField(
+                            value = remotePath,
+                            onValueChange = { remotePath = it },
+                            label = { Text("Subfolder path (optional)") },
+                            placeholder = { Text("TelegramDrive") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (remotes.isNotEmpty() && selectedRemote.isNotBlank()) {
+                TextButton(onClick = { onConfirm(selectedRemote, remotePath.trim()) }) {
+                    Text(confirmLabel)
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (allowClear && onClear != null) {
+                    TextButton(onClick = onClear) {
+                        Text("Clear", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }
 
 @Composable

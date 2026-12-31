@@ -24,6 +24,7 @@ class TelegramDriveDatabase(
 
     private val itemsRevision = MutableStateFlow(0L)
     private val transfersRevision = MutableStateFlow(0L)
+    private val recentRevision = MutableStateFlow(0L)
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
@@ -61,6 +62,9 @@ class TelegramDriveDatabase(
                 isEncrypted INTEGER NOT NULL DEFAULT 0,
                 colorKey TEXT,
                 isPinnedOffline INTEGER NOT NULL DEFAULT 0,
+                caption TEXT NOT NULL DEFAULT '',
+                tags TEXT NOT NULL DEFAULT '',
+                fileExt TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (id, parentChatId)
             )
             """.trimIndent()
@@ -71,6 +75,8 @@ class TelegramDriveDatabase(
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_file_id ON drive_items(telegramFileId)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_thumb_id ON drive_items(thumbnailFileId)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_thumb_unique ON drive_items(thumbnailRemoteUniqueId)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_ext ON drive_items(fileExt)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_pinned ON drive_items(isPinnedOffline)")
 
         db.execSQL(
             """
@@ -90,6 +96,7 @@ class TelegramDriveDatabase(
         )
         createBackupLedgerTable(db)
         createChatSyncStateTable(db)
+        createRecentOpenedFilesTable(db)
         createFtsTable(db)
     }
 
@@ -108,12 +115,40 @@ class TelegramDriveDatabase(
         if (oldVersion < 5) {
             runCatching { db.execSQL("ALTER TABLE drive_items ADD COLUMN isPinnedOffline INTEGER NOT NULL DEFAULT 0") }
             createChatSyncStateTable(db)
-            createFtsTable(db)
-            rebuildFtsIndexLocked(db)
-        } else if (oldVersion < 6) {
+        }
+        if (oldVersion < 7) {
+            runCatching { db.execSQL("ALTER TABLE drive_items ADD COLUMN caption TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE drive_items ADD COLUMN tags TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE drive_items ADD COLUMN fileExt TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_ext ON drive_items(fileExt)") }
+            runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_drive_pinned ON drive_items(isPinnedOffline)") }
+            createRecentOpenedFilesTable(db)
+            runCatching { db.execSQL("DROP TABLE IF EXISTS drive_items_fts") }
             createFtsTable(db)
             rebuildFtsIndexLocked(db)
         }
+    }
+
+    private fun createRecentOpenedFilesTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS recent_opened_files (
+                fileId INTEGER NOT NULL,
+                parentChatId INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                mimeType TEXT NOT NULL DEFAULT '',
+                size INTEGER NOT NULL DEFAULT 0,
+                thumbnailPath TEXT,
+                openedAt INTEGER NOT NULL DEFAULT 0,
+                resumePositionMs INTEGER NOT NULL DEFAULT 0,
+                durationMs INTEGER NOT NULL DEFAULT 0,
+                resumePage INTEGER NOT NULL DEFAULT 0,
+                totalPages INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (fileId, parentChatId)
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_recent_opened_at ON recent_opened_files(openedAt DESC)")
     }
 
     private fun createChatSyncStateTable(db: SQLiteDatabase) {
@@ -146,6 +181,9 @@ class TelegramDriveDatabase(
                     itemKey,
                     name,
                     mimeType,
+                    caption,
+                    tags,
+                    fileExt,
                     tokenize=unicode61
                 )
                 """.trimIndent()
@@ -155,7 +193,16 @@ class TelegramDriveDatabase(
 
     private fun ftsKey(id: Long, parentChatId: Long): String = "${parentChatId}_${id}"
 
-    private fun upsertFtsEntryLocked(db: SQLiteDatabase, id: Long, parentChatId: Long, name: String, mimeType: String) {
+    private fun upsertFtsEntryLocked(
+        db: SQLiteDatabase,
+        id: Long,
+        parentChatId: Long,
+        name: String,
+        mimeType: String,
+        caption: String = "",
+        tags: String = "",
+        fileExt: String = ""
+    ) {
         runCatching {
             val key = ftsKey(id, parentChatId)
             var existingDocId: Long? = null
@@ -173,11 +220,16 @@ class TelegramDriveDatabase(
                 db.insert("drive_items_fts_map", null, mapCv)
             }
             if (docId > 0L) {
+                val normalizedExt = fileExt.ifBlank { TelegramDriveFileUtils.extractExtension(name) }
+                val bareTags = tags.replace("#", " ").trim()
                 val cv = ContentValues().apply {
                     put("docid", docId)
                     put("itemKey", key)
                     put("name", name)
                     put("mimeType", mimeType)
+                    put("caption", caption)
+                    put("tags", "$tags $bareTags".trim())
+                    put("fileExt", normalizedExt)
                 }
                 db.insert("drive_items_fts", null, cv)
             }
@@ -224,8 +276,8 @@ class TelegramDriveDatabase(
             )
             db.execSQL(
                 """
-                INSERT INTO drive_items_fts(docid, itemKey, name, mimeType)
-                SELECT m.docid, m.itemKey, d.name, d.mimeType
+                INSERT INTO drive_items_fts(docid, itemKey, name, mimeType, caption, tags, fileExt)
+                SELECT m.docid, m.itemKey, d.name, d.mimeType, COALESCE(d.caption, ''), COALESCE(d.tags, ''), COALESCE(d.fileExt, '')
                 FROM drive_items d
                 INNER JOIN drive_items_fts_map m ON m.itemKey = (d.parentChatId || '_' || d.id)
                 """.trimIndent()
@@ -256,6 +308,10 @@ class TelegramDriveDatabase(
         transfersRevision.value = transfersRevision.value + 1L
     }
 
+    private fun notifyRecentChanged() {
+        recentRevision.value = recentRevision.value + 1L
+    }
+
     // ---- Drive Items ----
 
     fun observeItems(chatId: Long, virtualParentId: String = "0"): Flow<List<TelegramDriveEntity>> =
@@ -264,9 +320,17 @@ class TelegramDriveDatabase(
     fun observeSearchGlobal(
         query: String,
         chatIdFilter: Long? = null,
-        virtualParentFilter: String? = null
+        virtualParentFilter: String? = null,
+        extFilter: String? = null,
+        minSizeBytes: Long? = null,
+        maxSizeBytes: Long? = null
     ): Flow<List<TelegramDriveEntity>> =
-        itemsRevision.map { searchGlobalSync(query, chatIdFilter, virtualParentFilter) }.distinctUntilChanged().flowOn(Dispatchers.IO)
+        itemsRevision.map {
+            searchGlobalSync(query, chatIdFilter, virtualParentFilter, extFilter, minSizeBytes, maxSizeBytes)
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    fun observeRecentOpenedFiles(limit: Int = 15): Flow<List<TelegramRecentFile>> =
+        recentRevision.map { getRecentOpenedFilesSync(limit) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun observeAllFiles(): Flow<List<TelegramDriveEntity>> =
         itemsRevision.map { getAllFilesSync() }.distinctUntilChanged().flowOn(Dispatchers.IO)
@@ -326,55 +390,103 @@ class TelegramDriveDatabase(
     fun searchGlobalSync(
         query: String,
         chatIdFilter: Long? = null,
-        virtualParentFilter: String? = null
+        virtualParentFilter: String? = null,
+        extFilter: String? = null,
+        minSizeBytes: Long? = null,
+        maxSizeBytes: Long? = null
     ): List<TelegramDriveEntity> {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return emptyList()
+        val spec = TelegramDriveFileUtils.parseSearchQuery(query)
+        val effectiveExt = (extFilter?.trim()?.removePrefix(".")?.lowercase()?.takeIf { it.isNotEmpty() })
+            ?: spec.extension
+        val effectiveMin = listOfNotNull(minSizeBytes, spec.minSizeBytes).maxOrNull()
+        val effectiveMax = listOfNotNull(maxSizeBytes, spec.maxSizeBytes).minOrNull()
+
+        if (spec.isEmpty && effectiveExt == null && effectiveMin == null && effectiveMax == null) {
+            return emptyList()
+        }
+
         val db = readableDatabase
-        val scopeWhere = buildString {
-            if (chatIdFilter != null && chatIdFilter != 0L) {
-                append(" AND d.parentChatId = ?")
-                if (!virtualParentFilter.isNullOrEmpty()) {
-                    append(" AND d.virtualParentId = ?")
-                }
+        val filterWhere = StringBuilder()
+        val filterArgs = mutableListOf<String>()
+
+        if (chatIdFilter != null && chatIdFilter != 0L) {
+            filterWhere.append(" AND d.parentChatId = ?")
+            filterArgs.add(chatIdFilter.toString())
+            if (!virtualParentFilter.isNullOrEmpty()) {
+                filterWhere.append(" AND d.virtualParentId = ?")
+                filterArgs.add(virtualParentFilter)
             }
         }
-        val scopeArgs = buildList {
-            if (chatIdFilter != null && chatIdFilter != 0L) {
-                add(chatIdFilter.toString())
-                if (!virtualParentFilter.isNullOrEmpty()) {
-                    add(virtualParentFilter)
-                }
-            }
+        if (!effectiveExt.isNullOrBlank()) {
+            filterWhere.append(" AND (LOWER(d.fileExt) = ? OR LOWER(d.name) LIKE ?)")
+            filterArgs.add(effectiveExt)
+            filterArgs.add("%.$effectiveExt")
+        }
+        if (effectiveMin != null) {
+            filterWhere.append(" AND d.isFolder = 0 AND d.size >= ?")
+            filterArgs.add(effectiveMin.toString())
+        }
+        if (effectiveMax != null) {
+            filterWhere.append(" AND d.isFolder = 0 AND d.size <= ?")
+            filterArgs.add(effectiveMax.toString())
+        }
+        spec.tags.forEach { tag ->
+            filterWhere.append(" AND (LOWER(d.tags) LIKE ? OR LOWER(d.caption) LIKE ?)")
+            filterArgs.add("%#$tag%")
+            filterArgs.add("%#$tag%")
         }
 
-        val tokens = trimmed.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
-        if (tokens.isNotEmpty()) {
-            val ftsMatch = tokens.joinToString(" ") { "${it}*" }
-            val ftsResults = runCatching {
-                val args = arrayOf(ftsMatch) + scopeArgs.toTypedArray()
-                val c = db.rawQuery(
-                    """
-                    SELECT d.* FROM drive_items d
-                    INNER JOIN drive_items_fts f ON f.itemKey = (d.parentChatId || '_' || d.id)
-                    WHERE drive_items_fts MATCH ? AND (d.splitGroupId IS NULL OR d.partIndex = 0)$scopeWhere
-                    ORDER BY d.isFolder DESC, d.createdAt DESC
-                    """.trimIndent(),
-                    args
-                )
-                c.use { readDriveEntities(it) }
-            }.getOrNull()
-            if (!ftsResults.isNullOrEmpty()) return ftsResults
+        val textTokens = spec.textTerms
+            .flatMap { it.split(Regex("[^\\p{L}\\p{N}_]+")) }
+            .filter { it.isNotBlank() }
+
+        // Structured-only query (e.g., `#invoice`, `ext:pdf`, `size:>10mb` with no free text)
+        if (textTokens.isEmpty()) {
+            val cursor = db.rawQuery(
+                """
+                SELECT d.* FROM drive_items d
+                WHERE (d.splitGroupId IS NULL OR d.partIndex = 0)$filterWhere
+                ORDER BY d.isFolder DESC, d.createdAt DESC
+                """.trimIndent(),
+                filterArgs.toTypedArray()
+            )
+            return cursor.use { readDriveEntities(it) }
         }
 
-        val likeArgs = arrayOf("%$trimmed%") + scopeArgs.toTypedArray()
+        val ftsMatch = textTokens.joinToString(" ") { "${it}*" }
+        val ftsResults = runCatching {
+            val args = arrayOf(ftsMatch) + filterArgs.toTypedArray()
+            val c = db.rawQuery(
+                """
+                SELECT d.* FROM drive_items d
+                INNER JOIN drive_items_fts f ON f.itemKey = (d.parentChatId || '_' || d.id)
+                WHERE drive_items_fts MATCH ? AND (d.splitGroupId IS NULL OR d.partIndex = 0)$filterWhere
+                ORDER BY d.isFolder DESC, d.createdAt DESC
+                """.trimIndent(),
+                args
+            )
+            c.use { readDriveEntities(it) }
+        }.getOrNull()
+        if (!ftsResults.isNullOrEmpty()) return ftsResults
+
+        // LIKE fallback across name, caption, tags, fileExt
+        val likeWhere = StringBuilder()
+        val likeArgs = mutableListOf<String>()
+        spec.textTerms.forEach { term ->
+            val pat = "%$term%"
+            likeWhere.append(" AND (d.name LIKE ? OR d.caption LIKE ? OR d.tags LIKE ? OR d.fileExt LIKE ?)")
+            likeArgs.add(pat)
+            likeArgs.add(pat)
+            likeArgs.add(pat)
+            likeArgs.add(pat)
+        }
         val cursor = db.rawQuery(
             """
             SELECT d.* FROM drive_items d
-            WHERE d.name LIKE ? AND (d.splitGroupId IS NULL OR d.partIndex = 0)$scopeWhere
+            WHERE (d.splitGroupId IS NULL OR d.partIndex = 0)$likeWhere$filterWhere
             ORDER BY d.isFolder DESC, d.createdAt DESC
             """.trimIndent(),
-            likeArgs
+            (likeArgs + filterArgs).toTypedArray()
         )
         return cursor.use { readDriveEntities(it) }
     }
@@ -442,12 +554,23 @@ class TelegramDriveDatabase(
         val db = writableDatabase
         db.beginTransaction()
         try {
-            items.forEach { entity ->
+            items.forEach { raw ->
+                val entity = normalizeEntityMetadata(raw)
                 db.insertWithOnConflict(
                     "drive_items",
                     null,
                     entity.toContentValues(),
                     SQLiteDatabase.CONFLICT_REPLACE
+                )
+                upsertFtsEntryLocked(
+                    db,
+                    entity.id,
+                    entity.parentChatId,
+                    entity.name,
+                    entity.mimeType,
+                    entity.caption,
+                    entity.tags,
+                    entity.fileExt
                 )
             }
             db.setTransactionSuccessful()
@@ -467,7 +590,10 @@ class TelegramDriveDatabase(
                 val thumbnailPath: String?,
                 val isPinnedOffline: Boolean,
                 val name: String,
-                val mimeType: String
+                val mimeType: String,
+                val caption: String,
+                val tags: String,
+                val fileExt: String
             )
             val existingByChat = hashMapOf<Long, MutableMap<Long, PreservedFields>>()
             val itemsByChat = items.groupBy { it.parentChatId }
@@ -480,7 +606,7 @@ class TelegramDriveDatabase(
                         if (idx == 0) cid.toString() else idChunk[idx - 1].toString()
                     }
                     db.rawQuery(
-                        "SELECT id, isStarred, localPath, thumbnailPath, isPinnedOffline, name, mimeType FROM drive_items WHERE parentChatId = ? AND id IN ($placeholders)",
+                        "SELECT id, isStarred, localPath, thumbnailPath, isPinnedOffline, name, mimeType, caption, tags, fileExt FROM drive_items WHERE parentChatId = ? AND id IN ($placeholders)",
                         args
                     ).use { c ->
                         while (c.moveToNext()) {
@@ -490,7 +616,10 @@ class TelegramDriveDatabase(
                                 thumbnailPath = if (c.isNull(3)) null else c.getString(3),
                                 isPinnedOffline = c.getInt(4) != 0,
                                 name = c.getString(5) ?: "",
-                                mimeType = c.getString(6) ?: ""
+                                mimeType = c.getString(6) ?: "",
+                                caption = if (c.isNull(7)) "" else c.getString(7) ?: "",
+                                tags = if (c.isNull(8)) "" else c.getString(8) ?: "",
+                                fileExt = if (c.isNull(9)) "" else c.getString(9) ?: ""
                             )
                         }
                     }
@@ -501,8 +630,9 @@ class TelegramDriveDatabase(
             try {
                 items.forEach { entity ->
                     val existing = existingByChat[entity.parentChatId]?.get(entity.id)
+                    val normalized = normalizeEntityMetadata(entity)
                     val merged = if (existing != null) {
-                        val incomingThumb = entity.thumbnailPath?.takeIf { it.isNotEmpty() }
+                        val incomingThumb = normalized.thumbnailPath?.takeIf { it.isNotEmpty() }
                         val prevThumb = existing.thumbnailPath?.takeIf { it.isNotEmpty() }
                         val incomingIsMini = incomingThumb != null && incomingThumb.substringAfterLast('/').startsWith("mini_")
                         val prevIsMini = prevThumb != null && prevThumb.substringAfterLast('/').startsWith("mini_")
@@ -512,14 +642,17 @@ class TelegramDriveDatabase(
                             incomingThumb != null -> incomingThumb
                             else -> prevThumb
                         }
-                        entity.copy(
+                        normalized.copy(
                             isStarred = existing.isStarred,
-                            localPath = entity.localPath?.takeIf { it.isNotEmpty() } ?: existing.localPath,
+                            localPath = normalized.localPath?.takeIf { it.isNotEmpty() } ?: existing.localPath,
                             thumbnailPath = bestThumb,
-                            isPinnedOffline = existing.isPinnedOffline
+                            isPinnedOffline = existing.isPinnedOffline || normalized.isPinnedOffline,
+                            caption = normalized.caption.ifBlank { existing.caption },
+                            tags = normalized.tags.ifBlank { existing.tags },
+                            fileExt = normalized.fileExt.ifBlank { existing.fileExt }
                         )
                     } else {
-                        entity
+                        normalized
                     }
                     db.insertWithOnConflict(
                         "drive_items",
@@ -527,8 +660,23 @@ class TelegramDriveDatabase(
                         merged.toContentValues(),
                         SQLiteDatabase.CONFLICT_REPLACE
                     )
-                    if (existing == null || existing.name != merged.name || existing.mimeType != merged.mimeType) {
-                        upsertFtsEntryLocked(db, merged.id, merged.parentChatId, merged.name, merged.mimeType)
+                    if (existing == null ||
+                        existing.name != merged.name ||
+                        existing.mimeType != merged.mimeType ||
+                        existing.caption != merged.caption ||
+                        existing.tags != merged.tags ||
+                        existing.fileExt != merged.fileExt
+                    ) {
+                        upsertFtsEntryLocked(
+                            db,
+                            merged.id,
+                            merged.parentChatId,
+                            merged.name,
+                            merged.mimeType,
+                            merged.caption,
+                            merged.tags,
+                            merged.fileExt
+                        )
                     }
                 }
                 db.setTransactionSuccessful()
@@ -584,6 +732,28 @@ class TelegramDriveDatabase(
         notifyItemsChanged()
     }
 
+    @Synchronized
+    fun updatePinnedOfflineBatch(items: List<Pair<Long, Long>>, pinned: Boolean) {
+        if (items.isEmpty()) return
+        val db = writableDatabase
+        val cv = ContentValues().apply { put("isPinnedOffline", if (pinned) 1 else 0) }
+        db.beginTransaction()
+        try {
+            items.forEach { (id, parentChatId) ->
+                db.update(
+                    "drive_items",
+                    cv,
+                    "id = ? AND parentChatId = ?",
+                    arrayOf(id.toString(), parentChatId.toString())
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        notifyItemsChanged()
+    }
+
     fun getPinnedOfflinePathsSync(): Set<String> {
         val result = HashSet<String>()
         readableDatabase.rawQuery(
@@ -597,6 +767,208 @@ class TelegramDriveDatabase(
         }
         return result
     }
+
+    fun getPinnedOfflineChatIdsSync(): LongArray {
+        val result = LinkedHashSet<Long>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT parentChatId, id, isFolder, isVirtual FROM drive_items WHERE isPinnedOffline = 1",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val parentChatId = c.getLong(0)
+                val id = c.getLong(1)
+                val isFolder = c.getInt(2) != 0
+                val isVirtual = c.getInt(3) != 0
+                if (parentChatId != 0L) result.add(parentChatId)
+                if (isFolder && !isVirtual && id != 0L) result.add(id)
+            }
+        }
+        return result.toLongArray()
+    }
+
+    fun getFilesInChatSync(chatId: Long): List<TelegramDriveEntity> {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT * FROM drive_items WHERE parentChatId = ? AND isFolder = 0 AND (splitGroupId IS NULL OR partIndex = 0)",
+            arrayOf(chatId.toString())
+        )
+        return cursor.use { readDriveEntities(it) }
+    }
+
+    fun getFilesInVirtualSubtreeSync(rootVirtualId: String): List<TelegramDriveEntity> {
+        if (rootVirtualId.isBlank() || rootVirtualId == "0") return emptyList()
+        val allVirtualFolders = readableDatabase.rawQuery(
+            "SELECT virtualId, virtualParentId FROM drive_items WHERE isFolder = 1 AND isVirtual = 1 AND virtualId IS NOT NULL",
+            null
+        ).use { c ->
+            val list = mutableListOf<Pair<String, String>>()
+            while (c.moveToNext()) {
+                val vid = c.getString(0) ?: continue
+                val vp = c.getString(1) ?: "0"
+                list.add(vid to vp)
+            }
+            list
+        }
+        val byParent = allVirtualFolders.groupBy({ it.second }, { it.first })
+        val subtreeIds = LinkedHashSet<String>()
+        val queue = ArrayDeque<String>()
+        queue.add(rootVirtualId)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (subtreeIds.add(cur)) {
+                byParent[cur].orEmpty().forEach { queue.add(it) }
+            }
+        }
+        val out = mutableListOf<TelegramDriveEntity>()
+        subtreeIds.chunked(200).forEach { chunk ->
+            val placeholders = chunk.joinToString(",") { "?" }
+            readableDatabase.rawQuery(
+                "SELECT * FROM drive_items WHERE isFolder = 0 AND virtualParentId IN ($placeholders) AND (splitGroupId IS NULL OR partIndex = 0)",
+                chunk.toTypedArray()
+            ).use { c -> out.addAll(readDriveEntities(c)) }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun updateVirtualParentBatch(updates: List<Pair<Long, String>>) {
+        if (updates.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            updates.forEach { (messageId, virtualParentId) ->
+                val cv = ContentValues().apply { put("virtualParentId", virtualParentId) }
+                db.update("drive_items", cv, "id = ? AND isFolder = 0", arrayOf(messageId.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        notifyItemsChanged()
+    }
+
+    // ---- Recently Opened Files & Playback / PDF Resume ----
+
+    @Synchronized
+    fun recordFileOpened(file: TelegramDriveItem.File, openedAt: Long = System.currentTimeMillis()) {
+        val db = writableDatabase
+        val existing = getResumeState(file.id, file.parentChatId)
+        val cv = ContentValues().apply {
+            put("fileId", file.id)
+            put("parentChatId", file.parentChatId)
+            put("name", file.name)
+            put("mimeType", file.mimeType)
+            put("size", file.size)
+            put("thumbnailPath", file.thumbnailPath)
+            put("openedAt", openedAt)
+            put("resumePositionMs", existing?.resumePositionMs ?: 0L)
+            put("durationMs", existing?.durationMs ?: 0L)
+            put("resumePage", existing?.resumePage ?: 0)
+            put("totalPages", existing?.totalPages ?: 0)
+        }
+        db.insertWithOnConflict("recent_opened_files", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        // Keep table bounded to 100 latest opened files
+        runCatching {
+            db.execSQL(
+                """
+                DELETE FROM recent_opened_files
+                WHERE (fileId || '_' || parentChatId) NOT IN (
+                    SELECT fileId || '_' || parentChatId FROM recent_opened_files
+                    ORDER BY openedAt DESC
+                    LIMIT 100
+                )
+                """.trimIndent()
+            )
+        }
+        notifyRecentChanged()
+    }
+
+    @Synchronized
+    fun updatePlaybackPosition(
+        fileId: Long,
+        parentChatId: Long,
+        positionMs: Long,
+        durationMs: Long = 0L
+    ) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        val safeDur = durationMs.coerceAtLeast(0L)
+        // Clear resume position if finished (>= 97% watched)
+        val storedPos = if (safeDur > 5_000L && safePos >= (safeDur * 97L) / 100L) 0L else safePos
+        val cv = ContentValues().apply {
+            put("resumePositionMs", storedPos)
+            if (safeDur > 0L) put("durationMs", safeDur)
+            put("openedAt", System.currentTimeMillis())
+        }
+        val rows = writableDatabase.update(
+            "recent_opened_files",
+            cv,
+            "fileId = ? AND parentChatId = ?",
+            arrayOf(fileId.toString(), parentChatId.toString())
+        )
+        if (rows > 0) notifyRecentChanged()
+    }
+
+    @Synchronized
+    fun updatePdfPage(
+        fileId: Long,
+        parentChatId: Long,
+        page: Int,
+        totalPages: Int = 0
+    ) {
+        val cv = ContentValues().apply {
+            put("resumePage", page.coerceAtLeast(0))
+            if (totalPages > 0) put("totalPages", totalPages)
+            put("openedAt", System.currentTimeMillis())
+        }
+        val rows = writableDatabase.update(
+            "recent_opened_files",
+            cv,
+            "fileId = ? AND parentChatId = ?",
+            arrayOf(fileId.toString(), parentChatId.toString())
+        )
+        if (rows > 0) notifyRecentChanged()
+    }
+
+    fun getResumeState(fileId: Long, parentChatId: Long): TelegramRecentFile? {
+        readableDatabase.rawQuery(
+            "SELECT * FROM recent_opened_files WHERE fileId = ? AND parentChatId = ? LIMIT 1",
+            arrayOf(fileId.toString(), parentChatId.toString())
+        ).use { c ->
+            return if (c.moveToFirst()) readRecentFile(c) else null
+        }
+    }
+
+    fun getRecentOpenedFilesSync(limit: Int = 20): List<TelegramRecentFile> {
+        val list = mutableListOf<TelegramRecentFile>()
+        readableDatabase.rawQuery(
+            "SELECT * FROM recent_opened_files ORDER BY openedAt DESC LIMIT ?",
+            arrayOf(limit.coerceAtLeast(1).toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(readRecentFile(c))
+            }
+        }
+        return list
+    }
+
+    @Synchronized
+    fun clearRecentOpenedFiles() {
+        writableDatabase.delete("recent_opened_files", null, null)
+        notifyRecentChanged()
+    }
+
+    private fun readRecentFile(c: Cursor): TelegramRecentFile = TelegramRecentFile(
+        fileId = c.getLong(c.getColumnIndexOrThrow("fileId")),
+        parentChatId = c.getLong(c.getColumnIndexOrThrow("parentChatId")),
+        name = c.getString(c.getColumnIndexOrThrow("name")),
+        mimeType = c.getString(c.getColumnIndexOrThrow("mimeType")),
+        size = c.getLong(c.getColumnIndexOrThrow("size")),
+        thumbnailPath = c.getStringOrNull("thumbnailPath"),
+        openedAt = c.getLong(c.getColumnIndexOrThrow("openedAt")),
+        resumePositionMs = c.getLong(c.getColumnIndexOrThrow("resumePositionMs")),
+        durationMs = c.getLong(c.getColumnIndexOrThrow("durationMs")),
+        resumePage = c.getInt(c.getColumnIndexOrThrow("resumePage")),
+        totalPages = c.getInt(c.getColumnIndexOrThrow("totalPages"))
+    )
 
     fun getChatSyncState(chatId: Long): TelegramChatSyncState? {
         readableDatabase.rawQuery(
@@ -634,15 +1006,28 @@ class TelegramDriveDatabase(
     @Synchronized
     fun renameItem(id: Long, parentChatId: Long, newName: String) {
         val db = writableDatabase
-        val cv = ContentValues().apply { put("name", newName) }
+        val ext = TelegramDriveFileUtils.extractExtension(newName)
+        val cv = ContentValues().apply {
+            put("name", newName)
+            put("fileExt", ext)
+        }
         db.update(
             "drive_items",
             cv,
             "id = ? AND parentChatId = ?",
             arrayOf(id.toString(), parentChatId.toString())
         )
-        val mime = getItemById(id, parentChatId)?.mimeType ?: ""
-        upsertFtsEntryLocked(db, id, parentChatId, newName, mime)
+        val updated = getItemById(id, parentChatId)
+        upsertFtsEntryLocked(
+            db,
+            id,
+            parentChatId,
+            newName,
+            updated?.mimeType ?: "",
+            updated?.caption ?: "",
+            updated?.tags ?: "",
+            ext
+        )
         notifyItemsChanged()
     }
 
@@ -788,16 +1173,18 @@ class TelegramDriveDatabase(
     }
 
     @Synchronized
-    fun clearAllLocalPaths() {
+    fun clearAllLocalPaths(preservePinned: Boolean = true) {
         val cv = ContentValues().apply { putNull("localPath") }
-        writableDatabase.update("drive_items", cv, null, null)
+        val where = if (preservePinned) "isPinnedOffline = 0" else null
+        writableDatabase.update("drive_items", cv, where, null)
         notifyItemsChanged()
     }
 
     @Synchronized
-    fun clearAllThumbnailPaths() {
+    fun clearAllThumbnailPaths(preservePinned: Boolean = true) {
         val cv = ContentValues().apply { putNull("thumbnailPath") }
-        writableDatabase.update("drive_items", cv, null, null)
+        val where = if (preservePinned) "isPinnedOffline = 0" else null
+        writableDatabase.update("drive_items", cv, where, null)
         notifyItemsChanged()
     }
 
@@ -926,11 +1313,13 @@ class TelegramDriveDatabase(
         val db = readableDatabase
         var totalFiles = 0
         var totalBytes = 0L
+        var offlineCount = 0
+        var offlineBytes = 0L
         val counts = HashMap<TelegramFileCategory, Int>()
         val bytes = HashMap<TelegramFileCategory, Long>()
         db.rawQuery(
             """
-            SELECT name, mimeType, size FROM drive_items
+            SELECT name, mimeType, size, isPinnedOffline FROM drive_items
             WHERE isFolder = 0 AND (splitGroupId IS NULL OR partIndex = 0)
             """.trimIndent(),
             null
@@ -939,8 +1328,13 @@ class TelegramDriveDatabase(
                 val name = c.getString(0) ?: ""
                 val mime = c.getString(1) ?: ""
                 val sz = c.getLong(2)
+                val pinned = c.getInt(3) != 0
                 totalFiles++
                 totalBytes += sz
+                if (pinned) {
+                    offlineCount++
+                    offlineBytes += sz
+                }
                 val cat = TelegramDriveFileUtils.classifyFileCategory(name, mime)
                 counts[cat] = (counts[cat] ?: 0) + 1
                 bytes[cat] = (bytes[cat] ?: 0L) + sz
@@ -953,7 +1347,9 @@ class TelegramDriveDatabase(
         return TelegramHomeSummary(
             totalFiles = totalFiles,
             totalBytes = totalBytes,
-            categoryCounts = map
+            categoryCounts = map,
+            offlinePinnedCount = offlineCount,
+            offlinePinnedBytes = offlineBytes
         )
     }
 
@@ -1201,8 +1597,35 @@ class TelegramDriveDatabase(
         isPinnedOffline = runCatching {
             val idx = c.getColumnIndex("isPinnedOffline")
             idx >= 0 && c.getInt(idx) != 0
-        }.getOrDefault(false)
+        }.getOrDefault(false),
+        caption = runCatching {
+            val idx = c.getColumnIndex("caption")
+            if (idx >= 0 && !c.isNull(idx)) c.getString(idx) else ""
+        }.getOrDefault(""),
+        tags = runCatching {
+            val idx = c.getColumnIndex("tags")
+            if (idx >= 0 && !c.isNull(idx)) c.getString(idx) else ""
+        }.getOrDefault(""),
+        fileExt = runCatching {
+            val idx = c.getColumnIndex("fileExt")
+            if (idx >= 0 && !c.isNull(idx)) c.getString(idx) else ""
+        }.getOrDefault("")
     )
+
+    private fun normalizeEntityMetadata(entity: TelegramDriveEntity): TelegramDriveEntity {
+        val cleanCap = TelegramDriveFileUtils.extractCleanCaption(entity.caption)
+        val extractedTags = if (entity.tags.isNotBlank()) {
+            entity.tags
+        } else {
+            TelegramDriveFileUtils.formatTagsForIndex(TelegramDriveFileUtils.extractHashtags(cleanCap))
+        }
+        val ext = if (entity.isFolder) {
+            ""
+        } else {
+            entity.fileExt.ifBlank { TelegramDriveFileUtils.extractExtension(entity.name) }
+        }
+        return entity.copy(caption = cleanCap, tags = extractedTags, fileExt = ext)
+    }
 
     private fun readTransfer(c: Cursor): TelegramTransferInfo = TelegramTransferInfo(
         remoteUniqueId = c.getString(c.getColumnIndexOrThrow("remoteUniqueId")),
@@ -1252,6 +1675,9 @@ class TelegramDriveDatabase(
         put("isEncrypted", if (isEncrypted) 1 else 0)
         if (colorKey != null) put("colorKey", colorKey) else putNull("colorKey")
         put("isPinnedOffline", if (isPinnedOffline) 1 else 0)
+        put("caption", caption)
+        put("tags", tags)
+        put("fileExt", fileExt)
     }
 
     private fun TelegramTransferInfo.toContentValues(): ContentValues = ContentValues().apply {
@@ -1379,7 +1805,7 @@ class TelegramDriveDatabase(
 
     companion object {
         private const val DB_NAME = "emre_telegram_drive.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
 
         fun dbNameForAccount(accountId: String): String {
             if (accountId.isBlank() || accountId == TelegramAccountProfile.DEFAULT_ACCOUNT_ID) {

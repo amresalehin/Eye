@@ -1133,37 +1133,77 @@ internal fun TelegramStorageTabView(
             }
 
             TelegramStorageSection.TRANSFERS -> {
-                if (transfers.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize().padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "No transfers",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        if (transfers.any { TelegramTransferStatus.isTerminal(it.status) }) {
-                            item {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    MonochromePill(
-                                        label = "Clear finished",
-                                        selected = false,
-                                        onClick = { transferRepository.clearCompleted() }
-                                    )
+                val parallelLimit by transferRepository.parallelTransferLimit.collectAsState()
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(key = "transfers_controls_hdr") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Parallel",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TelegramTransferRepository.PARALLEL_LIMIT_OPTIONS.forEach { limit ->
+                                        MonochromePill(
+                                            label = "$limit",
+                                            selected = parallelLimit == limit,
+                                            onClick = {
+                                                transferRepository.setParallelTransferLimit(limit)
+                                                onMessage("Parallel transfers: $limit")
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+                    if (transfers.any { TelegramTransferStatus.isTerminal(it.status) }) {
+                        item(key = "transfers_clear_finished") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                MonochromePill(
+                                    label = "Clear finished",
+                                    selected = false,
+                                    onClick = { transferRepository.clearCompleted() }
+                                )
+                            }
+                        }
+                    }
+                    if (transfers.isEmpty()) {
+                        item(key = "transfers_empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No transfers",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
                         items(transfers, key = { it.remoteUniqueId }) { transfer ->
                             val isActive = !TelegramTransferStatus.isTerminal(transfer.status)
                             Surface(
@@ -1237,7 +1277,7 @@ internal fun TelegramStorageTabView(
                                                 TextButton(onClick = { transferRepository.resumeTransfer(transfer.remoteUniqueId) }) {
                                                     Text("Resume")
                                                 }
-                                            } else if (isActive && transfer.isDownload) {
+                                            } else if (isActive) {
                                                 TextButton(onClick = { transferRepository.pauseTransfer(transfer.remoteUniqueId) }) {
                                                     Text("Pause")
                                                 }

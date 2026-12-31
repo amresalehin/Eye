@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import kotlinx.coroutines.launch
 import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,6 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Audiotrack
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Person
@@ -97,6 +101,9 @@ internal fun TelegramDriveHomeDashboard(
     onOpenCategory: (TelegramFileFilter) -> Unit,
     onBackupPhone: () -> Unit,
     onOpenFreeUpSpace: () -> Unit,
+    recentFiles: List<TelegramRecentFile> = emptyList(),
+    onOpenRecentFile: (TelegramRecentFile) -> Unit = {},
+    onAutoOrganize: () -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
@@ -253,6 +260,75 @@ internal fun TelegramDriveHomeDashboard(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(22.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // 1b. Compact Recent Files & Playback Resume Strip
+            if (recentFiles.isNotEmpty()) {
+                item(key = "tg_home_recent_hdr") {
+                    SectionLabel("Recent")
+                }
+                item(key = "tg_home_recent_strip") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(recentFiles, key = { "recent_${it.parentChatId}_${it.fileId}" }) { recent ->
+                            val resumeLabel = when {
+                                recent.resumePositionMs > 1_000L ->
+                                    "Resume ${TelegramDriveFileUtils.formatDurationCompact(recent.resumePositionMs)}"
+                                recent.resumePage > 0 ->
+                                    if (recent.totalPages > 0) "Page ${recent.resumePage + 1}/${recent.totalPages}" else "Page ${recent.resumePage + 1}"
+                                else -> TelegramDriveFileUtils.formatSize(recent.size)
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                onClick = { onOpenRecentFile(recent) },
+                                modifier = Modifier.width(152.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.History,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = recent.name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                        Text(
+                                            text = resumeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -449,6 +525,34 @@ internal fun TelegramDriveHomeDashboard(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val offlineLabel = if (homeSummary.offlinePinnedCount > 0) {
+                            "${homeSummary.offlinePinnedCount} · ${TelegramDriveFileUtils.formatSize(homeSummary.offlinePinnedBytes)}"
+                        } else {
+                            "0 items"
+                        }
+                        CollectionTile(
+                            title = "Offline",
+                            count = offlineLabel,
+                            icon = Icons.Outlined.CheckCircle,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.OFFLINE) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Vault",
+                            count = "Encrypted",
+                            icon = Icons.Outlined.Lock,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onOpenCategory(TelegramFileFilter.ENCRYPTED) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -457,28 +561,45 @@ internal fun TelegramDriveHomeDashboard(
                 SectionLabel("Tools")
             }
             item(key = "tg_home_tools_grid") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CollectionTile(
-                        title = "Backup Phone",
-                        count = "One-tap sync",
-                        icon = Icons.Outlined.Refresh,
-                        iconTint = MaterialTheme.colorScheme.onSurface,
-                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        onClick = onBackupPhone,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CollectionTile(
-                        title = "Free Up Space",
-                        count = "Storage manager",
-                        icon = Icons.Outlined.CleaningServices,
-                        iconTint = MaterialTheme.colorScheme.onSurface,
-                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        onClick = onOpenFreeUpSpace,
-                        modifier = Modifier.weight(1f)
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Backup Phone",
+                            count = "One-tap sync",
+                            icon = Icons.Outlined.Refresh,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onBackupPhone,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CollectionTile(
+                            title = "Free Up Space",
+                            count = "Storage manager",
+                            icon = Icons.Outlined.CleaningServices,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onOpenFreeUpSpace,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CollectionTile(
+                            title = "Auto-Organize",
+                            count = "Virtual sort",
+                            icon = Icons.Outlined.AutoAwesome,
+                            iconTint = MaterialTheme.colorScheme.onSurface,
+                            iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = onAutoOrganize,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }

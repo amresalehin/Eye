@@ -169,6 +169,15 @@ internal fun DocumentViewerContent(
                 override fun onPageChanged(page: Int, total: Int) {
                     currentPage = page
                     totalPages = total
+                    if (isPdf && page > 0 && total > 0) {
+                        val actions = com.amresalehin.emre.files.telegram.TelegramViewerCloudBridge.currentActions
+                        val cloudFile = actions?.filesById?.values?.firstOrNull {
+                            it.name.equals(entry.name, ignoreCase = true) || it.localPath == entry.path
+                        }
+                        if (actions != null && cloudFile != null) {
+                            actions.onSavePdfPage(cloudFile.id, page, total)
+                        }
+                    }
                 }
 
                 override fun onSearchCount(currentMatch: Int, totalMatches: Int, done: Boolean) {
@@ -211,6 +220,24 @@ internal fun DocumentViewerContent(
                 }
             }
         )
+    }
+    var restoredTelegramPdfPage by remember(entry.path) { mutableStateOf(false) }
+    LaunchedEffect(docKind, isPdf, entry.path) {
+        if (isPdf && docKind != null && !restoredTelegramPdfPage) {
+            restoredTelegramPdfPage = true
+            val actions = com.amresalehin.emre.files.telegram.TelegramViewerCloudBridge.currentActions
+            val cloudFile = actions?.filesById?.values?.firstOrNull {
+                it.name.equals(entry.name, ignoreCase = true) || it.localPath == entry.path
+            }
+            if (actions != null && cloudFile != null) {
+                val savedPage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    actions.getResumePdfPage(cloudFile.id)
+                }
+                if (savedPage > 1) {
+                    controller.goToPage(savedPage)
+                }
+            }
+        }
     }
 
     DisposableEffect(controller) {

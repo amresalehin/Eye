@@ -307,6 +307,43 @@ fun ViewerScreen(
         onPlayIntentChange = { sessionPlayIntent = it }
     )
 
+    // Telegram Drive playback resume & periodic position save
+    LaunchedEffect(item.id, isPlayableMedia) {
+        if (!isPlayableMedia) return@LaunchedEffect
+        val actions = com.amresalehin.emre.files.telegram.TelegramViewerCloudBridge.currentActions
+            ?: return@LaunchedEffect
+        val cloudFile = actions.filesById[item.id] ?: return@LaunchedEffect
+        val resumeMs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            actions.getResumePositionMs(cloudFile.id)
+        }
+        if (resumeMs > 1_000L) {
+            videoState.seekTo(resumeMs)
+        }
+        while (true) {
+            kotlinx.coroutines.delay(5_000L)
+            val pos = videoState.currentPositionMs()
+            val dur = videoState.currentDurationMs()
+            if (pos > 0L) {
+                actions.onSavePlaybackPosition(cloudFile.id, pos, dur)
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(item.id, isPlayableMedia) {
+        onDispose {
+            if (isPlayableMedia) {
+                val actions = com.amresalehin.emre.files.telegram.TelegramViewerCloudBridge.currentActions
+                val cloudFile = actions?.filesById?.get(item.id)
+                if (actions != null && cloudFile != null) {
+                    val pos = videoState.currentPositionMs()
+                    val dur = videoState.currentDurationMs()
+                    if (pos > 0L) {
+                        actions.onSavePlaybackPosition(cloudFile.id, pos, dur)
+                    }
+                }
+            }
+        }
+    }
+
     // Fullscreen follows the media's shape: its long axis aligns with the display's
     // long axis. The rotation control remains available for an intentional override.
     val activity = remember(context) { context.findActivity() }

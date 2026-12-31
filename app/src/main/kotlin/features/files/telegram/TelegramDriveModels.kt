@@ -37,7 +37,9 @@ sealed class TelegramDriveItem {
         val totalParts: Int = 1,
         val virtualParentId: String = "0",
         val isEncrypted: Boolean = false,
-        val isPinnedOffline: Boolean = false
+        val isPinnedOffline: Boolean = false,
+        val caption: String = "",
+        val tags: String = ""
     ) : TelegramDriveItem() {
         val isSplit: Boolean get() = totalParts > 1
         val isImage: Boolean get() = mimeType.startsWith("image/", ignoreCase = true)
@@ -58,7 +60,9 @@ sealed class TelegramDriveItem {
         val virtualId: String? = null,
         val virtualParentId: String = "0",
         val isSecure: Boolean = false,
-        val colorKey: String? = null
+        val colorKey: String? = null,
+        val isPinnedOffline: Boolean = false,
+        val encryptOnUpload: Boolean = false
     ) : TelegramDriveItem()
 }
 
@@ -104,8 +108,65 @@ data class TelegramLiveFileProgress(
 data class TelegramHomeSummary(
     val totalFiles: Int = 0,
     val totalBytes: Long = 0L,
-    val categoryCounts: Map<TelegramFileCategory, TelegramFolderStats> = emptyMap()
+    val categoryCounts: Map<TelegramFileCategory, TelegramFolderStats> = emptyMap(),
+    val offlinePinnedCount: Int = 0,
+    val offlinePinnedBytes: Long = 0L
 )
+
+enum class TelegramAutoOrganizeMode(val key: String, val label: String) {
+    BY_YEAR_MONTH("year_month", "Year / Month"),
+    BY_CATEGORY("category", "Category");
+
+    companion object {
+        fun fromKey(key: String?): TelegramAutoOrganizeMode =
+            entries.firstOrNull { it.key == key } ?: BY_CATEGORY
+    }
+}
+
+@Immutable
+data class TelegramAutoOrganizeResult(
+    val movedCount: Int,
+    val createdFoldersCount: Int,
+    val mode: TelegramAutoOrganizeMode
+)
+
+enum class TelegramUploadMode(val key: String, val label: String) {
+    ORIGINAL("original", "Original"),
+    MEDIA("media", "Compressed Media");
+
+    companion object {
+        fun fromKey(key: String?): TelegramUploadMode =
+            entries.firstOrNull { it.key == key } ?: ORIGINAL
+    }
+}
+
+@Immutable
+data class TelegramRecentFile(
+    val fileId: Long,
+    val parentChatId: Long,
+    val name: String,
+    val mimeType: String,
+    val size: Long,
+    val thumbnailPath: String? = null,
+    val openedAt: Long = System.currentTimeMillis(),
+    val resumePositionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val resumePage: Int = 0,
+    val totalPages: Int = 0
+)
+
+@Immutable
+data class TelegramSearchQuerySpec(
+    val rawQuery: String = "",
+    val textTerms: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val extension: String? = null,
+    val minSizeBytes: Long? = null,
+    val maxSizeBytes: Long? = null
+) {
+    val isEmpty: Boolean
+        get() = textTerms.isEmpty() && tags.isEmpty() && extension.isNullOrBlank() && minSizeBytes == null && maxSizeBytes == null
+}
 
 @Immutable
 data class TelegramFolderStats(
@@ -183,7 +244,10 @@ data class TelegramDriveEntity(
     val isSecure: Boolean = false,
     val isEncrypted: Boolean = false,
     val colorKey: String? = null,
-    val isPinnedOffline: Boolean = false
+    val isPinnedOffline: Boolean = false,
+    val caption: String = "",
+    val tags: String = "",
+    val fileExt: String = ""
 ) {
     fun toDomain(): TelegramDriveItem = if (isFolder) {
         TelegramDriveItem.Folder(
@@ -197,7 +261,8 @@ data class TelegramDriveEntity(
             virtualId = virtualId,
             virtualParentId = virtualParentId,
             isSecure = isSecure,
-            colorKey = colorKey
+            colorKey = colorKey,
+            isPinnedOffline = isPinnedOffline
         )
     } else {
         TelegramDriveItem.File(
@@ -217,7 +282,9 @@ data class TelegramDriveEntity(
             totalParts = totalParts,
             virtualParentId = virtualParentId,
             isEncrypted = isEncrypted,
-            isPinnedOffline = isPinnedOffline
+            isPinnedOffline = isPinnedOffline,
+            caption = caption,
+            tags = tags
         )
     }
 }
@@ -266,7 +333,11 @@ object TelegramViewerCloudBridge {
         val onToggleOfflinePin: (TelegramDriveItem.File) -> Unit,
         val onToggleStar: (TelegramDriveItem.File) -> Unit,
         val onShare: (TelegramDriveItem.File) -> Unit,
-        val onDelete: (TelegramDriveItem.File) -> Unit
+        val onDelete: (TelegramDriveItem.File) -> Unit,
+        val getResumePositionMs: (Long) -> Long = { 0L },
+        val onSavePlaybackPosition: (Long, Long, Long) -> Unit = { _, _, _ -> },
+        val getResumePdfPage: (Long) -> Int = { 0 },
+        val onSavePdfPage: (Long, Int, Int) -> Unit = { _, _, _ -> }
     )
 
     @Volatile
@@ -288,7 +359,8 @@ data class TelegramDriveManifest(
     val chatFolderColors: Map<Long, String> = emptyMap(),
     val linkedChatIds: Set<Long> = emptySet(),
     val hiddenChatIds: Set<Long> = emptySet(),
-    val pinnedChatIds: Set<Long> = emptySet()
+    val pinnedChatIds: Set<Long> = emptySet(),
+    val encryptedFolderChatIds: Set<Long> = emptySet()
 )
 
 data class VirtualFolder(
@@ -298,7 +370,8 @@ data class VirtualFolder(
     val createdAt: Long = System.currentTimeMillis() / 1000L,
     val type: String = "virtual_folder",
     val isSecure: Boolean = false,
-    val colorKey: String? = null
+    val colorKey: String? = null,
+    val encryptOnUpload: Boolean = false
 )
 
 data class SplitFileMaster(
@@ -499,6 +572,10 @@ object TelegramManifestCodec {
         manifest.pinnedChatIds.forEach { pinnedArr.put(it) }
         root.put("pinnedChatIds", pinnedArr)
 
+        val encChatsArr = JSONArray()
+        manifest.encryptedFolderChatIds.forEach { encChatsArr.put(it) }
+        root.put("encryptedFolderChatIds", encChatsArr)
+
         return root.toString()
     }
 
@@ -604,6 +681,14 @@ object TelegramManifestCodec {
             }
         }
 
+        val encChats = linkedSetOf<Long>()
+        root.optJSONArray("encryptedFolderChatIds")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val id = arr.optLong(i)
+                if (id != 0L) encChats.add(id)
+            }
+        }
+
         return TelegramDriveManifest(
             version = root.optInt("version", 1),
             updatedAt = root.optLong("updatedAt", System.currentTimeMillis() / 1000L),
@@ -617,7 +702,8 @@ object TelegramManifestCodec {
             chatFolderColors = chatColors,
             linkedChatIds = linkedChats,
             hiddenChatIds = hiddenChats,
-            pinnedChatIds = pinnedChats
+            pinnedChatIds = pinnedChats,
+            encryptedFolderChatIds = encChats
         )
     }
 
@@ -685,6 +771,7 @@ object TelegramManifestCodec {
         val mergedLinked = base.linkedChatIds.toMutableSet().apply { addAll(other.linkedChatIds) }
         val mergedHidden = base.hiddenChatIds.toMutableSet().apply { addAll(other.hiddenChatIds) }
         val mergedPinned = base.pinnedChatIds.toMutableSet().apply { addAll(other.pinnedChatIds) }
+        val mergedEncChats = base.encryptedFolderChatIds.toMutableSet().apply { addAll(other.encryptedFolderChatIds) }
 
         return base.copy(
             updatedAt = maxOf(base.updatedAt, other.updatedAt),
@@ -698,7 +785,8 @@ object TelegramManifestCodec {
             chatFolderColors = mergedColors,
             linkedChatIds = mergedLinked,
             hiddenChatIds = mergedHidden,
-            pinnedChatIds = mergedPinned
+            pinnedChatIds = mergedPinned,
+            encryptedFolderChatIds = mergedEncChats
         )
     }
 
@@ -710,6 +798,7 @@ object TelegramManifestCodec {
         put("type", vf.type)
         put("isSecure", vf.isSecure)
         if (!vf.colorKey.isNullOrBlank()) put("colorKey", vf.colorKey)
+        if (vf.encryptOnUpload) put("encryptOnUpload", true)
     }
 
     private fun decodeVirtualFolderJson(obj: JSONObject, fallbackId: String = ""): VirtualFolder =
@@ -720,7 +809,8 @@ object TelegramManifestCodec {
             createdAt = obj.optLong("createdAt", System.currentTimeMillis() / 1000L),
             type = obj.optString("type", "virtual_folder"),
             isSecure = obj.optBoolean("isSecure", false),
-            colorKey = obj.optString("colorKey", "").takeIf { it.isNotBlank() }
+            colorKey = obj.optString("colorKey", "").takeIf { it.isNotBlank() },
+            encryptOnUpload = obj.optBoolean("encryptOnUpload", false)
         )
 
     private fun encodeSplitMasterJson(master: SplitFileMaster): JSONObject = JSONObject().apply {

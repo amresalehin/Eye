@@ -8,9 +8,11 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,14 +52,37 @@ class TelegramTransferRepository(
     private val lock = Any()
     private val downloadQueue = ArrayDeque<PendingTransfer>()
     private val uploadQueue = ArrayDeque<PendingTransfer>()
-    private var activeDownloadId: String? = null
-    private var activeUploadId: String? = null
+    private val activeDownloadIds = linkedSetOf<String>()
+    private val activeUploadIds = linkedSetOf<String>()
+    private val activeJobs = mutableMapOf<String, Job>()
     private val completionDeferreds = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val transferBlocks = mutableMapOf<String, suspend () -> Unit>()
     private val idMigrationMap = mutableMapOf<String, String>()
     private val lastUpdateMs = mutableMapOf<String, Long>()
     private val lastProgress = mutableMapOf<String, Float>()
     private val speedSamples = java.util.concurrent.ConcurrentHashMap<String, SpeedSample>()
+
+    private val _parallelTransferLimit = MutableStateFlow(
+        sanitizeParallelLimit(secureStore.getInt(KEY_PARALLEL_TRANSFER_LIMIT, DEFAULT_PARALLEL_LIMIT))
+    )
+    val parallelTransferLimit: StateFlow<Int> = _parallelTransferLimit.asStateFlow()
+
+    fun setParallelTransferLimit(limit: Int) {
+        val sanitized = sanitizeParallelLimit(limit)
+        if (_parallelTransferLimit.value == sanitized) return
+        _parallelTransferLimit.value = sanitized
+        secureStore.saveInt(KEY_PARALLEL_TRANSFER_LIMIT, sanitized)
+        synchronized(lock) {
+            processDownloadQueueLocked()
+            processUploadQueueLocked()
+        }
+    }
+
+    private fun sanitizeParallelLimit(value: Int): Int = when {
+        value <= 1 -> 1
+        value <= 2 -> 2
+        else -> 4
+    }
 
     private val _transferSpeeds = MutableStateFlow<Map<String, TelegramTransferSpeed>>(emptyMap())
     val transferSpeeds: StateFlow<Map<String, TelegramTransferSpeed>> = _transferSpeeds.asStateFlow()
@@ -116,7 +141,7 @@ class TelegramTransferRepository(
                     (fileId > 0 && it.fileId == fileId)
             }
         val entity = inMemoryHit
-            ?: if (synchronized(lock) { activeDownloadId == null && activeUploadId == null }) {
+            ?: if (synchronized(lock) { activeDownloadIds.isEmpty() && activeUploadIds.isEmpty() }) {
                 return
             } else {
                 (if (localPath.isNotEmpty()) database.getTransferByLocalPath(localPath) else null)
@@ -161,18 +186,17 @@ class TelegramTransferRepository(
                 completionDeferreds[entity.remoteUniqueId]?.complete(Unit)
                 completionDeferreds[fileId.toString()]?.complete(Unit)
 
-                if (activeDownloadId == uniqueId ||
-                    activeDownloadId == entity.remoteUniqueId ||
-                    activeDownloadId == fileId.toString()
-                ) {
-                    activeDownloadId = null
+                val keysToClear = listOfNotNull(
+                    uniqueId.takeIf { it.isNotEmpty() },
+                    entity.remoteUniqueId,
+                    fileId.toString()
+                )
+                if (keysToClear.any { activeDownloadIds.remove(it) }) {
+                    keysToClear.forEach { activeJobs.remove(it) }
                     processDownloadQueueLocked()
                 }
-                if (activeUploadId == uniqueId ||
-                    activeUploadId == entity.remoteUniqueId ||
-                    activeUploadId == fileId.toString()
-                ) {
-                    activeUploadId = null
+                if (keysToClear.any { activeUploadIds.remove(it) }) {
+                    keysToClear.forEach { activeJobs.remove(it) }
                     processUploadQueueLocked()
                 }
             }
@@ -236,8 +260,8 @@ class TelegramTransferRepository(
         val key = if (remoteUniqueId.isNotEmpty()) remoteUniqueId else "temp_${System.nanoTime()}_$fileId"
         synchronized(lock) {
             val targetQueue = if (isDownload) downloadQueue else uploadQueue
-            val activeInLane = if (isDownload) activeDownloadId else activeUploadId
-            if (activeInLane == key || targetQueue.any { it.remoteUniqueId == key }) {
+            val activeInLane = if (isDownload) activeDownloadIds else activeUploadIds
+            if (key in activeInLane || targetQueue.any { it.remoteUniqueId == key }) {
                 return key
             }
             database.insertTransfer(
@@ -283,21 +307,25 @@ class TelegramTransferRepository(
     }
 
     private fun processDownloadQueueLocked() {
-        if (activeDownloadId != null || downloadQueue.isEmpty()) return
-        val next = downloadQueue.removeFirst()
-        activeDownloadId = next.remoteUniqueId
-        launchLaneTransfer(next)
+        val limit = _parallelTransferLimit.value
+        while (activeDownloadIds.size < limit && downloadQueue.isNotEmpty()) {
+            val next = downloadQueue.removeFirst()
+            activeDownloadIds.add(next.remoteUniqueId)
+            launchLaneTransfer(next)
+        }
     }
 
     private fun processUploadQueueLocked() {
-        if (activeUploadId != null || uploadQueue.isEmpty()) return
-        val next = uploadQueue.removeFirst()
-        activeUploadId = next.remoteUniqueId
-        launchLaneTransfer(next)
+        val limit = _parallelTransferLimit.value
+        while (activeUploadIds.size < limit && uploadQueue.isNotEmpty()) {
+            val next = uploadQueue.removeFirst()
+            activeUploadIds.add(next.remoteUniqueId)
+            launchLaneTransfer(next)
+        }
     }
 
     private fun launchLaneTransfer(next: PendingTransfer) {
-        scope.launch {
+        val job = scope.launch {
             try {
                 val entity = database.getTransferByUniqueId(next.remoteUniqueId)
                 if (entity != null) {
@@ -306,9 +334,11 @@ class TelegramTransferRepository(
                     } else {
                         TelegramTransferStatus.UPLOADING
                     }
-                    database.updateTransferProgress(next.remoteUniqueId, 0f, startStatus, 0L)
+                    database.updateTransferProgress(next.remoteUniqueId, entity.progress, startStatus, entity.downloadedSize)
                 }
                 next.block()
+            } catch (_: CancellationException) {
+                // Handled by pauseTransfer / cancelTransfer
             } catch (e: Exception) {
                 Log.e(TAG, "Transfer failed for ${next.remoteUniqueId}", e)
                 recordSpeedSample(next.remoteUniqueId, 0L, 0L, isTerminal = true)
@@ -319,16 +349,40 @@ class TelegramTransferRepository(
                     0L
                 )
                 synchronized(lock) {
+                    val currentKey = idMigrationMap[next.remoteUniqueId] ?: next.remoteUniqueId
                     completionDeferreds[next.remoteUniqueId]?.complete(Unit)
-                    if (next.isDownload && activeDownloadId == next.remoteUniqueId) {
-                        activeDownloadId = null
-                        processDownloadQueueLocked()
-                    } else if (!next.isDownload && activeUploadId == next.remoteUniqueId) {
-                        activeUploadId = null
-                        processUploadQueueLocked()
+                    completionDeferreds[currentKey]?.complete(Unit)
+                    activeJobs.remove(next.remoteUniqueId)
+                    activeJobs.remove(currentKey)
+                    if (next.isDownload) {
+                        if (activeDownloadIds.remove(next.remoteUniqueId) || activeDownloadIds.remove(currentKey)) {
+                            processDownloadQueueLocked()
+                        }
+                    } else {
+                        if (activeUploadIds.remove(next.remoteUniqueId) || activeUploadIds.remove(currentKey)) {
+                            processUploadQueueLocked()
+                        }
+                    }
+                }
+            } finally {
+                synchronized(lock) {
+                    val currentKey = idMigrationMap[next.remoteUniqueId] ?: next.remoteUniqueId
+                    activeJobs.remove(next.remoteUniqueId)
+                    activeJobs.remove(currentKey)
+                    if (next.isDownload) {
+                        if (activeDownloadIds.remove(next.remoteUniqueId) || activeDownloadIds.remove(currentKey)) {
+                            processDownloadQueueLocked()
+                        }
+                    } else {
+                        if (activeUploadIds.remove(next.remoteUniqueId) || activeUploadIds.remove(currentKey)) {
+                            processUploadQueueLocked()
+                        }
                     }
                 }
             }
+        }
+        synchronized(lock) {
+            activeJobs[next.remoteUniqueId] = job
         }
     }
 
@@ -338,12 +392,13 @@ class TelegramTransferRepository(
             if (oldId != newUniqueId) {
                 idMigrationMap[oldId] = newUniqueId
             }
-            if (activeDownloadId == oldId) {
-                activeDownloadId = newUniqueId
+            if (activeDownloadIds.remove(oldId)) {
+                activeDownloadIds.add(newUniqueId)
             }
-            if (activeUploadId == oldId) {
-                activeUploadId = newUniqueId
+            if (activeUploadIds.remove(oldId)) {
+                activeUploadIds.add(newUniqueId)
             }
+            activeJobs.remove(oldId)?.let { activeJobs[newUniqueId] = it }
             completionDeferreds.remove(oldId)?.let { completionDeferreds[newUniqueId] = it }
             transferBlocks.remove(oldId)?.let { transferBlocks[newUniqueId] = it }
         }
@@ -386,12 +441,14 @@ class TelegramTransferRepository(
             synchronized(lock) {
                 completionDeferreds[targetId]?.complete(Unit)
                 completionDeferreds[remoteUniqueId]?.complete(Unit)
-                if (activeDownloadId == targetId || activeDownloadId == remoteUniqueId) {
-                    activeDownloadId = null
+                if (activeDownloadIds.remove(targetId) || activeDownloadIds.remove(remoteUniqueId)) {
+                    activeJobs.remove(targetId)
+                    activeJobs.remove(remoteUniqueId)
                     processDownloadQueueLocked()
                 }
-                if (activeUploadId == targetId || activeUploadId == remoteUniqueId) {
-                    activeUploadId = null
+                if (activeUploadIds.remove(targetId) || activeUploadIds.remove(remoteUniqueId)) {
+                    activeJobs.remove(targetId)
+                    activeJobs.remove(remoteUniqueId)
                     processUploadQueueLocked()
                 }
             }
@@ -409,17 +466,19 @@ class TelegramTransferRepository(
             return false
         }
         recordSpeedSample(uniqueId, 0L, 0L, isTerminal = true)
-        synchronized(lock) {
+        val jobToCancel: Job? = synchronized(lock) {
             val targetQueue = if (entity.isDownload) downloadQueue else uploadQueue
             val idx = targetQueue.indexOfFirst { it.remoteUniqueId == uniqueId }
             if (idx >= 0) {
                 targetQueue.removeAt(idx)
             }
             completionDeferreds[uniqueId]?.complete(Unit)
+            activeJobs.remove(uniqueId)
         }
         if (entity.fileId != 0 && entity.isDownload) {
             gateway.send(TdApi.CancelDownloadFile(entity.fileId, false))
         }
+        jobToCancel?.cancel()
         database.updateTransferProgress(
             uniqueId,
             entity.progress,
@@ -427,12 +486,10 @@ class TelegramTransferRepository(
             entity.downloadedSize
         )
         synchronized(lock) {
-            if (activeDownloadId == uniqueId) {
-                activeDownloadId = null
+            if (activeDownloadIds.remove(uniqueId)) {
                 processDownloadQueueLocked()
             }
-            if (activeUploadId == uniqueId) {
-                activeUploadId = null
+            if (activeUploadIds.remove(uniqueId)) {
                 processUploadQueueLocked()
             }
         }
@@ -478,8 +535,8 @@ class TelegramTransferRepository(
         database.updateTransferProgress(key, nextProgress, TelegramTransferStatus.QUEUED, nextBytes)
         synchronized(lock) {
             val targetQueue = if (entity.isDownload) downloadQueue else uploadQueue
-            val activeInLane = if (entity.isDownload) activeDownloadId else activeUploadId
-            if (activeInLane != key && targetQueue.none { it.remoteUniqueId == key }) {
+            val activeInLane = if (entity.isDownload) activeDownloadIds else activeUploadIds
+            if (key !in activeInLane && targetQueue.none { it.remoteUniqueId == key }) {
                 transferBlocks[key] = block
                 targetQueue.addLast(PendingTransfer(key, entity.isDownload, block))
                 if (entity.isDownload) processDownloadQueueLocked() else processUploadQueueLocked()
@@ -514,12 +571,11 @@ class TelegramTransferRepository(
         }
         database.updateTransferProgress(uniqueId, entity.progress, TelegramTransferStatus.CANCELLED, entity.downloadedSize)
         synchronized(lock) {
-            if (activeDownloadId == uniqueId) {
-                activeDownloadId = null
+            activeJobs.remove(uniqueId)?.cancel()
+            if (activeDownloadIds.remove(uniqueId)) {
                 processDownloadQueueLocked()
             }
-            if (activeUploadId == uniqueId) {
-                activeUploadId = null
+            if (activeUploadIds.remove(uniqueId)) {
                 processUploadQueueLocked()
             }
         }
@@ -609,5 +665,8 @@ class TelegramTransferRepository(
 
     companion object {
         private const val TAG = "TelegramTransferRepo"
+        const val KEY_PARALLEL_TRANSFER_LIMIT = "parallel_transfer_limit"
+        const val DEFAULT_PARALLEL_LIMIT = 2
+        val PARALLEL_LIMIT_OPTIONS = listOf(1, 2, 4)
     }
 }

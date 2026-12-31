@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import com.amresalehin.emre.files.rclone.RcloneEngine
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -84,6 +85,110 @@ class TelegramDriveRepository(
             return BuildConfig.TELEGRAM_API_ID to BuildConfig.TELEGRAM_API_HASH
         }
         return null
+    }
+
+    private val _uploadMode = MutableStateFlow(
+        TelegramUploadMode.fromKey(secureStore.getString(KEY_UPLOAD_MODE, TelegramUploadMode.ORIGINAL.key))
+    )
+    val uploadMode: StateFlow<TelegramUploadMode> = _uploadMode.asStateFlow()
+
+    private val _defaultEncryptOnUpload = MutableStateFlow(
+        secureStore.getBoolean(KEY_ENCRYPT_ON_UPLOAD, false)
+    )
+    val defaultEncryptOnUpload: StateFlow<Boolean> = _defaultEncryptOnUpload.asStateFlow()
+
+    private val _rcloneMirrorRemote = MutableStateFlow(
+        secureStore.getString(KEY_RCLONE_MIRROR_REMOTE, "").orEmpty()
+    )
+    val rcloneMirrorRemote: StateFlow<String> = _rcloneMirrorRemote.asStateFlow()
+
+    private val _rcloneMirrorPath = MutableStateFlow(
+        secureStore.getString(KEY_RCLONE_MIRROR_PATH, "").orEmpty()
+    )
+    val rcloneMirrorPath: StateFlow<String> = _rcloneMirrorPath.asStateFlow()
+
+    private val _rcloneMirrorEnabled = MutableStateFlow(
+        secureStore.getBoolean(KEY_RCLONE_MIRROR_ENABLED, false)
+    )
+    val rcloneMirrorEnabled: StateFlow<Boolean> = _rcloneMirrorEnabled.asStateFlow()
+
+    fun setUploadMode(mode: TelegramUploadMode) {
+        _uploadMode.value = mode
+        secureStore.saveString(KEY_UPLOAD_MODE, mode.key)
+    }
+
+    fun setDefaultEncryptOnUpload(enabled: Boolean) {
+        _defaultEncryptOnUpload.value = enabled
+        secureStore.saveBoolean(KEY_ENCRYPT_ON_UPLOAD, enabled)
+    }
+
+    fun setRcloneMirrorDestination(remoteName: String, remotePath: String) {
+        val cleanRemote = remoteName.trim().removeSuffix(":")
+        val cleanPath = RcloneEngine.normalizeSubPath(remotePath)
+        _rcloneMirrorRemote.value = cleanRemote
+        _rcloneMirrorPath.value = cleanPath
+        secureStore.saveString(KEY_RCLONE_MIRROR_REMOTE, cleanRemote)
+        secureStore.saveString(KEY_RCLONE_MIRROR_PATH, cleanPath)
+        if (cleanRemote.isBlank()) {
+            _rcloneMirrorEnabled.value = false
+            secureStore.saveBoolean(KEY_RCLONE_MIRROR_ENABLED, false)
+        }
+    }
+
+    fun setRcloneMirrorEnabled(enabled: Boolean) {
+        val effective = enabled && _rcloneMirrorRemote.value.isNotBlank()
+        _rcloneMirrorEnabled.value = effective
+        secureStore.saveBoolean(KEY_RCLONE_MIRROR_ENABLED, effective)
+    }
+
+    fun isFolderEncryptOnUpload(chatId: Long?, virtualFolderId: String?): Boolean {
+        val vfId = virtualFolderId?.takeIf { it.isNotBlank() && it != "0" }
+        synchronized(manifestLock) {
+            if (vfId != null) {
+                val vf = currentManifest.virtualFolders[vfId]
+                if (vf != null && (vf.encryptOnUpload || vf.isSecure)) return true
+            }
+            val targetChat = chatId ?: savedMessagesChatId
+            if (targetChat != 0L && (currentManifest.encryptedFolderChatIds.contains(targetChat) || currentManifest.secureFolderChatIds.contains(targetChat))) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun setFolderEncryptOnUpload(chatId: Long?, virtualFolderId: String?, enabled: Boolean) {
+        val vfId = virtualFolderId?.takeIf { it.isNotBlank() && it != "0" }
+        var changed = false
+        synchronized(manifestLock) {
+            if (vfId != null) {
+                val existing = currentManifest.virtualFolders[vfId]
+                if (existing != null && existing.encryptOnUpload != enabled) {
+                    val updated = currentManifest.virtualFolders.toMutableMap()
+                    updated[vfId] = existing.copy(encryptOnUpload = enabled)
+                    currentManifest = currentManifest.copy(
+                        virtualFolders = updated,
+                        updatedAt = System.currentTimeMillis() / 1000L
+                    )
+                    changed = true
+                }
+            } else {
+                val targetChat = chatId ?: savedMessagesChatId
+                if (targetChat != 0L) {
+                    val updated = currentManifest.encryptedFolderChatIds.toMutableSet()
+                    changed = if (enabled) updated.add(targetChat) else updated.remove(targetChat)
+                    if (changed) {
+                        currentManifest = currentManifest.copy(
+                            encryptedFolderChatIds = updated,
+                            updatedAt = System.currentTimeMillis() / 1000L
+                        )
+                    }
+                }
+            }
+        }
+        if (changed) {
+            saveCloudManifest()
+            database.notifyItemsChanged()
+        }
     }
 
     private val _liveThumbnailPaths = MutableStateFlow<Map<Int, String>>(emptyMap())
@@ -878,15 +983,25 @@ class TelegramDriveRepository(
         chatId: Long?,
         virtualParentId: String = "0",
         searchQuery: String = "",
-        scopeSearchToFolder: Boolean = false
+        scopeSearchToFolder: Boolean = false,
+        extFilter: String? = null,
+        minSizeBytes: Long? = null,
+        maxSizeBytes: Long? = null
     ): Flow<List<TelegramDriveItem>> {
         val targetChat = chatId ?: savedMessagesChatId
-        val cacheKey = if (searchQuery.isBlank() && targetChat != 0L) "$targetChat:$virtualParentId" else null
+        val hasSearchFilter = searchQuery.isNotBlank() ||
+            !extFilter.isNullOrBlank() ||
+            minSizeBytes != null ||
+            maxSizeBytes != null
+        val cacheKey = if (!hasSearchFilter && targetChat != 0L) "$targetChat:$virtualParentId" else null
         val source = when {
-            searchQuery.isNotBlank() -> database.observeSearchGlobal(
+            hasSearchFilter -> database.observeSearchGlobal(
                 query = searchQuery,
                 chatIdFilter = if (scopeSearchToFolder && targetChat != 0L) targetChat else null,
-                virtualParentFilter = if (scopeSearchToFolder && virtualParentId != "0") virtualParentId else null
+                virtualParentFilter = if (scopeSearchToFolder && virtualParentId != "0") virtualParentId else null,
+                extFilter = extFilter,
+                minSizeBytes = minSizeBytes,
+                maxSizeBytes = maxSizeBytes
             )
             targetChat != 0L -> database.observeItems(targetChat, virtualParentId)
             else -> flowOf(emptyList())
@@ -923,6 +1038,33 @@ class TelegramDriveRepository(
             cachedHomeSummary = summary
             summary
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    fun observeRecentOpenedFiles(limit: Int = 15): Flow<List<TelegramRecentFile>> =
+        database.observeRecentOpenedFiles(limit).conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    fun recordFileOpened(file: TelegramDriveItem.File) {
+        scope.launch {
+            database.recordFileOpened(file)
+        }
+    }
+
+    fun savePlaybackPosition(fileId: Long, parentChatId: Long, positionMs: Long, durationMs: Long = 0L) {
+        scope.launch {
+            database.updatePlaybackPosition(fileId, parentChatId, positionMs, durationMs)
+        }
+    }
+
+    fun savePdfPage(fileId: Long, parentChatId: Long, page: Int, totalPages: Int = 0) {
+        scope.launch {
+            database.updatePdfPage(fileId, parentChatId, page, totalPages)
+        }
+    }
+
+    fun getResumeState(fileId: Long, parentChatId: Long): TelegramRecentFile? =
+        database.getResumeState(fileId, parentChatId)
+
+    fun getFileById(fileId: Long, parentChatId: Long): TelegramDriveItem.File? =
+        database.getItemById(fileId, parentChatId)?.toDomain() as? TelegramDriveItem.File
 
     fun getFolderStatsSnapshot(): Map<String, TelegramFolderStats> = cachedFolderStats ?: emptyMap()
 
@@ -1862,7 +2004,10 @@ class TelegramDriveRepository(
                     totalParts = splitInfo?.totalParts ?: 1,
                     virtualParentId = resolveAndEnsureVirtualFolder(message.id, caption),
                     isSecure = isSecureFolder,
-                    isEncrypted = isEncrypted
+                    isEncrypted = isEncrypted,
+                    caption = TelegramDriveFileUtils.extractCleanCaption(caption),
+                    tags = TelegramDriveFileUtils.formatTagsForIndex(TelegramDriveFileUtils.extractHashtags(caption)),
+                    fileExt = TelegramDriveFileUtils.extractExtension(cleanName)
                 )
             }
             is TdApi.MessagePhoto -> {
@@ -1888,7 +2033,10 @@ class TelegramDriveRepository(
                     thumbnailRemoteUniqueId = thumb?.photo?.remote?.uniqueId,
                     virtualParentId = resolveAndEnsureVirtualFolder(message.id, caption),
                     isSecure = isSecureFolder,
-                    isEncrypted = isEncrypted
+                    isEncrypted = isEncrypted,
+                    caption = TelegramDriveFileUtils.extractCleanCaption(caption),
+                    tags = TelegramDriveFileUtils.formatTagsForIndex(TelegramDriveFileUtils.extractHashtags(caption)),
+                    fileExt = "jpg"
                 )
             }
             is TdApi.MessageVideo -> {
@@ -1922,7 +2070,10 @@ class TelegramDriveRepository(
                     totalParts = splitInfo?.totalParts ?: 1,
                     virtualParentId = resolveAndEnsureVirtualFolder(message.id, caption),
                     isSecure = isSecureFolder,
-                    isEncrypted = isEncrypted
+                    isEncrypted = isEncrypted,
+                    caption = TelegramDriveFileUtils.extractCleanCaption(caption),
+                    tags = TelegramDriveFileUtils.formatTagsForIndex(TelegramDriveFileUtils.extractHashtags(caption)),
+                    fileExt = TelegramDriveFileUtils.extractExtension(cleanName)
                 )
             }
             is TdApi.MessageAudio -> {
@@ -1956,7 +2107,10 @@ class TelegramDriveRepository(
                     totalParts = splitInfo?.totalParts ?: 1,
                     virtualParentId = resolveAndEnsureVirtualFolder(message.id, caption),
                     isSecure = isSecureFolder,
-                    isEncrypted = isEncrypted
+                    isEncrypted = isEncrypted,
+                    caption = TelegramDriveFileUtils.extractCleanCaption(caption),
+                    tags = TelegramDriveFileUtils.formatTagsForIndex(TelegramDriveFileUtils.extractHashtags(caption)),
+                    fileExt = TelegramDriveFileUtils.extractExtension(cleanName)
                 )
             }
             is TdApi.MessageAnimation -> {
@@ -1979,7 +2133,10 @@ class TelegramDriveRepository(
                     thumbnailRemoteUniqueId = thumb?.file?.remote?.uniqueId,
                     virtualParentId = resolveAndEnsureVirtualFolder(message.id, caption),
                     isSecure = isSecureFolder,
-                    isEncrypted = isEncrypted
+                    isEncrypted = isEncrypted,
+                    caption = TelegramDriveFileUtils.extractCleanCaption(caption),
+                    tags = TelegramDriveFileUtils.formatTagsForIndex(TelegramDriveFileUtils.extractHashtags(caption)),
+                    fileExt = "mp4"
                 )
             }
             is TdApi.MessageVoiceNote -> TelegramDriveEntity(
@@ -2195,6 +2352,8 @@ class TelegramDriveRepository(
         chatId: Long? = null,
         virtualFolderId: String? = null,
         deleteSourceAfter: Boolean = false,
+        uploadMode: TelegramUploadMode = _uploadMode.value,
+        encryptOnUpload: Boolean? = null,
         onError: (String) -> Unit = {},
         onComplete: ((Boolean) -> Unit)? = null
     ) {
@@ -2344,6 +2503,8 @@ class TelegramDriveRepository(
                 caption = caption,
                 virtualFolderId = virtualFolderId,
                 deleteSourceAfter = deleteSourceAfter,
+                uploadMode = uploadMode,
+                encryptOnUpload = encryptOnUpload,
                 onError = onError,
                 onUploadFinished = onComplete
             )
@@ -2355,7 +2516,9 @@ class TelegramDriveRepository(
         originalFileName: String,
         chatId: Long? = null,
         virtualFolderId: String? = null,
-        deleteSourceAfter: Boolean = false
+        deleteSourceAfter: Boolean = false,
+        uploadMode: TelegramUploadMode = _uploadMode.value,
+        encryptOnUpload: Boolean? = null
     ): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         uploadFile(
@@ -2364,6 +2527,8 @@ class TelegramDriveRepository(
             chatId = chatId,
             virtualFolderId = virtualFolderId,
             deleteSourceAfter = deleteSourceAfter,
+            uploadMode = uploadMode,
+            encryptOnUpload = encryptOnUpload,
             onError = { deferred.complete(false) },
             onComplete = { ok -> deferred.complete(ok) }
         )
@@ -2538,15 +2703,18 @@ class TelegramDriveRepository(
         caption: String? = null,
         virtualFolderId: String? = null,
         deleteSourceAfter: Boolean = false,
+        uploadMode: TelegramUploadMode = _uploadMode.value,
+        encryptOnUpload: Boolean? = null,
         onError: (String) -> Unit = {},
         onUploadFinished: ((Boolean) -> Unit)? = null,
         onMessageSent: (Long) -> Unit = {}
     ) {
         val isSecure = isChatSecure(targetChatId) ||
-            (virtualFolderId != null && isVirtualFolderSecure(virtualFolderId))
+            (virtualFolderId != null && isVirtualFolderSecure(virtualFolderId)) ||
+            (encryptOnUpload ?: (isFolderEncryptOnUpload(targetChatId, virtualFolderId) || _defaultEncryptOnUpload.value))
         val password = sessionVault.sessionPassword.value
         if (isSecure && password == null) {
-            onError("Unlock Telegram Vault before uploading to a secure folder.")
+            onError("Unlock Telegram Vault before uploading encrypted files.")
             onUploadFinished?.invoke(false)
             return
         }
@@ -2595,6 +2763,57 @@ class TelegramDriveRepository(
                     }
                 }
 
+                val mime = TelegramDriveFileUtils.getMimeType(originalFileName)
+                val inputContent: TdApi.InputMessageContent = if (!isSecure && uploadMode == TelegramUploadMode.MEDIA) {
+                    when {
+                        mime.startsWith("image/", ignoreCase = true) &&
+                            !mime.equals("image/gif", ignoreCase = true) &&
+                            !mime.equals("image/svg+xml", ignoreCase = true) -> {
+                            TdApi.InputMessagePhoto(
+                                TdApi.InputFileLocal(finalPath),
+                                null,
+                                IntArray(0),
+                                0,
+                                0,
+                                TdApi.FormattedText(finalCaption, emptyArray()),
+                                false,
+                                null,
+                                false
+                            )
+                        }
+                        mime.startsWith("video/", ignoreCase = true) -> {
+                            TdApi.InputMessageVideo(
+                                TdApi.InputFileLocal(finalPath),
+                                null,
+                                null,
+                                0,
+                                IntArray(0),
+                                0,
+                                0,
+                                0,
+                                true,
+                                TdApi.FormattedText(finalCaption, emptyArray()),
+                                false,
+                                null,
+                                false
+                            )
+                        }
+                        else -> TdApi.InputMessageDocument(
+                            TdApi.InputFileLocal(finalPath),
+                            null,
+                            false,
+                            TdApi.FormattedText(finalCaption, emptyArray())
+                        )
+                    }
+                } else {
+                    TdApi.InputMessageDocument(
+                        TdApi.InputFileLocal(finalPath),
+                        null,
+                        false,
+                        TdApi.FormattedText(finalCaption, emptyArray())
+                    )
+                }
+
                 gateway.send(
                     TdApi.SendMessage(
                         targetChatId,
@@ -2602,12 +2821,7 @@ class TelegramDriveRepository(
                         null,
                         null,
                         null,
-                        TdApi.InputMessageDocument(
-                            TdApi.InputFileLocal(finalPath),
-                            null,
-                            false,
-                            TdApi.FormattedText(finalCaption, emptyArray())
-                        )
+                        inputContent
                     )
                 ) { result ->
                     if (result is TdApi.Message) {
@@ -2639,6 +2853,28 @@ class TelegramDriveRepository(
                     it.remoteUniqueId == tempId || (it.localPath != null && it.localPath == finalPath)
                 }
                 val succeeded = finalTransfer == null || finalTransfer.status == TelegramTransferStatus.COMPLETED
+                if (succeeded &&
+                    _rcloneMirrorEnabled.value &&
+                    _rcloneMirrorRemote.value.isNotBlank() &&
+                    !finalCaption.contains("[TD_SPLIT|")
+                ) {
+                    val srcFile = File(filePath)
+                    if (srcFile.exists() && srcFile.isFile) {
+                        val mirrorRemote = _rcloneMirrorRemote.value
+                        val mirrorSubPath = _rcloneMirrorPath.value
+                        val dstRemote = if (mirrorSubPath.isBlank()) originalFileName else "$mirrorSubPath/$originalFileName"
+                        runCatching {
+                            RcloneEngine.copyFile(
+                                context = context,
+                                srcFs = srcFile.parentFile?.absolutePath ?: srcFile.absolutePath,
+                                srcRemote = srcFile.name,
+                                dstFs = RcloneEngine.normalizeRemoteFs(mirrorRemote),
+                                dstRemote = dstRemote,
+                                async = false
+                            )
+                        }
+                    }
+                }
                 onUploadFinished?.invoke(succeeded)
                 fetchFiles(targetChatId)
             } finally {
@@ -2881,6 +3117,216 @@ class TelegramDriveRepository(
             } else {
                 onMessage("Removed offline pin: ${file.name}")
             }
+        }
+    }
+
+    /**
+     * Marks a folder (virtual or chat folder) and all its descendant files as offline-pinned
+     * so cache eviction and `clearScopedCache` skip them, downloading uncached files if needed.
+     */
+    fun toggleFolderPinnedOffline(folder: TelegramDriveItem.Folder, onMessage: (String) -> Unit = {}) {
+        val nextPinned = !folder.isPinnedOffline
+        scope.launch {
+            val childEntities = if (folder.isVirtual && !folder.virtualId.isNullOrBlank()) {
+                database.getFilesInVirtualSubtreeSync(folder.virtualId)
+            } else {
+                database.getFilesInChatSync(folder.telegramChatId)
+            }
+            val pairs = buildList {
+                add(folder.id to folder.parentChatId)
+                childEntities.forEach { add(it.id to it.parentChatId) }
+            }
+            database.updatePinnedOfflineBatch(pairs, nextPinned)
+            if (nextPinned) {
+                var queued = 0
+                childEntities.mapNotNull { it.toDomain() as? TelegramDriveItem.File }.forEach { f ->
+                    val cached = f.localPath?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                    if (cached == null) {
+                        downloadFile(file = f)
+                        queued++
+                    }
+                }
+                val suffix = if (queued > 0) " ($queued downloading)" else ""
+                onMessage("Pinned folder offline: ${folder.name}$suffix")
+            } else {
+                onMessage("Removed offline pin: ${folder.name}")
+            }
+        }
+    }
+
+    /**
+     * One-tap virtual auto-organization of loose files in Saved Messages purely in the
+     * cloud manifest (zero re-uploads, zero Telegram message forwarding).
+     */
+    fun autoOrganizeSavedMessagesSync(
+        mode: TelegramAutoOrganizeMode,
+        targetChatId: Long = savedMessagesChatId
+    ): TelegramAutoOrganizeResult {
+        if (targetChatId == 0L) {
+            return TelegramAutoOrganizeResult(0, 0, mode)
+        }
+        val looseFiles = database.getItemsSync(targetChatId, "0")
+            .filter { !it.isFolder }
+            .mapNotNull { it.toDomain() as? TelegramDriveItem.File }
+        if (looseFiles.isEmpty()) {
+            return TelegramAutoOrganizeResult(0, 0, mode)
+        }
+
+        var createdFolders = 0
+        val dbUpdates = ArrayList<Pair<Long, String>>(looseFiles.size)
+        synchronized(manifestLock) {
+            val folders = currentManifest.virtualFolders.toMutableMap()
+            val mappings = currentManifest.fileMappings.toMutableMap()
+
+            fun ensurePathInMap(segments: List<String>): String {
+                var parent = "0"
+                for (raw in segments) {
+                    val clean = raw.trim()
+                    if (clean.isEmpty()) continue
+                    val existing = folders.values.firstOrNull {
+                        it.parentId == parent && it.name.equals(clean, ignoreCase = true)
+                    }
+                    if (existing != null) {
+                        parent = existing.id
+                    } else {
+                        val newId = "vf_${System.nanoTime()}_${createdFolders}"
+                        folders[newId] = VirtualFolder(
+                            id = newId,
+                            name = clean,
+                            parentId = parent,
+                            isSecure = false
+                        )
+                        parent = newId
+                        createdFolders++
+                    }
+                }
+                return parent
+            }
+
+            looseFiles.forEach { file ->
+                val segments = TelegramDriveFileUtils.computeAutoOrganizePath(
+                    name = file.name,
+                    mimeType = file.mimeType,
+                    createdAtMs = file.createdAt,
+                    mode = mode
+                )
+                val destVfId = ensurePathInMap(segments)
+                if (destVfId != "0") {
+                    mappings[file.id.toString()] = destVfId
+                    dbUpdates.add(file.id to destVfId)
+                }
+            }
+
+            if (createdFolders > 0 || dbUpdates.isNotEmpty()) {
+                currentManifest = currentManifest.copy(
+                    virtualFolders = folders,
+                    fileMappings = mappings,
+                    updatedAt = System.currentTimeMillis() / 1000L
+                )
+            }
+        }
+        if (createdFolders > 0) {
+            syncVirtualFoldersToDb()
+        }
+        if (dbUpdates.isNotEmpty()) {
+            database.updateVirtualParentBatch(dbUpdates)
+        }
+        return TelegramAutoOrganizeResult(
+            movedCount = dbUpdates.size,
+            createdFoldersCount = createdFolders,
+            mode = mode
+        )
+    }
+
+    fun autoOrganizeSavedMessages(
+        mode: TelegramAutoOrganizeMode,
+        onComplete: (TelegramAutoOrganizeResult) -> Unit = {}
+    ) {
+        scope.launch {
+            val result = autoOrganizeSavedMessagesSync(mode)
+            if (result.movedCount > 0 || result.createdFoldersCount > 0) {
+                saveCloudManifest()
+            }
+            onComplete(result)
+        }
+    }
+
+    /**
+     * Copies Telegram Drive files straight to any configured [RcloneEngine] remote.
+     * Ensures each file is locally cached first, then invokes `RcloneEngine.copyFile`.
+     */
+    fun copyFilesToRclone(
+        files: List<TelegramDriveItem.File>,
+        remoteName: String,
+        remotePath: String = "",
+        onProgress: (String) -> Unit = {},
+        onComplete: (Int, Int) -> Unit = { _, _ -> }
+    ) {
+        val cleanRemote = remoteName.trim().removeSuffix(":")
+        if (files.isEmpty() || cleanRemote.isEmpty()) {
+            onComplete(0, files.size)
+            return
+        }
+        val cleanSubPath = RcloneEngine.normalizeSubPath(remotePath)
+        val dstFs = RcloneEngine.normalizeRemoteFs(cleanRemote)
+        scope.launch {
+            var succeeded = 0
+            var failed = 0
+            files.forEachIndexed { idx, file ->
+                onProgress("Copying ${idx + 1}/${files.size}: ${file.name}")
+                val transferKey = "rclone_${file.id}_${System.nanoTime()}"
+                transferRepository.addManualTransfer(
+                    remoteUniqueId = transferKey,
+                    fileName = "${file.name} → $cleanRemote:",
+                    isDownload = false,
+                    totalSize = file.size,
+                    status = TelegramTransferStatus.PREPARING
+                )
+                val localFile: File? = run {
+                    val cached = _liveThumbnailPaths.value[file.telegramFileId]
+                        ?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                        ?: file.localPath?.takeIf { it.isNotEmpty() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                    if (cached != null && !file.isEncrypted && !file.isSplit) {
+                        cached
+                    } else {
+                        val deferred = CompletableDeferred<File?>()
+                        downloadFile(
+                            file = file,
+                            onError = { deferred.complete(null) },
+                            onReady = { ready -> deferred.complete(ready) }
+                        )
+                        runCatching { deferred.await() }.getOrNull()
+                    }
+                }
+                if (localFile == null || !localFile.exists()) {
+                    failed++
+                    transferRepository.updateTransferManual(transferKey, 0f, "${TelegramTransferStatus.FAILED}: Download failed")
+                    return@forEachIndexed
+                }
+                transferRepository.updateTransferManual(transferKey, 0.5f, TelegramTransferStatus.UPLOADING)
+                val srcParent = localFile.parentFile?.absolutePath ?: localFile.absolutePath
+                val dstRemote = if (cleanSubPath.isBlank()) file.name else "$cleanSubPath/${file.name}"
+                val res = RcloneEngine.copyFile(
+                    context = context,
+                    srcFs = srcParent,
+                    srcRemote = localFile.name,
+                    dstFs = dstFs,
+                    dstRemote = dstRemote,
+                    async = false
+                )
+                if (res.isSuccess) {
+                    succeeded++
+                    transferRepository.updateTransferManual(transferKey, 1f, TelegramTransferStatus.COMPLETED)
+                } else {
+                    failed++
+                    val err = res.exceptionOrNull()?.message ?: "Rclone copy failed"
+                    transferRepository.updateTransferManual(transferKey, 0f, "${TelegramTransferStatus.FAILED}: $err")
+                }
+            }
+            if (succeeded > 0) {
+                RcloneEngine.invalidateDirectoryCache(cleanRemote, cleanSubPath, context)
+            }
+            onComplete(succeeded, failed)
         }
     }
 
@@ -3841,6 +4287,7 @@ class TelegramDriveRepository(
                 if (used > totalLimit) {
                     val localTemp = TelegramDriveFileUtils.calculateDirectorySize(TelegramDriveFileUtils.scopedCacheDir(context, accountId))
                     val targetTdlib = (totalLimit - localTemp).coerceAtLeast(50L * 1024L * 1024L)
+                    val pinnedChats = database.getPinnedOfflineChatIdsSync().takeIf { it.isNotEmpty() }
                     gateway.send(
                         TdApi.OptimizeStorage(
                             targetTdlib,
@@ -3849,7 +4296,7 @@ class TelegramDriveRepository(
                             60,
                             null,
                             null,
-                            null,
+                            pinnedChats,
                             false,
                             0
                         )
@@ -3912,15 +4359,15 @@ class TelegramDriveRepository(
             }
             when {
                 clearThumbnails && clearMedia -> {
-                    database.clearAllLocalPaths()
-                    database.clearAllThumbnailPaths()
+                    database.clearAllLocalPaths(preservePinned = true)
+                    database.clearAllThumbnailPaths(preservePinned = true)
                     database.compactStorage()
                 }
                 clearMedia -> {
-                    database.clearAllLocalPaths()
+                    database.clearAllLocalPaths(preservePinned = true)
                     database.compactStorage()
                 }
-                clearThumbnails -> database.clearAllThumbnailPaths()
+                clearThumbnails -> database.clearAllThumbnailPaths(preservePinned = true)
             }
         }
 
@@ -3928,7 +4375,8 @@ class TelegramDriveRepository(
             getScopedCacheStats(onResult)
             return
         }
-        gateway.send(TdApi.OptimizeStorage(0, 0, 0, 0, fileTypes, null, null, true, 0)) { result ->
+        val pinnedChats = database.getPinnedOfflineChatIdsSync().takeIf { it.isNotEmpty() }
+        gateway.send(TdApi.OptimizeStorage(0, 0, 0, 0, fileTypes, null, pinnedChats, true, 0)) { result ->
             if (result is TdApi.StorageStatistics) {
                 onResult(mapScopedStatistics(result))
             } else {
@@ -4030,6 +4478,11 @@ class TelegramDriveRepository(
         private const val KEY_BACKUP_WIFI_ONLY = "backup_wifi_only"
         private const val KEY_AUTO_BACKUP_ENABLED = "auto_backup_enabled"
         private const val KEY_BACKUP_DESTINATION_CHAT_ID = "backup_destination_chat_id"
+        private const val KEY_UPLOAD_MODE = "upload_mode"
+        private const val KEY_ENCRYPT_ON_UPLOAD = "encrypt_on_upload"
+        private const val KEY_RCLONE_MIRROR_REMOTE = "rclone_mirror_remote"
+        private const val KEY_RCLONE_MIRROR_PATH = "rclone_mirror_path"
+        private const val KEY_RCLONE_MIRROR_ENABLED = "rclone_mirror_enabled"
 
         const val DEFAULT_CACHE_SIZE = 512L * 1024L * 1024L
         const val DEFAULT_CACHE_AGE = 30 * 24 * 60 * 60

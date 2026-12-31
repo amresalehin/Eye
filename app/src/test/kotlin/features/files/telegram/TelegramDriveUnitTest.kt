@@ -764,4 +764,318 @@ class TelegramDriveUnitTest {
         assertEquals(setOf(-100111L, 555L, 777L), merged.hiddenChatIds)
         assertEquals(setOf(-100222L, -100333L), merged.pinnedChatIds)
     }
+
+    @Test
+    fun searchQueryParser_andFts4Index_matchCaptionsTagsExtensionsAndSizeRanges() {
+        val spec = TelegramDriveFileUtils.parseSearchQuery("#tax ext:pdf size:1mb..50mb invoice")
+        assertEquals(listOf("tax"), spec.tags)
+        assertEquals("pdf", spec.extension)
+        assertEquals(1L * 1024L * 1024L, spec.minSizeBytes)
+        assertEquals(50L * 1024L * 1024L, spec.maxSizeBytes)
+        assertEquals(listOf("invoice"), spec.textTerms)
+
+        val gtSpec = TelegramDriveFileUtils.parseSearchQuery("size:>10mb")
+        assertEquals(10L * 1024L * 1024L + 1L, gtSpec.minSizeBytes)
+        assertNull(gtSpec.maxSizeBytes)
+
+        val tags = TelegramDriveFileUtils.extractHashtags("Quarterly #Finance_2026 #Tax [VF:vf_1]")
+        assertEquals(listOf("#finance_2026", "#tax"), tags)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_fts_caption_${System.nanoTime()}.db")
+        try {
+            val chatId = 500L
+            db.insertItems(
+                listOf(
+                    TelegramDriveEntity(
+                        id = 1L,
+                        name = "doc_001.pdf",
+                        size = 5L * 1024L * 1024L,
+                        mimeType = "application/pdf",
+                        telegramFileId = 10,
+                        parentChatId = chatId,
+                        isFolder = false,
+                        caption = "Annual tax filing receipt #tax #finance",
+                        tags = "tax finance",
+                        fileExt = "pdf",
+                        createdAt = 1000L
+                    ),
+                    TelegramDriveEntity(
+                        id = 2L,
+                        name = "vacation_clip.mp4",
+                        size = 120L * 1024L * 1024L,
+                        mimeType = "video/mp4",
+                        telegramFileId = 11,
+                        parentChatId = chatId,
+                        isFolder = false,
+                        caption = "Goa beach sunset #travel",
+                        tags = "travel",
+                        fileExt = "mp4",
+                        createdAt = 2000L
+                    )
+                )
+            )
+
+            // Match by caption text
+            val byCaption = db.searchGlobalSync("filing receipt")
+            assertEquals(1, byCaption.size)
+            assertEquals(1L, byCaption.first().id)
+
+            // Match by #hashtag
+            val byTag = db.searchGlobalSync("#travel")
+            assertEquals(1, byTag.size)
+            assertEquals(2L, byTag.first().id)
+
+            // Match by structured ext + size range without free text
+            val byFilterOnly = db.searchGlobalSync("", extFilter = "pdf", minSizeBytes = 1024L, maxSizeBytes = 10L * 1024L * 1024L)
+            assertEquals(1, byFilterOnly.size)
+            assertEquals(1L, byFilterOnly.first().id)
+
+            // Out-of-range size excludes the PDF
+            val outOfRange = db.searchGlobalSync("#tax size:>20mb")
+            assertTrue(outOfRange.isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun offlinePin_preservesLocalCacheAndCountsInHomeSummaryAndFilter() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_offline_pin_${System.nanoTime()}.db")
+        try {
+            val chatId = 700L
+            db.insertItems(
+                listOf(
+                    TelegramDriveEntity(
+                        id = 10L,
+                        name = "pinned_manual.pdf",
+                        size = 4096L,
+                        mimeType = "application/pdf",
+                        telegramFileId = 100,
+                        parentChatId = chatId,
+                        isFolder = false,
+                        localPath = "/tmp/pinned_manual.pdf",
+                        thumbnailPath = "/tmp/pinned_thumb.jpg",
+                        isPinnedOffline = true
+                    ),
+                    TelegramDriveEntity(
+                        id = 11L,
+                        name = "ephemeral.jpg",
+                        size = 2048L,
+                        mimeType = "image/jpeg",
+                        telegramFileId = 101,
+                        parentChatId = chatId,
+                        isFolder = false,
+                        localPath = "/tmp/ephemeral.jpg",
+                        thumbnailPath = "/tmp/ephemeral_thumb.jpg",
+                        isPinnedOffline = false
+                    )
+                )
+            )
+
+            // Cache clear with preservePinned=true must skip pinned files
+            db.clearAllLocalPaths(preservePinned = true)
+            db.clearAllThumbnailPaths(preservePinned = true)
+            val pinnedAfter = db.getItemById(10L, chatId)
+            val unpinnedAfter = db.getItemById(11L, chatId)
+            assertEquals("/tmp/pinned_manual.pdf", pinnedAfter?.localPath)
+            assertEquals("/tmp/pinned_thumb.jpg", pinnedAfter?.thumbnailPath)
+            assertNull(unpinnedAfter?.localPath)
+            assertNull(unpinnedAfter?.thumbnailPath)
+
+            // Pinned chat IDs returned for TDLib OptimizeStorage exclusion
+            assertEquals(listOf(chatId), db.getPinnedOfflineChatIdsSync().toList())
+
+            // Home summary reports offline pinned count & bytes
+            val summary = db.getHomeSummarySync()
+            assertEquals(1, summary.offlinePinnedCount)
+            assertEquals(4096L, summary.offlinePinnedBytes)
+
+            // TelegramFileFilter.OFFLINE filters to pinned items only
+            val domainItems = listOfNotNull(pinnedAfter?.toDomain(), unpinnedAfter?.toDomain())
+            val filtered = applyTelegramViewOptions(
+                items = domainItems,
+                sortOrder = TelegramSortOrder.NAME_ASC,
+                filter = TelegramFileFilter.OFFLINE
+            )
+            assertEquals(1, filtered.size)
+            assertEquals("pinned_manual.pdf", filtered.first().name)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun recentFiles_tracksPlaybackAndPdfResumeAndResetsOnCompletion() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_recent_${System.nanoTime()}.db")
+        try {
+            val chatId = 800L
+            val videoFile = TelegramDriveItem.File(
+                id = 1L,
+                name = "lecture.mp4",
+                size = 50_000_000L,
+                mimeType = "video/mp4",
+                telegramFileId = 42,
+                parentChatId = chatId
+            )
+            db.recordFileOpened(videoFile, openedAt = 10_000L)
+            db.updatePlaybackPosition(1L, chatId, positionMs = 125_000L, durationMs = 600_000L)
+            val state = db.getResumeState(1L, chatId)
+            assertNotNull(state)
+            assertEquals(125_000L, state?.resumePositionMs)
+            assertEquals(600_000L, state?.durationMs)
+
+            // Reaching >= 97% resets playback position to 0
+            db.updatePlaybackPosition(1L, chatId, positionMs = 590_000L, durationMs = 600_000L)
+            assertEquals(0L, db.getResumeState(1L, chatId)?.resumePositionMs)
+
+            // PDF page tracking
+            val pdfFile = TelegramDriveItem.File(
+                id = 2L,
+                name = "handbook.pdf",
+                size = 4_000_000L,
+                mimeType = "application/pdf",
+                telegramFileId = 43,
+                parentChatId = chatId
+            )
+            db.recordFileOpened(pdfFile, openedAt = 20_000L)
+            db.updatePdfPage(2L, chatId, page = 14, totalPages = 40)
+            val pdfState = db.getResumeState(2L, chatId)
+            assertEquals(14, pdfState?.resumePage)
+            assertEquals(40, pdfState?.totalPages)
+
+            // Most recently opened appears first
+            val recent = db.getRecentOpenedFilesSync(10)
+            assertEquals(2, recent.size)
+            assertEquals("handbook.pdf", recent[0].name)
+            assertEquals("lecture.mp4", recent[1].name)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun autoOrganize_computesYearMonthAndCategoryPathsAndUpdatesVirtualFolders() {
+        val ts = 1_765_000_000_000L // Dec 2025 UTC
+        val ym = TelegramDriveFileUtils.computeAutoOrganizePath(
+            name = "photo.jpg",
+            mimeType = "image/jpeg",
+            createdAtMs = ts,
+            mode = TelegramAutoOrganizeMode.BY_YEAR_MONTH
+        )
+        assertEquals(2, ym.size)
+        assertTrue(ym[0].matches(Regex("""\d{4}""")))
+
+        assertEquals(
+            listOf("Photos"),
+            TelegramDriveFileUtils.computeAutoOrganizePath("a.jpg", "image/jpeg", ts, TelegramAutoOrganizeMode.BY_CATEGORY)
+        )
+        assertEquals(
+            listOf("Videos"),
+            TelegramDriveFileUtils.computeAutoOrganizePath("b.mp4", "video/mp4", ts, TelegramAutoOrganizeMode.BY_CATEGORY)
+        )
+        assertEquals(
+            listOf("PDFs"),
+            TelegramDriveFileUtils.computeAutoOrganizePath("c.pdf", "application/pdf", ts, TelegramAutoOrganizeMode.BY_CATEGORY)
+        )
+        assertEquals(
+            listOf("Audio"),
+            TelegramDriveFileUtils.computeAutoOrganizePath("d.mp3", "audio/mpeg", ts, TelegramAutoOrganizeMode.BY_CATEGORY)
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_autoorg_${System.nanoTime()}.db")
+        try {
+            val chatId = 900L
+            db.insertItems(
+                listOf(
+                    TelegramDriveEntity(
+                        id = 101L,
+                        name = "doc.pdf",
+                        size = 1000L,
+                        mimeType = "application/pdf",
+                        telegramFileId = 1,
+                        parentChatId = chatId,
+                        isFolder = false,
+                        virtualParentId = "0"
+                    )
+                )
+            )
+            db.updateVirtualParentBatch(listOf(101L to "vf_pdfs"))
+            assertEquals("vf_pdfs", db.getItemById(101L, chatId)?.virtualParentId)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun manifestCodec_roundTripsAndMergesEncryptOnUploadSettings() {
+        val vf = VirtualFolder(
+            id = "vf_enc",
+            name = "Sensitive Docs",
+            parentId = "0",
+            createdAt = 100L,
+            isSecure = false,
+            encryptOnUpload = true
+        )
+        val base = TelegramDriveManifest(
+            updatedAt = 500L,
+            virtualFolders = mapOf("vf_enc" to vf),
+            encryptedFolderChatIds = setOf(-100555L)
+        )
+        val decoded = TelegramManifestCodec.decodeManifest(TelegramManifestCodec.encodeManifest(base))
+        assertTrue(decoded.virtualFolders["vf_enc"]?.encryptOnUpload == true)
+        assertEquals(setOf(-100555L), decoded.encryptedFolderChatIds)
+
+        val merged = TelegramManifestCodec.mergeManifests(
+            decoded,
+            TelegramDriveManifest(updatedAt = 600L, encryptedFolderChatIds = setOf(-100666L))
+        )
+        assertEquals(setOf(-100555L, -100666L), merged.encryptedFolderChatIds)
+    }
+
+    @Test
+    fun transferRepository_persistsParallelLimitAndSupportsUploadPauseResume() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = TelegramDriveDatabase(context, "test_tg_xfer_${System.nanoTime()}.db")
+        val store = TelegramSecureStore(context)
+        val gateway = TdlibTelegramGateway()
+        val repo = TelegramTransferRepository(context, gateway, store, db)
+        try {
+            repo.setParallelTransferLimit(4)
+            assertEquals(4, repo.parallelTransferLimit.value)
+            assertEquals(4, store.getInt(TelegramTransferRepository.KEY_PARALLEL_TRANSFER_LIMIT, 2))
+
+            // Out-of-band values snap cleanly to closest valid option (1 / 2 / 4)
+            repo.setParallelTransferLimit(3)
+            assertEquals(4, repo.parallelTransferLimit.value)
+            repo.setParallelTransferLimit(1)
+            assertEquals(1, repo.parallelTransferLimit.value)
+
+            // Enqueue, pause, and resume an upload transfer entry
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            repo.enqueueTransfer(
+                fileId = 77,
+                remoteUniqueId = "up_77",
+                fileName = "backup.zip",
+                isDownload = false,
+                totalSize = 10_000L
+            ) {
+                gate.await()
+            }
+            assertTrue(repo.pauseTransfer("up_77"))
+            assertEquals(TelegramTransferStatus.PAUSED, db.getTransferByUniqueId("up_77")?.status)
+            assertTrue(repo.resumeTransfer("up_77"))
+            val resumedStatus = db.getTransferByUniqueId("up_77")?.status
+            assertTrue(
+                resumedStatus == TelegramTransferStatus.QUEUED || resumedStatus == TelegramTransferStatus.UPLOADING
+            )
+            repo.cancelTransfer("up_77")
+            gate.complete(Unit)
+        } finally {
+            db.close()
+        }
+    }
 }

@@ -701,4 +701,164 @@ object TelegramDriveFileUtils {
             .filter { (_, dir) -> dir.exists() && dir.isDirectory }
             .map { (label, dir) -> label to dir.absolutePath }
     }
+
+    private val INTERNAL_TAG_REGEX = Regex("\\[(?:TD_SPLIT\\|[^\\]]+|VF:[^\\]]+|ENC)\\]")
+    private val HASHTAG_REGEX = Regex("(?<![\\p{L}\\p{N}_])#([\\p{L}\\p{N}_]{1,64})")
+    private val SIZE_LITERAL_REGEX = Regex("^(\\d+(?:\\.\\d+)?)\\s*(b|kb|k|mb|m|gb|g|tb|t)?$", RegexOption.IGNORE_CASE)
+
+    fun extractCleanCaption(rawCaption: String): String {
+        if (rawCaption.isBlank()) return ""
+        return INTERNAL_TAG_REGEX.replace(rawCaption, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    fun extractHashtags(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        HASHTAG_REGEX.findAll(text).forEach { match ->
+            val tag = match.groupValues[1].lowercase(Locale.US)
+            if (tag.isNotBlank() && !tag.startsWith("teledrive_")) {
+                seen.add("#$tag")
+            }
+        }
+        return seen.toList()
+    }
+
+    fun formatTagsForIndex(tags: List<String>): String =
+        tags.map { it.trim().lowercase(Locale.US) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(" ")
+
+    fun extractExtension(fileName: String): String {
+        val clean = fileName.trim().substringAfterLast('/')
+        val dot = clean.lastIndexOf('.')
+        if (dot <= 0 || dot >= clean.lastIndex) return ""
+        val ext = clean.substring(dot + 1).lowercase(Locale.US)
+        return if (ext.length <= 12 && ext.all { it.isLetterOrDigit() }) ext else ""
+    }
+
+    fun parseSizeLiteral(raw: String): Long? {
+        val m = SIZE_LITERAL_REGEX.matchEntire(raw.trim()) ?: return null
+        val value = m.groupValues[1].toDoubleOrNull() ?: return null
+        val unit = m.groupValues[2].lowercase(Locale.US)
+        val multiplier = when (unit) {
+            "", "b" -> 1.0
+            "k", "kb" -> 1024.0
+            "m", "mb" -> 1024.0 * 1024.0
+            "g", "gb" -> 1024.0 * 1024.0 * 1024.0
+            "t", "tb" -> 1024.0 * 1024.0 * 1024.0 * 1024.0
+            else -> return null
+        }
+        return (value * multiplier).toLong().coerceAtLeast(0L)
+    }
+
+    /**
+     * Parses Telegram Drive search syntax supporting `#tags`, `ext:pdf` / `type:mp4`,
+     * and size range filters (`size:>10mb`, `size:<500kb`, `size:1mb..50mb`, `min:5mb`, `max:100mb`)
+     * alongside free-text filename/caption terms.
+     */
+    fun parseSearchQuery(rawQuery: String): TelegramSearchQuerySpec {
+        val trimmed = rawQuery.trim()
+        if (trimmed.isEmpty()) return TelegramSearchQuerySpec(rawQuery = "")
+        val textTerms = mutableListOf<String>()
+        val tags = LinkedHashSet<String>()
+        var ext: String? = null
+        var minSize: Long? = null
+        var maxSize: Long? = null
+
+        trimmed.split(Regex("\\s+")).forEach { token ->
+            if (token.isBlank()) return@forEach
+            val lower = token.lowercase(Locale.US)
+            when {
+                lower.startsWith("#") && lower.length > 1 -> {
+                    val cleaned = lower.removePrefix("#").trim { !it.isLetterOrDigit() && it != '_' }
+                    if (cleaned.isNotEmpty()) tags.add(cleaned)
+                }
+                lower.startsWith("ext:") || lower.startsWith("type:") -> {
+                    val rawExt = lower.substringAfter(':').removePrefix(".").trim()
+                    if (rawExt.isNotEmpty()) ext = rawExt
+                }
+                lower.startsWith("size:") -> {
+                    val expr = lower.removePrefix("size:").trim()
+                    when {
+                        expr.contains("..") -> {
+                            val parts = expr.split("..", limit = 2)
+                            parseSizeLiteral(parts[0])?.let { v -> minSize = maxOf(minSize ?: 0L, v) }
+                            parseSizeLiteral(parts[1])?.let { v -> maxSize = if (maxSize == null) v else minOf(maxSize!!, v) }
+                        }
+                        expr.startsWith(">=") -> parseSizeLiteral(expr.removePrefix(">="))?.let { v -> minSize = maxOf(minSize ?: 0L, v) }
+                        expr.startsWith(">") -> parseSizeLiteral(expr.removePrefix(">"))?.let { v -> minSize = maxOf(minSize ?: 0L, v + 1L) }
+                        expr.startsWith("<=") -> parseSizeLiteral(expr.removePrefix("<="))?.let { v -> maxSize = if (maxSize == null) v else minOf(maxSize!!, v) }
+                        expr.startsWith("<") -> parseSizeLiteral(expr.removePrefix("<"))?.let { v -> maxSize = if (maxSize == null) (v - 1L).coerceAtLeast(0L) else minOf(maxSize!!, (v - 1L).coerceAtLeast(0L)) }
+                        else -> parseSizeLiteral(expr)?.let { v -> minSize = maxOf(minSize ?: 0L, v) }
+                    }
+                }
+                lower.startsWith("min:") -> parseSizeLiteral(lower.removePrefix("min:"))?.let { v -> minSize = maxOf(minSize ?: 0L, v) }
+                lower.startsWith("max:") -> parseSizeLiteral(lower.removePrefix("max:"))?.let { v -> maxSize = if (maxSize == null) v else minOf(maxSize!!, v) }
+                else -> textTerms.add(token)
+            }
+        }
+        return TelegramSearchQuerySpec(
+            rawQuery = trimmed,
+            textTerms = textTerms,
+            tags = tags.toList(),
+            extension = ext,
+            minSizeBytes = minSize,
+            maxSizeBytes = maxSize
+        )
+    }
+
+    fun formatDurationCompact(ms: Long): String {
+        val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%d:%02d", minutes, seconds)
+        }
+    }
+
+    /**
+     * Computes virtual folder path segments for one-tap Saved Messages auto-organization.
+     * - `BY_YEAR_MONTH` -> `[Year, Month]` (e.g. `["2026", "December"]`)
+     * - `BY_CATEGORY` -> `["Photos"]`, `["Videos"]`, `["PDFs"]`, `["Audio"]`, `["Documents"]`, `["Archives"]`, `["APKs"]`, `["Other"]`
+     */
+    fun computeAutoOrganizePath(
+        name: String,
+        mimeType: String,
+        createdAtMs: Long,
+        mode: TelegramAutoOrganizeMode
+    ): List<String> = when (mode) {
+        TelegramAutoOrganizeMode.BY_YEAR_MONTH -> {
+            if (createdAtMs <= 0L) {
+                listOf("Unknown Date")
+            } else {
+                val cal = java.util.Calendar.getInstance().apply { timeInMillis = createdAtMs }
+                val year = cal.get(java.util.Calendar.YEAR).toString()
+                val month = java.text.SimpleDateFormat("MMMM", Locale.US).format(java.util.Date(createdAtMs))
+                listOf(year, month)
+            }
+        }
+        TelegramAutoOrganizeMode.BY_CATEGORY -> {
+            val isPdf = mimeType.equals("application/pdf", ignoreCase = true) ||
+                name.endsWith(".pdf", ignoreCase = true)
+            if (isPdf) {
+                listOf("PDFs")
+            } else {
+                when (classifyFileCategory(name, mimeType)) {
+                    TelegramFileCategory.PHOTOS -> listOf("Photos")
+                    TelegramFileCategory.VIDEOS -> listOf("Videos")
+                    TelegramFileCategory.AUDIO -> listOf("Audio")
+                    TelegramFileCategory.DOCUMENTS -> listOf("Documents")
+                    TelegramFileCategory.ARCHIVES -> listOf("Archives")
+                    TelegramFileCategory.APKS -> listOf("APKs")
+                    TelegramFileCategory.OTHER -> listOf("Other")
+                }
+            }
+        }
+    }
 }

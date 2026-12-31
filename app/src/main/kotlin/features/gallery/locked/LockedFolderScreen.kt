@@ -746,7 +746,7 @@ fun LockedFolderScreen(
                             }
                         }
                     )
-                    this@BoxWithConstraints.AnimatedVisibility(
+                    this@Column.AnimatedVisibility(
                         visible = selectedUris.isNotEmpty(),
                         enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
                         exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 },

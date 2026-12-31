@@ -2199,7 +2199,7 @@ private fun TelegramDriveAccountScreen(
                 repository.secureStore.saveString("tg_drive_group_by_key", nextGroup)
                 val mappedGroup = when (nextGroup) {
                     "day", "month", "year" -> FileGroupBy.DATE
-                    "initial" -> FileGroupBy.NAME
+                    "initial" -> FileGroupBy.INITIAL
                     "folder" -> FileGroupBy.TYPE
                     else -> FileGroupBy.NONE
                 }

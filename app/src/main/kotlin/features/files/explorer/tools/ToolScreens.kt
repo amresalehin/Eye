@@ -436,8 +436,7 @@ internal fun FileToolFloatingTopBar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun FilesRecycleBinScreen(
     onRestore: (List<String>) -> Unit,
@@ -573,7 +572,7 @@ fun FilesRecycleBinScreen(
                         ),
                         CatalogueSelectionAction(
                             label = "Delete",
-                            icon = Icons.Outlined.Delete,
+                            icon = Icons.Outlined.DeleteOutline,
                             isDestructive = true,
                             onClick = {
                                 val targets = selectedIds.toList()

@@ -378,7 +378,7 @@ private fun TelegramDriveAccountScreen(
             FileGroupBy.NONE -> "none"
             FileGroupBy.DATE -> "month"
             FileGroupBy.TYPE -> "folder"
-            FileGroupBy.NAME -> "initial"
+            FileGroupBy.INITIAL -> "initial"
             else -> "none"
         }
         mutableStateOf(repository.secureStore.getString("tg_drive_group_by_key", fallback) ?: fallback)
@@ -401,7 +401,6 @@ private fun TelegramDriveAccountScreen(
     val mediaStaggeredState = rememberLazyStaggeredGridState()
     val mediaMosaicState = rememberLazyListState()
     val starredListState = rememberLazyListState()
-    val settingsListState = rememberLazyListState()
     val flingBehavior = rememberGalleryFlingBehavior()
     val requestThumbCallback = remember(repository) { { f: TelegramDriveItem.File -> repository.requestThumbnail(f) } }
     val cancelThumbCallback = remember(repository) { { f: TelegramDriveItem.File -> repository.cancelThumbnail(f) } }
@@ -1770,7 +1769,6 @@ private fun TelegramDriveAccountScreen(
                             onOpenFile = { openCloudFileInEmre(it) },
                             onPickBackupFolder = { backupFolderLauncher.launch(null) },
                             onMessage = onMessage,
-                            listState = settingsListState
                         )
                     }
 
@@ -3172,7 +3170,7 @@ private fun buildTelegramDriveGroups(
             }
             "folder" -> when (item) {
                 is TelegramDriveItem.Folder -> "Folders"
-                is TelegramDriveItem.File -> item.category.label
+                is TelegramDriveItem.File -> TelegramDriveFileUtils.classifyFileCategory(item.name, item.mimeType).label
             }
             else -> if (item.createdAt > 0L) monthFmt.format(Date(item.createdAt)) else "Earlier"
         }

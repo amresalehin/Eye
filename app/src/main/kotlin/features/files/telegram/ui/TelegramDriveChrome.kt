@@ -215,6 +215,7 @@ internal fun iconForTelegramFile(file: TelegramDriveItem.File): ImageVector {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TelegramFloatingTopBar(
     title: String,

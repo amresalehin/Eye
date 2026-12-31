@@ -19,7 +19,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +39,9 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -310,10 +316,12 @@ internal fun FaceBoundingBoxEditorDialog(
     var top by remember(face) { mutableFloatStateOf(face.boxTop.coerceIn(0f, 0.9f)) }
     var right by remember(face) { mutableFloatStateOf(face.boxRight.coerceIn(left + 0.08f, 1f)) }
     var bottom by remember(face) { mutableFloatStateOf(face.boxBottom.coerceIn(top + 0.08f, 1f)) }
+    // 0 = move, 1 = TL, 2 = TR, 3 = BL, 4 = BR
+    var activeHandle by remember { mutableStateOf(0) }
 
     LaunchedEffect(face.mediaUri) {
         preview = withContext(Dispatchers.IO) {
-            FaceImageDecoder.decodeOrientedImage(context, Uri.parse(face.mediaUri), maxDimension = 900)?.bitmap
+            FaceImageDecoder.decodeOrientedImage(context, Uri.parse(face.mediaUri), maxDimension = 1400)?.bitmap
         }
     }
     DisposableEffect(preview) {
@@ -321,66 +329,191 @@ internal fun FaceBoundingBoxEditorDialog(
         onDispose { current?.recycle() }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
-        text = {
-            val bmp = preview
-            if (bmp == null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Loading…", textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                val aspect = (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.5f, 2f)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(aspect)
-                        .clip(RoundedCornerShape(14.dp))
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, drag ->
-                                change.consume()
-                                val dx = drag.x / size.width.coerceAtLeast(1)
-                                val dy = drag.y / size.height.coerceAtLeast(1)
-                                val w = right - left
-                                val h = bottom - top
-                                left = (left + dx).coerceIn(0f, 1f - w)
-                                top = (top + dy).coerceIn(0f, 1f - h)
-                                right = left + w
-                                bottom = top + h
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            // Full-bleed interactive crop area
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 88.dp, bottom = 92.dp, start = 16.dp, end = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = preview
+                if (bmp == null) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
+                } else {
+                    val aspect = (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.4f, 2.5f)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(aspect)
+                            .clip(RoundedCornerShape(12.dp))
+                            .pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragStart = { startOffset ->
+                                        val w = size.width.coerceAtLeast(1).toFloat()
+                                        val h = size.height.coerceAtLeast(1).toFloat()
+                                        val nx = startOffset.x / w
+                                        val ny = startOffset.y / h
+                                        val hitRadius = 0.09f
+                                        val dTL = kotlin.math.hypot(nx - left, ny - top)
+                                        val dTR = kotlin.math.hypot(nx - right, ny - top)
+                                        val dBL = kotlin.math.hypot(nx - left, ny - bottom)
+                                        val dBR = kotlin.math.hypot(nx - right, ny - bottom)
+                                        val minD = minOf(dTL, dTR, dBL, dBR)
+                                        activeHandle = if (minD <= hitRadius) {
+                                            when (minD) {
+                                                dTL -> 1
+                                                dTR -> 2
+                                                dBL -> 3
+                                                else -> 4
+                                            }
+                                        } else {
+                                            0
+                                        }
+                                    },
+                                    onDragEnd = { activeHandle = 0 },
+                                    onDragCancel = { activeHandle = 0 },
+                                    onDrag = { change, drag ->
+                                        change.consume()
+                                        val dx = drag.x / size.width.coerceAtLeast(1)
+                                        val dy = drag.y / size.height.coerceAtLeast(1)
+                                        val minSize = 0.08f
+                                        when (activeHandle) {
+                                            1 -> {
+                                                left = (left + dx).coerceIn(0f, right - minSize)
+                                                top = (top + dy).coerceIn(0f, bottom - minSize)
+                                            }
+                                            2 -> {
+                                                right = (right + dx).coerceIn(left + minSize, 1f)
+                                                top = (top + dy).coerceIn(0f, bottom - minSize)
+                                            }
+                                            3 -> {
+                                                left = (left + dx).coerceIn(0f, right - minSize)
+                                                bottom = (bottom + dy).coerceIn(top + minSize, 1f)
+                                            }
+                                            4 -> {
+                                                right = (right + dx).coerceIn(left + minSize, 1f)
+                                                bottom = (bottom + dy).coerceIn(top + minSize, 1f)
+                                            }
+                                            else -> {
+                                                val w = right - left
+                                                val h = bottom - top
+                                                left = (left + dx).coerceIn(0f, 1f - w)
+                                                top = (top + dy).coerceIn(0f, 1f - h)
+                                                right = left + w
+                                                bottom = top + h
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                    ) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val l = left * size.width
+                            val t = top * size.height
+                            val r = right * size.width
+                            val b = bottom * size.height
+                            val scrim = Color.Black.copy(alpha = 0.55f)
+                            // Darken outside the crop box
+                            drawRect(scrim, topLeft = Offset.Zero, size = Size(size.width, t))
+                            drawRect(scrim, topLeft = Offset(0f, b), size = Size(size.width, size.height - b))
+                            drawRect(scrim, topLeft = Offset(0f, t), size = Size(l, b - t))
+                            drawRect(scrim, topLeft = Offset(r, t), size = Size(size.width - r, b - t))
+                            // Crisp bounding box outline
+                            drawRect(
+                                color = Color.White,
+                                topLeft = Offset(l, t),
+                                size = Size(r - l, b - t),
+                                style = Stroke(width = 3f)
+                            )
+                            // Corner resize handles
+                            val handleR = 11f
+                            listOf(
+                                Offset(l, t),
+                                Offset(r, t),
+                                Offset(l, b),
+                                Offset(r, b)
+                            ).forEach { corner ->
+                                drawCircle(color = Color.White, radius = handleR, center = corner)
+                                drawCircle(
+                                    color = Color.Black.copy(alpha = 0.35f),
+                                    radius = handleR,
+                                    center = corner,
+                                    style = Stroke(width = 2f)
+                                )
                             }
                         }
-                ) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        drawRect(
-                            color = Color.White,
-                            topLeft = Offset(left * size.width, top * size.height),
-                            size = Size((right - left) * size.width, (bottom - top) * size.height),
-                            style = Stroke(width = 3f)
-                        )
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(left, top, right, bottom) }) { Text(confirmLabel) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+
+            // Floating top bar
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = Color.White
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+                TextButton(onClick = { onSave(left, top, right, bottom) }) {
+                    Text(
+                        text = confirmLabel,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            // Bottom instruction pill
+            Surface(
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = "Drag box to move · Drag corners to resize",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -389,6 +522,7 @@ internal fun AssignFacesSheet(
     faceCount: Int,
     allPeople: List<PersonSummary>,
     excludePersonId: String? = null,
+    title: String? = null,
     onOpenPhoto: (() -> Unit)? = null,
     onEditBoundingBox: (() -> Unit)? = null,
     onDismissDetection: (() -> Unit)? = null,
@@ -407,18 +541,22 @@ internal fun AssignFacesSheet(
     ModalBottomSheet(
         sheetState = sheetState,
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (faceCount == 1) "Assign person" else "Assign $faceCount faces",
-                style = MaterialTheme.typography.titleMedium
+                text = title ?: if (faceCount == 1) "Assign person" else "Assign $faceCount faces",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
             )
 
             PeopleSheetSearchField(
@@ -450,7 +588,7 @@ internal fun AssignFacesSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(280.dp),
+                    .heightIn(min = 180.dp, max = 420.dp),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -486,7 +624,7 @@ internal fun AssignFacesSheet(
                                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                                 Text(
-                                    text = "${person.faceCount}",
+                                    text = "${person.faceCount} faces",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

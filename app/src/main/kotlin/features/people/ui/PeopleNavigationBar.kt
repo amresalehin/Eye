@@ -343,21 +343,19 @@ private fun PeopleCapsuleBottomNavigationBar(
 @Composable
 internal fun PeopleFloatingNavigationBar(
     current: PeopleTab,
-    hiddenBadgeCount: Int,
+    @Suppress("UNUSED_PARAMETER") hiddenBadgeCount: Int = 0,
     mergeBadgeCount: Int = 0,
     onSelect: (PeopleTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val primaryTabs = listOf(PeopleTab.HOME, PeopleTab.MERGE)
     PeopleCapsuleBottomNavigationBar(
-        items = PeopleTab.entries.map { tab ->
+        items = primaryTabs.map { tab ->
             PeopleNavBarItem(
                 label = tab.label,
                 icon = tab.icon,
                 selected = current == tab,
-                badgeCount = when (tab) {
-                    PeopleTab.HIDDEN -> hiddenBadgeCount
-                    else -> 0
-                },
+                badgeCount = if (tab == PeopleTab.MERGE) mergeBadgeCount else 0,
                 showDotBadge = false,
                 testTag = "people_nav_${tab.label.lowercase(Locale.ROOT)}",
                 onClick = { onSelect(tab) }

@@ -2,7 +2,11 @@
 package com.amresalehin.emre.people.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,10 +30,8 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.testTag
 import com.amresalehin.emre.core.catalog.RandomSortOrder
@@ -102,10 +104,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -191,13 +190,13 @@ private enum class PersonPhotoFilter(val label: String) {
     GROUP("Group")
 }
 
-private enum class PeopleSortMode(val label: String) {
+internal enum class PeopleSortMode(val label: String) {
     COUNT("Most photos"),
     NAME("A–Z"),
     RECENT("Recent")
 }
 
-private enum class PersonDateFilter(val label: String) {
+internal enum class PersonDateFilter(val label: String) {
     ANY("Any date"),
     LAST_7("7 days"),
     LAST_30("30 days"),
@@ -691,9 +690,24 @@ fun PeopleScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (selectedPerson != null) {
+            AnimatedContent(
+                targetState = selectedPerson,
+                transitionSpec = {
+                    if (targetState != null && initialState == null) {
+                        (slideInHorizontally { it / 4 } + fadeIn()) togetherWith
+                            (slideOutHorizontally { -it / 6 } + fadeOut())
+                    } else if (targetState == null && initialState != null) {
+                        (slideInHorizontally { -it / 6 } + fadeIn()) togetherWith
+                            (slideOutHorizontally { it / 4 } + fadeOut())
+                    } else {
+                        fadeIn() togetherWith fadeOut()
+                    }
+                },
+                label = "people_detail_transition"
+            ) { currentSelectedPerson ->
+            if (currentSelectedPerson != null) {
                 PersonDetailView(
-                    person = selectedPerson,
+                    person = currentSelectedPerson,
                     faces = personFaces,
                     mediaUris = personMediaUris,
                     relations = personRelations,
@@ -709,7 +723,7 @@ fun PeopleScreen(
                     gridStyle = gridStyle,
                     allPeople = allPeople,
                     onLoadCoAppearances = {
-                        val pid = selectedPerson.id
+                        val pid = currentSelectedPerson.id
                         if (coAppearancesLoadedFor != pid) {
                             coAppearancesLoadedFor = pid
                             scope.launch {
@@ -726,11 +740,11 @@ fun PeopleScreen(
                         withContext(Dispatchers.IO) {
                             if (otherIds.isEmpty()) return@withContext emptySet()
                             if (exactOnly) {
-                                store.exactSharedMediaUris(listOf(selectedPerson.id) + otherIds, activeEngineId)
+                                store.exactSharedMediaUris(listOf(currentSelectedPerson.id) + otherIds, activeEngineId)
                             } else {
                                 var intersection: Set<String>? = null
                                 for (oid in otherIds) {
-                                    val shared = store.sharedMediaUris(selectedPerson.id, oid)
+                                    val shared = store.sharedMediaUris(currentSelectedPerson.id, oid)
                                     intersection = if (intersection == null) shared else intersection.intersect(shared)
                                     if (intersection.isEmpty()) break
                                 }
@@ -746,20 +760,20 @@ fun PeopleScreen(
                         if (onOpenPersonMedia != null) onOpenPersonMedia(item, ordered) else onOpenMedia(item)
                     },
                     onOpenPerson = { selectedPersonId = it },
-                    onRename = { renamingPerson = selectedPerson },
-                    onMerge = { mergingPerson = selectedPerson },
+                    onRename = { renamingPerson = currentSelectedPerson },
+                    onMerge = { mergingPerson = currentSelectedPerson },
                     onToggleMe = {
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonAsMe(selectedPerson.id, !selectedPerson.isMe)
+                            store.setPersonAsMe(currentSelectedPerson.id, !currentSelectedPerson.isMe)
                         }
                     },
                     onTogglePet = {
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonIsPet(selectedPerson.id, !selectedPerson.isPet)
+                            store.setPersonIsPet(currentSelectedPerson.id, !currentSelectedPerson.isPet)
                         }
                     },
-                    onManageRelations = { editingRelationsFor = selectedPerson },
-                    onManageFacts = { editingFactsFor = selectedPerson },
+                    onManageRelations = { editingRelationsFor = currentSelectedPerson },
+                    onManageFacts = { editingFactsFor = currentSelectedPerson },
                     onUndoLast = {
                         scope.launch {
                             val undone = withContext(Dispatchers.IO) { store.undoLastCorrection(activeEngineId) }
@@ -768,21 +782,21 @@ fun PeopleScreen(
                     },
                     onTogglePin = {
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonPinned(selectedPerson.id, !selectedPerson.isPinned)
+                            store.setPersonPinned(currentSelectedPerson.id, !currentSelectedPerson.isPinned)
                         }
                     },
                     onToggleHidden = {
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonHidden(selectedPerson.id, !selectedPerson.isHidden)
+                            store.setPersonHidden(currentSelectedPerson.id, !currentSelectedPerson.isHidden)
                         }
                     },
                     onSetCover = { face ->
                         scope.launch(Dispatchers.IO) {
-                            store.setPersonCoverFace(selectedPerson.id, face.mediaUri, face.faceIndex)
+                            store.setPersonCoverFace(currentSelectedPerson.id, face.mediaUri, face.faceIndex)
                         }
                     },
                     onRemoveFace = { face ->
-                        optimisticallyRemoveFaces(selectedPerson.id, listOf(face.mediaUri to face.faceIndex))
+                        optimisticallyRemoveFaces(currentSelectedPerson.id, listOf(face.mediaUri to face.faceIndex))
                         showMutationSnackbar("Removed face from person", undoable = true) {
                             withContext(Dispatchers.IO) {
                                 store.removeFaceFromPerson(face.mediaUri, face.faceIndex, activeEngineId)
@@ -790,7 +804,7 @@ fun PeopleScreen(
                         }
                     },
                     onBulkRemoveFaces = { facePairs ->
-                        optimisticallyRemoveFaces(selectedPerson.id, facePairs)
+                        optimisticallyRemoveFaces(currentSelectedPerson.id, facePairs)
                         showMutationSnackbar("Removed ${facePairs.size} face(s)") {
                             withContext(Dispatchers.IO) {
                                 store.dismissFaces(facePairs, activeEngineId)
@@ -798,10 +812,10 @@ fun PeopleScreen(
                         }
                     },
                     onBulkMoveFaces = { facePairs ->
-                        bulkAssignFaces = selectedPerson.id to facePairs
+                        bulkAssignFaces = currentSelectedPerson.id to facePairs
                     },
                     onBulkSplitFaces = { facePairs ->
-                        optimisticallyRemoveFaces(selectedPerson.id, facePairs)
+                        optimisticallyRemoveFaces(currentSelectedPerson.id, facePairs)
                         showMutationSnackbar("Split ${facePairs.size} face(s) into new person") {
                             withContext(Dispatchers.IO) {
                                 store.splitFacesIntoNewPerson(facePairs, "", activeEngineId)
@@ -809,8 +823,8 @@ fun PeopleScreen(
                         }
                     },
                     onConfirmReviewSuggestion = { suggestion ->
-                        val targetName = selectedPerson.displayName.ifBlank {
-                            if (selectedPerson.isMe) "Me" else "person"
+                        val targetName = currentSelectedPerson.displayName.ifBlank {
+                            if (currentSelectedPerson.isMe) "Me" else "person"
                         }
                         personReviewSuggestions = personReviewSuggestions.filterNot {
                             it.face.mediaUri == suggestion.face.mediaUri && it.face.faceIndex == suggestion.face.faceIndex
@@ -818,7 +832,7 @@ fun PeopleScreen(
                         showMutationSnackbar("Added face to $targetName", undoable = true) {
                             withContext(Dispatchers.IO) {
                                 store.confirmReviewSuggestion(
-                                    personId = selectedPerson.id,
+                                    personId = currentSelectedPerson.id,
                                     mediaUri = suggestion.face.mediaUri,
                                     faceIndex = suggestion.face.faceIndex,
                                     engineId = activeEngineId
@@ -832,7 +846,7 @@ fun PeopleScreen(
                         }
                         scope.launch(Dispatchers.IO) {
                             store.dismissReviewSuggestion(
-                                personId = selectedPerson.id,
+                                personId = currentSelectedPerson.id,
                                 mediaUri = suggestion.face.mediaUri,
                                 faceIndex = suggestion.face.faceIndex,
                                 engineId = activeEngineId
@@ -916,6 +930,7 @@ fun PeopleScreen(
                     }
                 )
             }
+            }
         }
     }
 
@@ -961,10 +976,12 @@ fun PeopleScreen(
     }
 
     mergingPerson?.let { source ->
+        val mergeLabel = source.displayName.ifBlank { if (source.isMe) "Me" else "person" }
         AssignFacesSheet(
             faceCount = source.faceCount,
             allPeople = allPeople,
             excludePersonId = source.id,
+            title = "Merge $mergeLabel into…",
             onDismiss = { mergingPerson = null },
             onAssignToExisting = { target ->
                 mergingPerson = null
@@ -985,7 +1002,7 @@ fun PeopleScreen(
     }
 
     editingRelationsFor?.let { target ->
-        ManageRelationsDialog(
+        ManageRelationsBottomSheet(
             person = target,
             allPeople = allPeople,
             existingRelations = personRelations,
@@ -1007,7 +1024,7 @@ fun PeopleScreen(
     }
 
     editingFactsFor?.let { target ->
-        ManageFactsDialog(
+        ManageFactsBottomSheet(
             person = target,
             existingFacts = personFacts,
             onDismiss = { editingFactsFor = null },
@@ -1174,6 +1191,8 @@ private fun PeopleGridView(
                         keyboardController?.hide()
                         if (searchQuery.isNotEmpty() && !isListOnlyTab) {
                             onSearchQueryChange("")
+                        } else if (activeTab == PeopleTab.HIDDEN || activeTab == PeopleTab.HISTORY) {
+                            onSelectTab(PeopleTab.HOME)
                         } else {
                             onBack()
                         }
@@ -1887,11 +1906,11 @@ private fun PeopleGridView(
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             )
-        } else {
+        } else if (activeTab == PeopleTab.HOME || activeTab == PeopleTab.MERGE) {
             PeopleFloatingNavigationBar(
                 current = activeTab,
                 hiddenBadgeCount = hiddenCount,
-                mergeBadgeCount = 0,
+                mergeBadgeCount = mergeSuggestions.size,
                 onSelect = onSelectTab,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1907,9 +1926,19 @@ private fun PeopleGridView(
             sortMode = sortMode,
             selectedCategory = selectedCategory,
             hasPets = hasPets,
+            hiddenCount = hiddenCount,
+            historyCount = recentCorrections.size,
             onGridColumnsChange = { peopleGridColumns = it },
             onSortModeChange = { sortMode = it },
             onCategoryChange = { selectedCategory = it },
+            onOpenHidden = {
+                showViewOptionsSheet = false
+                onSelectTab(PeopleTab.HIDDEN)
+            },
+            onOpenHistory = {
+                showViewOptionsSheet = false
+                onSelectTab(PeopleTab.HISTORY)
+            },
             onOpenIndexStatus = {
                 showViewOptionsSheet = false
                 onOpenIndexStatus()
@@ -1963,7 +1992,8 @@ private fun PersonDetailView(
     val rowListState = rememberLazyListState()
     val reviewListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    var menuExpanded by remember { mutableStateOf(false) }
+    var showActionsSheet by remember { mutableStateOf(false) }
+    var showCoverPicker by remember { mutableStateOf(false) }
     var showDetailViewOptions by remember { mutableStateOf(false) }
     var detailGridColumns by remember(person.id, gridColumns) { mutableIntStateOf(gridColumns.coerceIn(1, 6)) }
     var detailGridStyle by remember(person.id, gridStyle) { mutableStateOf(normalizeHomeGridStyle(gridStyle)) }
@@ -2167,6 +2197,7 @@ private fun PersonDetailView(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
+                        .clickable(enabled = faces.isNotEmpty()) { showCoverPicker = true }
                 )
                 Column(
                     modifier = Modifier
@@ -2222,83 +2253,17 @@ private fun PersonDetailView(
                         )
                     }
                 }
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = "More",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Rename") },
-                            leadingIcon = { Icon(Icons.Outlined.Edit, null) },
-                            onClick = { menuExpanded = false; onRename() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (person.isPinned) "Unpin" else "Pin to top") },
-                            leadingIcon = { Icon(Icons.Outlined.Star, null) },
-                            onClick = { menuExpanded = false; onTogglePin() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(if (person.isMe) "Unmark as Me" else "Mark as Me") },
-                            leadingIcon = { Icon(Icons.Outlined.Person, null) },
-                            onClick = { menuExpanded = false; onToggleMe() }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    when {
-                                        person.autoDetectedPet && person.petSpecies.isNotBlank() ->
-                                            "Pet · ${person.petSpecies.replaceFirstChar { it.uppercase() }}"
-                                        person.isPet -> "Remove pet label"
-                                        else -> "Categorize as pet"
-                                    }
-                                )
-                            },
-                            leadingIcon = { Icon(Icons.Outlined.Face, null) },
-                            onClick = { menuExpanded = false; onTogglePet() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Relationships") },
-                            leadingIcon = { Icon(Icons.Outlined.Face, null) },
-                            onClick = { menuExpanded = false; onManageRelations() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Notes & facts") },
-                            leadingIcon = { Icon(Icons.Outlined.Description, null) },
-                            onClick = { menuExpanded = false; onManageFacts() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Merge") },
-                            leadingIcon = { Icon(Icons.Outlined.CompareArrows, null) },
-                            onClick = { menuExpanded = false; onMerge() }
-                        )
-                        if (hasUndoHistory) {
-                            DropdownMenuItem(
-                                text = { Text("Undo last edit") },
-                                leadingIcon = { Icon(Icons.Outlined.History, null) },
-                                onClick = { menuExpanded = false; onUndoLast() }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(if (person.isHidden) "Unhide" else "Hide") },
-                            leadingIcon = {
-                                Icon(
-                                    if (person.isHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                                    null
-                                )
-                            },
-                            onClick = { menuExpanded = false; onToggleHidden() }
-                        )
-                    }
+                IconButton(
+                    onClick = { showActionsSheet = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("person_detail_more_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "More",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
 
@@ -2995,67 +2960,51 @@ private fun PersonDetailView(
         }
     }
 
+    if (showActionsSheet) {
+        PersonActionsBottomSheet(
+            person = person,
+            photoCount = orderedMedia.size,
+            relationsCount = relations.size,
+            factsCount = facts.size,
+            hasUndoHistory = hasUndoHistory,
+            hasFacesForCover = faces.isNotEmpty(),
+            onDismiss = { showActionsSheet = false },
+            onRename = onRename,
+            onChangeCover = { showCoverPicker = true },
+            onTogglePin = onTogglePin,
+            onMerge = onMerge,
+            onToggleMe = onToggleMe,
+            onTogglePet = onTogglePet,
+            onManageRelations = onManageRelations,
+            onManageFacts = onManageFacts,
+            onUndoLast = onUndoLast,
+            onToggleHidden = onToggleHidden
+        )
+    }
+
+    if (showCoverPicker) {
+        CoverPhotoPickerBottomSheet(
+            person = person,
+            faces = faces,
+            onSelectFace = onSetCover,
+            onDismiss = { showCoverPicker = false }
+        )
+    }
+
     if (showDatePickerDialog) {
-        AlertDialog(
-            onDismissRequest = { showDatePickerDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Date", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PersonDateFilter.entries.forEach { opt ->
-                        PeopleMinimalPill(
-                            label = opt.label,
-                            selected = dateFilter == opt,
-                            onClick = {
-                                dateFilter = opt
-                                showDatePickerDialog = false
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showDatePickerDialog = false }) { Text("Done") }
-            }
+        PersonDateFilterBottomSheet(
+            current = dateFilter,
+            onSelect = { dateFilter = it },
+            onDismiss = { showDatePickerDialog = false }
         )
     }
 
     if (showFolderPickerDialog) {
-        AlertDialog(
-            onDismissRequest = { showFolderPickerDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("Folder", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PeopleMinimalPill(
-                        label = "All folders",
-                        selected = selectedFolderFilter == null,
-                        onClick = {
-                            selectedFolderFilter = null
-                            showFolderPickerDialog = false
-                        }
-                    )
-                    availableFolders.forEach { (folder, count) ->
-                        PeopleMinimalPill(
-                            label = "$folder ($count)",
-                            selected = selectedFolderFilter == folder,
-                            onClick = {
-                                selectedFolderFilter = folder
-                                showFolderPickerDialog = false
-                            }
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showFolderPickerDialog = false }) { Text("Done") }
-            }
+        PersonFolderFilterBottomSheet(
+            availableFolders = availableFolders,
+            selectedFolder = selectedFolderFilter,
+            onSelect = { selectedFolderFilter = it },
+            onDismiss = { showFolderPickerDialog = false }
         )
     }
 
@@ -3079,250 +3028,41 @@ private fun PersonDetailView(
     }
 
     if (showWithPeopleDialog) {
-        var withQuery by remember(person.id) { mutableStateOf("") }
-        val coCountById = remember(coAppearances) {
-            coAppearances.associate { it.person.id to it.sharedPhotoCount }
-        }
-        val orderedOtherPeople = remember(allPeople, coAppearances, person.id) {
-            val topCo = coAppearances.map { it.person }.filter { it.id != person.id }
-            val coIds = topCo.mapTo(LinkedHashSet()) { it.id }
-            val rest = allPeople.filter { it.id != person.id && it.id !in coIds }
-            (topCo + rest).distinctBy { it.id }
-        }
-        val filteredOtherPeople = remember(orderedOtherPeople, withQuery) {
-            val q = withQuery.trim()
-            if (q.isEmpty()) {
-                orderedOtherPeople
-            } else {
-                orderedOtherPeople.filter { other ->
-                    val name = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
-                    name.contains(q, ignoreCase = true)
+        PersonWithPeopleBottomSheet(
+            person = person,
+            allPeople = allPeople,
+            coAppearances = coAppearances,
+            selectedCoPersonIds = selectedCoPersonIds,
+            exactComboOnly = exactComboOnly,
+            onTogglePerson = { otherId ->
+                selectedCoPersonIds = if (otherId in selectedCoPersonIds) {
+                    selectedCoPersonIds - otherId
+                } else {
+                    selectedCoPersonIds + otherId
                 }
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { showWithPeopleDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = { Text("With", style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (orderedOtherPeople.size > 6) {
-                        PeopleSheetSearchField(
-                            value = withQuery,
-                            onValueChange = { withQuery = it },
-                            placeholder = "Filter people"
-                        )
-                    }
-                    if (selectedCoPersonIds.isNotEmpty()) {
-                        PeopleMinimalPill(
-                            label = "Just us",
-                            selected = exactComboOnly,
-                            onClick = { exactComboOnly = !exactComboOnly }
-                        )
-                    }
-                    if (filteredOtherPeople.isEmpty()) {
-                        Text(
-                            text = "No matching people",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 360.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(filteredOtherPeople, key = { it.id }) { other ->
-                                val isSelected = other.id in selectedCoPersonIds
-                                val baseName = other.displayName.ifBlank { if (other.isMe) "Me" else "Unnamed" }
-                                val sharedCount = coCountById[other.id]
-                                val label = if (sharedCount != null) "$baseName ($sharedCount)" else baseName
-                                val pillBg = if (isSelected) {
-                                    MaterialTheme.colorScheme.inverseSurface
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                                val pillFg = if (isSelected) {
-                                    MaterialTheme.colorScheme.inverseOnSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                                Surface(
-                                    shape = CircleShape,
-                                    color = pillBg,
-                                    contentColor = pillFg,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            selectedCoPersonIds = if (isSelected) {
-                                                selectedCoPersonIds - other.id
-                                            } else {
-                                                selectedCoPersonIds + other.id
-                                            }
-                                            if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 6.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        PeopleFaceThumbnail(
-                                            mediaUri = other.portraitUri,
-                                            faceIndex = other.portraitFaceIndex,
-                                            engineId = other.engineId,
-                                            bounds = other.portraitBounds,
-                                            fallbackText = baseName,
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(CircleShape)
-                                        )
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Check,
-                                                contentDescription = "Selected",
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                if (selectedCoPersonIds.isEmpty()) exactComboOnly = false
             },
-            dismissButton = if (selectedCoPersonIds.isNotEmpty()) {
-                {
-                    TextButton(
-                        onClick = {
-                            selectedCoPersonIds = emptySet()
-                            exactComboOnly = false
-                            showWithPeopleDialog = false
-                        }
-                    ) { Text("Clear") }
-                }
-            } else null,
-            confirmButton = {
-                TextButton(onClick = { showWithPeopleDialog = false }) { Text("Done") }
-            }
+            onToggleExactOnly = { exactComboOnly = !exactComboOnly },
+            onClear = {
+                selectedCoPersonIds = emptySet()
+                exactComboOnly = false
+            },
+            onDismiss = { showWithPeopleDialog = false }
         )
     }
 
     actionFace?.let { face ->
-        val mediaItem = photoByUri[face.mediaUri]
-        val isCurrentCover = person.portraitUri == face.mediaUri && person.portraitFaceIndex == face.faceIndex
-        val dateText = remember(mediaItem?.dateTakenMillis, mediaItem?.dateAddedSeconds) {
-            val ts = mediaItem?.dateTakenMillis?.takeIf { it > 0L }
-                ?: mediaItem?.dateAddedSeconds?.takeIf { it > 0L }?.times(1000L)
-                ?: 0L
-            if (ts > 0L) SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(ts)) else ""
-        }
-        AlertDialog(
-            onDismissRequest = { actionFace = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PeopleFaceThumbnail(
-                        mediaUri = face.mediaUri,
-                        faceIndex = face.faceIndex,
-                        engineId = face.engineId,
-                        bounds = android.graphics.RectF(face.boxLeft, face.boxTop, face.boxRight, face.boxBottom),
-                        fallbackText = person.displayName,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (detailTab == PersonDetailTab.FACES) "Face options" else "Photo options",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val subtitle = listOfNotNull(
-                            if (isCurrentCover) "Current cover" else null,
-                            dateText.ifBlank { null },
-                            mediaItem?.name?.ifBlank { null }
-                        ).joinToString(" · ")
-                        if (subtitle.isNotBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                            )
-                        }
-                    }
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (mediaItem != null) {
-                        PeopleMinimalPill(
-                            label = "Open photo",
-                            onClick = {
-                                actionFace = null
-                                onOpenPhoto(mediaItem, orderedMedia)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    PeopleMinimalPill(
-                        label = if (isCurrentCover) "Current cover" else "Set as cover",
-                        selected = isCurrentCover,
-                        onClick = {
-                            actionFace = null
-                            if (!isCurrentCover) onSetCover(face)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    PeopleMinimalPill(
-                        label = "Move to another person",
-                        onClick = {
-                            actionFace = null
-                            onBulkMoveFaces(listOf(face.mediaUri to face.faceIndex))
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    PeopleMinimalPill(
-                        label = "Split into new person",
-                        onClick = {
-                            actionFace = null
-                            onBulkSplitFaces(listOf(face.mediaUri to face.faceIndex))
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    PeopleMinimalPill(
-                        label = "Not this person",
-                        onClick = {
-                            actionFace = null
-                            onRemoveFace(face)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { actionFace = null }) { Text("Close") }
-            }
+        FaceOptionsBottomSheet(
+            person = person,
+            face = face,
+            mediaItem = photoByUri[face.mediaUri],
+            isFacesTab = detailTab == PersonDetailTab.FACES,
+            onDismiss = { actionFace = null },
+            onOpenPhoto = { item -> onOpenPhoto(item, orderedMedia) },
+            onSetCover = onSetCover,
+            onMoveToAnotherPerson = { f -> onBulkMoveFaces(listOf(f.mediaUri to f.faceIndex)) },
+            onSplitIntoNewPerson = { f -> onBulkSplitFaces(listOf(f.mediaUri to f.faceIndex)) },
+            onRemoveFace = onRemoveFace
         )
     }
 }
@@ -3622,259 +3362,6 @@ private fun PersonDetailMediaTile(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PeopleViewOptionsBottomSheet(
-    gridColumns: Int,
-    sortMode: PeopleSortMode,
-    selectedCategory: String,
-    hasPets: Boolean,
-    onGridColumnsChange: (Int) -> Unit,
-    onSortModeChange: (PeopleSortMode) -> Unit,
-    onCategoryChange: (String) -> Unit,
-    onOpenIndexStatus: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var tempColumns by remember(gridColumns) { mutableIntStateOf(gridColumns.coerceIn(2, 5)) }
-    var tempSortMode by remember(sortMode) { mutableStateOf(sortMode) }
-    var tempCategory by remember(selectedCategory) { mutableStateOf(selectedCategory) }
-
-    val applyAndDismiss = {
-        onGridColumnsChange(tempColumns)
-        onSortModeChange(tempSortMode)
-        onCategoryChange(tempCategory)
-        onDismiss()
-    }
-
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        sheetState = sheetState,
-        onDismissRequest = applyAndDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            // 1. Columns section (matching HomeViewOptionsBottomSheet)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Columns",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(16.dp))
-                Icon(
-                    imageVector = Icons.Default.GridView,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-                Slider(
-                    value = tempColumns.toFloat(),
-                    onValueChange = { tempColumns = it.roundToInt() },
-                    valueRange = 2f..5f,
-                    steps = 2,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp)
-                        .testTag("people_view_columns_slider"),
-                    colors = SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        activeTickColor = MaterialTheme.colorScheme.onPrimary,
-                        inactiveTickColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                )
-                Icon(
-                    imageVector = Icons.Outlined.Apps,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "$tempColumns",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            // 2. Sort By section (matching HomeViewOptionsBottomSheet cards)
-            Text(
-                text = "Sort By",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            val sortOptions = listOf(
-                Triple(PeopleSortMode.COUNT, "Most photos", Icons.Outlined.Photo),
-                Triple(PeopleSortMode.NAME, "Name", Icons.Outlined.SortByAlpha),
-                Triple(PeopleSortMode.RECENT, "Recent", Icons.Outlined.History)
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                sortOptions.forEach { (mode, label, icon) ->
-                    val isSelected = tempSortMode == mode
-                    Surface(
-                        onClick = { tempSortMode = mode },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = if (isSelected) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
-                        } else {
-                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(74.dp)
-                            .testTag("people_sort_card_${mode.name.lowercase(Locale.ROOT)}")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (hasPets) {
-                Text(
-                    text = "Filter",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                val filterOptions = listOf(
-                    "all" to "All",
-                    "people" to "People",
-                    "pets" to "Pets"
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    filterOptions.forEach { (key, label) ->
-                        val isSelected = tempCategory == key
-                        Surface(
-                            onClick = { tempCategory = key },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = if (isSelected) {
-                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
-                            } else {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(46.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Indexing status action card
-            Surface(
-                onClick = {
-                    onGridColumnsChange(tempColumns)
-                    onSortModeChange(tempSortMode)
-                    onCategoryChange(tempCategory)
-                    onOpenIndexStatus()
-                },
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("people_view_options_indexing")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tune,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Face indexing",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // 4. Reset to Default pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                PeopleMinimalPill(
-                    label = "Reset to Default",
-                    selected = false,
-                    onClick = {
-                        tempColumns = 3
-                        tempSortMode = PeopleSortMode.COUNT
-                        tempCategory = "all"
-                    }
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun SuggestionAvatar(person: PersonSummary) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(84.dp)) {
@@ -3904,271 +3391,3 @@ private fun SuggestionAvatar(person: PersonSummary) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ManageRelationsDialog(
-    person: PersonSummary,
-    allPeople: List<PersonSummary>,
-    existingRelations: List<PersonRelation>,
-    onDismiss: () -> Unit,
-    onAddRelation: (otherPersonId: String, relationType: String, customLabel: String) -> Unit,
-    onDeleteRelation: (Long) -> Unit
-) {
-    val candidates = remember(allPeople, person.id) {
-        allPeople.filter { it.id != person.id }.sortedByDescending { it.isMe }
-    }
-    var selectedOtherId by remember(candidates) { mutableStateOf(candidates.firstOrNull()?.id) }
-    var selectedType by remember { mutableStateOf(PersonRelationType.SIBLING) }
-    var customLabel by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = { Text("Relationships", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (existingRelations.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        existingRelations.forEach { rel ->
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "${rel.label} · ${rel.otherPersonName}",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                    IconButton(
-                                        onClick = { onDeleteRelation(rel.id) },
-                                        modifier = Modifier.size(20.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "Remove", modifier = Modifier.size(14.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (candidates.isEmpty()) {
-                    Text(
-                        text = "No other people",
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Text("Related to", style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(candidates, key = { it.id }) { other ->
-                            val label = when {
-                                other.isMe -> if (other.displayName.isNotBlank()) "${other.displayName} (Me)" else "Me"
-                                other.displayName.isNotBlank() -> other.displayName
-                                else -> "Unnamed"
-                            }
-                            PeopleMinimalPill(
-                                label = label,
-                                selected = selectedOtherId == other.id,
-                                onClick = { selectedOtherId = other.id }
-                            )
-                        }
-                    }
-                    Text("Relationship", style = MaterialTheme.typography.labelMedium)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PersonRelationType.entries.forEach { relType ->
-                            PeopleMinimalPill(
-                                label = relType.defaultLabel,
-                                selected = selectedType == relType,
-                                onClick = { selectedType = relType }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = customLabel,
-                        onValueChange = { customLabel = it },
-                        singleLine = true,
-                        shape = RoundedCornerShape(22.dp),
-                        placeholder = { Text("Label") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            if (candidates.isNotEmpty() && selectedOtherId != null) {
-                TextButton(
-                    onClick = {
-                        onAddRelation(
-                            selectedOtherId!!,
-                            selectedType.key,
-                            customLabel.trim().ifBlank { selectedType.defaultLabel }
-                        )
-                        customLabel = ""
-                    }
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Add")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ManageFactsDialog(
-    person: PersonSummary,
-    existingFacts: List<PersonFact>,
-    onDismiss: () -> Unit,
-    onAddFact: (key: String, value: String) -> Unit,
-    onDeleteFact: (Long) -> Unit
-) {
-    val presetKeys = listOf("Nickname", "Birthday", "Work", "Location", "Note")
-    var selectedKey by remember { mutableStateOf("Nickname") }
-    var factValue by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = {
-            Text(
-                text = "Notes · ${person.displayName.ifBlank { "Person" }}",
-                style = MaterialTheme.typography.titleMedium
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (existingFacts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        existingFacts.forEach { fact ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "${fact.key}: ${fact.value}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = { onDeleteFact(fact.id) },
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "Delete", modifier = Modifier.size(14.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    presetKeys.forEach { key ->
-                        PeopleMinimalPill(
-                            label = key,
-                            selected = selectedKey == key,
-                            onClick = { selectedKey = key }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = factValue,
-                    onValueChange = { factValue = it },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    placeholder = { Text("Add $selectedKey") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = factValue.isNotBlank(),
-                onClick = {
-                    onAddFact(selectedKey, factValue.trim())
-                    factValue = ""
-                }
-            ) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
-}
-
-@Composable
-private fun RenamePersonDialog(
-    initialName: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
-) {
-    var name by remember(initialName) { mutableStateOf(initialName) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        title = { Text("Name person", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                placeholder = { Text("Name") },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(name) }) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
-    )
-}

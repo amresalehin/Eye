@@ -668,7 +668,7 @@ internal fun TelegramDriveHomeDashboard(
                     ) {
                         CollectionTile(
                             title = "Backup Phone",
-                            count = "One-tap sync",
+                            count = "",
                             icon = Icons.Outlined.Refresh,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -677,7 +677,7 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "Free Up Space",
-                            count = "Storage manager",
+                            count = "",
                             icon = Icons.Outlined.CleaningServices,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -691,7 +691,7 @@ internal fun TelegramDriveHomeDashboard(
                     ) {
                         CollectionTile(
                             title = "Auto-Organize",
-                            count = "Virtual sort",
+                            count = "",
                             icon = Icons.Outlined.AutoAwesome,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -700,7 +700,7 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "Trash",
-                            count = if (trashCount > 0) "$trashCount" else "Empty",
+                            count = "",
                             icon = Icons.Outlined.Delete,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -714,7 +714,7 @@ internal fun TelegramDriveHomeDashboard(
                     ) {
                         CollectionTile(
                             title = "Fetch URL",
-                            count = "Direct to cloud",
+                            count = "",
                             icon = Icons.Outlined.Share,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -723,7 +723,7 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "New Note",
-                            count = "Markdown / Text",
+                            count = "",
                             icon = Icons.Outlined.Edit,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -737,7 +737,7 @@ internal fun TelegramDriveHomeDashboard(
                     ) {
                         CollectionTile(
                             title = "Voice Memo",
-                            count = "Record to cloud",
+                            count = "",
                             icon = Icons.Outlined.Audiotrack,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -746,7 +746,7 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "Clipboard Save",
-                            count = "Text or URL",
+                            count = "",
                             icon = Icons.Outlined.ContentCopy,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -760,7 +760,7 @@ internal fun TelegramDriveHomeDashboard(
                     ) {
                         CollectionTile(
                             title = "Pull Rclone",
-                            count = "Remote → Cloud",
+                            count = "",
                             icon = Icons.Outlined.KeyboardArrowDown,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -769,7 +769,7 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "Watched Folders",
-                            count = "Two-Way",
+                            count = "",
                             icon = Icons.Outlined.Refresh,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -783,7 +783,7 @@ internal fun TelegramDriveHomeDashboard(
                     ) {
                         CollectionTile(
                             title = "All Accounts",
-                            count = "Unified",
+                            count = "",
                             icon = Icons.Outlined.Person,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -792,7 +792,7 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "Clipboard Drop",
-                            count = "One-tap",
+                            count = "",
                             icon = Icons.Outlined.Description,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,

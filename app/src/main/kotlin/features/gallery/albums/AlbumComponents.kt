@@ -597,14 +597,16 @@ fun CollectionPill(
                     softWrap = false,
                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
-                Text(
-                    text = count,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                )
+                if (count.isNotBlank()) {
+                    Text(
+                        text = count,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                    )
+                }
             }
         }
     }
@@ -613,7 +615,7 @@ fun CollectionPill(
 @Composable
 fun CollectionTile(
     title: String,
-    count: String,
+    count: String = "",
     icon: ImageVector,
     iconTint: Color = MaterialTheme.colorScheme.onSurface,
     iconBg: Color = MaterialTheme.colorScheme.surfaceContainerHigh,

@@ -776,10 +776,14 @@ fun FilesTabSwitcherSheet(
 
 private data class FilesQuickToolTile(
     val title: String,
-    val subtitle: String,
     val icon: ImageVector,
     val onClick: () -> Unit,
     val testTag: String
+)
+
+private data class FilesQuickToolSection(
+    val title: String,
+    val tools: List<FilesQuickToolTile>
 )
 
 @Composable
@@ -794,188 +798,187 @@ fun FilesQuickToolsRow(
 ) {
     val tileBackground = MaterialTheme.colorScheme.surfaceContainerHigh
     val tileTint = MaterialTheme.colorScheme.onSurface
-    val tools = listOf(
-        FilesQuickToolTile(
-            "Duplicate",
-            "Exact copies",
-            Icons.Outlined.Layers,
-            { onOpenScanTool(CleanupScanMode.DUPLICATES) },
-            "files_tool_duplicates"
+    val sections = listOf(
+        FilesQuickToolSection(
+            title = "Cleanup",
+            tools = listOf(
+                FilesQuickToolTile(
+                    "Duplicate",
+                    Icons.Outlined.Layers,
+                    { onOpenScanTool(CleanupScanMode.DUPLICATES) },
+                    "files_tool_duplicates"
+                ),
+                FilesQuickToolTile(
+                    "Similar Images",
+                    Icons.Outlined.PhotoLibrary,
+                    { onOpenScanTool(CleanupScanMode.SIMILAR_IMAGES) },
+                    "files_tool_similar_images"
+                ),
+                FilesQuickToolTile(
+                    "Similar Videos",
+                    Icons.Outlined.Videocam,
+                    { onOpenScanTool(CleanupScanMode.SIMILAR_VIDEOS) },
+                    "files_tool_similar_videos"
+                ),
+                FilesQuickToolTile(
+                    "Same Music",
+                    Icons.Outlined.Audiotrack,
+                    { onOpenScanTool(CleanupScanMode.SAME_MUSIC) },
+                    "files_tool_same_music"
+                ),
+                FilesQuickToolTile(
+                    "Big Files",
+                    Icons.Outlined.Storage,
+                    { onOpenScanTool(CleanupScanMode.BIG_FILES) },
+                    "files_tool_big_files"
+                ),
+                FilesQuickToolTile(
+                    "Empty Files",
+                    Icons.Outlined.HourglassEmpty,
+                    { onOpenScanTool(CleanupScanMode.EMPTY_FILES) },
+                    "files_tool_empty_files"
+                ),
+                FilesQuickToolTile(
+                    "Temp Files",
+                    Icons.Outlined.CleaningServices,
+                    { onOpenScanTool(CleanupScanMode.TEMPORARY_FILES) },
+                    "files_tool_temp_files"
+                ),
+                FilesQuickToolTile(
+                    "Bad Extensions",
+                    Icons.Outlined.Extension,
+                    { onOpenScanTool(CleanupScanMode.BAD_EXTENSIONS) },
+                    "files_tool_bad_extensions"
+                ),
+                FilesQuickToolTile(
+                    "Broken Files",
+                    Icons.Outlined.BrokenImage,
+                    { onOpenScanTool(CleanupScanMode.BROKEN_FILES) },
+                    "files_tool_broken_files"
+                )
+            )
         ),
-        FilesQuickToolTile(
-            "Similar Images",
-            "Perceptual photos",
-            Icons.Outlined.PhotoLibrary,
-            { onOpenScanTool(CleanupScanMode.SIMILAR_IMAGES) },
-            "files_tool_similar_images"
+        FilesQuickToolSection(
+            title = "Storage & Apps",
+            tools = listOf(
+                FilesQuickToolTile(
+                    "App Manager",
+                    Icons.Outlined.Apps,
+                    onOpenAppManager,
+                    "files_tool_app_manager"
+                ),
+                FilesQuickToolTile(
+                    "Tree",
+                    Icons.Outlined.AutoAwesomeMosaic,
+                    onOpenTree,
+                    "files_tool_tree"
+                )
+            )
         ),
-        FilesQuickToolTile(
-            "Similar Videos",
-            "Visual videos",
-            Icons.Outlined.Videocam,
-            { onOpenScanTool(CleanupScanMode.SIMILAR_VIDEOS) },
-            "files_tool_similar_videos"
+        FilesQuickToolSection(
+            title = "Converters",
+            tools = listOf(
+                FilesQuickToolTile(
+                    "PDF Tools",
+                    Icons.Outlined.PictureAsPdf,
+                    { onOpenConvertTool("PDF Tools", listOf(ConvertCategory.PDF)) },
+                    "files_tool_pdf_tools"
+                ),
+                FilesQuickToolTile(
+                    "Image Converter",
+                    Icons.Outlined.Image,
+                    { onOpenConvertTool("Image Converter", listOf(ConvertCategory.IMAGE)) },
+                    "files_tool_image_converter"
+                ),
+                FilesQuickToolTile(
+                    "Media Extractor",
+                    Icons.Outlined.CompareArrows,
+                    { onOpenConvertTool("Media Extractor", listOf(ConvertCategory.MEDIA)) },
+                    "files_tool_media_extractor"
+                ),
+                FilesQuickToolTile(
+                    "Doc Converter",
+                    Icons.Outlined.Description,
+                    { onOpenConvertTool("Doc Converter", listOf(ConvertCategory.DOCUMENT)) },
+                    "files_tool_doc_converter"
+                ),
+                FilesQuickToolTile(
+                    "Data & Archives",
+                    Icons.Outlined.Archive,
+                    { onOpenConvertTool("Data & Archives", listOf(ConvertCategory.DATA, ConvertCategory.ARCHIVE)) },
+                    "files_tool_data_archives"
+                )
+            )
         ),
-        FilesQuickToolTile(
-            "Same Music",
-            "Duplicate audio",
-            Icons.Outlined.Audiotrack,
-            { onOpenScanTool(CleanupScanMode.SAME_MUSIC) },
-            "files_tool_same_music"
+        FilesQuickToolSection(
+            title = "Organize & Automate",
+            tools = listOf(
+                FilesQuickToolTile(
+                    "Batch Rename",
+                    Icons.Outlined.TextFields,
+                    { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.RENAME, standaloneMode = true)) },
+                    "files_tool_batch_rename"
+                ),
+                FilesQuickToolTile(
+                    "Auto-Organize",
+                    Icons.Outlined.DriveFileMove,
+                    { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.ORGANIZE, standaloneMode = true)) },
+                    "files_tool_auto_organize"
+                ),
+                FilesQuickToolTile(
+                    "EXIF Editor",
+                    Icons.Outlined.Tune,
+                    { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.EXIF_EDIT, standaloneMode = true)) },
+                    "files_tool_exif_editor"
+                ),
+                FilesQuickToolTile(
+                    "GPX Geotag",
+                    Icons.Outlined.LocationOn,
+                    { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.GPX_GEOTAG, standaloneMode = true)) },
+                    "files_tool_gpx_geotag"
+                ),
+                FilesQuickToolTile(
+                    "Optimize Images",
+                    Icons.Outlined.Photo,
+                    { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.OPTIMIZE_IMAGES, standaloneMode = true)) },
+                    "files_tool_optimize_images"
+                ),
+                FilesQuickToolTile(
+                    "Watchers",
+                    Icons.Outlined.Visibility,
+                    { onOpenBatchOrganizer(BatchOrganizerRequest(initialTab = BatchOrganizerTab.WATCHERS, standaloneMode = true)) },
+                    "files_tool_watchers"
+                ),
+                FilesQuickToolTile(
+                    "Workflows",
+                    Icons.Outlined.Bolt,
+                    { onOpenBatchOrganizer(BatchOrganizerRequest(initialTab = BatchOrganizerTab.WORKFLOWS, standaloneMode = true)) },
+                    "files_tool_workflows"
+                )
+            )
         ),
-        FilesQuickToolTile(
-            "Big Files",
-            "Largest files",
-            Icons.Outlined.Storage,
-            { onOpenScanTool(CleanupScanMode.BIG_FILES) },
-            "files_tool_big_files"
-        ),
-        FilesQuickToolTile(
-            "Empty Files",
-            "Zero-byte files",
-            Icons.Outlined.HourglassEmpty,
-            { onOpenScanTool(CleanupScanMode.EMPTY_FILES) },
-            "files_tool_empty_files"
-        ),
-        FilesQuickToolTile(
-            "Temp Files",
-            "Cache & leftovers",
-            Icons.Outlined.CleaningServices,
-            { onOpenScanTool(CleanupScanMode.TEMPORARY_FILES) },
-            "files_tool_temp_files"
-        ),
-        FilesQuickToolTile(
-            "Bad Extensions",
-            "Mismatched types",
-            Icons.Outlined.Extension,
-            { onOpenScanTool(CleanupScanMode.BAD_EXTENSIONS) },
-            "files_tool_bad_extensions"
-        ),
-        FilesQuickToolTile(
-            "Broken Files",
-            "Corrupted media",
-            Icons.Outlined.BrokenImage,
-            { onOpenScanTool(CleanupScanMode.BROKEN_FILES) },
-            "files_tool_broken_files"
-        ),
-        FilesQuickToolTile(
-            "App Manager",
-            "Installed apps & APKs",
-            Icons.Outlined.Apps,
-            onOpenAppManager,
-            "files_tool_app_manager"
-        ),
-        FilesQuickToolTile(
-            "Tree",
-            "Disk space analyzer",
-            Icons.Outlined.AutoAwesomeMosaic,
-            onOpenTree,
-            "files_tool_tree"
-        ),
-        FilesQuickToolTile(
-            "PDF Tools",
-            "Merge, split & compress",
-            Icons.Outlined.PictureAsPdf,
-            { onOpenConvertTool("PDF Tools", listOf(ConvertCategory.PDF)) },
-            "files_tool_pdf_tools"
-        ),
-        FilesQuickToolTile(
-            "Image Converter",
-            "JPG, PNG, WebP & ICO",
-            Icons.Outlined.Image,
-            { onOpenConvertTool("Image Converter", listOf(ConvertCategory.IMAGE)) },
-            "files_tool_image_converter"
-        ),
-        FilesQuickToolTile(
-            "Media Extractor",
-            "MP4, M4A, WAV & frames",
-            Icons.Outlined.CompareArrows,
-            { onOpenConvertTool("Media Extractor", listOf(ConvertCategory.MEDIA)) },
-            "files_tool_media_extractor"
-        ),
-        FilesQuickToolTile(
-            "Doc Converter",
-            "DOCX, MD, HTML & SRT",
-            Icons.Outlined.Description,
-            { onOpenConvertTool("Doc Converter", listOf(ConvertCategory.DOCUMENT)) },
-            "files_tool_doc_converter"
-        ),
-        FilesQuickToolTile(
-            "Data & Archives",
-            "JSON, CSV, XML & ZIP",
-            Icons.Outlined.Archive,
-            { onOpenConvertTool("Data & Archives", listOf(ConvertCategory.DATA, ConvertCategory.ARCHIVE)) },
-            "files_tool_data_archives"
-        ),
-        FilesQuickToolTile(
-            "Batch Rename",
-            "Tokens & regex",
-            Icons.Outlined.TextFields,
-            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.RENAME, standaloneMode = true)) },
-            "files_tool_batch_rename"
-        ),
-        FilesQuickToolTile(
-            "Auto-Organize",
-            "Folders & SMB rules",
-            Icons.Outlined.DriveFileMove,
-            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.ORGANIZE, standaloneMode = true)) },
-            "files_tool_auto_organize"
-        ),
-        FilesQuickToolTile(
-            "EXIF Editor",
-            "Conditional metadata",
-            Icons.Outlined.Tune,
-            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.EXIF_EDIT, standaloneMode = true)) },
-            "files_tool_exif_editor"
-        ),
-        FilesQuickToolTile(
-            "GPX Geotag",
-            "GPS from GPX tracks",
-            Icons.Outlined.LocationOn,
-            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.GPX_GEOTAG, standaloneMode = true)) },
-            "files_tool_gpx_geotag"
-        ),
-        FilesQuickToolTile(
-            "Optimize Images",
-            "Resize & WebP",
-            Icons.Outlined.Photo,
-            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTool = BatchActionType.OPTIMIZE_IMAGES, standaloneMode = true)) },
-            "files_tool_optimize_images"
-        ),
-        FilesQuickToolTile(
-            "Watchers",
-            "Auto folder rules",
-            Icons.Outlined.Visibility,
-            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTab = BatchOrganizerTab.WATCHERS, standaloneMode = true)) },
-            "files_tool_watchers"
-        ),
-        FilesQuickToolTile(
-            "Workflows",
-            "Chained actions",
-            Icons.Outlined.Bolt,
-            { onOpenBatchOrganizer(BatchOrganizerRequest(initialTab = BatchOrganizerTab.WORKFLOWS, standaloneMode = true)) },
-            "files_tool_workflows"
-        ),
-        FilesQuickToolTile(
-            "Date Fixer",
-            "EXIF, filename & WhatsApp",
-            Icons.Outlined.Schedule,
-            { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.ASSISTANT)) },
-            "files_tool_date_fixer"
-        ),
-        FilesQuickToolTile(
-            "Archive Restore",
-            "Takeout, Meta & Snapchat",
-            Icons.Outlined.Archive,
-            { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.ARCHIVES, initialMode = DateFixerMode.ARCHIVE, standaloneMode = true)) },
-            "files_tool_archive_restore"
-        ),
-        FilesQuickToolTile(
-            "UTC Converter",
-            "Offsets & timezones",
-            Icons.Outlined.Language,
-            { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.TOOLS, initialMode = DateFixerMode.UTC_CONVERSION, standaloneMode = true)) },
-            "files_tool_utc_converter"
+        FilesQuickToolSection(
+            title = "Date & Archives",
+            tools = listOf(
+                FilesQuickToolTile(
+                    "Date Fixer",
+                    Icons.Outlined.Schedule,
+                    { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.ASSISTANT)) },
+                    "files_tool_date_fixer"
+                ),
+                FilesQuickToolTile(
+                    "Archive Restore",
+                    Icons.Outlined.Archive,
+                    { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.ARCHIVES, initialMode = DateFixerMode.ARCHIVE, standaloneMode = true)) },
+                    "files_tool_archive_restore"
+                ),
+                FilesQuickToolTile(
+                    "UTC Converter",
+                    Icons.Outlined.Language,
+                    { onOpenDateFixer(DateFixerRequest(initialTab = DateFixerTab.TOOLS, initialMode = DateFixerMode.UTC_CONVERSION, standaloneMode = true)) },
+                    "files_tool_utc_converter"
+                )
+            )
         )
     )
 
@@ -983,27 +986,46 @@ fun FilesQuickToolsRow(
         modifier = modifier
             .fillMaxWidth()
             .testTag("files_quick_tools_grid"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        tools.chunked(2).forEach { rowTools ->
-            Row(
+        sections.forEach { section ->
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                rowTools.forEach { tool ->
-                    CollectionTile(
-                        title = tool.title,
-                        count = tool.subtitle,
-                        icon = tool.icon,
-                        iconTint = tileTint,
-                        iconBg = tileBackground,
-                        onClick = tool.onClick,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag(tool.testTag)
-                    )
+                Text(
+                    text = section.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    section.tools.chunked(2).forEach { rowTools ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowTools.forEach { tool ->
+                                CollectionTile(
+                                    title = tool.title,
+                                    count = "",
+                                    icon = tool.icon,
+                                    iconTint = tileTint,
+                                    iconBg = tileBackground,
+                                    onClick = tool.onClick,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag(tool.testTag)
+                                )
+                            }
+                            if (rowTools.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
-                if (rowTools.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

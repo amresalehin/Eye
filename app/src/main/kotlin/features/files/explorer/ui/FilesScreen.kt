@@ -124,6 +124,9 @@ import com.amresalehin.emre.files.telegram.TelegramDriveScreen
 import com.amresalehin.emre.files.telegram.TelegramAuthStep
 import com.amresalehin.emre.files.telegram.TelegramCloudClipboard
 import com.amresalehin.emre.files.telegram.TelegramDriveGraph
+import com.amresalehin.emre.files.telegram.downloadFileToDirectory
+import com.amresalehin.emre.files.telegram.searchGlobalSync
+import com.amresalehin.emre.files.telegram.uploadFile
 import com.amresalehin.emre.files.disktree.DiskTreeEngine
 import com.amresalehin.emre.files.disktree.DiskTreeScreen
 import com.amresalehin.emre.files.duplicates.DuplicateFinderScreen
@@ -3504,27 +3507,15 @@ private fun FilesRootDashboard(
             }
         }
 
-        // Power Tools grouped by purpose below Categories
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "Tools",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-            FilesQuickToolsRow(
-                onOpenScanTool = onOpenScanTool,
-                onOpenAppManager = onOpenAppManager,
-                onOpenTree = onOpenTree,
-                onOpenConvertTool = onOpenConvertTool,
-                onOpenBatchOrganizer = onOpenBatchOrganizer,
-                onOpenDateFixer = onOpenDateFixer
-            )
-        }
+        // Categorized Power Tools sections below Categories
+        FilesQuickToolsRow(
+            onOpenScanTool = onOpenScanTool,
+            onOpenAppManager = onOpenAppManager,
+            onOpenTree = onOpenTree,
+            onOpenConvertTool = onOpenConvertTool,
+            onOpenBatchOrganizer = onOpenBatchOrganizer,
+            onOpenDateFixer = onOpenDateFixer
+        )
     }
 }
 

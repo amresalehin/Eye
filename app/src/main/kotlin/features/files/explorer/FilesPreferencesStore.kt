@@ -204,8 +204,12 @@ object FilesPreferencesStore {
     // -------------------------------------------------------------------------
 
     fun saveTabs(context: Context, tabs: List<FileExplorerTab>, activeTabId: String) {
+        val persistableTabs = tabs.filterNot { it.isTelegramDrive }
+        val persistableActiveId = persistableTabs.firstOrNull { it.id == activeTabId }?.id
+            ?: persistableTabs.firstOrNull()?.id
+            ?: ""
         val array = JSONArray()
-        tabs.forEach { tab ->
+        persistableTabs.forEach { tab ->
             array.put(
                 JSONObject().apply {
                     put("id", tab.id)
@@ -213,13 +217,13 @@ object FilesPreferencesStore {
                     put("currentPath", tab.currentPath)
                     put("activeCategory", tab.activeCategory?.name ?: "")
                     put("isOnLanding", tab.isOnLanding)
-                    put("isTelegramDrive", tab.isTelegramDrive)
+                    put("isTelegramDrive", false)
                 }
             )
         }
         prefs(context).edit()
             .putString(KEY_SAVED_TABS, array.toString())
-            .putString(KEY_ACTIVE_TAB_ID, activeTabId)
+            .putString(KEY_ACTIVE_TAB_ID, persistableActiveId)
             .apply()
     }
 
@@ -242,6 +246,7 @@ object FilesPreferencesStore {
                         val category = FileCategory.entries.firstOrNull { it.name == catName }
                         val isOnLanding = obj.optBoolean("isOnLanding", true)
                         val isTelegramDrive = obj.optBoolean("isTelegramDrive", false)
+                        if (isTelegramDrive) continue
                         add(
                             FileExplorerTab(
                                 id = id,
@@ -249,7 +254,7 @@ object FilesPreferencesStore {
                                 currentPath = curPath,
                                 activeCategory = category,
                                 isOnLanding = isOnLanding,
-                                isTelegramDrive = isTelegramDrive
+                                isTelegramDrive = false
                             )
                         )
                     }

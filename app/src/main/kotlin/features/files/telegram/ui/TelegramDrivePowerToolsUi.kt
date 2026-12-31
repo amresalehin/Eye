@@ -8,18 +8,14 @@ import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
-import android.os.Environment
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,7 +27,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -40,31 +35,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.Send
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,19 +62,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,16 +78,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.amresalehin.emre.core.ui.EmreTextField
 import com.amresalehin.emre.files.converter.ConvertFormat
 import com.amresalehin.emre.files.converter.FileConverterEngine
+import com.amresalehin.emre.files.explorer.FileToolScrollableChoicePillRow
 import com.amresalehin.emre.files.rclone.RcloneEngine
 import com.amresalehin.emre.files.rclone.RcloneEntry
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +109,121 @@ private fun copyToClipboard(context: Context, label: String, text: String) {
 }
 
 // ============================================================================
+// Emre Style Monochrome Primitives (Floating Top Bar + Pill Buttons)
+// ============================================================================
+@Composable
+private fun EmrePowerPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    destructive: Boolean = false
+) {
+    val containerColor = when {
+        primary -> MaterialTheme.colorScheme.inverseSurface
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = when {
+        primary -> MaterialTheme.colorScheme.inverseOnSurface
+        destructive -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        enabled = enabled,
+        onClick = onClick,
+        modifier = modifier.graphicsLayer { alpha = if (enabled) 1f else 0.38f }
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmrePowerFloatingTopBar(
+    title: String,
+    subtitle: String? = null,
+    onClose: () -> Unit,
+    actionLabel: String? = null,
+    actionEnabled: Boolean = true,
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 4.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                    }
+                }
+                if (actionLabel != null && onAction != null) {
+                    EmrePowerPillButton(
+                        text = actionLabel,
+                        onClick = onAction,
+                        enabled = actionEnabled,
+                        primary = true,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
 // 1. Direct URL -> Telegram Cloud Fetch Dialog
 // ============================================================================
 @Composable
@@ -135,26 +238,28 @@ internal fun TelegramUrlFetchDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Share, contentDescription = null) },
-        title = { Text("Fetch URL to Cloud") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Fetch URL",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Downloads a direct file link and uploads it straight to the current Telegram folder.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
+                EmreTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("https://...") },
+                    label = { Text("URL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = customName,
                     onValueChange = { customName = it },
-                    label = { Text("File name (optional)") },
+                    label = { Text("File name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -163,27 +268,25 @@ internal fun TelegramUrlFetchDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Encrypt on upload", style = MaterialTheme.typography.bodyMedium)
+                    Text("Encrypt", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = encrypt, onCheckedChange = { encrypt = it })
                 }
             }
         },
         confirmButton = {
-            Button(
+            EmrePowerPillButton(
+                text = "Fetch",
+                primary = true,
+                enabled = url.trim().startsWith("http://", true) || url.trim().startsWith("https://", true),
                 onClick = {
                     if (url.trim().isNotBlank()) {
                         onFetch(url.trim(), customName.trim().ifBlank { null }, encrypt)
                     }
-                },
-                enabled = url.trim().startsWith("http://", true) || url.trim().startsWith("https://", true),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            ) { Text("Fetch & Upload") }
+                }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
         }
     )
 }
@@ -203,6 +306,10 @@ internal fun TelegramMarkdownNoteEditorDialog(
     var asMarkdown by remember { mutableStateOf(true) }
     var encrypt by remember { mutableStateOf(false) }
 
+    val words = remember(content) {
+        content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -214,91 +321,67 @@ internal fun TelegramMarkdownNoteEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Close")
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "New Cloud Note",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val words = content.trim().split(Regex("\\s+")).count { it.isNotBlank() }
-                        Text(
-                            text = "$words words · ${if (asMarkdown) ".md" else ".txt"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            val finalTitle = title.trim().ifBlank {
-                                "Note_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}"
-                            }
-                            onSave(finalTitle, content, asMarkdown, encrypt)
-                        },
-                        enabled = content.isNotBlank() || title.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.inverseSurface,
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) { Text("Save to Cloud") }
-                }
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Note title") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    listOf(true to "Markdown (.md)", false to "Plain Text (.txt)").forEach { (isMd, label) ->
-                        val active = asMarkdown == isMd
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (active) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                            onClick = { asMarkdown = isMd }
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
+                EmrePowerFloatingTopBar(
+                    title = "New Note",
+                    subtitle = "$words words · ${if (asMarkdown) ".md" else ".txt"}",
+                    onClose = onDismiss,
+                    actionLabel = "Save",
+                    actionEnabled = content.isNotBlank() || title.isNotBlank(),
+                    onAction = {
+                        val finalTitle = title.trim().ifBlank {
+                            "Note_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}"
                         }
+                        onSave(finalTitle, content, asMarkdown, encrypt)
                     }
-                    Spacer(Modifier.weight(1f))
-                    Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Switch(checked = encrypt, onCheckedChange = { encrypt = it })
-                }
-
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    label = { Text("Write note or paste content...") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
                 )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    EmreTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FileToolScrollableChoicePillRow(
+                            options = listOf(".md", ".txt"),
+                            selectedOption = if (asMarkdown) ".md" else ".txt",
+                            labelFor = { it },
+                            onSelect = { asMarkdown = it == ".md" },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = "Encrypt",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Switch(checked = encrypt, onCheckedChange = { encrypt = it })
+                    }
+
+                    EmreTextField(
+                        value = content,
+                        onValueChange = { content = it },
+                        label = { Text("Content") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
             }
         }
     }
@@ -378,7 +461,7 @@ internal fun TelegramVoiceMemoSheet(
             recordedFile = outFile
             isRecording = true
         }.onFailure {
-            Toast.makeText(context, "Could not start microphone: ${it.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, it.message ?: "Mic error", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -389,20 +472,25 @@ internal fun TelegramVoiceMemoSheet(
         isRecording = false
     }
 
-    ModalBottomSheet(onDismissRequest = {
-        if (isRecording) stopRec()
-        onDismiss()
-    }) {
+    ModalBottomSheet(
+        onDismissRequest = {
+            if (isRecording) stopRec()
+            onDismiss()
+        },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Voice Memo to Cloud",
+                text = "Voice Memo",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
@@ -415,7 +503,7 @@ internal fun TelegramVoiceMemoSheet(
             Surface(
                 shape = CircleShape,
                 color = if (isRecording) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                 onClick = { if (isRecording) stopRec() else startRec() },
                 modifier = Modifier.size(68.dp)
             ) {
@@ -424,15 +512,15 @@ internal fun TelegramVoiceMemoSheet(
                         imageVector = if (isRecording) Icons.Outlined.Close else Icons.Outlined.Audiotrack,
                         contentDescription = if (isRecording) "Stop" else "Record",
                         tint = if (isRecording) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             }
 
-            OutlinedTextField(
+            EmreTextField(
                 value = memoTitle,
                 onValueChange = { memoTitle = it },
-                label = { Text("Recording name") },
+                label = { Text("Name") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -442,7 +530,7 @@ internal fun TelegramVoiceMemoSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Encrypt voice memo", style = MaterialTheme.typography.bodyMedium)
+                Text("Encrypt", style = MaterialTheme.typography.bodyMedium)
                 Switch(checked = encrypt, onCheckedChange = { encrypt = it })
             }
 
@@ -450,16 +538,19 @@ internal fun TelegramVoiceMemoSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                TextButton(
+                EmrePowerPillButton(
+                    text = "Cancel",
                     onClick = {
                         if (isRecording) stopRec()
                         recordedFile?.delete()
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f)
-                ) { Text("Cancel") }
-
-                Button(
+                )
+                EmrePowerPillButton(
+                    text = "Upload",
+                    primary = true,
+                    enabled = recordedFile != null && !isRecording,
                     onClick = {
                         if (isRecording) stopRec()
                         val f = recordedFile
@@ -469,14 +560,10 @@ internal fun TelegramVoiceMemoSheet(
                             onUploadVoiceMemo(f, finalName, encrypt)
                         }
                     },
-                    enabled = recordedFile != null && !isRecording,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                    ),
                     modifier = Modifier.weight(1.3f)
-                ) { Text("Upload Memo") }
+                )
             }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
@@ -497,19 +584,21 @@ internal fun TelegramZipBuilderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
-        title = { Text("Create Cloud ZIP") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Create ZIP ($selectedCount)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Packs $selectedCount selected file${if (selectedCount == 1) "" else "s"} into a ZIP archive and uploads it to this folder.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
+                EmreTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Archive name") },
+                    label = { Text("Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -518,21 +607,21 @@ internal fun TelegramZipBuilderDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Encrypt archive", style = MaterialTheme.typography.bodyMedium)
+                    Text("Encrypt", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = encrypt, onCheckedChange = { encrypt = it })
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onBuildZip(name.trim().ifBlank { "archive.zip" }, encrypt) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            ) { Text("Build & Upload") }
+            EmrePowerPillButton(
+                text = "Create",
+                primary = true,
+                onClick = { onBuildZip(name.trim().ifBlank { "archive.zip" }, encrypt) }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
     )
 }
 
@@ -558,12 +647,17 @@ internal fun TelegramCloudZipPeekSheet(
             loading = false
             res.fold(
                 onSuccess = { entries = it },
-                onFailure = { error = it.message ?: "Failed to read archive" }
+                onFailure = { error = it.message ?: "Read failed" }
             )
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -585,11 +679,13 @@ internal fun TelegramCloudZipPeekSheet(
                         maxLines = 1,
                         modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                     )
-                    Text(
-                        text = if (loading) "Inspecting archive..." else "${entries.size} entries",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (!loading && error == null) {
+                        Text(
+                            text = "${entries.size} items",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -602,9 +698,11 @@ internal fun TelegramCloudZipPeekSheet(
                 ) { CircularProgressIndicator(modifier = Modifier.size(28.dp)) }
             } else if (error != null) {
                 Text(
-                    text = error ?: "Failed to read archive",
+                    text = error ?: "Read failed",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)
                 )
             } else {
                 LazyColumn(
@@ -616,9 +714,9 @@ internal fun TelegramCloudZipPeekSheet(
                     items(entries.filterNot { it.isDirectory }, key = { it.name }) { entry ->
                         val isBusy = extractingEntry == entry.name
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -662,7 +760,7 @@ internal fun TelegramCloudZipPeekSheet(
                                         },
                                         modifier = Modifier.size(34.dp)
                                     ) {
-                                        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Extract to Downloads", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Extract", modifier = Modifier.size(18.dp))
                                     }
                                     IconButton(
                                         onClick = {
@@ -676,7 +774,7 @@ internal fun TelegramCloudZipPeekSheet(
                                             ) { res ->
                                                 extractingEntry = null
                                                 val msg = res.fold(
-                                                    onSuccess = { out -> "Extracted & uploaded ${out.name}" },
+                                                    onSuccess = { out -> "Uploaded ${out.name}" },
                                                     onFailure = { err -> err.message ?: "Extract failed" }
                                                 )
                                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -684,7 +782,7 @@ internal fun TelegramCloudZipPeekSheet(
                                         },
                                         modifier = Modifier.size(34.dp)
                                     ) {
-                                        Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "Extract to Cloud", modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "To Cloud", modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -708,12 +806,17 @@ internal fun TelegramLanQrShareSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -723,7 +826,7 @@ internal fun TelegramLanQrShareSheet(
             ) {
                 Icon(Icons.Outlined.Share, contentDescription = null)
                 Text(
-                    text = "LAN Stream & QR Share",
+                    text = "LAN Share",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -736,9 +839,9 @@ internal fun TelegramLanQrShareSheet(
             )
             TelegramQrCodeBox(content = session.url, size = 210.dp)
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -764,31 +867,26 @@ internal fun TelegramLanQrShareSheet(
                     }
                 }
             }
-            Text(
-                text = "Open on any device on the same Wi-Fi network. Supports Range seeking.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                EmrePowerPillButton(
+                    text = "Hide",
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f)
-                ) { Text("Keep Running") }
-                Button(
+                )
+                EmrePowerPillButton(
+                    text = "Stop",
+                    primary = true,
                     onClick = {
                         onStop()
                         onDismiss()
                     },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                    ),
                     modifier = Modifier.weight(1f)
-                ) { Text("Stop Sharing") }
+                )
             }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
@@ -811,19 +909,25 @@ internal fun TelegramBulkCaptionTagDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-        title = { Text("Edit Captions & #Tags (${files.size})") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Captions & Tags (${files.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                EmreTextField(
                     value = appendInput,
                     onValueChange = { appendInput = it },
-                    label = { Text("Add #tags (space or comma separated)") },
-                    placeholder = { Text("#work #invoice") },
+                    label = { Text("Add #tags") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = removeInput,
                     onValueChange = { removeInput = it },
                     label = { Text("Remove #tags") },
@@ -835,11 +939,11 @@ internal fun TelegramBulkCaptionTagDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Set caption text", style = MaterialTheme.typography.bodyMedium)
+                    Text("Caption", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = shouldReplaceCaption, onCheckedChange = { shouldReplaceCaption = it })
                 }
                 if (shouldReplaceCaption) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = replaceCaption,
                         onValueChange = { replaceCaption = it },
                         label = { Text("Caption") },
@@ -850,19 +954,19 @@ internal fun TelegramBulkCaptionTagDialog(
             }
         },
         confirmButton = {
-            Button(
+            EmrePowerPillButton(
+                text = "Apply",
+                primary = true,
                 onClick = {
                     val add = appendInput.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
                     val rem = removeInput.split(Regex("[\\s,]+")).filter { it.isNotBlank() }
                     onApply(add, rem, if (shouldReplaceCaption) replaceCaption else null)
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            ) { Text("Apply") }
+                }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
     )
 }
 
@@ -896,19 +1000,26 @@ internal fun TelegramBatchRenameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-        title = { Text("Batch Rename (${files.size})") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Batch Rename (${files.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = prefix,
                         onValueChange = { prefix = it },
                         label = { Text("Prefix") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = suffix,
                         onValueChange = { suffix = it },
                         label = { Text("Suffix") },
@@ -917,14 +1028,14 @@ internal fun TelegramBatchRenameDialog(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
+                    EmreTextField(
                         value = findText,
                         onValueChange = { findText = it },
                         label = { Text("Find") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
+                    EmreTextField(
                         value = replaceText,
                         onValueChange = { replaceText = it },
                         label = { Text("Replace") },
@@ -937,24 +1048,19 @@ internal fun TelegramBatchRenameDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Sequential numbering (01, 02...)", style = MaterialTheme.typography.bodySmall)
+                    Text("Numbering", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = addNumbering, onCheckedChange = { addNumbering = it })
                 }
                 if (preview.isNotEmpty()) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(10.dp),
+                            modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "Preview",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             preview.forEach { (f, newName) ->
                                 Text(
                                     text = "${f.name} → $newName",
@@ -969,15 +1075,15 @@ internal fun TelegramBatchRenameDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onApply(rule) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            ) { Text("Rename All") }
+            EmrePowerPillButton(
+                text = "Rename",
+                primary = true,
+                onClick = { onApply(rule) }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
     )
 }
 
@@ -996,48 +1102,50 @@ internal fun TelegramSmartDuplicateCleanupDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
-        title = { Text("Smart Duplicate Cleanup") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Duplicates",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "${victims.size} duplicate file${if (victims.size == 1) "" else "s"} (${TelegramDriveFileUtils.formatSize(reclaimBytes)}) will be moved to Telegram Trash (restorable anytime).",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${victims.size} · ${TelegramDriveFileUtils.formatSize(reclaimBytes)}",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                listOf(
-                    TelegramDuplicateKeepMode.KEEP_NEWEST to "Keep Newest Copy",
-                    TelegramDuplicateKeepMode.KEEP_LARGEST to "Keep Largest Copy"
-                ).forEach { (m, label) ->
-                    val active = mode == m
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (active) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        onClick = { mode = m },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (active) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-                }
+                FileToolScrollableChoicePillRow(
+                    options = listOf(
+                        TelegramDuplicateKeepMode.KEEP_NEWEST,
+                        TelegramDuplicateKeepMode.KEEP_LARGEST
+                    ),
+                    selectedOption = mode,
+                    labelFor = {
+                        when (it) {
+                            TelegramDuplicateKeepMode.KEEP_NEWEST -> "Keep Newest"
+                            TelegramDuplicateKeepMode.KEEP_LARGEST -> "Keep Largest"
+                        }
+                    },
+                    onSelect = { mode = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onCleanup(mode) },
+            EmrePowerPillButton(
+                text = "Trash (${victims.size})",
+                primary = true,
                 enabled = victims.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            ) { Text("Move ${victims.size} to Trash") }
+                onClick = { onCleanup(mode) }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
     )
 }
 
@@ -1056,44 +1164,46 @@ internal fun TelegramSaveSmartFilterDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
-        title = { Text("Save Smart Filter") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Smart Filter",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Pins this search & filter query to your Telegram Drive Home Dashboard.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
+                EmreTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Filter name") },
+                    label = { Text("Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                EmreTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Query (e.g. #receipt ext:pdf size:>1mb)") },
+                    label = { Text("Query") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            Button(
+            EmrePowerPillButton(
+                text = "Pin",
+                primary = true,
+                enabled = name.trim().isNotBlank(),
                 onClick = {
                     if (name.trim().isNotBlank()) onSave(name.trim(), query.trim(), initialFilter)
-                },
-                enabled = name.trim().isNotBlank(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            ) { Text("Pin to Home") }
+                }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
     )
 }
 
@@ -1113,20 +1223,27 @@ internal fun TelegramFolderCoverAndNoteDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Image, contentDescription = null) },
-        title = { Text("Folder Cover & Note") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Folder Details",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
+                EmreTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("Folder description / note") },
+                    label = { Text("Note") },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (candidateImages.isNotEmpty()) {
                     Text(
-                        text = "Pick Cover Image",
+                        text = "Cover",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1138,8 +1255,8 @@ internal fun TelegramFolderCoverAndNoteDialog(
                     ) {
                         item(key = "clear_cover") {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selectedCoverPath == null) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = CircleShape,
+                                color = if (selectedCoverPath == null) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = {
                                     selectedCoverId = null
                                     selectedCoverPath = null
@@ -1147,18 +1264,18 @@ internal fun TelegramFolderCoverAndNoteDialog(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "No cover image",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "None",
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = if (selectedCoverPath == null) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                                 )
                             }
                         }
                         items(candidateImages.take(20), key = { it.id }) { img ->
                             val active = selectedCoverId == img.id || (selectedCoverId == null && selectedCoverPath != null && selectedCoverPath == img.thumbnailPath)
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (active) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = CircleShape,
+                                color = if (active) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = {
                                     selectedCoverId = img.id
                                     selectedCoverPath = img.thumbnailPath ?: img.localPath
@@ -1167,11 +1284,11 @@ internal fun TelegramFolderCoverAndNoteDialog(
                             ) {
                                 Text(
                                     text = img.name,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = if (active) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     modifier = Modifier
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        .padding(horizontal = 14.dp, vertical = 9.dp)
                                         .basicMarquee(iterations = Int.MAX_VALUE)
                                 )
                             }
@@ -1181,15 +1298,15 @@ internal fun TelegramFolderCoverAndNoteDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onSave(selectedCoverId, selectedCoverPath, note.trim().ifBlank { null }) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                )
-            ) { Text("Save") }
+            EmrePowerPillButton(
+                text = "Save",
+                primary = true,
+                onClick = { onSave(selectedCoverId, selectedCoverPath, note.trim().ifBlank { null }) }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
     )
 }
 
@@ -1210,7 +1327,12 @@ internal fun TelegramFileInspectorSheet(
         repository.inspectCloudFileDetails(file) { details -> info = details }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1224,7 +1346,7 @@ internal fun TelegramFileInspectorSheet(
             ) {
                 Icon(Icons.Outlined.Info, contentDescription = null)
                 Text(
-                    text = "File Inspector",
+                    text = "Details",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1246,31 +1368,31 @@ internal fun TelegramFileInspectorSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val rows = buildList {
-                        add("File Name" to d.fileName)
+                        add("Name" to d.fileName)
                         add("Size" to TelegramDriveFileUtils.formatSize(d.sizeBytes))
-                        add("MIME Type" to d.mimeType)
+                        add("MIME" to d.mimeType)
                         if (d.width != null && d.height != null) add("Resolution" to "${d.width} × ${d.height}")
                         if (d.durationMs != null) add("Duration" to TelegramDriveFileUtils.formatDurationCompact(d.durationMs))
                         if (d.bitrateBps != null) add("Bitrate" to "${d.bitrateBps / 1000} kbps")
                         if (!d.cameraModel.isNullOrBlank()) add("Camera" to d.cameraModel)
-                        if (!d.dateTaken.isNullOrBlank()) add("Date Taken" to d.dateTaken)
+                        if (!d.dateTaken.isNullOrBlank()) add("Date" to d.dateTaken)
                         if (!d.gpsLatLon.isNullOrBlank()) add("GPS" to d.gpsLatLon)
                         if (d.caption.isNotBlank()) add("Caption" to d.caption)
                         if (d.tags.isNotEmpty()) add("Tags" to d.tags.joinToString(" "))
                         if (!d.sha256.isNullOrBlank()) add("SHA-256" to d.sha256)
-                        if (!d.messageLink.isNullOrBlank()) add("Telegram Link" to d.messageLink)
+                        if (!d.messageLink.isNullOrBlank()) add("Link" to d.messageLink)
                     }
                     items(rows) { (label, value) ->
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             onClick = { copyToClipboard(context, label, value) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -1283,7 +1405,7 @@ internal fun TelegramFileInspectorSheet(
                                     Text(
                                         text = value,
                                         style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = if (label == "SHA-256" || label == "Telegram Link") FontFamily.Monospace else FontFamily.Default
+                                        fontFamily = if (label == "SHA-256" || label == "Link") FontFamily.Monospace else FontFamily.Default
                                     )
                                 }
                                 Icon(
@@ -1349,7 +1471,12 @@ internal fun TelegramRclonePullSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1358,49 +1485,43 @@ internal fun TelegramRclonePullSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Pull from Rclone to Telegram",
+                text = "Rclone Pull",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
 
             if (remotes.isEmpty() && !loading) {
                 Text(
-                    text = "No Rclone remotes configured yet. Add a remote in Emre File Explorer first.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "No remotes",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp)
                 )
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    remotes.take(4).forEach { r ->
-                        val active = selectedRemote == r
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (active) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                            onClick = {
-                                selectedRemote = r
-                                currentPath = ""
-                                loadEntries(r, "")
-                            }
-                        ) {
-                            Text(
-                                text = r,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
+                if (remotes.isNotEmpty()) {
+                    FileToolScrollableChoicePillRow(
+                        options = remotes,
+                        selectedOption = selectedRemote ?: remotes.first(),
+                        labelFor = { it },
+                        onSelect = { r ->
+                            selectedRemote = r
+                            currentPath = ""
+                            loadEntries(r, "")
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 if (currentPath.isNotBlank()) {
-                    TextButton(onClick = {
-                        val parent = currentPath.substringBeforeLast('/', "")
-                        currentPath = parent
-                        selectedRemote?.let { loadEntries(it, parent) }
-                    }) { Text("← Up ($currentPath)") }
+                    EmrePowerPillButton(
+                        text = "↑ $currentPath",
+                        onClick = {
+                            val parent = currentPath.substringBeforeLast('/', "")
+                            currentPath = parent
+                            selectedRemote?.let { loadEntries(it, parent) }
+                        }
+                    )
                 }
 
                 if (loading) {
@@ -1420,8 +1541,8 @@ internal fun TelegramRclonePullSheet(
                         items(entries, key = { "${it.isDir}_${it.path}" }) { entry ->
                             val checked = selectedEntries.any { it.path == entry.path }
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = {
                                     if (entry.isDir) {
                                         currentPath = entry.path
@@ -1480,25 +1601,24 @@ internal fun TelegramRclonePullSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Encrypt pulled files", style = MaterialTheme.typography.bodyMedium)
+                    Text("Encrypt", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = encrypt, onCheckedChange = { encrypt = it })
                 }
 
-                Button(
+                EmrePowerPillButton(
+                    text = "Pull (${selectedEntries.size})",
+                    primary = true,
+                    enabled = selectedEntries.isNotEmpty() && selectedRemote != null,
                     onClick = {
-                        val r = selectedRemote ?: return@Button
+                        val r = selectedRemote ?: return@EmrePowerPillButton
                         if (selectedEntries.isNotEmpty()) {
                             onPullFiles(r, currentPath, selectedEntries.toList(), encrypt)
                         }
                     },
-                    enabled = selectedEntries.isNotEmpty() && selectedRemote != null,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                    ),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Pull ${selectedEntries.size} File${if (selectedEntries.size == 1) "" else "s"} to Telegram") }
+                )
             }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
@@ -1523,29 +1643,25 @@ internal fun TelegramForwardOrCrossAccountDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Send, contentDescription = null) },
-        title = { Text("Send $selectedCount File${if (selectedCount == 1) "" else "s"}") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Send ($selectedCount)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (otherAccounts.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(false to "Forward to Chat", true to "Copy to Account").forEach { (isAcc, label) ->
-                            val active = showAccountsTab == isAcc
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (active) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.surfaceContainerLow,
-                                onClick = { showAccountsTab = isAcc },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (active) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
+                    FileToolScrollableChoicePillRow(
+                        options = listOf("Chat", "Account"),
+                        selectedOption = if (showAccountsTab) "Account" else "Chat",
+                        labelFor = { it },
+                        onSelect = { showAccountsTab = it == "Account" },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
                 LazyColumn(
                     modifier = Modifier
@@ -1556,28 +1672,47 @@ internal fun TelegramForwardOrCrossAccountDialog(
                     if (showAccountsTab) {
                         items(otherAccounts, key = { it.id }) { acc ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onCopyToAccount(acc) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                    Text(acc.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Text((acc.phoneNumber ?: "").ifBlank { acc.username ?: acc.id }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = acc.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                    )
+                                    Text(
+                                        text = (acc.phoneNumber ?: "").ifBlank { acc.username ?: acc.id },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
                     } else {
                         items(chats.filterNot { it.isHidden }, key = { it.chatId }) { chat ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onForwardToChat(chat) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                    Text(chat.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                                    Text(chat.typeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = chat.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                    )
+                                    Text(
+                                        text = chat.typeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }
@@ -1586,7 +1721,9 @@ internal fun TelegramForwardOrCrossAccountDialog(
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Close", onClick = onDismiss)
+        }
     )
 }
 
@@ -1605,7 +1742,12 @@ internal fun TelegramWatchedFoldersSheet(
     var encrypt by remember { mutableStateOf(false) }
     var syncingId by remember { mutableStateOf<String?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1614,14 +1756,9 @@ internal fun TelegramWatchedFoldersSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Watched Local Folders",
+                text = "Watched Folders",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "Automatically deduplicates by quick-hash and syncs new files from local folders to Telegram Drive.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Row(
@@ -1629,14 +1766,16 @@ internal fun TelegramWatchedFoldersSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
+                EmreTextField(
                     value = newPath,
                     onValueChange = { newPath = it },
-                    label = { Text("Local folder path") },
+                    label = { Text("Folder path") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                Button(
+                EmrePowerPillButton(
+                    text = "Add",
+                    primary = true,
                     onClick = {
                         val trimmed = newPath.trim()
                         if (trimmed.isNotBlank()) {
@@ -1650,12 +1789,8 @@ internal fun TelegramWatchedFoldersSheet(
                                 )
                             )
                         }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                    )
-                ) { Text("Add") }
+                    }
+                )
             }
 
             Row(
@@ -1663,7 +1798,7 @@ internal fun TelegramWatchedFoldersSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Encrypt newly watched folder", style = MaterialTheme.typography.bodySmall)
+                Text("Encrypt", style = MaterialTheme.typography.bodyMedium)
                 Switch(checked = encrypt, onCheckedChange = { encrypt = it })
             }
 
@@ -1675,9 +1810,9 @@ internal fun TelegramWatchedFoldersSheet(
             ) {
                 items(rules, key = { it.id }) { rule ->
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1689,7 +1824,13 @@ internal fun TelegramWatchedFoldersSheet(
                         ) {
                             Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(rule.targetFolderLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = rule.targetFolderLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                )
                                 Text(
                                     text = rule.localPath,
                                     style = MaterialTheme.typography.labelSmall,
@@ -1706,11 +1847,11 @@ internal fun TelegramWatchedFoldersSheet(
                                         syncingId = rule.id
                                         repository.syncWatchedFolderRule(rule.id) { up, skip ->
                                             syncingId = null
-                                            Toast.makeText(context, "Synced: $up uploaded, $skip skipped", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "$up uploaded · $skip skipped", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     modifier = Modifier.size(32.dp)
-                                ) { Icon(Icons.Outlined.Refresh, contentDescription = "Sync now", modifier = Modifier.size(18.dp)) }
+                                ) { Icon(Icons.Outlined.Refresh, contentDescription = "Sync", modifier = Modifier.size(18.dp)) }
                             }
                             IconButton(
                                 onClick = { repository.deleteWatchedFolderRule(rule.id) },
@@ -1745,7 +1886,12 @@ internal fun TelegramCloudConvertAndOcrSheet(
     val isPdf = ext == "pdf"
     var busyLabel by remember { mutableStateOf<String?>(null) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1774,13 +1920,15 @@ internal fun TelegramCloudConvertAndOcrSheet(
 
             if (busyLabel != null) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                Text(busyLabel ?: "", style = MaterialTheme.typography.labelSmall)
             }
 
             if (isPdf) {
-                Button(
+                EmrePowerPillButton(
+                    text = "OCR to .txt",
+                    primary = true,
+                    enabled = busyLabel == null,
                     onClick = {
-                        busyLabel = "Running OCR on ${file.name}..."
+                        busyLabel = "OCR"
                         repository.extractOcrFromCloudFile(
                             file = file,
                             uploadTxtBack = true
@@ -1788,7 +1936,7 @@ internal fun TelegramCloudConvertAndOcrSheet(
                             busyLabel = null
                             res.fold(
                                 onSuccess = {
-                                    Toast.makeText(context, "OCR text extracted & uploaded", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "OCR uploaded", Toast.LENGTH_SHORT).show()
                                     onDismiss()
                                 },
                                 onFailure = { err ->
@@ -1797,23 +1945,19 @@ internal fun TelegramCloudConvertAndOcrSheet(
                             )
                         }
                     },
-                    enabled = busyLabel == null,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                    ),
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Extract Searchable OCR Text (.txt → Cloud)") }
+                )
             }
 
             if (formats.isEmpty()) {
                 Text(
-                    text = "No direct format conversions available for .$ext",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Unsupported",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
                 )
             } else {
-                Text("Convert to Format (uploads back to folder)", style = MaterialTheme.typography.labelMedium)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1822,12 +1966,12 @@ internal fun TelegramCloudConvertAndOcrSheet(
                 ) {
                     items(formats, key = { it.name }) { fmt: ConvertFormat ->
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             onClick = {
                                 if (busyLabel == null) {
-                                    busyLabel = "Converting to ${fmt.label}..."
+                                    busyLabel = fmt.label
                                     repository.convertCloudFile(
                                         file = file,
                                         targetFormat = fmt,
@@ -1836,11 +1980,11 @@ internal fun TelegramCloudConvertAndOcrSheet(
                                         busyLabel = null
                                         res.fold(
                                             onSuccess = { outputs ->
-                                                Toast.makeText(context, "Converted & uploaded ${outputs.size} file(s)", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, "Uploaded ${outputs.size} file(s)", Toast.LENGTH_SHORT).show()
                                                 onDismiss()
                                             },
                                             onFailure = { err ->
-                                                Toast.makeText(context, err.message ?: "Conversion failed", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(context, err.message ?: "Convert failed", Toast.LENGTH_SHORT).show()
                                             }
                                         )
                                     }
@@ -1879,7 +2023,12 @@ internal fun TelegramTrashSheet(
     val context = LocalContext.current
     val trashItems by repository.observeTrashItems().collectAsState(initial = emptyList())
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1898,26 +2047,31 @@ internal fun TelegramTrashSheet(
                 ) {
                     Icon(Icons.Outlined.Delete, contentDescription = null)
                     Text(
-                        text = "Telegram Trash (${trashItems.size})",
+                        text = "Trash (${trashItems.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
                 if (trashItems.isNotEmpty()) {
-                    TextButton(onClick = {
-                        repository.emptyTrash { count ->
-                            Toast.makeText(context, "Permanently deleted $count item(s)", Toast.LENGTH_SHORT).show()
+                    EmrePowerPillButton(
+                        text = "Empty",
+                        destructive = true,
+                        onClick = {
+                            repository.emptyTrash { count ->
+                                Toast.makeText(context, "Deleted $count item(s)", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                    }) { Text("Empty Trash") }
+                    )
                 }
             }
 
             if (trashItems.isEmpty()) {
                 Text(
-                    text = "Trash is empty. Moved files stay restorable to their original virtual folder.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "Empty",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 18.dp)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp)
                 )
             } else {
                 LazyColumn(
@@ -1928,9 +2082,9 @@ internal fun TelegramTrashSheet(
                 ) {
                     items(trashItems, key = { "${it.parentChatId}_${it.id}" }) { item ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -1984,41 +2138,52 @@ internal fun TelegramAddShortcutFolderDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
-        title = { Text("Add Virtual Shortcut (${files.size})") },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Add Shortcut (${files.size})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (folders.isEmpty()) {
                 Text(
-                    text = "Shows these file(s) inside another virtual folder with zero extra Telegram uploads.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "No folders",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
                 )
-                if (folders.isEmpty()) {
-                    Text("Create a virtual folder first.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(folders.filter { it.virtualId != null }, key = { it.virtualId!! }) { folder ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                onClick = { onPickFolder(folder.virtualId!!) },
-                                modifier = Modifier.fillMaxWidth()
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(folders.filter { it.virtualId != null }, key = { it.virtualId!! }) { folder ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            onClick = { onPickFolder(folder.virtualId!!) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Text(folder.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                                }
+                                Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                )
                             }
                         }
                     }
@@ -2026,7 +2191,9 @@ internal fun TelegramAddShortcutFolderDialog(
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            EmrePowerPillButton(text = "Cancel", onClick = onDismiss)
+        }
     )
 }
 
@@ -2063,7 +2230,7 @@ internal fun TelegramFolderAudioQueueBar(
         val dataSource = local?.absolutePath ?: repository.registerLazyStreamUrl(track)
         if (dataSource.isNullOrBlank()) {
             isLoading = false
-            Toast.makeText(context, "Unable to stream ${track.name}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Stream unavailable", Toast.LENGTH_SHORT).show()
             return@LaunchedEffect
         }
         runCatching {
@@ -2090,7 +2257,7 @@ internal fun TelegramFolderAudioQueueBar(
             player = mp
         }.onFailure {
             isLoading = false
-            Toast.makeText(context, "Playback error: ${it.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, it.message ?: "Playback error", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -2099,20 +2266,23 @@ internal fun TelegramFolderAudioQueueBar(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        shadowElevation = 6.dp,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .height(54.dp)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(Icons.Outlined.Audiotrack, contentDescription = null, modifier = Modifier.size(18.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2125,9 +2295,9 @@ internal fun TelegramFolderAudioQueueBar(
                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                 )
                 Text(
-                    text = "Track ${currentIndex + 1} of ${queue.size}",
+                    text = "${currentIndex + 1} / ${queue.size}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.72f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             IconButton(
@@ -2139,8 +2309,7 @@ internal fun TelegramFolderAudioQueueBar(
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.inverseOnSurface
+                    strokeWidth = 2.dp
                 )
             } else {
                 IconButton(
@@ -2176,7 +2345,7 @@ internal fun TelegramFolderAudioQueueBar(
                     onClose()
                 },
                 modifier = Modifier.size(30.dp)
-            ) { Icon(Icons.Outlined.Close, contentDescription = "Close queue", modifier = Modifier.size(18.dp)) }
+            ) { Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(18.dp)) }
         }
     }
 }

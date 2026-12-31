@@ -900,14 +900,14 @@ internal fun TelegramRcloneDestinationDialog(
                 when {
                     isLoading -> {
                         Text(
-                            text = "Loading Rclone remotes…",
+                            text = "Loading…",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     remotes.isEmpty() -> {
                         Text(
-                            text = "No Rclone remotes configured yet. Add one in Cloud Drives (Rclone) first.",
+                            text = "No remotes",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -963,7 +963,7 @@ internal fun TelegramRcloneDestinationDialog(
                         EmreTextField(
                             value = remotePath,
                             onValueChange = { remotePath = it },
-                            label = { Text("Subfolder path (optional)") },
+                            label = { Text("Subfolder") },
                             placeholder = { Text("TelegramDrive") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -974,19 +974,48 @@ internal fun TelegramRcloneDestinationDialog(
         },
         confirmButton = {
             if (remotes.isNotEmpty() && selectedRemote.isNotBlank()) {
-                TextButton(onClick = { onConfirm(selectedRemote, remotePath.trim()) }) {
-                    Text(confirmLabel)
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    onClick = { onConfirm(selectedRemote, remotePath.trim()) }
+                ) {
+                    Text(
+                        text = confirmLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
                 }
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (allowClear && onClear != null) {
-                    TextButton(onClick = onClear) {
-                        Text("Clear", color = MaterialTheme.colorScheme.error)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.error,
+                        onClick = onClear
+                    ) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    onClick = onDismiss
+                ) {
+                    Text(
+                        text = "Cancel",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
             }
         }
     )

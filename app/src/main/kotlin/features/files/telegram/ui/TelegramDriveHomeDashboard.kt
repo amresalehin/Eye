@@ -680,7 +680,7 @@ internal fun TelegramDriveHomeDashboard(
                         )
                         CollectionTile(
                             title = "Trash",
-                            count = if (trashCount > 0) "$trashCount item${if (trashCount == 1) "" else "s"}" else "Restorable",
+                            count = if (trashCount > 0) "$trashCount" else "Empty",
                             icon = Icons.Outlined.Delete,
                             iconTint = MaterialTheme.colorScheme.onSurface,
                             iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,

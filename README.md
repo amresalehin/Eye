@@ -103,5 +103,3 @@ git clone https://github.com/amresalehin/eye.git
 cd eye
 ./gradlew :app:assembleDebug -PabiFilters=arm64-v8a
 ```
-
-Optional local flags: `-PbuildLlamaNative=false` · `-PenableChaquopy=false` · `-PenableImageToolbox=false`

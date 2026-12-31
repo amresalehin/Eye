@@ -120,6 +120,29 @@ object AiOcrEnricher {
                 VlmModelManager.isValidGgufFile(VlmModelManager.ggufFile(context, model))
         }
 
+    suspend fun isEnrichmentReady(
+        context: Context,
+        backend: VlmOcrBackend = LlamaCppBridge
+    ): Boolean {
+        val appCtx = context.applicationContext
+        val config = runCatching {
+            AiPreferencesManager(appCtx).currentConfigFor(AiFeatureSlot.OCR_VLM)
+        }.getOrNull()
+        if (config != null && config.isConfigured) {
+            if (LocalVlmVisionAnalyzer.isOnDeviceEndpoint(config.baseUrl)) {
+                val resolvedModel = LocalVlmVisionAnalyzer.resolveModel(config.baseUrl, config.modelId)
+                return resolvedModel.supportsGeneralVision &&
+                    !resolvedModel.isOnnxFlorence2 &&
+                    VlmModelManager.isValidGgufFile(VlmModelManager.ggufFile(appCtx, resolvedModel)) &&
+                    backend.isAvailable()
+            }
+            if (!config.strictLocalOnly || config.isLocalEndpoint) {
+                return true
+            }
+        }
+        return installedModels(appCtx).isNotEmpty() && backend.isAvailable()
+    }
+
     fun previewEnrichmentPrompt(
         instructions: String,
         finalPromptOverride: String = ""

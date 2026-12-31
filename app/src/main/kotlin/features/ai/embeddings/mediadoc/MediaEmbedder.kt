@@ -55,8 +55,15 @@ object MediaKnowledgeEmbedder {
                     check(modelFile.isFile) { "Knowledge embedding model (${profile.knowledgeModelId}) is not installed." }
                     val env = OrtEnvironment.getEnvironment()
                     val opts = OrtSession.SessionOptions().apply {
-                        setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+                        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                        setIntraOpNumThreads(threads)
+                        setInterOpNumThreads(1)
+                        setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
                         setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                        runCatching { setMemoryPatternOptimization(true) }
+                        runCatching { setCPUArenaAllocator(true) }
+                        runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
+                        runCatching { addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }
                     }
                     ortSession = try {
                         env.createSession(modelFile.absolutePath, opts).also {
@@ -168,7 +175,7 @@ object MediaKnowledgeEmbedder {
         if (!SemanticModelManager.isKnowledgeModelInstalled(context, profile)) {
             return List(texts.size) { null }
         }
-        val effectiveBatchSize = batchSize.coerceIn(1, 16)
+        val effectiveBatchSize = batchSize.coerceAtLeast(1)
         if (texts.size == 1 || effectiveBatchSize == 1) {
             return texts.map { embedText(context, it, profile) }
         }

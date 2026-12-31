@@ -147,6 +147,134 @@ internal class OcrResultStore(
         OcrSyncEvents.notifyDataChanged(mediaUri)
     }
 
+    /**
+     * Atomically upserts multiple media items' OCR results inside one SQLite transaction
+     * and emits a single bulk sync notification.
+     */
+    fun upsertBatch(entries: List<Pair<String, List<OcrLanguageResult>>>) {
+        if (entries.isEmpty()) return
+        val nonEmpty = entries.filter { it.second.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return
+        rwLock.write {
+            val db = writableDatabase
+            var committed = false
+            db.beginTransaction()
+            try {
+                for ((mediaUri, results) in nonEmpty) {
+                    writeResults(db, mediaUri, results, ignoreExisting = false)
+                }
+                db.setTransactionSuccessful()
+                committed = true
+            } finally {
+                db.endTransaction()
+            }
+            if (committed) {
+                for ((mediaUri, _) in nonEmpty) {
+                    readCache.remove(mediaUri)
+                }
+            }
+        }
+        if (nonEmpty.size == 1) {
+            OcrSyncEvents.notifyDataChanged(nonEmpty[0].first)
+        } else {
+            OcrSyncEvents.notifyBulkDataChanged()
+        }
+    }
+
+    /**
+     * Reads all non-blank SUCCESS OCR text across the database in one streaming scan,
+     * eliminating N+1 per-item queries during semantic knowledge indexing.
+     */
+    fun readAllMergedTextMap(): Map<String, String> = rwLock.read {
+        val builders = HashMap<String, StringBuilder>()
+        readableDatabase.rawQuery(
+            "SELECT media_uri, recognized_text FROM ocr_results WHERE status = 'SUCCESS' AND TRIM(recognized_text) != '' ORDER BY media_uri ASC, updated_at ASC, rowid ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0) ?: continue
+                val txt = cursor.getString(1)?.trim() ?: continue
+                if (txt.isEmpty()) continue
+                val sb = builders.getOrPut(uri) { StringBuilder(txt.length) }
+                if (sb.isNotEmpty()) sb.append("\n\n")
+                sb.append(txt)
+            }
+        }
+        val out = HashMap<String, String>(builders.size)
+        for ((uri, sb) in builders) {
+            out[uri] = sb.toString()
+        }
+        out
+    }
+
+    /**
+     * Reads all non-blank SUCCESS raw OCR text (excluding `ai_ocr_enrichment` rows)
+     * in one streaming scan for batch OCR enrichment.
+     */
+    fun readRawOcrTextMapForEnrichment(): Map<String, String> = rwLock.read {
+        val builders = LinkedHashMap<String, StringBuilder>()
+        readableDatabase.rawQuery(
+            "SELECT media_uri, recognized_text FROM ocr_results " +
+                "WHERE engine_id != 'ai_ocr_enrichment' AND status = 'SUCCESS' AND TRIM(recognized_text) != '' " +
+                "ORDER BY media_uri ASC, updated_at ASC, rowid ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val uri = cursor.getString(0) ?: continue
+                val txt = cursor.getString(1)?.trim() ?: continue
+                if (txt.isEmpty()) continue
+                val sb = builders.getOrPut(uri) { StringBuilder(txt.length) }
+                if (sb.isNotEmpty()) sb.append("\n\n")
+                sb.append(txt)
+            }
+        }
+        val out = LinkedHashMap<String, String>(builders.size)
+        for ((uri, sb) in builders) {
+            out[uri] = sb.toString()
+        }
+        out
+    }
+
+    /** Media URIs that already have a completed AI OCR enrichment record (SUCCESS or EMPTY). */
+    fun enrichedMediaUris(): Set<String> = rwLock.read {
+        val uris = HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT DISTINCT media_uri FROM ocr_results " +
+                "WHERE engine_id = 'ai_ocr_enrichment' AND language_code = 'enriched' " +
+                "AND status IN ('SUCCESS', 'EMPTY')",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                uris.add(cursor.getString(0))
+            }
+        }
+        uris
+    }
+
+    /** Deletes only `ai_ocr_enrichment` rows, leaving all raw OCR text and bounding boxes untouched. */
+    fun clearEnrichmentResults(): Pair<Int, Set<String>> = rwLock.write {
+        val db = writableDatabase
+        val affectedUris = LinkedHashSet<String>()
+        var deleted = 0
+        db.beginTransaction()
+        try {
+            db.rawQuery(
+                "SELECT DISTINCT media_uri FROM ocr_results WHERE engine_id = 'ai_ocr_enrichment'",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) affectedUris += cursor.getString(0)
+            }
+            deleted = db.delete("ocr_results", "engine_id = ?", arrayOf("ai_ocr_enrichment"))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        affectedUris.forEach { readCache.remove(it) }
+        deleted to affectedUris
+    }.also { (deleted, _) ->
+        if (deleted > 0) OcrSyncEvents.notifyBulkDataChanged()
+    }
+
     /** Imports old per-image cache files without overwriting newer database records. */
     fun importIfAbsent(mediaUri: String, results: List<OcrLanguageResult>) {
         if (results.isEmpty()) return

@@ -201,13 +201,14 @@ object RecognitionContextScorer {
     fun computeTimeEvidence(observationTimeMs: Long, candidateTimesMs: List<Long>): Float {
         if (observationTimeMs <= 0L || candidateTimesMs.isEmpty()) return 0f
         var minDelta = Long.MAX_VALUE
-        for (ts in candidateTimesMs) {
+        for (i in 0 until candidateTimesMs.size) {
+            val ts = candidateTimesMs[i]
             if (ts <= 0L) continue
             val delta = abs(observationTimeMs - ts)
+            if (delta <= BURST_WINDOW_MS) return 1.0f
             if (delta < minDelta) minDelta = delta
         }
         return when {
-            minDelta <= BURST_WINDOW_MS -> 1.0f
             minDelta <= SESSION_WINDOW_MS -> 0.70f
             minDelta <= SAME_DAY_WINDOW_MS -> 0.35f
             else -> 0f
@@ -220,14 +221,18 @@ object RecognitionContextScorer {
         candidateLocations: List<Pair<Double, Double>>
     ): Float {
         if (candidateLocations.isEmpty()) return 0f
+        // 15 km is at most ~0.135 degrees of latitude; use 0.2 deg bounding gate to skip trig calls.
+        val latGateDeg = 0.2
         var minKm = Double.POSITIVE_INFINITY
-        for ((lat, lon) in candidateLocations) {
+        for (i in 0 until candidateLocations.size) {
+            val (lat, lon) = candidateLocations[i]
+            if (abs(obsLat - lat) > latGateDeg) continue
             if (!isValidCoordinate(lat, lon)) continue
             val km = haversineKm(obsLat, obsLon, lat, lon)
+            if (km <= SAME_SPOT_KM) return 1.0f
             if (km < minKm) minKm = km
         }
         return when {
-            minKm <= SAME_SPOT_KM -> 1.0f
             minKm <= SAME_VENUE_KM -> 0.65f
             minKm <= SAME_AREA_KM -> 0.25f
             else -> 0f

@@ -152,6 +152,14 @@ class OcrBackgroundWorker(
 
         val tesseractModel = TesseractModel.fromId(modelRaw)
         var yieldedToForeground = false
+        val pendingDbWrites = ArrayList<Pair<Uri, List<OcrLanguageResult>>>(8)
+        fun flushPendingDbWrites() {
+            if (pendingDbWrites.isNotEmpty()) {
+                TesseractOcr.saveCachedResultsBatch(applicationContext, pendingDbWrites.toList())
+                pendingDbWrites.clear()
+            }
+        }
+
         try {
             for (item in pending) {
                 if (isStopped) break
@@ -190,32 +198,47 @@ class OcrBackgroundWorker(
                                 TesseractOcr.recognizeResults(applicationContext, mediaUri, partition.codes, tesseractModel)
                         }
                     }
-                    TesseractOcr.saveCachedResults(applicationContext, mediaUri, results)
+                    if (results.isNotEmpty()) {
+                        pendingDbWrites.add(mediaUri to results)
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (e: Exception) {
-                    runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
-                    runCatching {
-                        TesseractOcr.saveCachedResults(
-                            applicationContext, Uri.parse(item.uri),
-                            partition.codes.map { code ->
-                                OcrLanguageResult(
-                                    languageCode = code, languageName = code, engine = partition.engineId,
-                                    status = OcrResultStatus.FAILED, errorMessage = e.message, modelId = partition.modelId
-                                )
-                            }
-                        )
+                } catch (e: Throwable) {
+                    if (e is CancellationException) throw e
+                    if (e is OutOfMemoryError) {
+                        runCatching { PpOcrV5Engine.close() }
+                        runCatching { MlKitOcr.close() }
+                        runCatching { TesseractOcr.close() }
                     }
+                    runCatching { android.util.Log.w("OcrBackgroundWorker", "Suppressed exception: ${e.message}", e) }
+                    pendingDbWrites.add(
+                        Uri.parse(item.uri) to partition.codes.map { code ->
+                            OcrLanguageResult(
+                                languageCode = code, languageName = code, engine = partition.engineId,
+                                status = OcrResultStatus.FAILED, errorMessage = e.message, modelId = partition.modelId
+                            )
+                        }
+                    )
                     // Skip individual unreadable images; already-saved items remain checkpointed.
+                }
+                if (pendingDbWrites.size >= 8) {
+                    flushPendingDbWrites()
                 }
                 yield()
             }
         } finally {
+            runCatching { flushPendingDbWrites() }
             if (isVlmOcr) {
                 runCatching { com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge.release() }
             }
+            if (partition.engineId == PpOcrV5Engine.ENGINE_ID) {
+                runCatching { PpOcrV5Engine.close() }
+            }
             if (partition.engineId == "google_mlkit") {
                 runCatching { MlKitOcr.close() }
+            }
+            if (partition.engineId == "tesseract") {
+                runCatching { TesseractOcr.close() }
             }
         }
 

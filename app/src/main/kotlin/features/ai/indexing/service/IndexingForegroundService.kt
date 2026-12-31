@@ -121,6 +121,7 @@ class IndexingForegroundService : Service() {
         const val TASK_SPEECH = "speech"
         const val TASK_VISUAL_GRAPH = "visual_graph"
         const val TASK_BOOKMARKS = "bookmarks"
+        const val TASK_OCR_ENRICH = "ocr_enrich"
 
         const val VISUAL_GRAPH_MODE_REBUILD = "rebuild"
         const val VISUAL_GRAPH_MODE_ENRICH = "enrich"
@@ -190,6 +191,11 @@ class IndexingForegroundService : Service() {
             context: Context,
             rescanAll: Boolean = false
         ) = IndexingServiceCommandDispatcher.startBookmarks(context = context, rescanAll = rescanAll)
+
+        fun startOcrEnrich(
+            context: Context,
+            rescanAll: Boolean = false
+        ) = IndexingServiceCommandDispatcher.startOcrEnrich(context = context, rescanAll = rescanAll)
 
         fun startAi(
             context: Context,

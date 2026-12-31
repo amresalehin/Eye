@@ -28,6 +28,9 @@ object TesseractOcr {
     fun readCachedResult(context: Context, uri: Uri): String? =
         TesseractOcrCacheManager.readCachedResult(context, uri)
 
+    fun readAllCachedTexts(context: Context): Map<String, String> =
+        runCatching { OcrResultStore.get(context).readAllMergedTextMap() }.getOrDefault(emptyMap())
+
     fun cachedUriSetForSelection(
         context: Context,
         engine: String,
@@ -47,6 +50,9 @@ object TesseractOcr {
 
     fun saveCachedResults(context: Context, uri: Uri, results: List<OcrLanguageResult>) =
         TesseractOcrCacheManager.saveCachedResults(context, uri, results)
+
+    fun saveCachedResultsBatch(context: Context, batch: List<Pair<Uri, List<OcrLanguageResult>>>) =
+        TesseractOcrCacheManager.saveCachedResultsBatch(context, batch)
 
     fun clearCachedResultsForSelection(
         context: Context,
@@ -76,6 +82,15 @@ object TesseractOcr {
 
     fun countCachedResults(context: Context, mediaUris: Collection<String>): Int =
         TesseractOcrCacheManager.countCachedResults(context, mediaUris)
+
+    fun readRawOcrTextMapForEnrichment(context: Context): Map<String, String> =
+        TesseractOcrCacheManager.readRawOcrTextMapForEnrichment(context)
+
+    fun enrichedMediaUris(context: Context): Set<String> =
+        TesseractOcrCacheManager.enrichedMediaUris(context)
+
+    fun clearEnrichmentResults(context: Context): Int =
+        TesseractOcrCacheManager.clearEnrichmentResults(context)
 
     fun clearCachedResults(context: Context): Int =
         TesseractOcrCacheManager.clearCachedResults(context)
@@ -137,4 +152,6 @@ object TesseractOcr {
         model: TesseractModel = TesseractModel.FAST
     ): String =
         TesseractRecognitionRunner.recognize(context, uri, languageCodes, model)
+
+    fun close() = TesseractRecognitionRunner.close()
 }

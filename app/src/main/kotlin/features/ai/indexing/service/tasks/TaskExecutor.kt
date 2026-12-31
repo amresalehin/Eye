@@ -6,6 +6,7 @@ import com.amresalehin.emre.ai.indexing.runners.BookmarkIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.FaceIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.KnowledgeIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.LocationIndexingRunner
+import com.amresalehin.emre.ai.indexing.runners.OcrEnrichIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.OcrIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.SemanticIndexingRunner
 import com.amresalehin.emre.ai.indexing.runners.SpeechIndexingRunner
@@ -21,6 +22,7 @@ internal class IndexingServiceTaskExecutor(
     private val runnerContext: IndexingRunnerContext
 ) {
     private val ocrRunner by lazy { OcrIndexingRunner(runnerContext) }
+    private val ocrEnrichRunner by lazy { OcrEnrichIndexingRunner(runnerContext) }
     private val faceRunner by lazy { FaceIndexingRunner(runnerContext) }
     private val locationRunner by lazy { LocationIndexingRunner(runnerContext) }
     private val bookmarkRunner by lazy { BookmarkIndexingRunner(runnerContext) }
@@ -85,6 +87,9 @@ internal class IndexingServiceTaskExecutor(
         IndexingServiceCommandDispatcher.ACTION_START_BOOKMARKS -> bookmarkRunner.run(
             rescanAll = intent.getBooleanExtra(IndexingServiceCommandDispatcher.EXTRA_RESCAN_ALL, false)
         )
+        IndexingServiceCommandDispatcher.ACTION_START_OCR_ENRICH -> ocrEnrichRunner.run(
+            rescanAll = intent.getBooleanExtra(IndexingServiceCommandDispatcher.EXTRA_RESCAN_ALL, false)
+        )
         else -> null
     }
 
@@ -100,6 +105,7 @@ internal class IndexingServiceTaskExecutor(
         IndexingServiceCommandDispatcher.ACTION_START_SPEECH -> IndexingForegroundService.TASK_SPEECH
         IndexingServiceCommandDispatcher.ACTION_START_VISUAL_GRAPH -> IndexingForegroundService.TASK_VISUAL_GRAPH
         IndexingServiceCommandDispatcher.ACTION_START_BOOKMARKS -> IndexingForegroundService.TASK_BOOKMARKS
+        IndexingServiceCommandDispatcher.ACTION_START_OCR_ENRICH -> IndexingForegroundService.TASK_OCR_ENRICH
         else -> null
     }
 }

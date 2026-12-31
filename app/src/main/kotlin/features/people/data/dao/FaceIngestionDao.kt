@@ -267,54 +267,76 @@ internal class FaceIngestionDao(
                 db.delete("cluster_summary", "engine_id = ?", arrayOf(engineId))
                 db.delete("cluster_person", "engine_id = ?", arrayOf(engineId))
             }
-            for ((faceId, clusterId) in result.assignments) {
-                val cv = ContentValues().apply {
-                    put("face_id", faceId)
-                    put("cluster_id", clusterId)
-                    put("engine_id", engineId)
+            val insertFaceCluster = db.compileStatement(
+                "INSERT OR REPLACE INTO face_clusters (face_id, cluster_id, engine_id) VALUES (?, ?, ?)"
+            )
+            try {
+                for ((faceId, clusterId) in result.assignments) {
+                    insertFaceCluster.clearBindings()
+                    insertFaceCluster.bindString(1, faceId)
+                    insertFaceCluster.bindString(2, clusterId)
+                    insertFaceCluster.bindString(3, engineId)
+                    insertFaceCluster.executeInsert()
                 }
-                db.insertWithOnConflict("face_clusters", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            } finally {
+                insertFaceCluster.close()
             }
-            for ((clusterId, mean) in result.means) {
-                val cv = ContentValues().apply {
-                    put("cluster_id", clusterId)
-                    put("engine_id", engineId)
-                    put("avg", FaceClusterStore.encodeFloatArray(mean.mean))
-                    put("count", mean.count)
+
+            val insertSummary = db.compileStatement(
+                "INSERT OR REPLACE INTO cluster_summary (cluster_id, engine_id, avg, count) VALUES (?, ?, ?, ?)"
+            )
+            try {
+                for ((clusterId, mean) in result.means) {
+                    insertSummary.clearBindings()
+                    insertSummary.bindString(1, clusterId)
+                    insertSummary.bindString(2, engineId)
+                    insertSummary.bindBlob(3, FaceClusterStore.encodeFloatArray(mean.mean))
+                    insertSummary.bindLong(4, mean.count.toLong())
+                    insertSummary.executeInsert()
                 }
-                db.insertWithOnConflict("cluster_summary", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            } finally {
+                insertSummary.close()
             }
+
             val now = System.currentTimeMillis()
             val allClusters = HashSet<String>(result.assignments.values)
-            for (cid in allClusters) {
-                val existingPerson = querySingleString(db, "SELECT person_id FROM cluster_person WHERE cluster_id = ?", arrayOf(cid))
-                if (existingPerson == null) {
+            val existingClusterToPerson = HashSet<String>()
+            if (!clearExisting && allClusters.isNotEmpty()) {
+                db.rawQuery(
+                    "SELECT cluster_id FROM cluster_person WHERE engine_id = ?",
+                    arrayOf(engineId)
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        c.getString(0)?.let { existingClusterToPerson.add(it) }
+                    }
+                }
+            }
+            val insertPerson = db.compileStatement(
+                "INSERT OR IGNORE INTO people (person_id, engine_id, display_name, is_hidden, is_pinned, updated_at) VALUES (?, ?, '', 0, 0, ?)"
+            )
+            val insertClusterPerson = db.compileStatement(
+                "INSERT OR REPLACE INTO cluster_person (cluster_id, person_id, engine_id) VALUES (?, ?, ?)"
+            )
+            try {
+                for (cid in allClusters) {
+                    if (cid in existingClusterToPerson) continue
                     val preservedPersonId = result.clusterToPersonId[cid]
                     val pid = preservedPersonId ?: "person_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-                    db.insertWithOnConflict(
-                        "people",
-                        null,
-                        ContentValues().apply {
-                            put("person_id", pid)
-                            put("engine_id", engineId)
-                            put("display_name", "")
-                            put("is_hidden", 0)
-                            put("is_pinned", 0)
-                            put("updated_at", now)
-                        },
-                        SQLiteDatabase.CONFLICT_IGNORE
-                    )
-                    db.insertWithOnConflict(
-                        "cluster_person",
-                        null,
-                        ContentValues().apply {
-                            put("cluster_id", cid)
-                            put("person_id", pid)
-                            put("engine_id", engineId)
-                        },
-                        SQLiteDatabase.CONFLICT_REPLACE
-                    )
+                    insertPerson.clearBindings()
+                    insertPerson.bindString(1, pid)
+                    insertPerson.bindString(2, engineId)
+                    insertPerson.bindLong(3, now)
+                    insertPerson.executeInsert()
+
+                    insertClusterPerson.clearBindings()
+                    insertClusterPerson.bindString(1, cid)
+                    insertClusterPerson.bindString(2, pid)
+                    insertClusterPerson.bindString(3, engineId)
+                    insertClusterPerson.executeInsert()
                 }
+            } finally {
+                insertPerson.close()
+                insertClusterPerson.close()
             }
             if (clearExisting) {
                 db.execSQL(

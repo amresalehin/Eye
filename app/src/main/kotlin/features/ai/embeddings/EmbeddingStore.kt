@@ -160,6 +160,71 @@ class SemanticEmbeddingStore(context: Context) : SQLiteOpenHelper(
         SemanticStoreEvents.notifyUpdated(mediaUri)
     }
 
+    /**
+     * Commits multiple embeddings inside a single SQLite transaction and emits a single
+     * update event, dramatically reducing WAL fsync overhead during bulk visual indexing.
+     */
+    @Synchronized
+    fun saveEmbeddingsBatch(
+        entries: List<Pair<String, FloatArray>>,
+        modelId: String = SemanticSearchConstants.MODEL_ID
+    ) {
+        if (entries.isEmpty()) return
+        val validNormalized = ArrayList<Pair<String, FloatArray>>(entries.size)
+        val failures = ArrayList<Pair<String, String>>()
+        for ((mediaUri, embedding) in entries) {
+            if (embedding.isEmpty() || embedding.any { !it.isFinite() }) {
+                failures.add(mediaUri to "Invalid non-finite or empty embedding")
+                continue
+            }
+            val normalized = SemanticVectorMath.l2Normalize(embedding)
+            if (normalized.all { it == 0f }) {
+                failures.add(mediaUri to "Zero-norm embedding")
+                continue
+            }
+            validNormalized.add(mediaUri to normalized)
+        }
+
+        val now = System.currentTimeMillis()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cv = ContentValues(5)
+            for ((mediaUri, normalized) in validNormalized) {
+                cv.clear()
+                cv.put("media_uri", mediaUri)
+                cv.put("model_id", modelId)
+                cv.put("dim", normalized.size)
+                cv.put("embedding", SemanticVectorMath.toByteArray(normalized))
+                cv.put("indexed_at_millis", now)
+                db.insertWithOnConflict(TABLE_EMBEDDINGS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                db.delete(TABLE_FAILED, "media_uri = ? AND model_id = ?", arrayOf(mediaUri, modelId))
+            }
+            val failCv = ContentValues(4)
+            for ((mediaUri, reason) in failures) {
+                failCv.clear()
+                failCv.put("media_uri", mediaUri)
+                failCv.put("model_id", modelId)
+                failCv.put("error_reason", reason.take(240))
+                failCv.put("failed_at_millis", now)
+                db.insertWithOnConflict(TABLE_FAILED, null, failCv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        val currentCache = vectorCache
+        if (currentCache != null && currentCache.modelId == modelId) {
+            for ((mediaUri, normalized) in validNormalized) {
+                currentCache.vectors[mediaUri] = SemanticVectorMath.quantizeInt8(normalized)
+            }
+        }
+        if (validNormalized.isNotEmpty()) {
+            SemanticStoreEvents.notifyUpdated(if (validNormalized.size == 1) validNormalized[0].first else "")
+        }
+    }
+
     @Synchronized
     fun recordFailure(
         mediaUri: String,

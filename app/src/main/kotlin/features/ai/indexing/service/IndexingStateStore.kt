@@ -32,7 +32,8 @@ object IndexingStateStore {
         IndexingForegroundService.TASK_KNOWLEDGE,
         IndexingForegroundService.TASK_SPEECH,
         IndexingForegroundService.TASK_VISUAL_GRAPH,
-        IndexingForegroundService.TASK_BOOKMARKS
+        IndexingForegroundService.TASK_BOOKMARKS,
+        IndexingForegroundService.TASK_OCR_ENRICH
     )
 
     private const val KEY_VISUAL_GRAPH_MODE = "visual_graph_mode"

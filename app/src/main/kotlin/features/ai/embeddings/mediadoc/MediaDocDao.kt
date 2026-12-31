@@ -180,6 +180,132 @@ internal class MediaKnowledgeDocumentDao(
         MediaKnowledgeEvents.notifyUpdated(doc.mediaUri)
     }
 
+    data class DocumentBatchEntry(
+        val doc: MediaKnowledgeDocument,
+        val chunkEmbeddings: List<FloatArray>,
+        val fileFingerprint: String = "",
+        val docTitle: String = doc.title
+    )
+
+    /**
+     * Commits multiple knowledge documents + chunk embeddings + FTS5 rows in one SQLite
+     * transaction and emits a single cache/UI update event.
+     */
+    @Synchronized
+    fun saveDocumentsBatch(
+        entries: List<DocumentBatchEntry>,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ) {
+        if (entries.isEmpty()) return
+        val prepared = ArrayList<Triple<DocumentBatchEntry, List<FloatArray>, List<CachedChunkVector>>>(entries.size)
+        val failures = ArrayList<Triple<String, String, String>>()
+        for (entry in entries) {
+            val doc = entry.doc
+            if (doc.chunks.size != entry.chunkEmbeddings.size) {
+                failures.add(Triple(doc.mediaUri, doc.contentHash, "Chunk count mismatch"))
+                continue
+            }
+            val normChunks = ArrayList<FloatArray>(doc.chunks.size)
+            var invalidReason: String? = null
+            for (i in doc.chunks.indices) {
+                val raw = entry.chunkEmbeddings[i]
+                if (raw.isEmpty() || raw.any { !it.isFinite() }) {
+                    invalidReason = "Invalid non-finite or empty chunk embedding"
+                    break
+                }
+                val norm = SemanticVectorMath.l2Normalize(raw)
+                if (norm.all { it == 0f }) {
+                    invalidReason = "Zero-norm chunk embedding"
+                    break
+                }
+                normChunks.add(norm)
+            }
+            if (invalidReason != null) {
+                failures.add(Triple(doc.mediaUri, doc.contentHash, invalidReason))
+            } else {
+                val cached = normChunks.mapIndexed { idx, norm ->
+                    CachedChunkVector(chunkIndex = idx, embedding = SemanticVectorMath.quantizeInt8(norm))
+                }
+                prepared.add(Triple(entry, normChunks, cached))
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val db = writableDb()
+        db.beginTransaction()
+        try {
+            val ftsAvailable = MediaKnowledgeSchema.hasFtsTable(db)
+            val docValues = ContentValues(7)
+            val chunkValues = ContentValues(7)
+            val ftsValues = ContentValues(5)
+            for ((entry, normChunks, _) in prepared) {
+                val doc = entry.doc
+                val resolvedTitle = entry.docTitle.ifBlank { doc.title }
+                val uriModelArgs = arrayOf(doc.mediaUri, modelId)
+                db.delete(MediaKnowledgeSchema.TABLE_CHUNKS, "media_uri = ? AND model_id = ?", uriModelArgs)
+                db.delete(MediaKnowledgeSchema.TABLE_FAILED, "media_uri = ? AND model_id = ?", uriModelArgs)
+                if (ftsAvailable) {
+                    db.delete(MediaKnowledgeSchema.TABLE_FTS, "media_uri = ? AND model_id = ?", uriModelArgs)
+                }
+                docValues.clear()
+                docValues.put("media_uri", doc.mediaUri)
+                docValues.put("content_hash", doc.contentHash)
+                docValues.put("full_text", doc.fullText)
+                docValues.put("model_id", modelId)
+                docValues.put("indexed_at_millis", now)
+                docValues.put("file_fingerprint", entry.fileFingerprint)
+                docValues.put("doc_title", resolvedTitle)
+                db.insertWithOnConflict(MediaKnowledgeSchema.TABLE_DOCS, null, docValues, SQLiteDatabase.CONFLICT_REPLACE)
+
+                for (i in doc.chunks.indices) {
+                    val norm = normChunks[i]
+                    chunkValues.clear()
+                    chunkValues.put("media_uri", doc.mediaUri)
+                    chunkValues.put("chunk_index", i)
+                    chunkValues.put("chunk_text", doc.chunks[i])
+                    chunkValues.put("dim", norm.size)
+                    chunkValues.put("embedding", SemanticVectorMath.toByteArray(norm))
+                    chunkValues.put("model_id", modelId)
+                    chunkValues.put("field_type", MediaKnowledgeSchema.FIELD_TYPE_SEARCH_DOC)
+                    db.insertWithOnConflict(MediaKnowledgeSchema.TABLE_CHUNKS, null, chunkValues, SQLiteDatabase.CONFLICT_REPLACE)
+                    if (ftsAvailable) {
+                        ftsValues.clear()
+                        ftsValues.put("media_uri", doc.mediaUri)
+                        ftsValues.put("model_id", modelId)
+                        ftsValues.put("chunk_index", i)
+                        ftsValues.put("doc_title", resolvedTitle)
+                        ftsValues.put("chunk_text", doc.chunks[i])
+                        db.insert(MediaKnowledgeSchema.TABLE_FTS, null, ftsValues)
+                    }
+                }
+            }
+            val failCv = ContentValues(5)
+            for ((uri, hash, reason) in failures) {
+                failCv.clear()
+                failCv.put("media_uri", uri)
+                failCv.put("model_id", modelId)
+                failCv.put("content_hash", hash)
+                failCv.put("error_reason", reason.take(240))
+                failCv.put("failed_at_millis", now)
+                db.insertWithOnConflict(MediaKnowledgeSchema.TABLE_FAILED, null, failCv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+
+        val currentCache = vectorCache.chunkCache
+        if (currentCache != null && currentCache.modelId == modelId && prepared.isNotEmpty()) {
+            for ((entry, _, cached) in prepared) {
+                currentCache.chunksByUri[entry.doc.mediaUri] = cached
+            }
+            currentCache.ivfDirty = true
+        }
+        if (prepared.isNotEmpty()) {
+            MediaKnowledgeEvents.notifyUpdated(if (prepared.size == 1) prepared[0].first.doc.mediaUri else "")
+        }
+    }
+
     /**
      * Khoj-style chunk-level incremental indexing helper:
      * Returns existing chunk embeddings keyed by SHA-256(chunk_text) for a document so

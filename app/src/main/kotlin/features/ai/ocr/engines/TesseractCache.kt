@@ -155,6 +155,32 @@ internal object TesseractOcrCacheManager {
     }
 
     /**
+     * Batched persistence for background/foreground OCR indexing:
+     * checks legacy dir existence once per batch, commits all OCR rows in a single SQLite
+     * transaction, and updates FTS5 in a single transaction.
+     */
+    fun saveCachedResultsBatch(context: Context, batch: List<Pair<Uri, List<OcrLanguageResult>>>) {
+        if (batch.isEmpty()) return
+        val nonEmpty = batch.filter { it.second.isNotEmpty() }
+        if (nonEmpty.isEmpty()) return
+        val legacyDir = File(context.filesDir, "ocr-results")
+        val hasLegacyFiles = legacyDir.isDirectory && legacyDir.list()?.isNotEmpty() == true
+        if (hasLegacyFiles) {
+            for ((uri, _) in nonEmpty) {
+                importLegacyCacheFiles(context, uri)
+            }
+        }
+        val storeEntries = nonEmpty.map { (uri, results) -> uri.toString() to results }
+        OcrResultStore.get(context).upsertBatch(storeEntries)
+        val urisWithText = nonEmpty
+            .filter { (_, results) -> results.any { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() } }
+            .map { (uri, _) -> uri.toString() }
+        if (urisWithText.isNotEmpty()) {
+            refreshSearchIndex(context, urisWithText)
+        }
+    }
+
+    /**
      * Clears only the selected OCR engine, model, and languages across the supplied media set.
      * Legacy per-image files are migrated first so their unrelated OCR records are preserved.
      */
@@ -184,11 +210,21 @@ internal object TesseractOcrCacheManager {
         runCatching {
             val store = OcrResultStore.get(context)
             val index = OcrSearchIndex.get(context)
-            mediaUris.distinct().forEach { mediaUri ->
+            val distinctUris = mediaUris.distinct()
+            if (distinctUris.size == 1) {
+                val mediaUri = distinctUris[0]
                 val searchableText = store.readForMedia(mediaUri)
                     .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
                     .joinToString("\n\n") { it.text }
                 index.save(mediaUri, searchableText)
+            } else {
+                val entries = distinctUris.map { mediaUri ->
+                    val searchableText = store.readForMedia(mediaUri)
+                        .filter { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+                        .joinToString("\n\n") { it.text }
+                    mediaUri to searchableText
+                }
+                index.saveBatch(entries)
             }
         }
     }
@@ -238,6 +274,22 @@ internal object TesseractOcrCacheManager {
             imported += index.importLegacyCache(documents)
         }
         return imported
+    }
+
+    fun readRawOcrTextMapForEnrichment(context: Context): Map<String, String> =
+        runCatching { OcrResultStore.get(context).readRawOcrTextMapForEnrichment() }.getOrDefault(emptyMap())
+
+    fun enrichedMediaUris(context: Context): Set<String> =
+        runCatching { OcrResultStore.get(context).enrichedMediaUris() }.getOrDefault(emptySet())
+
+    fun clearEnrichmentResults(context: Context): Int {
+        val (deleted, affectedUris) = runCatching {
+            OcrResultStore.get(context).clearEnrichmentResults()
+        }.getOrDefault(0 to emptySet())
+        if (affectedUris.isNotEmpty()) {
+            refreshSearchIndex(context, affectedUris)
+        }
+        return deleted
     }
 
     fun cachedResultCount(context: Context): Int {

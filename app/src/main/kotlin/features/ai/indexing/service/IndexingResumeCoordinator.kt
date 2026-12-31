@@ -6,6 +6,7 @@ import com.amresalehin.emre.core.preferences.AiFeatureSlot
 import com.amresalehin.emre.core.preferences.AiPreferencesManager
 import com.amresalehin.emre.core.preferences.PreferencesRepository
 import com.amresalehin.emre.ai.ocr.MlKitLanguage
+import com.amresalehin.emre.ai.ocr.aireader.AiOcrEnricher
 import com.amresalehin.emre.ai.connections.ConnectionGraphAiEngine
 import com.amresalehin.emre.ai.connections.GraphAiBehaviorSettings
 import com.amresalehin.emre.ai.documents.KnowledgeIndexingSettings
@@ -45,6 +46,8 @@ object IndexingResumeCoordinator {
                         ConnectionGraphAiEngine.isAnyAiAvailable(appCtx)
                 IndexingForegroundService.TASK_BOOKMARKS ->
                     WebClipperEngine.isAiEnrichmentReady(appCtx)
+                IndexingForegroundService.TASK_OCR_ENRICH ->
+                    AiOcrEnricher.isEnrichmentReady(appCtx)
                 IndexingForegroundService.TASK_FACE ->
                     FaceEngineRegistry.getFactory(FaceRecognitionSettings.getActiveEngine(appCtx))
                         ?.isInstalled(appCtx) == true
@@ -97,6 +100,7 @@ object IndexingResumeCoordinator {
             IndexingForegroundService.TASK_SPEECH -> IndexingForegroundService.startSpeechTranscription(appCtx, rescanAll = false)
             IndexingForegroundService.TASK_VISUAL_GRAPH -> IndexingForegroundService.startVisualGraph(appCtx)
             IndexingForegroundService.TASK_BOOKMARKS -> IndexingForegroundService.startBookmarks(appCtx, rescanAll = false)
+            IndexingForegroundService.TASK_OCR_ENRICH -> IndexingForegroundService.startOcrEnrich(appCtx, rescanAll = false)
             else -> false
         }
     }

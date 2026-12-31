@@ -154,6 +154,44 @@ internal class OcrSearchIndex(context: Context) : SQLiteOpenHelper(
     }
 
     /**
+     * Upserts multiple `(uri, text)` documents into `ocr_search_documents` and `ocr_search_fts`
+     * inside a single SQLite transaction.
+     */
+    fun saveBatch(entries: List<Pair<String, String>>) = rwLock.write {
+        if (entries.isEmpty()) return@write
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val ftsAvailable = hasFullTextTable(db)
+            val docValues = ContentValues(2)
+            for ((uri, text) in entries) {
+                val oldRowId = findRowId(db, uri)
+                if (oldRowId != null && ftsAvailable) {
+                    db.delete("ocr_search_fts", "rowid = ?", arrayOf(oldRowId.toString()))
+                }
+                docValues.clear()
+                docValues.put("uri", uri)
+                docValues.put("text", text)
+                db.insertWithOnConflict(
+                    "ocr_search_documents",
+                    null,
+                    docValues,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+                if (text.isNotBlank() && ftsAvailable) {
+                    val rowId = findRowId(db, uri)
+                    if (rowId != null) {
+                        insertFullTextDocument(db, rowId, uri, text)
+                    }
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
      * Imports pre-existing OCR cache files without doing OCR. Empty records are also marked
      * as checked, so future launches do not repeatedly stat the same uncached media paths.
      */

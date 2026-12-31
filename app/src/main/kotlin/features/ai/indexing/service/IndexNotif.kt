@@ -207,6 +207,7 @@ internal class IndexingNotificationController(
             IndexingForegroundService.TASK_SPEECH -> "Speech"
             IndexingForegroundService.TASK_VISUAL_GRAPH -> "Graph"
             IndexingForegroundService.TASK_BOOKMARKS -> "Bookmarks"
+            IndexingForegroundService.TASK_OCR_ENRICH -> "Fix OCR"
             else -> "Indexing"
         }
 

@@ -1,5 +1,6 @@
 package com.amresalehin.emre.ai.indexing.runners
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Process
 import android.util.Log
@@ -12,16 +13,21 @@ import com.amresalehin.emre.ai.ocr.OcrIndexingSettings
 import com.amresalehin.emre.ai.ocr.OcrLanguageResult
 import com.amresalehin.emre.ai.ocr.OcrResultStatus
 import com.amresalehin.emre.ai.ocr.PpOcrV5Engine
+import com.amresalehin.emre.ai.ocr.PpOcrV5ScriptPack
 import com.amresalehin.emre.ai.ocr.TesseractModel
 import com.amresalehin.emre.ai.ocr.TesseractOcr
+import com.amresalehin.emre.ai.ocr.TesseractRecognitionRunner
 import com.amresalehin.emre.ai.ocr.VideoOcrRecognizer
 import com.amresalehin.emre.ai.ocr.aireader.VlmModelManager
 import com.amresalehin.emre.ai.ocr.aireader.VlmOcrEngine
 import com.amresalehin.emre.ai.ocr.aireader.LlamaCppBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -137,123 +143,220 @@ internal class OcrIndexingRunner(
         var attempted = 0
         var failedCount = 0
         var lastFailureMessage: String? = null
+        val resolvedPpOcrPacks = if (isPpOcr) PpOcrV5ScriptPack.resolveSelection(ppOcrPacks) else emptyList()
+        val pendingDbWrites = ArrayList<Pair<Uri, List<OcrLanguageResult>>>(OCR_DB_BATCH_SIZE)
+
+        fun flushPendingDbWrites() {
+            if (pendingDbWrites.isNotEmpty()) {
+                TesseractOcr.saveCachedResultsBatch(appCtx, pendingDbWrites.toList())
+                pendingDbWrites.clear()
+            }
+        }
+
         if (isVlmOcr) {
             runnerContext.acquireNativeVlmUser()
         }
 
         try {
-            for (item in pending) {
-                runnerContext.awaitResume(TASK_OCR)
-                currentCoroutineContext().ensureActive()
-                if (attempted % 8 == 0) {
-                    runnerContext.awaitThermalCooldown(task = TASK_OCR, delayMs = 5_000L, maxChecks = 3)
-                    runnerContext.awaitMemoryHeadroom(TASK_OCR)
+            data class PrefetchedOcr(
+                val item: com.amresalehin.emre.core.catalog.MediaItem,
+                val bitmap: Bitmap?,
+                val decodeError: Throwable?
+            )
+            coroutineScope {
+                // Bounded 2-slot prefetch overlaps disk/EXIF decode with OCR inference while capping
+                // queued bitmap RAM; videos and VLM OCR pass through directly without prefetching.
+                val prefetchChannel = Channel<PrefetchedOcr>(
+                    capacity = if (isVlmOcr) 1 else OCR_PREFETCH_CAPACITY,
+                    onUndeliveredElement = { undelivered ->
+                        undelivered.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                    }
+                )
+                val producer = launch(Dispatchers.IO) {
+                    try {
+                        for (item in pending) {
+                            currentCoroutineContext().ensureActive()
+                            if (item.isVideo || isVlmOcr) {
+                                prefetchChannel.send(PrefetchedOcr(item, null, null))
+                            } else {
+                                val uri = Uri.parse(item.uri)
+                                val decoded = runCatching {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        when {
+                                            isPpOcr -> PpOcrV5Engine.decodeSoftwareBitmap(appCtx, uri)
+                                            isMlKit -> com.amresalehin.emre.people.engine.FaceImageDecoder
+                                                .decodeOrientedImage(appCtx, uri, maxDimension = 2200, exactScale = true)
+                                                ?.bitmap
+                                            else -> TesseractRecognitionRunner.decodeBitmap(appCtx, uri)
+                                        }
+                                    }
+                                }
+                                prefetchChannel.send(
+                                    PrefetchedOcr(
+                                        item = item,
+                                        bitmap = decoded.getOrNull(),
+                                        decodeError = decoded.exceptionOrNull()
+                                    )
+                                )
+                            }
+                        }
+                    } finally {
+                        prefetchChannel.close()
+                    }
                 }
 
-                attempted++
-                var itemSucceeded = false
                 try {
-                    val mediaUri = Uri.parse(item.uri)
-                    val itemTimeoutMs = if (item.isVideo) VIDEO_OCR_TIMEOUT_MS else PHOTO_OCR_TIMEOUT_MS
-                    val results = withTimeout(itemTimeoutMs) {
-                        if (item.isVideo) {
-                            if (isVlmOcr) {
-                                UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                                    UiResponsivenessCoordinator.withBackgroundPriority {
-                                        VideoOcrRecognizer.recognizeVideo(
-                                            context = appCtx,
-                                            uri = mediaUri,
-                                            durationMillis = item.durationMillis,
-                                            engineId = selectedEngineId,
-                                            languageCodes = selectedCodes,
-                                            tesseractModel = model,
-                                            vlmOcrModel = vlmOcrModel
-                                        )
-                                    }
-                                }
-                            } else {
-                                UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                    UiResponsivenessCoordinator.withBackgroundPriority {
-                                        VideoOcrRecognizer.recognizeVideo(
-                                            context = appCtx,
-                                            uri = mediaUri,
-                                            durationMillis = item.durationMillis,
-                                            engineId = selectedEngineId,
-                                            languageCodes = selectedCodes,
-                                            tesseractModel = model,
-                                            vlmOcrModel = vlmOcrModel
-                                        )
-                                    }
-                                }
+                    for (entry in prefetchChannel) {
+                        val item = entry.item
+                        val prefetchedBitmap = entry.bitmap
+                        try {
+                            if (runnerContext.isPaused(TASK_OCR)) {
+                                flushPendingDbWrites()
                             }
-                        } else {
-                            when {
-                                isVlmOcr -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
-                                    UiResponsivenessCoordinator.withBackgroundPriority {
-                                        listOf(VlmOcrEngine.recognizeDocument(appCtx, mediaUri, vlmOcrModel))
+                            runnerContext.awaitResume(TASK_OCR)
+                            currentCoroutineContext().ensureActive()
+                            if (attempted % 8 == 0) {
+                                runnerContext.awaitThermalCooldown(task = TASK_OCR, delayMs = 5_000L, maxChecks = 3)
+                                runnerContext.awaitMemoryHeadroom(TASK_OCR)
+                            }
+
+                            attempted++
+                            var itemSucceeded = false
+                            try {
+                                val mediaUri = Uri.parse(item.uri)
+                                val decodeErr = entry.decodeError
+                                if (decodeErr != null) throw decodeErr
+                                val itemTimeoutMs = if (item.isVideo) VIDEO_OCR_TIMEOUT_MS else PHOTO_OCR_TIMEOUT_MS
+                                val results = withTimeout(itemTimeoutMs) {
+                                    if (item.isVideo) {
+                                        if (isVlmOcr) {
+                                            UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                    VideoOcrRecognizer.recognizeVideo(
+                                                        context = appCtx,
+                                                        uri = mediaUri,
+                                                        durationMillis = item.durationMillis,
+                                                        engineId = selectedEngineId,
+                                                        languageCodes = selectedCodes,
+                                                        tesseractModel = model,
+                                                        vlmOcrModel = vlmOcrModel
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                    VideoOcrRecognizer.recognizeVideo(
+                                                        context = appCtx,
+                                                        uri = mediaUri,
+                                                        durationMillis = item.durationMillis,
+                                                        engineId = selectedEngineId,
+                                                        languageCodes = selectedCodes,
+                                                        tesseractModel = model,
+                                                        vlmOcrModel = vlmOcrModel
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        when {
+                                            isVlmOcr -> UiResponsivenessCoordinator.nativeVlmMutex.withLock {
+                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                    listOf(VlmOcrEngine.recognizeDocument(appCtx, mediaUri, vlmOcrModel))
+                                                }
+                                            }
+                                            isPpOcr -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                    if (prefetchedBitmap != null) {
+                                                        PpOcrV5Engine.recognizeResults(appCtx, prefetchedBitmap, resolvedPpOcrPacks)
+                                                    } else {
+                                                        PpOcrV5Engine.recognizeResults(appCtx, mediaUri, ppOcrPacks)
+                                                    }
+                                                }
+                                            }
+                                            isMlKit -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                    if (prefetchedBitmap != null) {
+                                                        MlKitOcr.recognizeResults(prefetchedBitmap, 0, mlKitLanguages)
+                                                    } else {
+                                                        MlKitOcr.recognizeResults(appCtx, mediaUri, mlKitLanguages)
+                                                    }
+                                                }
+                                            }
+                                            else -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                                UiResponsivenessCoordinator.withBackgroundPriority {
+                                                    if (prefetchedBitmap != null) {
+                                                        TesseractOcr.recognizeResults(appCtx, prefetchedBitmap, languages, model)
+                                                    } else {
+                                                        TesseractOcr.recognizeResults(appCtx, mediaUri, languages, model)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                isPpOcr -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                    UiResponsivenessCoordinator.withBackgroundPriority {
-                                        PpOcrV5Engine.recognizeResults(appCtx, mediaUri, ppOcrPacks)
-                                    }
+
+                                if (results.isEmpty()) {
+                                    pendingDbWrites.add(mediaUri to buildFailedResults(selectedCodes, selectedEngineId, selectedModelId, "OCR engine returned no results."))
+                                } else {
+                                    pendingDbWrites.add(mediaUri to results)
                                 }
-                                isMlKit -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                    UiResponsivenessCoordinator.withBackgroundPriority {
-                                        MlKitOcr.recognizeResults(appCtx, mediaUri, mlKitLanguages)
-                                    }
+                                itemSucceeded = results.isNotEmpty() && results.all {
+                                    it.status == OcrResultStatus.SUCCESS || it.status == OcrResultStatus.EMPTY
                                 }
-                                else -> UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                                    UiResponsivenessCoordinator.withBackgroundPriority {
-                                        TesseractOcr.recognizeResults(appCtx, mediaUri, languages, model)
-                                    }
+                                if (!itemSucceeded) {
+                                    failedCount++
+                                    lastFailureMessage = results.firstOrNull {
+                                        it.status == OcrResultStatus.FAILED
+                                    }?.errorMessage ?: lastFailureMessage
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (e: Throwable) {
+                                if (e is CancellationException) throw e
+                                if (e is OutOfMemoryError) {
+                                    runCatching { PpOcrV5Engine.close() }
+                                    runCatching { MlKitOcr.close() }
+                                    runCatching { TesseractOcr.close() }
+                                }
+                                failedCount++
+                                lastFailureMessage = e.localizedMessage ?: e.message ?: e.javaClass.simpleName
+                                runCatching { Log.w(TAG, "OCR item failed: ${e.message}", e) }
+                                pendingDbWrites.add(
+                                    Uri.parse(item.uri) to buildFailedResults(selectedCodes, selectedEngineId, selectedModelId, lastFailureMessage)
+                                )
+                            }
+
+                            if (pendingDbWrites.size >= OCR_DB_BATCH_SIZE) {
+                                flushPendingDbWrites()
+                            }
+
+                            if (itemSucceeded) {
+                                completed++
+                            }
+                            val handled = initialDone + attempted
+                            if (attempted <= 5 || attempted % 4 == 0 || attempted == pending.size) {
+                                runnerContext.updateState(task = TASK_OCR, processed = completed, total = photos.size, failed = failedCount)
+                                val label = if (failedCount > 0) "$completed / ${photos.size} ($failedCount failed)" else "$completed / ${photos.size}"
+                                runnerContext.postProgress(TASK_OCR, "OCR", label, handled.coerceAtMost(photos.size), photos.size)
+                            }
+                            yield()
+                        } finally {
+                            if (prefetchedBitmap != null && !prefetchedBitmap.isRecycled) {
+                                prefetchedBitmap.recycle()
                             }
                         }
                     }
-
-                    if (results.isEmpty()) {
-                        saveFailedResults(appCtx, mediaUri, selectedCodes, selectedEngineId, selectedModelId, "OCR engine returned no results.")
-                    } else {
-                        TesseractOcr.saveCachedResults(appCtx, mediaUri, results)
-                    }
-                    itemSucceeded = results.isNotEmpty() && results.all {
-                        it.status == OcrResultStatus.SUCCESS || it.status == OcrResultStatus.EMPTY
-                    }
-                    if (!itemSucceeded) {
-                        failedCount++
-                        lastFailureMessage = results.firstOrNull {
-                            it.status == OcrResultStatus.FAILED
-                        }?.errorMessage ?: lastFailureMessage
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Throwable) {
-                    if (e is CancellationException) throw e
-                    if (e is OutOfMemoryError) {
-                        runCatching { PpOcrV5Engine.close() }
-                        runCatching { MlKitOcr.close() }
-                    }
-                    failedCount++
-                    lastFailureMessage = e.localizedMessage ?: e.message ?: e.javaClass.simpleName
-                    runCatching { Log.w(TAG, "OCR item failed: ${e.message}", e) }
-                    runCatching {
-                        saveFailedResults(appCtx, Uri.parse(item.uri), selectedCodes, selectedEngineId, selectedModelId, lastFailureMessage)
+                } finally {
+                    producer.cancel()
+                    while (true) {
+                        val leftover = prefetchChannel.tryReceive().getOrNull() ?: break
+                        leftover.bitmap?.let { if (!it.isRecycled) it.recycle() }
                     }
                 }
-
-                if (itemSucceeded) {
-                    completed++
-                }
-                val handled = initialDone + attempted
-                runnerContext.updateState(task = TASK_OCR, processed = completed, total = photos.size, failed = failedCount)
-                if (attempted % 4 == 0 || attempted == pending.size) {
-                    val label = if (failedCount > 0) "$completed / ${photos.size} ($failedCount failed)" else "$completed / ${photos.size}"
-                    runnerContext.postProgress(TASK_OCR, "OCR", label, handled.coerceAtMost(photos.size), photos.size)
-                }
-                yield()
             }
         } finally {
+            runCatching { flushPendingDbWrites() }
             if (isVlmOcr) {
                 runnerContext.releaseNativeVlmUser()
             }
@@ -262,6 +365,9 @@ internal class OcrIndexingRunner(
             }
             if (isMlKit) {
                 runCatching { MlKitOcr.close() }
+            }
+            if (!isVlmOcr && !isPpOcr && !isMlKit) {
+                runCatching { TesseractOcr.close() }
             }
         }
 
@@ -272,33 +378,28 @@ internal class OcrIndexingRunner(
         }
     }
 
-    private fun saveFailedResults(
-        appCtx: android.content.Context,
-        mediaUri: Uri,
+    private fun buildFailedResults(
         selectedCodes: List<String>,
         selectedEngineId: String,
         selectedModelId: String,
         errorMessage: String?
-    ) {
-        TesseractOcr.saveCachedResults(
-            appCtx,
-            mediaUri,
-            selectedCodes.map { code ->
-                OcrLanguageResult(
-                    languageCode = code,
-                    languageName = code,
-                    engine = selectedEngineId,
-                    status = OcrResultStatus.FAILED,
-                    errorMessage = errorMessage,
-                    modelId = selectedModelId
-                )
-            }
-        )
-    }
+    ): List<OcrLanguageResult> =
+        selectedCodes.map { code ->
+            OcrLanguageResult(
+                languageCode = code,
+                languageName = code,
+                engine = selectedEngineId,
+                status = OcrResultStatus.FAILED,
+                errorMessage = errorMessage,
+                modelId = selectedModelId
+            )
+        }
 
     companion object {
         private const val TAG = "OcrIndexingRunner"
         private const val PHOTO_OCR_TIMEOUT_MS = 45_000L
         private const val VIDEO_OCR_TIMEOUT_MS = 60_000L
+        private const val OCR_PREFETCH_CAPACITY = 2
+        private const val OCR_DB_BATCH_SIZE = 8
     }
 }

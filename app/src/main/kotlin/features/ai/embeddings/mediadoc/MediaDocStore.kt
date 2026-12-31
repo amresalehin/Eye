@@ -90,6 +90,21 @@ class MediaKnowledgeStore(context: Context) : SQLiteOpenHelper(
         docTitle: String = doc.title
     ) = documentDao.saveDocumentWithEmbeddings(doc = doc, chunkEmbeddings = chunkEmbeddings, modelId = modelId, fileFingerprint = fileFingerprint, docTitle = docTitle)
 
+    fun saveDocumentsBatch(
+        entries: List<Triple<MediaKnowledgeDocument, List<FloatArray>, String>>,
+        modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID
+    ) = documentDao.saveDocumentsBatch(
+        entries = entries.map { (doc, vecs, fp) ->
+            MediaKnowledgeDocumentDao.DocumentBatchEntry(
+                doc = doc,
+                chunkEmbeddings = vecs,
+                fileFingerprint = fp,
+                docTitle = doc.title
+            )
+        },
+        modelId = modelId
+    )
+
     fun getChunkEmbeddingsByHash(
         mediaUri: String,
         modelId: String = SemanticSearchConstants.KNOWLEDGE_MODEL_ID

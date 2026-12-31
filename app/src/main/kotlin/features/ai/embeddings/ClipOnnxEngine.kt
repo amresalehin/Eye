@@ -39,10 +39,37 @@ object ClipOnnxEngine {
 
     private val textEmbeddingCache = object : LruCache<String, FloatArray>(32) {}
 
+    private class VisionScratchBuffers {
+        var pixels: IntArray = IntArray(0)
+        var tensor: FloatArray = FloatArray(0)
+
+        fun ensurePixels(size: Int): IntArray {
+            if (pixels.size < size) pixels = IntArray(size)
+            return pixels
+        }
+
+        fun ensureTensor(size: Int): FloatArray {
+            if (tensor.size < size) tensor = FloatArray(size)
+            return tensor
+        }
+    }
+
+    private val scratchBuffers = ThreadLocal<VisionScratchBuffers>()
+
+    private fun acquireScratch(): VisionScratchBuffers =
+        scratchBuffers.get() ?: VisionScratchBuffers().also { scratchBuffers.set(it) }
+
     private fun createSessionOptions(): OrtSession.SessionOptions {
         return OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            setIntraOpNumThreads(threads)
+            setInterOpNumThreads(1)
+            setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            runCatching { setMemoryPatternOptimization(true) }
+            runCatching { setCPUArenaAllocator(true) }
+            runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
+            runCatching { addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }
         }
     }
 
@@ -307,8 +334,12 @@ object ClipOnnxEngine {
         }
         val shouldRecyclePrepared = prepared !== bitmap
 
-        val floatInput = try {
-            preprocessImage(prepared, profile.imageMean, profile.imageStd)
+        val planeSize = targetSize * targetSize
+        val totalElems = 3 * planeSize
+        val scratch = acquireScratch()
+        val floatInput = scratch.ensureTensor(totalElems)
+        try {
+            preprocessImageInto(prepared, profile.imageMean, profile.imageStd, floatInput, 0, scratch)
         } finally {
             if (shouldRecyclePrepared) prepared.recycle()
         }
@@ -319,7 +350,7 @@ object ClipOnnxEngine {
         return withVisionSession(context, profile) { session ->
             val tensor = OnnxTensor.createTensor(
                 env,
-                FloatBuffer.wrap(floatInput),
+                FloatBuffer.wrap(floatInput, 0, totalElems),
                 longArrayOf(1L, 3L, size, size)
             )
             try {
@@ -339,6 +370,83 @@ object ClipOnnxEngine {
             } finally {
                 tensor.close()
             }
+        }
+    }
+
+    /**
+     * Batched visual embedding for pre-decoded `[targetSize x targetSize]` bitmaps.
+     * Packs all bitmaps into a single `[N, 3, H, W]` tensor using reusable scratch buffers
+     * and falls back cleanly to single-image inference if the ONNX graph has a fixed batch=1 shape.
+     * Never recycles caller-owned [bitmaps].
+     */
+    fun encodePreparedBitmapsBatch(
+        context: Context,
+        bitmaps: List<Bitmap>,
+        profile: SemanticModelProfile = SemanticIndexingSettings.getSelectedProfile(context)
+    ): List<FloatArray?> {
+        if (bitmaps.isEmpty()) return emptyList()
+        if (bitmaps.size == 1) {
+            return listOf(runCatching { encodeImageBitmap(context, bitmaps[0], profile) }.getOrNull())
+        }
+
+        val targetSize = profile.imageSize
+        val planeSize = targetSize * targetSize
+        val perImageElems = 3 * planeSize
+        val batchCount = bitmaps.size
+        val totalElems = batchCount * perImageElems
+        val scratch = acquireScratch()
+        val batchInput = scratch.ensureTensor(totalElems)
+
+        for (b in 0 until batchCount) {
+            val bmp = bitmaps[b]
+            val prepared = if (bmp.width == targetSize && bmp.height == targetSize) {
+                bmp
+            } else if (profile.centerCropImage) {
+                centerCropAndScale(bmp, targetSize)
+            } else {
+                Bitmap.createScaledBitmap(bmp, targetSize, targetSize, true)
+            }
+            try {
+                preprocessImageInto(prepared, profile.imageMean, profile.imageStd, batchInput, b * perImageElems, scratch)
+            } finally {
+                if (prepared !== bmp && !prepared.isRecycled) prepared.recycle()
+            }
+        }
+
+        val env = OrtEnvironment.getEnvironment()
+        val size = targetSize.toLong()
+        val batchResult = runCatching {
+            withVisionSession(context, profile) { session ->
+                val tensor = OnnxTensor.createTensor(
+                    env,
+                    FloatBuffer.wrap(batchInput, 0, totalElems),
+                    longArrayOf(batchCount.toLong(), 3L, size, size)
+                )
+                try {
+                    val inputName = when {
+                        "pixel_values" in session.inputNames -> "pixel_values"
+                        else -> session.inputNames.first()
+                    }
+                    session.run(mapOf(inputName to tensor)).use { results ->
+                        val outName = when {
+                            "image_embeds" in session.outputNames -> "image_embeds"
+                            "pooler_output" in session.outputNames -> "pooler_output"
+                            else -> session.outputNames.first()
+                        }
+                        val rawBatch = extractEmbeddingBatch(results.get(outName).get().value, batchCount, outName)
+                        rawBatch.map { SemanticVectorMath.l2Normalize(it) }
+                    }
+                } finally {
+                    tensor.close()
+                }
+            }
+        }.getOrNull()
+
+        if (batchResult != null && batchResult.size == batchCount) {
+            return batchResult
+        }
+        return bitmaps.map { bmp ->
+            runCatching { encodeImageBitmap(context, bmp, profile) }.getOrNull()
         }
     }
 
@@ -402,34 +510,38 @@ object ClipOnnxEngine {
         }
     }
 
-    private fun preprocessImage(bitmap: Bitmap, mean: FloatArray, std: FloatArray): FloatArray {
+    private fun preprocessImageInto(
+        bitmap: Bitmap,
+        mean: FloatArray,
+        std: FloatArray,
+        output: FloatArray,
+        outputOffset: Int,
+        scratch: VisionScratchBuffers
+    ) {
         val w = bitmap.width
         val h = bitmap.height
-        val pixels = IntArray(w * h)
+        val planeSize = w * h
+        val pixels = scratch.ensurePixels(planeSize)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val planeSize = w * h
-        val output = FloatArray(3 * planeSize)
-        val meanR = mean[0]
-        val meanG = mean[1]
-        val meanB = mean[2]
-        val stdR = std[0]
-        val stdG = std[1]
-        val stdB = std[2]
+        val invStdR = 1.0f / (255.0f * std[0])
+        val invStdG = 1.0f / (255.0f * std[1])
+        val invStdB = 1.0f / (255.0f * std[2])
+        val biasR = -mean[0] / std[0]
+        val biasG = -mean[1] / std[1]
+        val biasB = -mean[2] / std[2]
 
+        val gOffset = outputOffset + planeSize
+        val bOffset = outputOffset + 2 * planeSize
         for (i in 0 until planeSize) {
             val p = pixels[i]
-            val r = ((p shr 16) and 0xFF) / 255.0f
-            val g = ((p shr 8) and 0xFF) / 255.0f
-            val b = (p and 0xFF) / 255.0f
-            output[i] = (r - meanR) / stdR
-            output[planeSize + i] = (g - meanG) / stdG
-            output[2 * planeSize + i] = (b - meanB) / stdB
+            output[outputOffset + i] = ((p shr 16) and 0xFF) * invStdR + biasR
+            output[gOffset + i] = ((p shr 8) and 0xFF) * invStdG + biasG
+            output[bOffset + i] = (p and 0xFF) * invStdB + biasB
         }
-        return output
     }
 
-    private fun decodePreparedBitmap(
+    internal fun decodePreparedBitmap(
         context: Context,
         uri: Uri,
         targetSize: Int,
@@ -498,5 +610,29 @@ object ClipOnnxEngine {
             }
             else -> error("Unexpected ONNX output '$outputName' type: ${value?.javaClass?.name}")
         }
+    }
+
+    private fun extractEmbeddingBatch(value: Any?, expectedBatch: Int, outputName: String): List<FloatArray> {
+        val arr = value as? Array<*>
+            ?: error("Unexpected batched ONNX output '$outputName' type: ${value?.javaClass?.name}")
+        if (arr.size != expectedBatch) {
+            error("Unexpected batched ONNX output '$outputName' batch size ${arr.size} (expected $expectedBatch)")
+        }
+        val out = ArrayList<FloatArray>(expectedBatch)
+        for (i in 0 until expectedBatch) {
+            val row = arr[i]
+            when (row) {
+                is FloatArray -> out.add(row)
+                is Array<*> -> {
+                    if (row.size == 1 && row[0] is FloatArray) {
+                        out.add(row[0] as FloatArray)
+                    } else {
+                        error("Unexpected 3D batched ONNX output '$outputName' at index $i")
+                    }
+                }
+                else -> error("Unexpected batched ONNX output '$outputName' element at $i: ${row?.javaClass?.name}")
+            }
+        }
+        return out
     }
 }

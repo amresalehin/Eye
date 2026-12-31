@@ -57,6 +57,7 @@ import com.amresalehin.emre.core.media.hasNotificationPermission
 import com.amresalehin.emre.core.media.isNotificationChannelEnabled
 import com.amresalehin.emre.core.media.openNotificationSettings
 import com.amresalehin.emre.ai.connections.KnowledgeGraphIndexingCard
+import com.amresalehin.emre.ai.ocr.OcrEnrichCard
 import com.amresalehin.emre.ai.ocr.OcrIndexingCard
 import com.amresalehin.emre.ai.speech.SpeechIndexingCard
 import com.amresalehin.emre.people.ui.FaceRecognitionCard
@@ -322,6 +323,15 @@ fun IndexingStatusScreen(
                     viewModel.setOcrIndexingFolders(allFolders = true, folders = emptySet())
                 },
                 onClearCache = viewModel::clearOcrCache
+            )
+
+            // 1a. OCR Enrich Card
+            OcrEnrichCard(
+                cardBackground = cardBackground,
+                cardBorder = cardBorder,
+                numberFormat = numberFormat,
+                onOpenAiSettings = onOpenAiSettings,
+                refreshTrigger = manualRefreshTick
             )
 
             // 1b. AI Vision Batch Indexing Card

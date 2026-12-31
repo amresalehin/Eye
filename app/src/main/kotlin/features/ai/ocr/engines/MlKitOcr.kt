@@ -160,7 +160,11 @@ object MlKitOcr {
         } else {
             recognizeImageResults(InputImage.fromBitmap(bitmap, normalizedBase), languages)
         }
-        val likelySideways = OcrOrientationHelper.isLikelySideways(bitmap)
+        val (likelySideways, hasTextLike) = OcrOrientationHelper.analyzeEdgeStructure(bitmap)
+        val baseHasAnyText = baseResults.any { it.status == OcrResultStatus.SUCCESS && it.text.isNotBlank() }
+        if (!baseHasAnyText && !hasTextLike && !likelySideways) {
+            return baseResults
+        }
         if (!OcrOrientationHelper.needsOrientationFallback(baseResults, likelySideways)) {
             return baseResults
         }
@@ -216,7 +220,7 @@ object MlKitOcr {
             minTriggerSide = 1400,
             maxTileSide = 1280,
             overlapRatio = 0.16f,
-            maxTiles = 6
+            maxTiles = Int.MAX_VALUE
         )
         if (tiles.isEmpty()) return fullPass
 

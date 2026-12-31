@@ -181,12 +181,32 @@ object OcrOrientationHelper {
         return candidateScore >= baselineScore * ROTATION_WIN_RATIO + ROTATION_WIN_ADDITIVE_MARGIN
     }
 
+    private class EdgeScratch {
+        var pixels = IntArray(0)
+        var luma = IntArray(0)
+        var rowEnergy = FloatArray(0)
+        var colEnergy = FloatArray(0)
+
+        fun ensure(w: Int, h: Int) {
+            val size = w * h
+            if (pixels.size < size) pixels = IntArray(size)
+            if (luma.size < size) luma = IntArray(size)
+            if (rowEnergy.size < h) rowEnergy = FloatArray(h)
+            if (colEnergy.size < w) colEnergy = FloatArray(w)
+            rowEnergy.fill(0f, 0, h)
+            colEnergy.fill(0f, 0, w)
+        }
+    }
+
+    private val edgeScratch = ThreadLocal<EdgeScratch>()
+
     /**
-     * Fast (~2-5ms) edge-gradient heuristic that estimates whether text lines in [bitmap]
-     * run predominantly vertically (suggesting the image is rotated 90° or 270°).
+     * Combined ~1-2ms edge-structure probe on a 192px downsample using reusable ThreadLocal buffers.
+     * Returns `(likelySideways, hasTextLikeStructure)` so OCR engines can skip wasteful 3x rotated
+     * fallback passes and multi-tile passes on genuinely textless photos (portraits, sky, food, blur).
      */
-    fun isLikelySideways(bitmap: Bitmap): Boolean {
-        if (bitmap.width < 24 || bitmap.height < 24) return false
+    fun analyzeEdgeStructure(bitmap: Bitmap): Pair<Boolean, Boolean> {
+        if (bitmap.width < 24 || bitmap.height < 24) return false to false
         val maxSide = 192
         val scale = min(1f, maxSide.toFloat() / max(bitmap.width, bitmap.height).toFloat())
         val w = (bitmap.width * scale).roundToInt().coerceAtLeast(16)
@@ -197,21 +217,22 @@ object OcrOrientationHelper {
             bitmap
         }
         return try {
-            val pixels = IntArray(w * h)
+            val scratch = edgeScratch.get() ?: EdgeScratch().also { edgeScratch.set(it) }
+            scratch.ensure(w, h)
+            val pixels = scratch.pixels
+            val luma = scratch.luma
+            val rowEnergy = scratch.rowEnergy
+            val colEnergy = scratch.colEnergy
+            val pixelCount = w * h
             sample.getPixels(pixels, 0, w, 0, 0, w, h)
-            val luma = IntArray(w * h)
-            for (i in pixels.indices) {
+            for (i in 0 until pixelCount) {
                 val p = pixels[i]
                 val r = (p shr 16) and 0xFF
                 val g = (p shr 8) and 0xFF
                 val b = p and 0xFF
                 luma[i] = (r * 77 + g * 150 + b * 29) shr 8
             }
-            // Compute horizontal vs vertical row/column projection variance on high-contrast edges.
-            // Horizontal text lines create strong row-to-row contrast (high row-profile variance);
-            // vertical text lines (90°/270° rotated) create strong column-to-column contrast.
-            val rowEnergy = FloatArray(h)
-            val colEnergy = FloatArray(w)
+            var strongEdgePixels = 0
             for (y in 1 until h - 1) {
                 val rowOff = y * w
                 for (x in 1 until w - 1) {
@@ -221,19 +242,52 @@ object OcrOrientationHelper {
                     if (edge > 28) {
                         rowEnergy[y] += edge.toFloat()
                         colEnergy[x] += edge.toFloat()
+                        if (edge > 48) strongEdgePixels++
                     }
                 }
             }
-            val rowVar = normalizedVariance(rowEnergy)
-            val colVar = normalizedVariance(colEnergy)
-            // Only flag as sideways when vertical-line signal clearly dominates horizontal-line signal.
-            colVar > rowVar * 1.45f && colVar > 0.05f
+            val rowVar = normalizedVariancePrefix(rowEnergy, h)
+            val colVar = normalizedVariancePrefix(colEnergy, w)
+            val likelySideways = colVar > rowVar * 1.45f && colVar > 0.05f
+            val interiorPixels = ((w - 2) * (h - 2)).coerceAtLeast(1)
+            val strongEdgeDensity = strongEdgePixels.toFloat() / interiorPixels.toFloat()
+            val peakVar = max(rowVar, colVar)
+            // Text regions produce sharp high-contrast strokes (>= 1.2% strong edge pixels)
+            // with structured row/column line modulation (peakVar >= 0.025).
+            val hasTextLike = strongEdgeDensity >= 0.012f && peakVar >= 0.025f
+            likelySideways to hasTextLike
         } catch (_: Throwable) {
-            false
+            false to true
         } finally {
             if (sample !== bitmap && !sample.isRecycled) sample.recycle()
         }
     }
+
+    private fun normalizedVariancePrefix(values: FloatArray, length: Int): Float {
+        if (length <= 1) return 0f
+        var sum = 0.0
+        for (i in 0 until length) sum += values[i]
+        val mean = sum / length
+        if (mean <= 1e-6) return 0f
+        var sq = 0.0
+        for (i in 0 until length) {
+            val d = values[i] - mean
+            sq += d * d
+        }
+        val variance = sq / length
+        return (variance / (mean * mean + 1e-6)).toFloat()
+    }
+
+    /**
+     * Fast (~1-2ms) edge-gradient heuristic that estimates whether text lines in [bitmap]
+     * run predominantly vertically (suggesting the image is rotated 90° or 270°).
+     */
+    fun isLikelySideways(bitmap: Bitmap): Boolean = analyzeEdgeStructure(bitmap).first
+
+    /**
+     * Fast (~1-2ms) check for sharp high-contrast text-like edge structure.
+     */
+    fun hasTextLikeStructure(bitmap: Bitmap): Boolean = analyzeEdgeStructure(bitmap).second
 
     /**
      * Returns the candidate non-zero rotations to test, prioritized so the most likely
@@ -510,7 +564,7 @@ object OcrOrientationHelper {
         minTriggerSide: Int = 1280,
         maxTileSide: Int = 1024,
         overlapRatio: Float = 0.16f,
-        maxTiles: Int = 6
+        maxTiles: Int = Int.MAX_VALUE
     ): List<TileRect> {
         if (width < 32 || height < 32) return emptyList()
         val longSide = max(width, height)
@@ -557,8 +611,8 @@ object OcrOrientationHelper {
                 )
             }
         }
-        // Cap tile count evenly across the image to protect memory/CPU budgets on mobile devices.
-        if (tiles.size <= maxTiles) return tiles
+        // Honor explicit caller limit if provided; default is uncapped (Int.MAX_VALUE).
+        if (maxTiles <= 0 || tiles.size <= maxTiles) return tiles
         return (0 until maxTiles).map { i ->
             val idx = ((i.toFloat() / (maxTiles - 1).coerceAtLeast(1)) * (tiles.size - 1)).roundToInt()
             tiles[idx.coerceIn(0, tiles.lastIndex)]

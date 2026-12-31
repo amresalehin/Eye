@@ -32,6 +32,7 @@ internal object IndexingServiceCommandDispatcher {
     const val ACTION_START_SPEECH = "com.amresalehin.emre.indexing.START_SPEECH"
     const val ACTION_START_VISUAL_GRAPH = "com.amresalehin.emre.indexing.START_VISUAL_GRAPH"
     const val ACTION_START_BOOKMARKS = "com.amresalehin.emre.indexing.START_BOOKMARKS"
+    const val ACTION_START_OCR_ENRICH = "com.amresalehin.emre.indexing.START_OCR_ENRICH"
     const val ACTION_STATUS = "com.amresalehin.emre.indexing.STATUS"
 
     const val EXTRA_LANGUAGES = "languages"
@@ -175,6 +176,17 @@ internal object IndexingServiceCommandDispatcher {
         context = context,
         action = ACTION_START_BOOKMARKS,
         taskKey = IndexingForegroundService.TASK_BOOKMARKS
+    ) {
+        putExtra(EXTRA_RESCAN_ALL, rescanAll)
+    }
+
+    fun startOcrEnrich(
+        context: Context,
+        rescanAll: Boolean = false
+    ) = dispatchStart(
+        context = context,
+        action = ACTION_START_OCR_ENRICH,
+        taskKey = IndexingForegroundService.TASK_OCR_ENRICH
     ) {
         putExtra(EXTRA_RESCAN_ALL, rescanAll)
     }

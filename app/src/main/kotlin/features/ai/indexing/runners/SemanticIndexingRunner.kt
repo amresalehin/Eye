@@ -1,6 +1,7 @@
 package com.amresalehin.emre.ai.indexing.runners
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -21,6 +22,7 @@ import com.amresalehin.emre.ai.connections.KnowledgeGraphStore
 import com.amresalehin.emre.ai.indexing.service.IndexingRunnerContext
 import com.amresalehin.emre.ai.ocr.TesseractOcr
 import com.amresalehin.emre.ai.embeddings.ClipOnnxEngine
+import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocument
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeDocumentBuilder
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeEmbedder
 import com.amresalehin.emre.ai.embeddings.MediaKnowledgeStore
@@ -35,10 +37,14 @@ import com.amresalehin.emre.notes.KnowledgeLinkStore
 import com.amresalehin.emre.notes.KnowledgeUri
 import com.amresalehin.emre.search.PlaceLocationResolver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.yield
 
@@ -224,9 +230,8 @@ internal class SemanticIndexingRunner(
             return false
         }
 
-        suspend fun checkPauseAndHeadroom(itemName: String) {
+        suspend fun checkPauseAndHeadroom(itemName: String, checkSystemHeadroom: Boolean) {
             currentCoroutineContext().ensureActive()
-            runnerContext.awaitUiIdle()
             val pauseSignal = runnerContext.pauseSignalFor(TASK_SEMANTIC)
             if (pauseSignal.value) {
                 runnerContext.updateState(task = TASK_SEMANTIC, running = true, paused = true, processed = processed, total = total, error = firstError)
@@ -235,6 +240,8 @@ internal class SemanticIndexingRunner(
                 runnerContext.updateState(task = TASK_SEMANTIC, running = true, paused = false, processed = processed, total = total, error = firstError)
                 runnerContext.refreshAggregateNotification(force = true)
             }
+            if (!checkSystemHeadroom) return
+            runnerContext.awaitUiIdle()
             runnerContext.awaitThermalCooldown(
                 task = TASK_SEMANTIC,
                 delayMs = 5_000L,
@@ -270,85 +277,285 @@ internal class SemanticIndexingRunner(
         // cutting peak native RSS in half with zero artificial item caps.
         val visionCompletedUris = HashSet<String>(pendingVision.size)
         if (pendingVision.isNotEmpty()) {
+            data class PrefetchedVision(val item: MediaItem, val bitmap: Bitmap?, val decodeError: Throwable?)
+            val dbWriteBuffer = ArrayList<Pair<String, FloatArray>>(VISION_DB_BATCH_SIZE)
+            fun flushVisionDbBuffer() {
+                if (dbWriteBuffer.isNotEmpty()) {
+                    clipStore.saveEmbeddingsBatch(dbWriteBuffer.toList(), profile.visionModelId)
+                    dbWriteBuffer.clear()
+                }
+            }
+
             var visitedVision = 0
             try {
-                for (item in pendingVision) {
-                    checkPauseAndHeadroom(item.name)
-                    val errorEventsBefore = errorEvents
-                    val result = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                        runCatching { ClipOnnxEngine.encodeImageUri(appCtx, Uri.parse(item.uri), profile) }
-                    }
-                    val err = result.exceptionOrNull()
-                    if (err != null) {
-                        if (err is CancellationException) throw err
-                        val reason = err.localizedMessage ?: err.javaClass.simpleName
-                        if (firstError == null) firstError = "Visual encoder: $reason"
-                        Log.e(TAG, "Visual embed failed for ${item.name}", err)
-                        if (err is OutOfMemoryError) {
-                            ClipOnnxEngine.closeVisionSession()
-                            clipStore.recordFailure(item.uri, profile.visionModelId, "Out of memory decoding ${item.name}")
-                            visionCompletedUris.add(item.uri)
-                        } else if (isFatalEngineError(err)) {
-                            fatalFailure = err
-                            break
-                        } else {
-                            clipStore.recordFailure(item.uri, profile.visionModelId, reason)
-                            visionCompletedUris.add(item.uri)
+                coroutineScope {
+                    // Bounded prefetch of tiny targetSize x targetSize bitmaps (~0.2-0.6 MB each, <2.5 MB total)
+                    // overlaps disk/EXIF decode with ONNX inference while guaranteeing zero leaks on cancel.
+                    val prefetchChannel = Channel<PrefetchedVision>(
+                        capacity = VISION_PREFETCH_CAPACITY,
+                        onUndeliveredElement = { undelivered ->
+                            undelivered.bitmap?.let { if (!it.isRecycled) it.recycle() }
                         }
-                    } else {
-                        val vec = result.getOrNull()
-                        if (vec != null) {
-                            clipStore.saveEmbedding(item.uri, vec, profile.visionModelId)
-                        } else {
-                            val reason = "Visual encoder: failed to decode ${item.name}"
-                            if (firstError == null) firstError = reason
-                            clipStore.recordFailure(item.uri, profile.visionModelId, reason)
+                    )
+                    val producer = launch(Dispatchers.IO) {
+                        try {
+                            for (item in pendingVision) {
+                                currentCoroutineContext().ensureActive()
+                                val decoded = runCatching {
+                                    UiResponsivenessCoordinator.withBackgroundPriority {
+                                        ClipOnnxEngine.decodePreparedBitmap(
+                                            context = appCtx,
+                                            uri = Uri.parse(item.uri),
+                                            targetSize = profile.imageSize,
+                                            centerCrop = profile.centerCropImage
+                                        )
+                                    }
+                                }
+                                prefetchChannel.send(
+                                    PrefetchedVision(
+                                        item = item,
+                                        bitmap = decoded.getOrNull(),
+                                        decodeError = decoded.exceptionOrNull()
+                                    )
+                                )
+                            }
+                        } finally {
+                            prefetchChannel.close()
                         }
-                        visionCompletedUris.add(item.uri)
                     }
-                    if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
-                    val hasKbDone = !hasKnowledge || (!rescanAll && (item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes))
-                    if (hasKbDone) {
-                        processed = (processed + 1).coerceAtMost(total)
-                    }
-                    visitedVision++
-                    yield()
-                    if (visitedVision <= 5 || visitedVision % 4 == 0 || visitedVision == pendingVision.size) {
-                        runnerContext.updateState(
-                            task = TASK_SEMANTIC,
-                            running = true,
-                            paused = runnerContext.isPaused(TASK_SEMANTIC),
-                            processed = processed,
-                            total = total,
-                            currentItemName = item.name,
-                            error = firstError
-                        )
-                        runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
+
+                    val microBatch = ArrayList<PrefetchedVision>(VISION_INFERENCE_BATCH_SIZE)
+                    try {
+                        while (true) {
+                            val first = prefetchChannel.receiveCatching().getOrNull() ?: break
+                            microBatch.clear()
+                            microBatch.add(first)
+                            // Drain any already-decoded items up to micro-batch size without blocking.
+                            while (microBatch.size < VISION_INFERENCE_BATCH_SIZE) {
+                                val next = prefetchChannel.tryReceive().getOrNull() ?: break
+                                microBatch.add(next)
+                            }
+
+                            checkPauseAndHeadroom(microBatch[0].item.name, checkSystemHeadroom = visitedVision % 8 == 0)
+
+                            val validEntries = ArrayList<PrefetchedVision>(microBatch.size)
+                            for (entry in microBatch) {
+                                val dErr = entry.decodeError
+                                if (dErr != null) {
+                                    if (dErr is CancellationException) throw dErr
+                                    val reason = dErr.localizedMessage ?: dErr.javaClass.simpleName
+                                    if (firstError == null) firstError = "Visual encoder: $reason"
+                                    clipStore.recordFailure(entry.item.uri, profile.visionModelId, reason)
+                                    visionCompletedUris.add(entry.item.uri)
+                                } else if (entry.bitmap == null) {
+                                    val reason = "Visual encoder: failed to decode ${entry.item.name}"
+                                    if (firstError == null) firstError = reason
+                                    clipStore.recordFailure(entry.item.uri, profile.visionModelId, reason)
+                                    visionCompletedUris.add(entry.item.uri)
+                                } else {
+                                    validEntries.add(entry)
+                                }
+                            }
+
+                            if (validEntries.isNotEmpty()) {
+                                val errorEventsBefore = errorEvents
+                                val bitmaps = validEntries.map { it.bitmap!! }
+                                val inferResult = try {
+                                    UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                                        UiResponsivenessCoordinator.withBackgroundPriority {
+                                            runCatching {
+                                                if (bitmaps.size == 1) {
+                                                    listOf(ClipOnnxEngine.encodeImageBitmap(appCtx, bitmaps[0], profile))
+                                                } else {
+                                                    ClipOnnxEngine.encodePreparedBitmapsBatch(appCtx, bitmaps, profile)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    for (bmp in bitmaps) {
+                                        if (!bmp.isRecycled) bmp.recycle()
+                                    }
+                                }
+
+                                val err = inferResult.exceptionOrNull()
+                                if (err != null) {
+                                    if (err is CancellationException) throw err
+                                    val reason = err.localizedMessage ?: err.javaClass.simpleName
+                                    if (firstError == null) firstError = "Visual encoder: $reason"
+                                    Log.e(TAG, "Visual embed failed for batch starting at ${validEntries[0].item.name}", err)
+                                    if (err is OutOfMemoryError) {
+                                        ClipOnnxEngine.closeVisionSession()
+                                        for (entry in validEntries) {
+                                            clipStore.recordFailure(entry.item.uri, profile.visionModelId, "Out of memory decoding ${entry.item.name}")
+                                            visionCompletedUris.add(entry.item.uri)
+                                        }
+                                    } else if (isFatalEngineError(err)) {
+                                        fatalFailure = err
+                                        break
+                                    } else {
+                                        for (entry in validEntries) {
+                                            clipStore.recordFailure(entry.item.uri, profile.visionModelId, reason)
+                                            visionCompletedUris.add(entry.item.uri)
+                                        }
+                                    }
+                                } else {
+                                    val vecs = inferResult.getOrNull().orEmpty()
+                                    for (i in validEntries.indices) {
+                                        val entry = validEntries[i]
+                                        val vec = vecs.getOrNull(i)
+                                        if (vec != null) {
+                                            dbWriteBuffer.add(entry.item.uri to vec)
+                                        } else {
+                                            val reason = "Visual encoder: failed to encode ${entry.item.name}"
+                                            if (firstError == null) firstError = reason
+                                            clipStore.recordFailure(entry.item.uri, profile.visionModelId, reason)
+                                        }
+                                        visionCompletedUris.add(entry.item.uri)
+                                    }
+                                }
+                                if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
+                            }
+
+                            if (dbWriteBuffer.size >= VISION_DB_BATCH_SIZE) {
+                                flushVisionDbBuffer()
+                            }
+
+                            for (entry in microBatch) {
+                                val hasKbDone = !hasKnowledge || (!rescanAll && (entry.item.uri in existingHashes || entry.item.uri in existingFailedKnowledgeHashes))
+                                if (hasKbDone) {
+                                    processed = (processed + 1).coerceAtMost(total)
+                                }
+                                visitedVision++
+                            }
+                            val lastItemName = microBatch.last().item.name
+                            yield()
+                            if (visitedVision <= 5 || visitedVision % 4 == 0 || visitedVision >= pendingVision.size) {
+                                runnerContext.updateState(
+                                    task = TASK_SEMANTIC,
+                                    running = true,
+                                    paused = runnerContext.isPaused(TASK_SEMANTIC),
+                                    processed = processed,
+                                    total = total,
+                                    currentItemName = lastItemName,
+                                    error = firstError
+                                )
+                                runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
+                            }
+                        }
+                    } finally {
+                        producer.cancel()
+                        while (true) {
+                            val leftover = prefetchChannel.tryReceive().getOrNull() ?: break
+                            leftover.bitmap?.let { if (!it.isRecycled) it.recycle() }
+                        }
                     }
                 }
             } finally {
+                runCatching { flushVisionDbBuffer() }
                 // Immediately free vision ONNX native memory before Phase 2
                 ClipOnnxEngine.closeVisionSession()
             }
         }
 
-        // Phase 2: Knowledge text embedding (metadata loaded only if needed, then GC-eligible after phase)
+        // Phase 2: Knowledge text embedding with bulk metadata load, cross-document chunk batching,
+        // and batched SQLite/FTS5 commits (zero N+1 queries and zero artificial item caps).
         if (hasKnowledge && fatalFailure == null) {
             val metadata = snapshotAuxiliaryMetadata(appCtx, allMedia)
             PlaceLocationResolver.hydrateFromDisk(appCtx)
             val cachedLocationsForKnowledge = runCatching {
                 PhotoMapLocationCache.getInstance(appCtx).loadAll()
             }.getOrDefault(emptyMap())
+            val allOcrTexts = TesseractOcr.readAllCachedTexts(appCtx)
+            val allNotes = runCatching { MediaNoteStore.getInstance(appCtx).getAllNotes() }.getOrDefault(emptyMap())
+
+            val pendingDocBatch = ArrayList<Pair<MediaItem, MediaKnowledgeDocument>>(KNOWLEDGE_DOC_BATCH_SIZE)
+            var pendingChunkCount = 0
+
+            suspend fun flushKnowledgeDocBatch() {
+                if (pendingDocBatch.isEmpty()) return
+                val batchSnapshot = pendingDocBatch.toList()
+                pendingDocBatch.clear()
+                pendingChunkCount = 0
+
+                val flatChunks = ArrayList<String>(batchSnapshot.sumOf { it.second.chunks.size })
+                for ((_, doc) in batchSnapshot) {
+                    flatChunks.addAll(doc.chunks)
+                }
+
+                val errorEventsBefore = errorEvents
+                var knowledgeErrReason: String? = null
+                val batchResult = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
+                    UiResponsivenessCoordinator.withBackgroundPriority {
+                        runCatching {
+                            MediaKnowledgeEmbedder.embedBatch(
+                                context = appCtx,
+                                texts = flatChunks,
+                                profile = profile,
+                                batchSize = KNOWLEDGE_CHUNK_BATCH_SIZE
+                            )
+                        }
+                    }
+                }
+                val err = batchResult.exceptionOrNull()
+                if (err != null) {
+                    if (err is CancellationException) throw err
+                    knowledgeErrReason = err.localizedMessage ?: err.javaClass.simpleName
+                    if (firstError == null) firstError = "Knowledge embedder: $knowledgeErrReason"
+                    Log.e(TAG, "Knowledge batch embed failed (${batchSnapshot.size} docs)", err)
+                    if (err is OutOfMemoryError) {
+                        MediaKnowledgeEmbedder.close()
+                    } else if (isFatalEngineError(err)) {
+                        fatalFailure = err
+                        return
+                    }
+                    for ((item, doc) in batchSnapshot) {
+                        knowledgeStore.recordFailure(
+                            mediaUri = item.uri,
+                            modelId = profile.knowledgeModelId,
+                            contentHash = doc.contentHash,
+                            reason = knowledgeErrReason ?: "Knowledge embed failed"
+                        )
+                    }
+                } else {
+                    val flatVecs = batchResult.getOrNull().orEmpty()
+                    val readyToSave = ArrayList<Triple<MediaKnowledgeDocument, List<FloatArray>, String>>(batchSnapshot.size)
+                    var cursor = 0
+                    for ((item, doc) in batchSnapshot) {
+                        val count = doc.chunks.size
+                        val slice = if (cursor + count <= flatVecs.size) {
+                            flatVecs.subList(cursor, cursor + count).filterNotNull()
+                        } else {
+                            emptyList()
+                        }
+                        cursor += count
+                        if (slice.size != count) {
+                            knowledgeStore.recordFailure(
+                                mediaUri = item.uri,
+                                modelId = profile.knowledgeModelId,
+                                contentHash = doc.contentHash,
+                                reason = "Incomplete chunk embeddings"
+                            )
+                        } else {
+                            readyToSave.add(Triple(doc, slice, ""))
+                        }
+                    }
+                    if (readyToSave.isNotEmpty()) {
+                        knowledgeStore.saveDocumentsBatch(readyToSave, modelId = profile.knowledgeModelId)
+                    }
+                }
+                if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
+            }
+
             var visitedKnowledge = 0
             try {
                 for (item in allMedia) {
-                    checkPauseAndHeadroom(item.name)
-                    val errorEventsBefore = errorEvents
+                    checkPauseAndHeadroom(item.name, checkSystemHeadroom = visitedKnowledge % 16 == 0)
                     val wasAlreadyCounted = !rescanAll &&
                         (item.uri in existingHashes || item.uri in existingFailedKnowledgeHashes) &&
                         (item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris)
 
-                    val ocrText = runCatching { TesseractOcr.readCachedResult(appCtx, Uri.parse(item.uri)) }.getOrNull()
+                    val ocrText = allOcrTexts[item.uri]
                     val people = buildList {
                         addAll(metadata.namedPeopleByUri[item.uri].orEmpty())
                         addAll(metadata.customPeopleMap[item.uri].orEmpty())
@@ -365,56 +572,26 @@ internal class SemanticIndexingRunner(
                         ocrText = ocrText,
                         aiAnalysis = metadata.aiAnalyses[item.uri],
                         exif = metadata.exifMap[item.uri],
-                        userNote = MediaNoteStore.getInstance(appCtx).getNote(item.uri),
+                        userNote = allNotes[item.uri].orEmpty(),
                         chunkWordLimit = profile.chunkWordLimit,
                         chunkWordOverlap = profile.chunkWordOverlap
                     )
                     if (rescanAll || (existingHashes[item.uri] != doc.contentHash && existingFailedKnowledgeHashes[item.uri] != doc.contentHash)) {
-                        var knowledgeErrReason: String? = null
-                        val batchResult = UiResponsivenessCoordinator.heavyMlSemaphore.withPermit {
-                            runCatching { MediaKnowledgeEmbedder.embedBatch(appCtx, doc.chunks, profile, batchSize = 8) }
-                        }
-                        val err = batchResult.exceptionOrNull()
-                        val chunkVecs = if (err != null) {
-                            if (err is CancellationException) throw err
-                            knowledgeErrReason = err.localizedMessage ?: err.javaClass.simpleName
-                            if (firstError == null) firstError = "Knowledge embedder: $knowledgeErrReason"
-                            Log.e(TAG, "Knowledge embed failed for ${item.name}", err)
-                            if (err is OutOfMemoryError) {
-                                MediaKnowledgeEmbedder.close()
-                            } else if (isFatalEngineError(err)) {
-                                fatalFailure = err
-                            }
-                            emptyList()
-                        } else {
-                            batchResult.getOrNull().orEmpty().filterNotNull()
-                        }
-                        if (fatalFailure != null) break
-                        if (chunkVecs.size != doc.chunks.size) {
-                            knowledgeStore.recordFailure(
-                                mediaUri = item.uri,
-                                modelId = profile.knowledgeModelId,
-                                contentHash = doc.contentHash,
-                                reason = knowledgeErrReason ?: "Incomplete chunk embeddings"
-                            )
-                        } else {
-                            knowledgeStore.saveDocumentWithEmbeddings(
-                                doc = doc,
-                                chunkEmbeddings = chunkVecs,
-                                modelId = profile.knowledgeModelId
-                            )
-                            // Knowledge Graph is strictly LLM-driven; skip hardcoded EXIF/tag graph injection.
+                        pendingDocBatch.add(item to doc)
+                        pendingChunkCount += doc.chunks.size
+                        if (pendingChunkCount >= KNOWLEDGE_CHUNK_BATCH_SIZE || pendingDocBatch.size >= KNOWLEDGE_DOC_BATCH_SIZE) {
+                            flushKnowledgeDocBatch()
+                            if (fatalFailure != null) break
                         }
                     }
 
-                    if (errorEvents == errorEventsBefore) consecutiveStateErrors = 0
                     val clipDone = item.isVideo || item.uri in alreadyClip || item.uri in alreadyFailedClip || item.uri in visionCompletedUris
                     if (clipDone && !wasAlreadyCounted) {
                         processed = (processed + 1).coerceAtMost(total)
                     }
                     visitedKnowledge++
-                    yield()
-                    if (visitedKnowledge <= 5 || visitedKnowledge % 4 == 0 || visitedKnowledge == total) {
+                    if (visitedKnowledge % 8 == 0) yield()
+                    if (visitedKnowledge <= 5 || visitedKnowledge % 8 == 0 || visitedKnowledge == total) {
                         runnerContext.updateState(
                             task = TASK_SEMANTIC,
                             running = true,
@@ -426,6 +603,9 @@ internal class SemanticIndexingRunner(
                         )
                         runnerContext.postProgress(TASK_SEMANTIC, "Semantic", "$processed / $total", processed, total)
                     }
+                }
+                if (fatalFailure == null && pendingDocBatch.isNotEmpty()) {
+                    flushKnowledgeDocBatch()
                 }
             } finally {
                 MediaKnowledgeEmbedder.close()
@@ -533,5 +713,10 @@ internal class SemanticIndexingRunner(
 
     companion object {
         private const val TAG = "SemanticIndexingRunner"
+        private const val VISION_PREFETCH_CAPACITY = 4
+        private const val VISION_INFERENCE_BATCH_SIZE = 4
+        private const val VISION_DB_BATCH_SIZE = 16
+        private const val KNOWLEDGE_DOC_BATCH_SIZE = 16
+        private const val KNOWLEDGE_CHUNK_BATCH_SIZE = 24
     }
 }

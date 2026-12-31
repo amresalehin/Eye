@@ -1,8 +1,10 @@
 package com.amresalehin.emre.people.engine
 
 import java.security.SecureRandom
+import java.util.PriorityQueue
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 /**
@@ -70,6 +72,7 @@ object FaceClustering {
         val mediaUris: HashSet<String> = HashSet(),
         val captureTimesMillis: MutableList<Long> = ArrayList(),
         val locations: MutableList<Pair<Double, Double>> = ArrayList(),
+        val locationKeys: HashSet<Long> = HashSet(),
         val faceIds: MutableList<String> = ArrayList(),
         val priorPersonVotes: MutableMap<String, Int> = HashMap(),
         val rejectedTargets: HashSet<String> = HashSet()
@@ -297,14 +300,21 @@ object FaceClustering {
         var bestDist = Double.POSITIVE_INFINITY
         var secondBestDist = Double.POSITIVE_INFINITY
 
-        for (wc in workingList) {
+        val hasRejected = face.rejectedClusterIds.isNotEmpty()
+        val checkStillMedia = !face.isVideo && !face.mediaUri.isNullOrBlank()
+        val faceMediaUri = face.mediaUri
+        for (i in 0 until workingList.size) {
+            val wc = workingList[i]
             if (wc.centroid.size != norm.size) continue
-            if (face.rejectedClusterIds.isNotEmpty() && wc.clusterId in face.rejectedClusterIds) continue
-            if (!face.isVideo && !face.mediaUri.isNullOrBlank() && face.mediaUri in wc.mediaUris) continue
+            if (hasRejected && wc.clusterId in face.rejectedClusterIds) continue
+            if (checkStillMedia && faceMediaUri in wc.mediaUris) continue
 
             val distCentroid = cosineDistance(norm, wc.centroid)
-            val distRep = cosineDistance(norm, wc.representative)
-            val visualDist = min(distCentroid, distRep)
+            val visualDist = if (wc.count <= 1 || wc.representative === wc.centroid) {
+                distCentroid
+            } else {
+                min(distCentroid, cosineDistance(norm, wc.representative))
+            }
 
             val candidateDist = if (obsCtx != null && visualDist <= visualCeiling) {
                 val candCtx = CandidateClusterContext(
@@ -340,23 +350,27 @@ object FaceClustering {
             bestDist > (effectiveThresh * 0.80)
 
         return if (bestCluster != null && isMatch && !isAmbiguous) {
-            addScaled(bestCluster.centroidSum, norm, 1.0)
+            if (bestCluster.representative === bestCluster.centroid) {
+                bestCluster.representative = bestCluster.centroid.copyOf()
+            }
+            addInPlace(bestCluster.centroidSum, norm)
             bestCluster.count++
-            bestCluster.centroid = normalize(bestCluster.centroidSum.copyOf())
+            normalizeInto(bestCluster.centroidSum, bestCluster.centroid)
             if (quality > bestCluster.maxQuality) {
-                bestCluster.representative = norm.copyOf()
+                bestCluster.representative = norm
                 bestCluster.maxQuality = quality
             }
             addFaceMetadata(bestCluster, face)
             bestCluster.faceIds.add(face.faceId)
             bestCluster
         } else {
+            val centroidCopy = norm.copyOf()
             val newCluster = WorkingCluster(
                 clusterId = newClusterId(),
                 lockedPersonId = face.lockedPersonId,
-                centroidSum = norm.copyOf(),
-                centroid = norm.copyOf(),
-                representative = norm.copyOf(),
+                centroidSum = norm,
+                centroid = centroidCopy,
+                representative = centroidCopy,
                 maxQuality = quality,
                 count = 1
             )
@@ -367,49 +381,117 @@ object FaceClustering {
         }
     }
 
+    private class MergeCandidate(
+        val a: Int,
+        val b: Int,
+        val dist: Double,
+        val verA: Int,
+        val verB: Int
+    ) : Comparable<MergeCandidate> {
+        override fun compareTo(other: MergeCandidate): Int = dist.compareTo(other.dist)
+    }
+
     private fun mergeCompatibleUnlockedClusters(
         groups: MutableList<WorkingCluster>,
         mergeThreshold: Double
     ) {
-        while (true) {
-            var bestA = -1
-            var bestB = -1
-            var bestDist = Double.POSITIVE_INFINITY
-            for (a in 0 until groups.size) {
-                val ga = groups[a]
-                if (ga.lockedPersonId != null) continue
-                for (b in a + 1 until groups.size) {
-                    val gb = groups[b]
-                    if (gb.lockedPersonId != null) continue
-                    if (ga.centroid.size != gb.centroid.size) continue
-                    if (ga.clusterId in gb.rejectedTargets || gb.clusterId in ga.rejectedTargets) continue
-                    if (hasOverlappingStillMedia(ga.mediaUris, gb.mediaUris)) continue
-                    val d = cosineDistance(ga.centroid, gb.centroid)
-                    if (d < bestDist) {
-                        bestDist = d
-                        bestA = a
-                        bestB = b
-                    }
-                }
+        val n = groups.size
+        if (n < 2) return
+        val unlockedIndices = IntArray(n)
+        var unlockedCount = 0
+        for (i in 0 until n) {
+            if (groups[i].lockedPersonId == null) {
+                unlockedIndices[unlockedCount++] = i
             }
-            if (bestA < 0 || bestDist >= mergeThreshold) break
-            val absorbed = groups.removeAt(bestB)
-            val kept = groups[bestA]
-            addScaled(kept.centroidSum, absorbed.centroidSum, 1.0)
+        }
+        if (unlockedCount < 2) return
+
+        val alive = BooleanArray(n) { true }
+        val versions = IntArray(n)
+        val heap = PriorityQueue<MergeCandidate>(min(unlockedCount * 4, 4096).coerceAtLeast(16))
+
+        // Single initial pairwise scan: check fast float dot-product distance BEFORE hash-set checks.
+        for (ui in 0 until unlockedCount) {
+            val a = unlockedIndices[ui]
+            val ga = groups[a]
+            val ca = ga.centroid
+            val dim = ca.size
+            for (uj in ui + 1 until unlockedCount) {
+                val b = unlockedIndices[uj]
+                val gb = groups[b]
+                if (gb.centroid.size != dim) continue
+                val d = cosineDistance(ca, gb.centroid)
+                if (d >= mergeThreshold) continue
+                if (ga.clusterId in gb.rejectedTargets || gb.clusterId in ga.rejectedTargets) continue
+                if (hasOverlappingStillMedia(ga.mediaUris, gb.mediaUris)) continue
+                heap.add(MergeCandidate(a, b, d, 0, 0))
+            }
+        }
+
+        while (heap.isNotEmpty()) {
+            val cand = heap.poll() ?: break
+            val a = cand.a
+            val b = cand.b
+            if (!alive[a] || !alive[b]) continue
+            if (versions[a] != cand.verA || versions[b] != cand.verB) continue
+            val kept = groups[a]
+            val absorbed = groups[b]
+            if (kept.clusterId in absorbed.rejectedTargets || absorbed.clusterId in kept.rejectedTargets) continue
+            if (hasOverlappingStillMedia(kept.mediaUris, absorbed.mediaUris)) continue
+
+            alive[b] = false
+            versions[a]++
+            if (kept.representative === kept.centroid) {
+                kept.representative = kept.centroid.copyOf()
+            }
+            addInPlace(kept.centroidSum, absorbed.centroidSum)
             kept.count += absorbed.count
-            kept.centroid = normalize(kept.centroidSum.copyOf())
+            normalizeInto(kept.centroidSum, kept.centroid)
             if (absorbed.maxQuality > kept.maxQuality) {
-                kept.representative = absorbed.representative.copyOf()
+                kept.representative = absorbed.representative
                 kept.maxQuality = absorbed.maxQuality
             }
             kept.mediaUris.addAll(absorbed.mediaUris)
             kept.captureTimesMillis.addAll(absorbed.captureTimesMillis)
-            kept.locations.addAll(absorbed.locations)
+            for (loc in absorbed.locations) {
+                val key = quantizeLocationKey(loc.first, loc.second)
+                if (kept.locationKeys.add(key)) {
+                    kept.locations.add(loc)
+                }
+            }
             kept.faceIds.addAll(absorbed.faceIds)
             kept.rejectedTargets.addAll(absorbed.rejectedTargets)
             for ((pid, votes) in absorbed.priorPersonVotes) {
                 kept.priorPersonVotes[pid] = (kept.priorPersonVotes[pid] ?: 0) + votes
             }
+
+            // Recompute distances ONLY between the merged cluster `a` and remaining active unlocked clusters: O(K).
+            val ca = kept.centroid
+            val dim = ca.size
+            val verA = versions[a]
+            for (ui in 0 until unlockedCount) {
+                val other = unlockedIndices[ui]
+                if (other == a || !alive[other]) continue
+                val go = groups[other]
+                if (go.centroid.size != dim) continue
+                val d = cosineDistance(ca, go.centroid)
+                if (d >= mergeThreshold) continue
+                if (kept.clusterId in go.rejectedTargets || go.clusterId in kept.rejectedTargets) continue
+                if (hasOverlappingStillMedia(kept.mediaUris, go.mediaUris)) continue
+                heap.add(MergeCandidate(a, other, d, verA, versions[other]))
+            }
+        }
+
+        // Compact surviving clusters in place.
+        var writeIdx = 0
+        for (i in 0 until n) {
+            if (alive[i]) {
+                if (writeIdx != i) groups[writeIdx] = groups[i]
+                writeIdx++
+            }
+        }
+        while (groups.size > writeIdx) {
+            groups.removeAt(groups.size - 1)
         }
     }
 
@@ -445,7 +527,10 @@ object FaceClustering {
         val lat = face.latitude
         val lon = face.longitude
         if (lat != null && lon != null && RecognitionContextScorer.isValidCoordinate(lat, lon)) {
-            wc.locations.add(lat to lon)
+            val key = quantizeLocationKey(lat, lon)
+            if (wc.locationKeys.add(key)) {
+                wc.locations.add(lat to lon)
+            }
         }
         if (!face.priorPersonId.isNullOrBlank()) {
             wc.priorPersonVotes[face.priorPersonId] = (wc.priorPersonVotes[face.priorPersonId] ?: 0) + 1
@@ -458,11 +543,54 @@ object FaceClustering {
     private fun normalizedQuality(face: FaceNode): Float =
         if (face.quality.isFinite()) face.quality.coerceIn(0.05f, 1.0f) else if (face.bad) 0.35f else 0.85f
 
+    private fun quantizeLocationKey(lat: Double, lon: Double): Long {
+        // ~110 m grid resolution (0.001 deg) avoids storing hundreds of identical GPS coords per person.
+        val qLat = (lat * 1000.0).roundToLong()
+        val qLon = (lon * 1000.0).roundToLong()
+        return (qLat shl 32) xor (qLon and 0xffffffffL)
+    }
+
     fun cosineDistance(a: FloatArray, b: FloatArray): Double {
         val len = min(a.size, b.size)
-        var dot = 0.0
-        for (i in 0 until len) dot += a[i].toDouble() * b[i].toDouble()
+        var s0 = 0f
+        var s1 = 0f
+        var s2 = 0f
+        var s3 = 0f
+        var i = 0
+        val limit = len - 3
+        while (i < limit) {
+            s0 += a[i] * b[i]
+            s1 += a[i + 1] * b[i + 1]
+            s2 += a[i + 2] * b[i + 2]
+            s3 += a[i + 3] * b[i + 3]
+            i += 4
+        }
+        var dot = (s0 + s1 + s2 + s3).toDouble()
+        while (i < len) {
+            dot += a[i].toDouble() * b[i].toDouble()
+            i++
+        }
         return max(0.0, 1.0 - dot)
+    }
+
+    private fun addInPlace(target: FloatArray, vec: FloatArray) {
+        val len = min(target.size, vec.size)
+        for (i in 0 until len) target[i] += vec[i]
+    }
+
+    private fun normalizeInto(src: FloatArray, dst: FloatArray) {
+        var normSq = 0.0
+        for (i in src.indices) {
+            val v = src[i].toDouble()
+            normSq += v * v
+        }
+        val norm = sqrt(normSq).toFloat()
+        if (norm <= 1e-12f) {
+            System.arraycopy(src, 0, dst, 0, min(src.size, dst.size))
+            return
+        }
+        val inv = 1f / norm
+        for (i in dst.indices) dst[i] = src[i] * inv
     }
 
     private fun addScaled(target: FloatArray, vec: FloatArray, scale: Double) {

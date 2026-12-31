@@ -236,6 +236,7 @@ internal fun TelegramFloatingTopBar(
     explorerTabCount: Int? = null,
     onOpenExplorerTabs: (() -> Unit)? = null,
     accountCount: Int = 1,
+    activeAccountProfile: TelegramAccountProfile? = null,
     onOpenAccountSwitcher: (() -> Unit)? = null,
     pasteCount: Int = 0,
     pasteDescription: String = "Paste",
@@ -445,15 +446,14 @@ internal fun TelegramFloatingTopBar(
                                 .height(34.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp),
+                                modifier = Modifier.padding(start = 5.dp, end = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AccountCircle,
-                                    contentDescription = "Switch account",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface
+                                TelegramAccountAvatar(
+                                    photoPath = activeAccountProfile?.profilePhotoPath,
+                                    label = activeAccountProfile?.label ?: "",
+                                    size = 24.dp
                                 )
                                 Text(
                                     text = accountCount.toString(),
@@ -465,10 +465,10 @@ internal fun TelegramFloatingTopBar(
                         }
                     } else {
                         IconButton(onClick = onOpenAccountSwitcher) {
-                            Icon(
-                                imageVector = Icons.Outlined.AccountCircle,
-                                contentDescription = "Accounts",
-                                tint = MaterialTheme.colorScheme.onSurface
+                            TelegramAccountAvatar(
+                                photoPath = activeAccountProfile?.profilePhotoPath,
+                                label = activeAccountProfile?.label ?: "",
+                                size = 26.dp
                             )
                         }
                     }
@@ -615,7 +615,8 @@ internal fun TelegramFloatingNavigationBar(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                         }
                     }
@@ -1004,8 +1005,74 @@ internal fun TelegramDriveGridCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
             )
+        }
+    }
+}
+
+
+@Composable
+internal fun TelegramAccountAvatar(
+    photoPath: String?,
+    label: String,
+    size: androidx.compose.ui.unit.Dp,
+    fallbackIcon: ImageVector = Icons.Outlined.AccountCircle,
+    inverted: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val resolvedFile = remember(photoPath) {
+        photoPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+    }
+    val bgColor = if (inverted) {
+        MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.16f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val fgColor = if (inverted) {
+        MaterialTheme.colorScheme.inverseOnSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        if (resolvedFile != null) {
+            AsyncImage(
+                model = remember(resolvedFile.absolutePath) {
+                    ImageRequest.Builder(context)
+                        .data(resolvedFile)
+                        .crossfade(false)
+                        .build()
+                },
+                contentDescription = label.ifBlank { null },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val initial = label.trim().firstOrNull()?.uppercaseChar()
+            if (initial != null && initial.isLetterOrDigit()) {
+                Text(
+                    text = initial.toString(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fgColor,
+                    maxLines = 1
+                )
+            } else {
+                Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = null,
+                    tint = fgColor,
+                    modifier = Modifier.size(size * 0.62f)
+                )
+            }
         }
     }
 }

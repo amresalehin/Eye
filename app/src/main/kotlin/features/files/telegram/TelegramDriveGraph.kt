@@ -248,7 +248,8 @@ class TelegramDriveGraph private constructor(
             displayName: String,
             username: String?,
             phoneNumber: String?,
-            isAuthorized: Boolean
+            isAuthorized: Boolean,
+            profilePhotoPath: String? = null
         ) {
             ensureRegistryLoaded(context)
             val appCtx = context.applicationContext
@@ -270,6 +271,7 @@ class TelegramDriveGraph private constructor(
                                 displayName = displayName.ifBlank { item.displayName },
                                 username = username ?: item.username,
                                 phoneNumber = phoneNumber ?: item.phoneNumber,
+                                profilePhotoPath = profilePhotoPath?.takeIf { it.isNotBlank() } ?: item.profilePhotoPath,
                                 isAuthorized = true
                             )
                             else -> item
@@ -289,6 +291,7 @@ class TelegramDriveGraph private constructor(
                             displayName = displayName.ifBlank { item.displayName },
                             username = username ?: item.username,
                             phoneNumber = phoneNumber ?: item.phoneNumber,
+                            profilePhotoPath = profilePhotoPath?.takeIf { it.isNotBlank() } ?: item.profilePhotoPath,
                             isAuthorized = isAuthorized
                         )
                     } else {
@@ -384,6 +387,7 @@ class TelegramDriveGraph private constructor(
                         put("displayName", acc.displayName)
                         if (!acc.username.isNullOrBlank()) put("username", acc.username)
                         if (!acc.phoneNumber.isNullOrBlank()) put("phoneNumber", acc.phoneNumber)
+                        if (!acc.profilePhotoPath.isNullOrBlank()) put("profilePhotoPath", acc.profilePhotoPath)
                         put("isAuthorized", acc.isAuthorized)
                         put("addedAt", acc.addedAt)
                     }
@@ -407,6 +411,7 @@ class TelegramDriveGraph private constructor(
                                 displayName = obj.optString("displayName", ""),
                                 username = obj.optString("username", "").takeIf { it.isNotBlank() },
                                 phoneNumber = obj.optString("phoneNumber", "").takeIf { it.isNotBlank() },
+                                profilePhotoPath = obj.optString("profilePhotoPath", "").takeIf { it.isNotBlank() },
                                 isAuthorized = obj.optBoolean("isAuthorized", false),
                                 addedAt = obj.optLong("addedAt", System.currentTimeMillis())
                             )

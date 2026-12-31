@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import kotlinx.coroutines.launch
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -93,6 +97,7 @@ internal fun TelegramDriveHomeDashboard(
     onOpenCategory: (TelegramFileFilter) -> Unit,
     onBackupPhone: () -> Unit,
     onOpenFreeUpSpace: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val totalFiles = homeSummary.totalFiles
@@ -112,8 +117,11 @@ internal fun TelegramDriveHomeDashboard(
         }
     }
 
-    val listState = rememberLazyListState()
     val flingBehavior = rememberGalleryFlingBehavior()
+    val coroutineScope = rememberCoroutineScope()
+    val showBackToTop by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 1 }
+    }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -173,7 +181,7 @@ internal fun TelegramDriveHomeDashboard(
                                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                             )
                             Text(
-                                text = "$totalFiles file${if (totalFiles == 1) "" else "s"} · ${TelegramDriveFileUtils.formatSize(totalBytes)} · Unlimited cloud",
+                                text = "$totalFiles file${if (totalFiles == 1) "" else "s"} · ${TelegramDriveFileUtils.formatSize(totalBytes)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -228,7 +236,7 @@ internal fun TelegramDriveHomeDashboard(
                                 maxLines = 1
                             )
                             Text(
-                                text = if (isVaultUnlocked) "Unlocked · AES-256 encrypted" else "Locked · AES-256 encrypted",
+                                text = if (isVaultUnlocked) "Unlocked" else "Locked",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
@@ -263,15 +271,44 @@ internal fun TelegramDriveHomeDashboard(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 pair.forEach { chat ->
-                                    CollectionTile(
-                                        title = chat.title,
-                                        count = chat.typeLabel,
-                                        icon = iconForChatKind(chat.kind),
-                                        iconTint = MaterialTheme.colorScheme.onSurface,
-                                        iconBg = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                                         onClick = { onOpenChat(chat) },
                                         modifier = Modifier.weight(1f)
-                                    )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            TelegramAccountAvatar(
+                                                photoPath = chat.photoPath,
+                                                label = chat.title,
+                                                size = 36.dp,
+                                                fallbackIcon = iconForChatKind(chat.kind)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = chat.title,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                )
+                                                Text(
+                                                    text = chat.typeLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 if (pair.size == 1) {
                                     Spacer(Modifier.weight(1f))
@@ -445,6 +482,11 @@ internal fun TelegramDriveHomeDashboard(
                 }
             }
         }
+        CollectionBackToTopButton(
+            visible = showBackToTop,
+            onClick = { coroutineScope.launch { listState.scrollToItem(0) } },
+            bottomPadding = 96.dp
+        )
     }
 }
 
@@ -584,24 +626,12 @@ internal fun TelegramChatFolderListView(
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (chat.isHidden) Icons.Outlined.VisibilityOff else iconForChatKind(chat.kind),
-                                        contentDescription = null,
-                                        tint = if (chat.isHidden) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
+                                TelegramAccountAvatar(
+                                    photoPath = if (chat.isHidden) null else chat.photoPath,
+                                    label = chat.title,
+                                    size = 40.dp,
+                                    fallbackIcon = if (chat.isHidden) Icons.Outlined.VisibilityOff else iconForChatKind(chat.kind)
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(
@@ -702,6 +732,15 @@ internal fun TelegramChatFolderListView(
                     thumbColor = MaterialTheme.colorScheme.primary,
                     sections = sections,
                     previewSections = sections
+                )
+                val chatScope = rememberCoroutineScope()
+                val showChatBackToTop by remember(listState) {
+                    derivedStateOf { listState.firstVisibleItemIndex > 2 }
+                }
+                CollectionBackToTopButton(
+                    visible = showChatBackToTop,
+                    onClick = { chatScope.launch { listState.scrollToItem(0) } },
+                    bottomPadding = 96.dp
                 )
             }
         }

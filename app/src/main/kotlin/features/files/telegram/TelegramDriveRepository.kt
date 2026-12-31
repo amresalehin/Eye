@@ -802,6 +802,9 @@ class TelegramDriveRepository(
                 val phone = result.phoneNumber.takeIf { it.isNotBlank() }?.let {
                     if (it.startsWith("+")) it else "+$it"
                 }
+                val photoFile = result.profilePhoto?.small
+                val existingPhotoPath = photoFile?.local?.path
+                    ?.takeIf { photoFile.local?.isDownloadingCompleted == true && it.isNotBlank() && File(it).exists() }
                 TelegramDriveGraph.updateAccountProfile(
                     context = context,
                     accountId = accountId,
@@ -809,8 +812,27 @@ class TelegramDriveRepository(
                     displayName = displayName,
                     username = username,
                     phoneNumber = phone,
-                    isAuthorized = true
+                    isAuthorized = true,
+                    profilePhotoPath = existingPhotoPath
                 )
+                if (existingPhotoPath == null && photoFile != null && photoFile.id != 0) {
+                    gateway.send(TdApi.DownloadFile(photoFile.id, 16, 0L, 0L, true)) { dlRes ->
+                        val downloadedPath = (dlRes as? TdApi.File)?.local?.path
+                            ?.takeIf { it.isNotBlank() && File(it).exists() }
+                        if (downloadedPath != null) {
+                            TelegramDriveGraph.updateAccountProfile(
+                                context = context,
+                                accountId = accountId,
+                                userId = result.id,
+                                displayName = displayName,
+                                username = username,
+                                phoneNumber = phone,
+                                isAuthorized = true,
+                                profilePhotoPath = downloadedPath
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1396,6 +1418,20 @@ class TelegramDriveRepository(
                                     }
                                     else -> TelegramChatKind.DM to "Chat"
                                 }
+                                val chatPhotoFile = chat.photo?.small
+                                val existingChatPhoto = chatPhotoFile?.local?.path
+                                    ?.takeIf { chatPhotoFile.local?.isDownloadingCompleted == true && it.isNotBlank() && File(it).exists() }
+                                if (existingChatPhoto == null && chatPhotoFile != null && chatPhotoFile.id != 0) {
+                                    gateway.send(TdApi.DownloadFile(chatPhotoFile.id, 8, 0L, 0L, true)) { dlRes ->
+                                        val dlPath = (dlRes as? TdApi.File)?.local?.path
+                                            ?.takeIf { it.isNotBlank() && File(it).exists() }
+                                        if (dlPath != null) {
+                                            _telegramChats.value = _telegramChats.value.map { c ->
+                                                if (c.chatId == chat.id) c.copy(photoPath = dlPath) else c
+                                            }
+                                        }
+                                    }
+                                }
                                 TelegramLinkableChat(
                                     chatId = chat.id,
                                     title = chat.title,
@@ -1403,7 +1439,8 @@ class TelegramDriveRepository(
                                     kind = kind,
                                     isLinked = chat.id in linkedSnapshot,
                                     isHidden = chat.id in hiddenSnapshot,
-                                    isPinned = chat.id in pinnedSnapshot
+                                    isPinned = chat.id in pinnedSnapshot,
+                                    photoPath = existingChatPhoto
                                 )
                             }
                         }.awaitAll()

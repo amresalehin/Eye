@@ -31,6 +31,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import com.amresalehin.emre.gallery.home.GroupSelectAllCheckbox
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.core.ui.EmreTextField
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -170,8 +177,14 @@ internal fun TelegramMediaTimelineView(
     onRequestThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onCancelThumbnail: (TelegramDriveItem.File) -> Unit = {},
     onOpenFile: (TelegramDriveItem.File) -> Unit,
-    onLongPressFile: (TelegramDriveItem.File) -> Unit
+    onLongPressFile: (TelegramDriveItem.File) -> Unit,
+    onToggleGroupSelection: ((List<TelegramDriveItem.File>) -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
+    mediaGridState: LazyGridState = rememberLazyGridState(),
+    staggeredState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
+    mosaicListState: LazyListState = rememberLazyListState()
 ) {
+    val coroutineScope = rememberCoroutineScope()
     val isSelectionMode = selectedIds.isNotEmpty()
     val safeColumns = gridColumns.coerceIn(1, 6)
     val effectiveStyle = when (gridStyle.trim().lowercase()) {
@@ -263,7 +276,6 @@ internal fun TelegramMediaTimelineView(
                 }
             }
         } else if (listView) {
-            val listState = rememberLazyListState()
             LazyColumn(
                 state = listState,
                 flingBehavior = rememberGalleryFlingBehavior(),
@@ -274,7 +286,15 @@ internal fun TelegramMediaTimelineView(
                 if (showGroupHeaders) {
                     groupedMedia.forEach { (groupLabel, itemsInGroup) ->
                         item(key = "lhdr_$groupLabel") {
-                            TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                            val allGroupSelected = remember(itemsInGroup, selectedIds) {
+                                itemsInGroup.isNotEmpty() && itemsInGroup.all { it.id in selectedIds }
+                            }
+                            TelegramMediaGroupHeader(
+                                label = groupLabel,
+                                count = itemsInGroup.size,
+                                allSelected = allGroupSelected,
+                                onToggleSelectGroup = onToggleGroupSelection?.let { toggle -> { toggle(itemsInGroup) } }
+                            )
                         }
                         items(itemsInGroup, key = { "ll_${it.parentChatId}_${it.id}" }) { file ->
                             TelegramMediaListRow(
@@ -326,8 +346,15 @@ internal fun TelegramMediaTimelineView(
                 previewSections = listSections,
                 thumbColor = MaterialTheme.colorScheme.primary
             )
+            val showListBackToTop by remember(listState) {
+                derivedStateOf { listState.firstVisibleItemIndex > 2 }
+            }
+            CollectionBackToTopButton(
+                visible = showListBackToTop,
+                onClick = { coroutineScope.launch { listState.scrollToItem(0) } },
+                bottomPadding = 96.dp
+            )
         } else if (effectiveStyle == "masonry") {
-            val staggeredState = rememberLazyStaggeredGridState()
             val masonryRatios = remember { listOf(0.72f, 0.90f, 1.0f, 1.35f) }
             LazyVerticalStaggeredGrid(
                 state = staggeredState,
@@ -344,7 +371,15 @@ internal fun TelegramMediaTimelineView(
                             key = "mhdr_$groupLabel",
                             span = StaggeredGridItemSpan.FullLine
                         ) {
-                            TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                            val allGroupSelected = remember(itemsInGroup, selectedIds) {
+                                itemsInGroup.isNotEmpty() && itemsInGroup.all { it.id in selectedIds }
+                            }
+                            TelegramMediaGroupHeader(
+                                label = groupLabel,
+                                count = itemsInGroup.size,
+                                allSelected = allGroupSelected,
+                                onToggleSelectGroup = onToggleGroupSelection?.let { toggle -> { toggle(itemsInGroup) } }
+                            )
                         }
                         staggeredItems(itemsInGroup, key = { "ms_${it.parentChatId}_${it.id}" }) { file ->
                             val ratio = masonryRatios[abs(file.id.hashCode()) % masonryRatios.size]
@@ -380,8 +415,15 @@ internal fun TelegramMediaTimelineView(
                     }
                 }
             }
+            val showMasonryBackToTop by remember(staggeredState) {
+                derivedStateOf { staggeredState.firstVisibleItemIndex > 2 }
+            }
+            CollectionBackToTopButton(
+                visible = showMasonryBackToTop,
+                onClick = { coroutineScope.launch { staggeredState.scrollToItem(0) } },
+                bottomPadding = 96.dp
+            )
         } else {
-            val mediaGridState = rememberLazyGridState()
             val mediaSections = remember(groupedMedia, filteredMedia, showGroupHeaders, effectiveSortKey) {
                 if (showGroupHeaders) {
                     val list = ArrayList<FastScrollSection>(groupedMedia.size)
@@ -413,7 +455,6 @@ internal fun TelegramMediaTimelineView(
                 }
             }
             if (effectiveStyle == "mosaic") {
-                val mosaicListState = rememberLazyListState()
                 val mosaicSections = remember(groupedMedia, showGroupHeaders, safeColumns) {
                     if (!showGroupHeaders) emptyList()
                     else {
@@ -438,7 +479,15 @@ internal fun TelegramMediaTimelineView(
                         if (showGroupHeaders) {
                             groupedMedia.forEach { (groupLabel, itemsInGroup) ->
                                 item(key = "qhdr_$groupLabel") {
-                                    TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                                    val allGroupSelected = remember(itemsInGroup, selectedIds) {
+                                itemsInGroup.isNotEmpty() && itemsInGroup.all { it.id in selectedIds }
+                            }
+                            TelegramMediaGroupHeader(
+                                label = groupLabel,
+                                count = itemsInGroup.size,
+                                allSelected = allGroupSelected,
+                                onToggleSelectGroup = onToggleGroupSelection?.let { toggle -> { toggle(itemsInGroup) } }
+                            )
                                 }
                                 val rows = itemsInGroup.chunked(safeColumns)
                                 items(rows.size, key = { r -> "qrow_${groupLabel}_$r" }) { r ->
@@ -512,6 +561,14 @@ internal fun TelegramMediaTimelineView(
                         previewSections = mosaicSections,
                         thumbColor = MaterialTheme.colorScheme.primary
                     )
+                    val showMosaicBackToTop by remember(mosaicListState) {
+                        derivedStateOf { mosaicListState.firstVisibleItemIndex > 2 }
+                    }
+                    CollectionBackToTopButton(
+                        visible = showMosaicBackToTop,
+                        onClick = { coroutineScope.launch { mosaicListState.scrollToItem(0) } },
+                        bottomPadding = 96.dp
+                    )
                 }
             } else {
                 LazyVerticalGrid(
@@ -529,7 +586,15 @@ internal fun TelegramMediaTimelineView(
                                 key = "hdr_$groupLabel",
                                 span = { GridItemSpan(maxLineSpan) }
                             ) {
-                                TelegramMediaGroupHeader(label = groupLabel, count = itemsInGroup.size)
+                                val allGroupSelected = remember(itemsInGroup, selectedIds) {
+                                itemsInGroup.isNotEmpty() && itemsInGroup.all { it.id in selectedIds }
+                            }
+                            TelegramMediaGroupHeader(
+                                label = groupLabel,
+                                count = itemsInGroup.size,
+                                allSelected = allGroupSelected,
+                                onToggleSelectGroup = onToggleGroupSelection?.let { toggle -> { toggle(itemsInGroup) } }
+                            )
                             }
                             items(
                                 count = itemsInGroup.size,
@@ -577,26 +642,52 @@ internal fun TelegramMediaTimelineView(
                     sections = mediaSections,
                     previewSections = mediaSections
                 )
+                val showGridBackToTop by remember(mediaGridState) {
+                    derivedStateOf { mediaGridState.firstVisibleItemIndex > 2 }
+                }
+                CollectionBackToTopButton(
+                    visible = showGridBackToTop,
+                    onClick = { coroutineScope.launch { mediaGridState.scrollToItem(0) } },
+                    bottomPadding = 96.dp
+                )
             }
         }
     }
 }
 
 @Composable
-private fun TelegramMediaGroupHeader(label: String, count: Int) {
+private fun TelegramMediaGroupHeader(
+    label: String,
+    count: Int,
+    allSelected: Boolean = false,
+    onToggleSelectGroup: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onToggleSelectGroup != null) {
+            GroupSelectAllCheckbox(
+                allSelected = allSelected,
+                contentDescription = if (allSelected) "Deselect all in $label" else "Select all in $label",
+                onClick = onToggleSelectGroup
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .weight(1f)
+                .basicMarquee(iterations = Int.MAX_VALUE)
         )
+        Spacer(Modifier.width(8.dp))
         Text(
             text = "$count",
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -1608,7 +1699,8 @@ internal fun TelegramStorageTabView(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    softWrap = false,
+                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                                 )
                                             }
                                             MonochromePill(
@@ -1892,7 +1984,8 @@ private fun PropertyRow(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
         )
     }
 }
@@ -2053,7 +2146,7 @@ internal fun TelegramVaultUnlockDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+                EmreTextField(
                     value = input,
                     onValueChange = {
                         input = it

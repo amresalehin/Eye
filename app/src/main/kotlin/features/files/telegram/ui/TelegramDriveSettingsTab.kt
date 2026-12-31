@@ -17,6 +17,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import kotlinx.coroutines.launch
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +37,15 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,8 +87,13 @@ internal fun TelegramDriveSettingsTab(
     onImportManifest: () -> Unit,
     onPickBackupFolder: () -> Unit,
     onPickDownloadFolder: () -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    listState: LazyListState = rememberLazyListState()
 ) {
+    val coroutineScope = rememberCoroutineScope()
+    val showBackToTop by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex > 1 }
+    }
     val context = LocalContext.current
     val sessionPassword by repository.sessionVault.sessionPassword.collectAsState()
     val isVaultUnlocked = sessionPassword != null
@@ -106,83 +127,85 @@ internal fun TelegramDriveSettingsTab(
         repository.fetchCloudBackups { cloudBackups = it }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // ---- Security & Vault Card (Emre Style centered borderless pills) ----
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+        // ---- Security & Vault Card (IndexingCardActionButtonGrid style) ----
         item {
-            SettingsSectionCard(title = "Vault Security") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            val vaultStatus = when {
+                !isPasswordConfigured -> "Not set"
+                isVaultUnlocked -> "Unlocked"
+                else -> "Locked"
+            }
+            SettingsSectionCard(title = "Vault Security", status = vaultStatus) {
+                val actions = buildList {
                     if (isPasswordConfigured && isVaultUnlocked) {
-                        MonochromePill(
-                            label = "Lock",
-                            selected = false,
-                            onClick = {
-                                repository.sessionVault.lock()
-                                onMessage("Vault locked")
-                            }
+                        add(
+                            TelegramSettingsAction(
+                                label = "Lock",
+                                leadingIcon = Icons.Outlined.Lock,
+                                onClick = {
+                                    repository.sessionVault.lock()
+                                    onMessage("Vault locked")
+                                }
+                            )
                         )
                     } else {
-                        MonochromePill(
-                            label = if (isPasswordConfigured) "Unlock" else "Set Password",
-                            selected = true,
-                            onClick = { showPasswordDialog = true }
+                        add(
+                            TelegramSettingsAction(
+                                label = if (isPasswordConfigured) "Unlock" else "Set Password",
+                                selected = true,
+                                leadingIcon = Icons.Outlined.LockOpen,
+                                onClick = { showPasswordDialog = true }
+                            )
                         )
                     }
-
                     if (isPasswordConfigured && TelegramBiometricHelper.canAuthenticate(context)) {
-                        MonochromePill(
-                            label = "Biometrics",
-                            selected = biometricEnabled,
-                            onClick = {
-                                val next = !biometricEnabled
-                                biometricEnabled = next
-                                repository.secureStore.setBiometricEnabled(next)
-                            }
-                        )
-
-                        if (biometricEnabled && !isVaultUnlocked) {
-                            MonochromePill(
-                                label = "Bio Unlock",
-                                selected = false,
+                        add(
+                            TelegramSettingsAction(
+                                label = "Biometrics",
+                                selected = biometricEnabled,
+                                leadingIcon = Icons.Outlined.Fingerprint,
                                 onClick = {
-                                    val activity = context.findFragmentActivity()
-                                    if (activity != null) {
-                                        TelegramBiometricHelper.authenticate(
-                                            activity = activity,
-                                            onSuccess = {
-                                                val pwd = repository.masterPassword.getStoredPasswordForBiometric()
-                                                if (!pwd.isNullOrEmpty()) {
-                                                    repository.sessionVault.unlock(pwd)
-                                                    onMessage("Vault unlocked")
-                                                }
-                                            },
-                                            onError = onMessage
-                                        )
-                                    } else {
-                                        onMessage("Biometric prompt unavailable in this context")
-                                    }
+                                    val next = !biometricEnabled
+                                    biometricEnabled = next
+                                    repository.secureStore.setBiometricEnabled(next)
                                 }
+                            )
+                        )
+                        if (biometricEnabled && !isVaultUnlocked) {
+                            add(
+                                TelegramSettingsAction(
+                                    label = "Bio Unlock",
+                                    leadingIcon = Icons.Outlined.Fingerprint,
+                                    onClick = {
+                                        val activity = context.findFragmentActivity()
+                                        if (activity != null) {
+                                            TelegramBiometricHelper.authenticate(
+                                                activity = activity,
+                                                onSuccess = {
+                                                    val pwd = repository.masterPassword.getStoredPasswordForBiometric()
+                                                    if (!pwd.isNullOrEmpty()) {
+                                                        repository.sessionVault.unlock(pwd)
+                                                        onMessage("Vault unlocked")
+                                                    }
+                                                },
+                                                onError = onMessage
+                                            )
+                                        } else {
+                                            onMessage("Biometric prompt unavailable in this context")
+                                        }
+                                    }
+                                )
                             )
                         }
                     }
                 }
-                Text(
-                    text = when {
-                        !isPasswordConfigured -> "Not set"
-                        isVaultUnlocked -> "Unlocked"
-                        else -> "Locked"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                TelegramSettingsActionGrid(actions = actions)
             }
         }
 
@@ -196,64 +219,65 @@ internal fun TelegramDriveSettingsTab(
                         ?: "Saved Messages"
                 }
             }
-            SettingsSectionCard(title = "Auto Backup") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MonochromePill(
-                        label = "Auto Sync",
-                        selected = autoBackupEnabled,
-                        onClick = { repository.setAutoBackupEnabled(!autoBackupEnabled) }
-                    )
-                    MonochromePill(
-                        label = "Wi-Fi Only",
-                        selected = backupWifiOnly,
-                        onClick = { repository.setBackupWifiOnly(!backupWifiOnly) }
-                    )
-                    MonochromePill(
-                        label = "Free Space",
-                        selected = freeUpAfterUpload,
-                        onClick = { repository.setFreeUpSpaceAfterUpload(!freeUpAfterUpload) }
-                    )
-                    MonochromePill(
-                        label = destName,
-                        selected = false,
-                        onClick = { showBackupDestDialog = true }
-                    )
-                    MonochromePill(label = "Add Folder", selected = false, onClick = onPickBackupFolder)
-                    MonochromePill(
-                        label = "Backup Now",
-                        selected = false,
-                        onClick = {
-                            if (backupFolders.isEmpty()) {
-                                onMessage("Add at least one folder first")
-                            } else {
-                                repository.triggerManualBackup()
-                                onMessage("Backup started")
-                            }
-                        }
-                    )
-                    MonochromePill(
-                        label = "Whole Phone",
-                        selected = true,
-                        onClick = {
-                            repository.triggerFullPhoneBackup()
-                            onMessage("Whole-phone backup queued")
-                        }
-                    )
-                }
-
+            val lastBackupStatus = remember(lastBackupTime) {
                 if (lastBackupTime > 0L) {
-                    val fmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
-                    Text(
-                        text = "Last backup: ${fmt.format(Date(lastBackupTime))}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
+                    SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(lastBackupTime))
+                } else null
+            }
+            SettingsSectionCard(title = "Auto Backup", status = lastBackupStatus) {
+                TelegramSettingsActionGrid(
+                    actions = listOf(
+                        TelegramSettingsAction(
+                            label = "Auto Sync",
+                            selected = autoBackupEnabled,
+                            leadingIcon = Icons.Outlined.Refresh,
+                            onClick = { repository.setAutoBackupEnabled(!autoBackupEnabled) }
+                        ),
+                        TelegramSettingsAction(
+                            label = "Wi-Fi Only",
+                            selected = backupWifiOnly,
+                            leadingIcon = Icons.Outlined.Storage,
+                            onClick = { repository.setBackupWifiOnly(!backupWifiOnly) }
+                        ),
+                        TelegramSettingsAction(
+                            label = "Free Space",
+                            selected = freeUpAfterUpload,
+                            leadingIcon = Icons.Outlined.CleaningServices,
+                            onClick = { repository.setFreeUpSpaceAfterUpload(!freeUpAfterUpload) }
+                        ),
+                        TelegramSettingsAction(
+                            label = destName,
+                            leadingIcon = Icons.Outlined.Folder,
+                            onClick = { showBackupDestDialog = true }
+                        ),
+                        TelegramSettingsAction(
+                            label = "Add Folder",
+                            leadingIcon = Icons.Outlined.Add,
+                            onClick = onPickBackupFolder
+                        ),
+                        TelegramSettingsAction(
+                            label = "Backup Now",
+                            leadingIcon = Icons.Outlined.Archive,
+                            onClick = {
+                                if (backupFolders.isEmpty()) {
+                                    onMessage("Add at least one folder first")
+                                } else {
+                                    repository.triggerManualBackup()
+                                    onMessage("Backup started")
+                                }
+                            }
+                        ),
+                        TelegramSettingsAction(
+                            label = "Whole Phone",
+                            selected = true,
+                            leadingIcon = Icons.Outlined.Storage,
+                            onClick = {
+                                repository.triggerFullPhoneBackup()
+                                onMessage("Whole-phone backup queued")
+                            }
+                        )
                     )
-                }
+                )
 
                 if (backupFolders.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
@@ -400,67 +424,76 @@ internal fun TelegramDriveSettingsTab(
                 )
 
                 Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MonochromePill(
-                        label = "Clear Thumbnails",
-                        selected = false,
-                        onClick = {
-                            repository.clearScopedCache(clearThumbnails = true, clearMedia = false) {
-                                cacheStats = it
-                                onMessage("Thumbnails cleared")
+                TelegramSettingsActionGrid(
+                    actions = listOf(
+                        TelegramSettingsAction(
+                            label = "Clear Thumbnails",
+                            leadingIcon = Icons.Outlined.CleaningServices,
+                            onClick = {
+                                repository.clearScopedCache(clearThumbnails = true, clearMedia = false) {
+                                    cacheStats = it
+                                    onMessage("Thumbnails cleared")
+                                }
                             }
-                        }
-                    )
-                    MonochromePill(
-                        label = "Clear Media",
-                        selected = false,
-                        onClick = {
-                            repository.clearScopedCache(clearThumbnails = false, clearMedia = true) {
-                                cacheStats = it
-                                onMessage("Media cache cleared")
+                        ),
+                        TelegramSettingsAction(
+                            label = "Clear Media",
+                            leadingIcon = Icons.Outlined.CleaningServices,
+                            onClick = {
+                                repository.clearScopedCache(clearThumbnails = false, clearMedia = true) {
+                                    cacheStats = it
+                                    onMessage("Media cache cleared")
+                                }
                             }
-                        }
-                    )
-                    MonochromePill(
-                        label = "Clear All",
-                        selected = false,
-                        onClick = {
-                            repository.clearScopedCache(clearThumbnails = true, clearMedia = true) {
-                                cacheStats = it
-                                onMessage("Telegram Drive cache cleared")
+                        ),
+                        TelegramSettingsAction(
+                            label = "Clear All",
+                            isDestructive = true,
+                            leadingIcon = Icons.Outlined.DeleteSweep,
+                            onClick = {
+                                repository.clearScopedCache(clearThumbnails = true, clearMedia = true) {
+                                    cacheStats = it
+                                    onMessage("Telegram Drive cache cleared")
+                                }
                             }
-                        }
+                        )
                     )
-                }
+                )
             }
         }
 
         // ---- Manifest & Downloads Card ----
         item {
             SettingsSectionCard(title = "Manifest & Downloads") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MonochromePill(label = "Download Folder", selected = false, onClick = onPickDownloadFolder)
-                    MonochromePill(
-                        label = "Cloud Backup",
-                        selected = false,
-                        onClick = {
-                            repository.createManualCloudBackup { ok ->
-                                onMessage(if (ok) "Manifest backed up" else "Backup failed")
-                                if (ok) repository.fetchCloudBackups { cloudBackups = it }
+                TelegramSettingsActionGrid(
+                    actions = listOf(
+                        TelegramSettingsAction(
+                            label = "Download Folder",
+                            leadingIcon = Icons.Outlined.Folder,
+                            onClick = onPickDownloadFolder
+                        ),
+                        TelegramSettingsAction(
+                            label = "Cloud Backup",
+                            leadingIcon = Icons.Outlined.Archive,
+                            onClick = {
+                                repository.createManualCloudBackup { ok ->
+                                    onMessage(if (ok) "Manifest backed up" else "Backup failed")
+                                    if (ok) repository.fetchCloudBackups { cloudBackups = it }
+                                }
                             }
-                        }
+                        ),
+                        TelegramSettingsAction(
+                            label = "Export JSON",
+                            leadingIcon = Icons.Outlined.Share,
+                            onClick = onExportManifest
+                        ),
+                        TelegramSettingsAction(
+                            label = "Import JSON",
+                            leadingIcon = Icons.Outlined.Restore,
+                            onClick = onImportManifest
+                        )
                     )
-                    MonochromePill(label = "Export JSON", selected = false, onClick = onExportManifest)
-                    MonochromePill(label = "Import JSON", selected = false, onClick = onImportManifest)
-                }
+                )
 
                 if (cloudBackups.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
@@ -525,10 +558,11 @@ internal fun TelegramDriveSettingsTab(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.AccountCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(22.dp)
+                                    TelegramAccountAvatar(
+                                        photoPath = account.profilePhotoPath,
+                                        label = account.label,
+                                        size = 34.dp,
+                                        inverted = isActive
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -564,32 +598,39 @@ internal fun TelegramDriveSettingsTab(
                     }
                     Spacer(Modifier.height(10.dp))
                 }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    MonochromePill(
-                        label = "Add Account",
-                        selected = true,
-                        onClick = onAddAccount
+                TelegramSettingsActionGrid(
+                    actions = listOf(
+                        TelegramSettingsAction(
+                            label = "Add Account",
+                            selected = true,
+                            leadingIcon = Icons.Outlined.Add,
+                            onClick = onAddAccount
+                        ),
+                        TelegramSettingsAction(
+                            label = "Sign Out",
+                            isDestructive = true,
+                            leadingIcon = Icons.Outlined.Close,
+                            onClick = { showLogoutDialog = true }
+                        ),
+                        TelegramSettingsAction(
+                            label = "Reset API",
+                            isDestructive = true,
+                            leadingIcon = Icons.Outlined.DeleteOutline,
+                            onClick = {
+                                repository.clearApiCredentials()
+                                onMessage("API credentials cleared")
+                            }
+                        )
                     )
-                    MonochromePill(
-                        label = "Sign Out",
-                        selected = false,
-                        onClick = { showLogoutDialog = true }
-                    )
-                    MonochromePill(
-                        label = "Reset API",
-                        selected = false,
-                        onClick = {
-                            repository.clearApiCredentials()
-                            onMessage("API credentials cleared")
-                        }
-                    )
-                }
+                )
             }
         }
+        }
+        CollectionBackToTopButton(
+            visible = showBackToTop,
+            onClick = { coroutineScope.launch { listState.scrollToItem(0) } },
+            bottomPadding = 96.dp
+        )
     }
 
     if (showPasswordDialog) {
@@ -623,7 +664,7 @@ internal fun TelegramDriveSettingsTab(
             onDismissRequest = { showLogoutDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             title = { Text("Sign Out") },
-            text = { Text("Disconnect your Telegram account from Emre Telegram Drive?") },
+            text = { Text("Sign out of this account?") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -768,6 +809,7 @@ private fun MasterPasswordDialog(
 @Composable
 internal fun SettingsSectionCard(
     title: String,
+    status: String? = null,
     content: @Composable () -> Unit
 ) {
     Surface(
@@ -777,14 +819,135 @@ internal fun SettingsSectionCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!status.isNullOrBlank()) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
             Spacer(Modifier.height(10.dp))
             content()
+        }
+    }
+}
+
+private data class TelegramSettingsAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val selected: Boolean = false,
+    val isDestructive: Boolean = false,
+    val leadingIcon: ImageVector? = null,
+    val enabled: Boolean = true
+)
+
+@Composable
+private fun TelegramSettingsActionGrid(
+    actions: List<TelegramSettingsAction>,
+    columns: Int = 2,
+    modifier: Modifier = Modifier
+) {
+    if (actions.isEmpty()) return
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        actions.chunked(columns.coerceAtLeast(1)).forEach { rowActions ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rowActions.forEach { action ->
+                    TelegramSettingsActionButton(
+                        label = action.label,
+                        onClick = action.onClick,
+                        selected = action.selected,
+                        isDestructive = action.isDestructive,
+                        leadingIcon = action.leadingIcon,
+                        enabled = action.enabled,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelegramSettingsActionButton(
+    label: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    isDestructive: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = when {
+        selected -> MaterialTheme.colorScheme.inverseSurface
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        selected -> MaterialTheme.colorScheme.inverseOnSurface
+        isDestructive -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val borderColor = when {
+        !enabled -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+        selected -> MaterialTheme.colorScheme.inverseSurface
+        isDestructive -> MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.height(40.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor
+                ),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+            )
         }
     }
 }

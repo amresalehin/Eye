@@ -127,7 +127,8 @@ data class TelegramLinkableChat(
     val kind: TelegramChatKind = TelegramChatKind.DM,
     val isLinked: Boolean = false,
     val isHidden: Boolean = false,
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val photoPath: String? = null
 )
 
 @Immutable
@@ -416,6 +417,7 @@ data class TelegramAccountProfile(
     val displayName: String = "",
     val username: String? = null,
     val phoneNumber: String? = null,
+    val profilePhotoPath: String? = null,
     val isAuthorized: Boolean = false,
     val addedAt: Long = System.currentTimeMillis()
 ) {

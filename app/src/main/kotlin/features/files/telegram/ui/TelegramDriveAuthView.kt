@@ -267,7 +267,7 @@ internal fun TelegramDriveAuthView(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "Create an app at my.telegram.org to obtain your API ID and Hash.",
+                            text = "my.telegram.org",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth()
@@ -307,7 +307,7 @@ internal fun TelegramDriveAuthView(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "Confirm your country code and enter your phone number, or scan a QR code from another Telegram device.",
+                            text = "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth()
@@ -375,19 +375,12 @@ internal fun TelegramDriveAuthView(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                            Text(
-                                text = "or",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        }
+                        Text(
+                            text = "or",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
 
                         // Standard Telegram QR Code login option
                         Surface(
@@ -511,7 +504,7 @@ internal fun TelegramDriveAuthView(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "Telegram requires an email address to verify your login.",
+                            text = "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth()
@@ -675,14 +668,14 @@ internal fun TelegramDriveAuthView(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                text = "Your account is protected with an additional cloud password.",
+                                text = "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             if (details.passwordHint.isNotBlank()) {
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -806,7 +799,7 @@ internal fun TelegramDriveAuthView(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "Enter your name to finish creating your Telegram account.",
+                            text = "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth()

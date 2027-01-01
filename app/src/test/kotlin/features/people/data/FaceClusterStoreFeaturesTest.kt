@@ -650,10 +650,14 @@ class FaceClusterStoreFeaturesTest {
         val sourceId = pair.source.id
         val expectedMergedFaces = pair.target.faceCount + pair.source.faceCount
 
-        // Review suggestions for target should already be cached & persisted
-        val reviewBefore = store.getCachedReviewSuggestionsForPerson(targetId, engineId)
-        assertNotNull(reviewBefore)
-        assertTrue(reviewBefore!!.any { it.face.mediaUri == "content://pre/cand1" })
+        // Batch precomputation persists review suggestions to SQLite; RAM loading is lazy.
+        assertTrue(store.hasPersistedReviewSuggestions(engineId))
+        assertNull(store.getCachedReviewSuggestionsForPerson(targetId, engineId))
+
+        // The supported read path loads the persisted suggestions and warms this person's cache.
+        val reviewBefore = store.findReviewSuggestionsForPerson(targetId, engineId)
+        assertTrue(reviewBefore.any { it.face.mediaUri == "content://pre/cand1" })
+        assertNotNull(store.getCachedReviewSuggestionsForPerson(targetId, engineId))
 
         // Simulate cold restart (empty RAM caches): persisted SQLite suggestions should still load
         FaceClusterStore.resetInstanceForRestore()

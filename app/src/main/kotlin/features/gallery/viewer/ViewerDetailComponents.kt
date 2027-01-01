@@ -1089,8 +1089,12 @@ fun OverviewTabContent(
             }
         }
 
-        // Hide the entire People section when indexing completed without detecting faces.
-        if (faceUiState.state != ViewerFaceState.COMPLETED_NO_FACES) {
+        // Hide the entire People section when no faces are detected.
+        val hasDetectedFaces = faceUiState.faces.isNotEmpty() ||
+            detectedFaces.isNotEmpty() ||
+            faceUiState.state == ViewerFaceState.WAITING_FOR_GROUPING ||
+            faceUiState.state == ViewerFaceState.GROUPING_INCOMPLETE
+        if (hasDetectedFaces) {
             // 3. People Section: streamlined header controls + consistent DetailCard/pill body
             item(key = "overview_people") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1261,17 +1265,23 @@ fun OverviewTabContent(
                             }
                         }
                     }
-                    if (hasLocation) {
-                        IconButton(
-                            onClick = onEditLocation,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Edit location",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        com.amresalehin.emre.gallery.map.ViewerAiLocationPrecisionPill()
+                        if (hasLocation) {
+                            IconButton(
+                                onClick = onEditLocation,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit location",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1321,7 +1331,6 @@ fun OverviewTabContent(
                         }
                     }
                 }
-                Spacer(Modifier.height(4.dp))
                 com.amresalehin.emre.gallery.map.ViewerAiLocationEstimationCard(
                     item = item,
                     hasExistingLocation = hasLocation,
@@ -1334,8 +1343,8 @@ fun OverviewTabContent(
             }
         }
 
-        // Show cached OCR text here as well as in Actions. OCR configuration stays in Actions.
-        if (ocrResult != null) {
+        // Show cached OCR text here only when text was actually detected. OCR configuration stays in Actions.
+        if (ocrResult?.hasText == true && ocrResult.text.isNotBlank()) {
             item(key = "overview_extracted_text") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(

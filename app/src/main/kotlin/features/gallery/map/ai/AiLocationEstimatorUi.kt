@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -41,7 +43,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -49,6 +54,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.amresalehin.emre.gallery.viewer.DetailCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -996,12 +1003,83 @@ private fun AiEstimateResultCard(
 }
 
 /**
- * Inline separated card for AI Location Estimation inside the Photo Viewer details drawer.
+ * Compact header dropdown pill for AI Location precision mode, matching the
+ * Description AI provider selector and People face engine selector in the Viewer sheet.
+ */
+@Composable
+fun ViewerAiLocationPrecisionPill(
+    modifier: Modifier = Modifier
+) {
+    val batchState by AiLocationEstimationManager.batchState.collectAsStateWithLifecycle()
+    val precisionMode = if (batchState.options.strictPrecisionMode) {
+        AiPrecisionMode.STRICT
+    } else {
+        AiPrecisionMode.BALANCED
+    }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.clickable { menuExpanded = true }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = precisionMode.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Icon(
+                    imageVector = Icons.Outlined.ArrowDropDown,
+                    contentDescription = "Switch AI location precision",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false }
+        ) {
+            AiPrecisionMode.entries.forEach { mode ->
+                DropdownMenuItem(
+                    text = { Text(mode.label) },
+                    trailingIcon = if (mode == precisionMode) {
+                        {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Selected precision mode",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        menuExpanded = false
+                        AiLocationEstimationManager.updateOptions {
+                            it.copy(strictPrecisionMode = mode.strict)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Inline AI Location Estimation controls inside the Photo Viewer details drawer.
  *
- * - Never opens a floating modal dialog.
+ * - Uses [DetailCard] and compact empty-state pills to match the Viewer detail sheet design.
  * - Process-scoped via [AiLocationEstimationManager.singleStates]: closing the details drawer
  *   never cancels an in-flight estimation, confirmation, or propagation.
- * - Matches Emre's separated card, choice pill row, and monochrome button design pixel-for-pixel.
  */
 @Composable
 fun ViewerAiLocationEstimationCard(
@@ -1019,395 +1097,415 @@ fun ViewerAiLocationEstimationCard(
     var isEditingInline by remember(item.uri) { mutableStateOf(false) }
     var isSavingEdit by remember(item.uri) { mutableStateOf(false) }
     var editError by remember(item.uri) { mutableStateOf<String?>(null) }
-    val batchState by AiLocationEstimationManager.batchState.collectAsStateWithLifecycle()
     val taskState = singleStates[item.uri]
+    val est = taskState?.estimate
 
-    val precisionMode = if (batchState.options.strictPrecisionMode) {
-        AiPrecisionMode.STRICT
-    } else {
-        AiPrecisionMode.BALANCED
-    }
-
-    val statusBadge = when {
-        taskState?.isRunning == true -> "Estimating…"
-        taskState?.isApplying == true -> "Saving…"
-        taskState?.isSavedConfirmed == true -> "Confirmed"
-        taskState?.estimate != null -> taskState.estimate.verificationGrade.badge
-        isEstimatedLocation -> "Estimated"
-        hasExistingLocation -> "GPS"
-        else -> null
-    }
-
-    AiSeparatedCard(
-        title = "AI Location",
-        trailing = statusBadge?.let { badge ->
-            {
-                Surface(
-                    shape = CircleShape,
-                    color = if (taskState?.isSavedConfirmed == true || taskState?.estimate?.verificationGrade == VerificationGrade.A_PLUS || taskState?.estimate?.verificationGrade == VerificationGrade.A) {
-                        MaterialTheme.colorScheme.inverseSurface
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                ) {
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (taskState?.isSavedConfirmed == true || taskState?.estimate?.verificationGrade == VerificationGrade.A_PLUS || taskState?.estimate?.verificationGrade == VerificationGrade.A) {
-                            MaterialTheme.colorScheme.inverseOnSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
-                }
-            }
-        },
-        modifier = modifier.testTag("viewer_ai_location_card")
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("viewer_ai_location_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Choice pill row for Precision mode matching Emre's separated card choice pill design
-        FileToolScrollableChoicePillRow(
-            options = AiPrecisionMode.entries,
-            selectedOption = precisionMode,
-            labelFor = { it.label },
-            onSelect = { mode ->
-                AiLocationEstimationManager.updateOptions {
-                    it.copy(strictPrecisionMode = mode.strict)
-                }
-            }
-        )
-
-        // Running state (persists if drawer is closed)
         if (taskState?.isRunning == true) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(CircleShape),
-                color = MaterialTheme.colorScheme.inverseSurface,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            )
-
-            OutlinedButton(
-                onClick = { AiLocationEstimationManager.cancelSinglePhotoEstimation(item.uri, context) },
-                shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-            ) {
-                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Stop", fontWeight = FontWeight.SemiBold)
-            }
-        } else {
-            val est = taskState?.estimate
-            if (est != null) {
-                val coordText = String.format(Locale.US, "%.5f, %.5f", est.latitude, est.longitude)
-                AiLocationMiniMapPreview(
-                    estimate = est,
-                    height = 148.dp
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = est.placeName ?: coordText,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+            DetailCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = buildString {
-                            if (est.placeName != null) {
-                                append(coordText)
-                                append(" · ")
-                            }
-                            append(est.formatCep95())
-                        },
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Estimating location…",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                    )
-
-                }
-
-                val pills = buildList {
-                    est.distinctSources.forEach { add(it.shortLabel to true) }
-                    if (est.signals.size >= 2) {
-                        val raimLabel = when {
-                            est.raimExcludedCount > 0 -> "RAIM FDE −${est.raimExcludedCount}"
-                            est.raimIntegrityPass -> "RAIM Pass"
-                            else -> "RAIM Warn"
-                        }
-                        add(raimLabel to false)
-                    }
-                    est.mgrsCoordinate?.takeIf { it.isNotBlank() }?.let { add(it to false) }
-                }
-                AiInfoPillRow(labels = pills)
-
-                if (taskState.isSavedConfirmed && taskState.similarMatches.isNotEmpty()) {
-                    Button(
-                        onClick = {
-                            AiLocationEstimationManager.propagateSinglePhotoMatches(
-                                context = context,
-                                mediaUri = item.uri,
-                                estimate = est,
-                                matches = taskState.similarMatches.map { it.first },
-                                onCompleted = { onLocationUpdated() }
-                            )
-                        },
-                        enabled = !taskState.isPropagating,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.inverseSurface,
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Text(
-                            text = if (taskState.isPropagating) "Applying…" else "Apply to ${taskState.similarMatches.size} matching",
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                // Inline monochrome action buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            AiLocationEstimationManager.confirmSinglePhotoEstimate(
-                                context = context,
-                                item = item,
-                                estimate = est,
-                                onCompleted = onLocationUpdated
-                            )
-                        },
-                        enabled = !taskState.isApplying && !taskState.isSavedConfirmed,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.inverseSurface,
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                        ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .basicMarquee(iterations = Int.MAX_VALUE)
+                    )
+                    TextButton(
+                        onClick = { AiLocationEstimationManager.cancelSinglePhotoEstimation(item.uri, context) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (taskState.isSavedConfirmed) "Confirmed" else "Confirm",
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            AiLocationEstimationManager.applyEstimates(
-                                context = context,
-                                mediaByUri = mapOf(item.uri to item),
-                                estimates = listOf(est),
-                                writeToFileMode = MetadataWriteMode.AUTO,
-                                onCompleted = { onLocationUpdated() }
-                            )
-                        },
-                        enabled = !taskState.isApplying,
-                        shape = CircleShape,
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Text("Write EXIF", fontWeight = FontWeight.Medium)
+                        Text("Cancel", style = MaterialTheme.typography.labelMedium)
                     }
                 }
+            }
+        } else if (est != null) {
+            DetailCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val coordText = String.format(Locale.US, "%.5f, %.5f", est.latitude, est.longitude)
+                    val isHighConfidence = taskState.isSavedConfirmed ||
+                        est.verificationGrade == VerificationGrade.A_PLUS ||
+                        est.verificationGrade == VerificationGrade.A
+                    val badgeLabel = when {
+                        taskState.isApplying -> "Saving…"
+                        taskState.isSavedConfirmed -> "Confirmed"
+                        else -> est.verificationGrade.badge
+                    }
 
-                if (isEditingInline) {
-                    AiInlineEditRow(
-                        initialQuery = est.placeName ?: coordText,
-                        isSaving = isSavingEdit,
-                        errorText = editError,
-                        onSave = { query ->
-                            isSavingEdit = true
-                            editError = null
-                            AiLocationEstimationManager.editEstimateLocation(
-                                context = context,
-                                mediaUri = item.uri,
-                                query = query,
-                                saveToCacheDirectly = true,
-                                onError = { err ->
-                                    editError = err
-                                    isSavingEdit = false
-                                },
-                                onCompleted = {
-                                    isSavingEdit = false
-                                    isEditingInline = false
-                                    onLocationUpdated()
-                                }
-                            )
-                        },
-                        onCancel = {
-                            isEditingInline = false
-                            editError = null
-                        }
-                    )
-                } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        OutlinedButton(
-                            onClick = { isEditingInline = true },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                        ) {
-                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Edit")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                AiLocationEstimationManager.rejectSinglePhotoEstimate(
-                                    context = context,
-                                    mediaUri = item.uri,
-                                    estimate = est,
-                                    onCompleted = onLocationUpdated
-                                )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isHighConfidence) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
                             },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                         ) {
-                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Wrong")
+                            Text(
+                                text = "AI Estimate · $badgeLabel",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isHighConfidence) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
                         }
-                        OutlinedButton(
+                        IconButton(
                             onClick = {
                                 AiLocationEstimationManager.startSinglePhotoEstimation(
                                     context = context,
                                     item = item
                                 )
                             },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(40.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Re-estimate location",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                }
-            } else {
-                // Idle / Error / Cached Estimated state
-                taskState?.error?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                } ?: taskState?.statusMessage?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
 
-                if (isEstimatedLocation) {
+                    AiLocationMiniMapPreview(
+                        estimate = est,
+                        height = 148.dp
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = est.placeName ?: coordText,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                        Text(
+                            text = buildString {
+                                if (est.placeName != null) {
+                                    append(coordText)
+                                    append(" · ")
+                                }
+                                append(est.formatCep95())
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                        )
+                    }
+
+                    val pills = buildList {
+                        est.distinctSources.forEach { add(it.shortLabel to true) }
+                        if (est.signals.size >= 2) {
+                            val raimLabel = when {
+                                est.raimExcludedCount > 0 -> "RAIM FDE −${est.raimExcludedCount}"
+                                est.raimIntegrityPass -> "RAIM Pass"
+                                else -> "RAIM Warn"
+                            }
+                            add(raimLabel to false)
+                        }
+                        est.mgrsCoordinate?.takeIf { it.isNotBlank() }?.let { add(it to false) }
+                    }
+                    AiInfoPillRow(labels = pills)
+
+                    if (taskState.isSavedConfirmed && taskState.similarMatches.isNotEmpty()) {
+                        Button(
+                            onClick = {
+                                AiLocationEstimationManager.propagateSinglePhotoMatches(
+                                    context = context,
+                                    mediaUri = item.uri,
+                                    estimate = est,
+                                    matches = taskState.similarMatches.map { it.first },
+                                    onCompleted = { onLocationUpdated() }
+                                )
+                            },
+                            enabled = !taskState.isPropagating,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            Text(
+                                text = if (taskState.isPropagating) "Applying…" else "Apply to ${taskState.similarMatches.size} matching",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = onConfirmCachedLocation,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                            ),
+                            onClick = {
+                                AiLocationEstimationManager.confirmSinglePhotoEstimate(
+                                    context = context,
+                                    item = item,
+                                    estimate = est,
+                                    onCompleted = onLocationUpdated
+                                )
+                            },
+                            enabled = !taskState.isApplying && !taskState.isSavedConfirmed,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(44.dp)
+                                .height(42.dp)
                         ) {
-                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Confirm", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (taskState.isSavedConfirmed) "Confirmed" else "Confirm",
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
                         }
                         OutlinedButton(
-                            onClick = onEditLocation,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(44.dp)
+                            onClick = {
+                                AiLocationEstimationManager.applyEstimates(
+                                    context = context,
+                                    mediaByUri = mapOf(item.uri to item),
+                                    estimates = listOf(est),
+                                    writeToFileMode = MetadataWriteMode.AUTO,
+                                    onCompleted = { onLocationUpdated() }
+                                )
+                            },
+                            enabled = !taskState.isApplying,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(42.dp)
                         ) {
-                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Edit")
+                            Text("Write EXIF", fontWeight = FontWeight.Medium)
                         }
-                        OutlinedButton(
-                            onClick = onRejectCachedLocation,
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(44.dp)
+                    }
+
+                    if (isEditingInline) {
+                        AiInlineEditRow(
+                            initialQuery = est.placeName ?: coordText,
+                            isSaving = isSavingEdit,
+                            errorText = editError,
+                            onSave = { query ->
+                                isSavingEdit = true
+                                editError = null
+                                AiLocationEstimationManager.editEstimateLocation(
+                                    context = context,
+                                    mediaUri = item.uri,
+                                    query = query,
+                                    saveToCacheDirectly = true,
+                                    onError = { err ->
+                                        editError = err
+                                        isSavingEdit = false
+                                    },
+                                    onCompleted = {
+                                        isSavingEdit = false
+                                        isEditingInline = false
+                                        onLocationUpdated()
+                                    }
+                                )
+                            },
+                            onCancel = {
+                                isEditingInline = false
+                                editError = null
+                            }
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(17.dp))
+                            TextButton(
+                                onClick = { isEditingInline = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Edit", style = MaterialTheme.typography.labelMedium)
+                            }
+                            TextButton(
+                                onClick = {
+                                    AiLocationEstimationManager.rejectSinglePhotoEstimate(
+                                        context = context,
+                                        mediaUri = item.uri,
+                                        estimate = est,
+                                        onCompleted = onLocationUpdated
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Dismiss", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
-
+            }
+        } else {
+            // Idle / Error / Cached Estimated state
+            if (isEstimatedLocation) {
+                DetailCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = onConfirmCachedLocation,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                            ) {
+                                Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Confirm", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    AiLocationEstimationManager.startSinglePhotoEstimation(
+                                        context = context,
+                                        item = item
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .testTag("viewer_ai_estimate_button")
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Re-estimate", maxLines = 1)
+                            }
+                            IconButton(
+                                onClick = onRejectCachedLocation,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Reject estimated location",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Compact empty-state / action pills matching "Add to album" / "Add tag" / "Configure AI"
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
-                        onClick = {
-                            AiLocationEstimationManager.startSinglePhotoEstimation(
-                                context = context,
-                                item = item
-                            )
-                        },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.inverseSurface,
-                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                        ),
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
                         modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
+                            .clickable {
+                                AiLocationEstimationManager.startSinglePhotoEstimation(
+                                    context = context,
+                                    item = item
+                                )
+                            }
                             .testTag("viewer_ai_estimate_button")
                     ) {
-                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isEstimatedLocation || hasExistingLocation) "Re-estimate" else "AI Estimate",
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (hasExistingLocation) "Re-estimate with AI" else "AI Estimate",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
-                    OutlinedButton(
-                        onClick = onEditLocation,
-                        shape = CircleShape,
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (hasExistingLocation) Icons.Outlined.Edit else Icons.Outlined.LocationOn,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(if (hasExistingLocation) "Edit" else "Add", fontWeight = FontWeight.Medium)
+                    if (!hasExistingLocation) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+                            modifier = Modifier.clickable(onClick = onEditLocation)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Add location",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
+            }
+
+            taskState?.error?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            } ?: taskState?.statusMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

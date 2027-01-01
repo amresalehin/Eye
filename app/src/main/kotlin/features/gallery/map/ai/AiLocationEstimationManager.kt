@@ -30,13 +30,11 @@ import kotlin.coroutines.coroutineContext
 /**
  * Process-scoped orchestrator for single-photo, library-wide, and background precision AI Location Estimation.
  *
- * Fuses six independent signals with physical & geodesic verification:
- * 1. Multipath-filtered, camera-aware velocity-constrained temporal EXIF anchors
- * 2. Visual Place Recognition (VPR) via CLIP/SigLIP2 embeddings with Lowe's Ratio Test & kinematic reranking
- * 3. Offline Zero-Shot Visual Geolocation via on-device CLIP/SigLIP2 text-image landmark prototypes
- * 4. Offline GeoNames gazetteer + OCR / AI tags / folder name place clues with regional bounded geocoding
- * 5. Social co-occurrence via [com.amresalehin.emre.people.data.FaceClusterStore]
- * 6. Forensic 2-stage multi-hypothesis VLM reasoning via [AiVlmGeolocator] verified against NOAA solar & travel-cone physics
+ * Includes the Human-in-the-Loop Ground-Truth Visual Anchor Feedback Loop (for both indoor & outdoor photos):
+ * - Explicitly confirmed locations are saved as `user_confirmed_ai_*` and promoted into the verified
+ *   anchor pool alongside real EXIF GPS photos.
+ * - Immediately discovers visually similar unlocated photos for one-tap propagation.
+ * - Rejected estimates are recorded in [UserConfirmedAnchorStore] so wrong locations are never re-suggested.
  */
 object AiLocationEstimationManager {
 
@@ -89,11 +87,126 @@ object AiLocationEstimationManager {
     }
 
     /**
+     * Records a user rejection ("Wrong place") so this coordinate radius is never suggested again
+     * for [estimate.mediaUri].
+     */
+    fun rejectEstimate(context: Context, estimate: AiLocationEstimate) {
+        val appCtx = context.applicationContext
+        scope.launch {
+            UserConfirmedAnchorStore.getInstance(appCtx).recordRejection(
+                mediaUri = estimate.mediaUri,
+                latitude = estimate.latitude,
+                longitude = estimate.longitude,
+                suppressRadiusMeters = maxOf(UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS, estimate.cep95Meters)
+            )
+            _batchState.update { state ->
+                state.copy(estimates = state.estimates.filterNot { it.mediaUri == estimate.mediaUri })
+            }
+        }
+    }
+
+    /**
+     * Promotes a single user-confirmed [estimate] to Ground-Truth Anchor status (`user_confirmed_ai_*`)
+     * in both [PhotoMapLocationCache] and [UserConfirmedAnchorStore], then immediately scans the
+     * unlocated library for visually matching photos (indoor or outdoor) for one-tap propagation.
+     */
+    suspend fun confirmEstimateAndFindSimilarMatches(
+        context: Context,
+        estimate: AiLocationEstimate,
+        allMedia: List<MediaItem>? = null
+    ): List<Pair<MediaItem, Float>> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val cache = PhotoMapLocationCache.getInstance(appCtx)
+        cache.saveBatch(
+            listOf(
+                estimate.mediaUri to PhotoMapLocationCache.CachedLocation(
+                    point = GeoPoint(estimate.latitude, estimate.longitude),
+                    source = "user_confirmed_ai_${estimate.primarySource.storageKey}",
+                    accuracyMeters = estimate.cep50Meters
+                )
+            )
+        )
+        UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
+            listOf(
+                UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                    mediaUri = estimate.mediaUri,
+                    latitude = estimate.latitude,
+                    longitude = estimate.longitude,
+                    accuracyMeters = estimate.cep50Meters,
+                    placeName = estimate.placeName,
+                    sourceKey = estimate.primarySource.storageKey,
+                    confirmedAtMillis = System.currentTimeMillis()
+                )
+            )
+        )
+
+        val mediaList = allMedia?.takeIf { it.isNotEmpty() }
+            ?: runCatching { MediaCatalogCache.read(appCtx).orEmpty() }.getOrDefault(emptyList())
+        if (mediaList.isEmpty()) return@withContext emptyList()
+
+        val cached = cache.loadAll()
+        val unlocated = mediaList.filter { m ->
+            val pt = cached[m.uri]?.point
+            pt == null || (pt.latitude == 0.0 && pt.longitude == 0.0)
+        }
+        if (unlocated.isEmpty()) return@withContext emptyList()
+
+        val vectors = runCatching {
+            SemanticEmbeddingStore.getInstance(appCtx)
+                .getAllQuantizedVectors(SemanticSearchConstants.MODEL_ID)
+        }.getOrDefault(emptyMap())
+        if (vectors.isEmpty()) return@withContext emptyList()
+
+        AiLocationSignalExtractors.findVisuallyMatchingUnlocatedPhotos(
+            seedUri = estimate.mediaUri,
+            allVectors = vectors,
+            unlocatedItems = unlocated
+        )
+    }
+
+    /**
+     * Applies a user-confirmed location to visually matching unlocated photos and promotes them
+     * to verified anchors as well.
+     */
+    suspend fun propagateConfirmedLocationToMatches(
+        context: Context,
+        seedEstimate: AiLocationEstimate,
+        matchedItems: List<MediaItem>
+    ): Int = withContext(Dispatchers.IO) {
+        if (matchedItems.isEmpty()) return@withContext 0
+        val appCtx = context.applicationContext
+        val cache = PhotoMapLocationCache.getInstance(appCtx)
+        val now = System.currentTimeMillis()
+        val cacheEntries = matchedItems.map { m ->
+            m.uri to PhotoMapLocationCache.CachedLocation(
+                point = GeoPoint(seedEstimate.latitude, seedEstimate.longitude),
+                source = "user_confirmed_ai_vpr",
+                accuracyMeters = maxOf(35.0, seedEstimate.cep50Meters)
+            )
+        }
+        cache.saveBatch(cacheEntries)
+        UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
+            matchedItems.map { m ->
+                UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                    mediaUri = m.uri,
+                    latitude = seedEstimate.latitude,
+                    longitude = seedEstimate.longitude,
+                    accuracyMeters = maxOf(35.0, seedEstimate.cep50Meters),
+                    placeName = seedEstimate.placeName,
+                    sourceKey = "vpr_propagated",
+                    confirmedAtMillis = now
+                )
+            }
+        )
+        matchedItems.size
+    }
+
+    /**
      * Background Stage 2 indexing pass invoked by [PhotoMapBackgroundIndexer] after EXIF GPS scanning.
      *
      * Runs 100% offline with [AiLocationEstimationOptions.strictPrecisionMode] enabled (zero VLM/network calls),
-     * yields to UI responsiveness, and silently persists only Grade A / A+ verified coordinates to
-     * [PhotoMapLocationCache].
+     * uses both real EXIF GPS and user-confirmed ground-truth anchors, and saves unconfirmed results as
+     * `estimated_ai_*` (so unconfirmed guesses never chain-propagate).
      */
     suspend fun runBackgroundOfflineEstimationStage(
         context: Context,
@@ -109,13 +222,17 @@ object AiLocationEstimationManager {
         }
         if (unlocated.isEmpty()) return emptyMap()
 
+        val anchorStore = UserConfirmedAnchorStore.getInstance(appCtx)
+        val confirmedAnchors = anchorStore.loadAllConfirmed()
+        val rejectionsByUri = anchorStore.loadAllRejectionsByUri()
         val cameraSigs = loadCameraSignatures(appCtx)
         val customPlaces = CustomPlaceStore.getInstance(appCtx).getPlaces()
         val realAnchors = AiLocationSignalExtractors.buildRealAnchors(
             mediaItems = mediaItems,
             cachedLocations = cachedLocations,
             filterMultipathSpikes = true,
-            cameraSignatureByUri = cameraSigs
+            cameraSignatureByUri = cameraSigs,
+            confirmedAnchors = confirmedAnchors
         )
         val realGeoByUri = realAnchors.associateBy { it.mediaUri }
         val vectors = runCatching {
@@ -158,6 +275,7 @@ object AiLocationEstimationManager {
                 customPlaces = customPlaces,
                 vectors = vectors,
                 visionConfig = null,
+                rejections = rejectionsByUri[item.uri].orEmpty(),
                 allowOnlineGeocoder = false,
                 forceVisualOnSingle = false
             ) ?: continue
@@ -200,12 +318,16 @@ object AiLocationEstimationManager {
             ?: runCatching { MediaCatalogCache.read(appCtx).orEmpty() }.getOrDefault(emptyList())
         val cachedLocations = PhotoMapLocationCache.getInstance(appCtx).loadAll()
         val customPlaces = CustomPlaceStore.getInstance(appCtx).getPlaces()
+        val anchorStore = UserConfirmedAnchorStore.getInstance(appCtx)
+        val confirmedAnchors = anchorStore.loadAllConfirmed()
+        val rejections = anchorStore.loadRejectionsForMedia(item.uri)
         val cameraSigs = if (options.enableCameraAwarePairing) loadCameraSignatures(appCtx) else emptyMap()
         val realAnchors = AiLocationSignalExtractors.buildRealAnchors(
             mediaItems = mediaList,
             cachedLocations = cachedLocations,
             filterMultipathSpikes = options.enablePhysicsVerification,
-            cameraSignatureByUri = cameraSigs
+            cameraSignatureByUri = cameraSigs,
+            confirmedAnchors = confirmedAnchors
         )
         val realGeoByUri = realAnchors.associateBy { it.mediaUri }
         val vectors = if (options.enableVisualVpr || options.enableOfflineZeroShot) {
@@ -232,6 +354,7 @@ object AiLocationEstimationManager {
             customPlaces = customPlaces,
             vectors = vectors,
             visionConfig = visionConfig,
+            rejections = rejections,
             allowOnlineGeocoder = true,
             forceVisualOnSingle = true
         ) ?: return@withContext null
@@ -273,12 +396,16 @@ object AiLocationEstimationManager {
 
                 val cachedLocations = PhotoMapLocationCache.getInstance(appCtx).loadAll()
                 val customPlaces = CustomPlaceStore.getInstance(appCtx).getPlaces()
+                val anchorStore = UserConfirmedAnchorStore.getInstance(appCtx)
+                val confirmedAnchors = anchorStore.loadAllConfirmed()
+                val rejectionsByUri = anchorStore.loadAllRejectionsByUri()
                 val cameraSigs = if (opts.enableCameraAwarePairing) loadCameraSignatures(appCtx) else emptyMap()
                 val realAnchors = AiLocationSignalExtractors.buildRealAnchors(
                     mediaItems = mediaItems,
                     cachedLocations = cachedLocations,
                     filterMultipathSpikes = opts.enablePhysicsVerification,
-                    cameraSignatureByUri = cameraSigs
+                    cameraSignatureByUri = cameraSigs,
+                    confirmedAnchors = confirmedAnchors
                 )
                 val realGeoByUri = realAnchors.associateBy { it.mediaUri }
 
@@ -352,6 +479,7 @@ object AiLocationEstimationManager {
                         customPlaces = customPlaces,
                         vectors = vectors,
                         visionConfig = visionConfig,
+                        rejections = rejectionsByUri[item.uri].orEmpty(),
                         allowOnlineGeocoder = true,
                         forceVisualOnSingle = false,
                         onVlmUsed = { vlmCalls++ }
@@ -418,8 +546,9 @@ object AiLocationEstimationManager {
     }
 
     /**
-     * Applies a single or batch set of [estimates] either to Emre's map cache only (instant,
-     * non-destructive) or to `.xmp` sidecar / embedded EXIF via [TrajectoryLocationEstimator.applyEstimatesToMedia].
+     * Applies user-confirmed [estimates] either to Emre's map cache (`user_confirmed_ai_*`)
+     * or to `.xmp`/EXIF via [TrajectoryLocationEstimator.applyEstimatesToMedia], promoting all
+     * confirmed items into [UserConfirmedAnchorStore] as ground-truth visual anchors for future photos.
      */
     fun applyEstimates(
         context: Context,
@@ -434,17 +563,18 @@ object AiLocationEstimationManager {
         applyJob = scope.launch {
             _batchState.update { it.copy(isApplying = true, error = null) }
             try {
+                val now = System.currentTimeMillis()
                 val summaryText = if (writeToFileMode == null) {
                     val cache = PhotoMapLocationCache.getInstance(appCtx)
                     val entries = estimates.map { est ->
                         est.mediaUri to PhotoMapLocationCache.CachedLocation(
                             point = GeoPoint(est.latitude, est.longitude),
-                            source = "estimated_ai_${est.primarySource.storageKey}",
+                            source = "user_confirmed_ai_${est.primarySource.storageKey}",
                             accuracyMeters = est.cep50Meters
                         )
                     }
                     cache.saveBatch(entries)
-                    "Saved ${estimates.size} AI location${if (estimates.size == 1) "" else "s"} to map"
+                    "Confirmed ${estimates.size} verified location${if (estimates.size == 1) "" else "s"} on map"
                 } else {
                     val converted = estimates.map { it.toEstimatedPhotoLocation() }
                     val applySummary = TrajectoryLocationEstimator.applyEstimatesToMedia(
@@ -457,6 +587,22 @@ object AiLocationEstimationManager {
                     )
                     "Applied ${applySummary.appliedCount} of ${estimates.size} to metadata"
                 }
+
+                // Promote all user-confirmed items into Ground-Truth Visual Anchor store
+                UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
+                    estimates.map { est ->
+                        UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                            mediaUri = est.mediaUri,
+                            latitude = est.latitude,
+                            longitude = est.longitude,
+                            accuracyMeters = est.cep50Meters,
+                            placeName = est.placeName,
+                            sourceKey = est.primarySource.storageKey,
+                            confirmedAtMillis = now
+                        )
+                    }
+                )
+
                 val appliedUris = estimates.map { it.mediaUri }.toSet()
                 _batchState.update {
                     it.copy(
@@ -490,6 +636,7 @@ object AiLocationEstimationManager {
         customPlaces: List<CustomMapPlace>,
         vectors: Map<String, QuantizedVector>,
         visionConfig: com.amresalehin.emre.core.preferences.AiConfig?,
+        rejections: List<UserConfirmedAnchorStore.RejectedLocationRecord>,
         allowOnlineGeocoder: Boolean,
         forceVisualOnSingle: Boolean,
         onVlmUsed: (() -> Unit)? = null
@@ -499,6 +646,12 @@ object AiLocationEstimationManager {
         val allowVisual = forceVisualOnSingle || !options.skipScreenshotsAndDownloads || eligibility.eligibleForVisualAndVlm
 
         val signals = ArrayList<LocationSignalCandidate>(6)
+        fun addIfNotRejected(candidate: LocationSignalCandidate?) {
+            if (candidate == null) return
+            if (UserConfirmedAnchorStore.isLocationRejected(candidate.latitude, candidate.longitude, rejections)) return
+            signals.add(candidate)
+        }
+
         val captureTs = TrajectoryLocationEstimator.resolveCaptureTimestampMs(
             item = item,
             allowFileTimeFallback = options.allowFileTimeFallback
@@ -510,59 +663,69 @@ object AiLocationEstimationManager {
         }
         val targetCamSig = if (options.enableCameraAwarePairing) cameraSignatures[item.uri] else null
 
-        // Signal 1: Camera-aware, velocity-constrained Temporal Anchors
+        // Signal 1: Camera-aware, velocity-constrained Temporal Anchors (including Building Entry-Exit Dwell)
         if (options.enableTemporalAnchors && allowTemporal && captureTs != null) {
-            AiLocationSignalExtractors.estimateFromTemporalAnchors(
-                targetTimestampMs = captureTs,
-                sortedAnchors = realAnchors,
-                customPlaces = customPlaces,
-                maxGapMinutes = options.maxTemporalGapMinutes,
-                targetCameraSignature = targetCamSig
-            )?.let { signals.add(it) }
+            addIfNotRejected(
+                AiLocationSignalExtractors.estimateFromTemporalAnchors(
+                    targetTimestampMs = captureTs,
+                    sortedAnchors = realAnchors,
+                    customPlaces = customPlaces,
+                    maxGapMinutes = options.maxTemporalGapMinutes,
+                    targetCameraSignature = targetCamSig
+                )
+            )
         }
 
-        // Signal 2: Visual Place Recognition (CLIP / SigLIP2 + Lowe's Ratio Test + Kinematic Reranking)
+        // Signal 2: Visual Place Recognition (real EXIF + user-confirmed ground-truth anchors)
         if (options.enableVisualVpr && allowVisual && vectors.isNotEmpty()) {
-            AiLocationSignalExtractors.estimateFromVisualPlaceRecognition(
-                targetUri = item.uri,
-                allVectors = vectors,
-                realGeoByUri = realGeoByUri,
-                customPlaces = customPlaces,
-                targetTimestampMs = if (allowTemporal) captureTs else null,
-                sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList()
-            )?.let { signals.add(it) }
+            addIfNotRejected(
+                AiLocationSignalExtractors.estimateFromVisualPlaceRecognition(
+                    targetUri = item.uri,
+                    allVectors = vectors,
+                    realGeoByUri = realGeoByUri,
+                    customPlaces = customPlaces,
+                    targetTimestampMs = if (allowTemporal) captureTs else null,
+                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList()
+                )
+            )
         }
 
         // Signal 3: Offline Zero-Shot Visual Geolocation (on-device CLIP/SigLIP2 landmark prototypes)
         if (options.enableOfflineZeroShot && allowVisual && vectors.isNotEmpty()) {
-            OfflineZeroShotGeolocator.estimateOffline(
-                context = context,
-                queryVector = vectors[item.uri],
-                targetTimestampMs = if (allowTemporal) captureTs else null,
-                sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList()
-            )?.let { signals.add(it) }
+            addIfNotRejected(
+                OfflineZeroShotGeolocator.estimateOffline(
+                    context = context,
+                    queryVector = vectors[item.uri],
+                    targetTimestampMs = if (allowTemporal) captureTs else null,
+                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList()
+                )
+            )
         }
 
         // Signal 4: Offline GeoNames + OCR / AI-description / Folder place clues
         if (options.enableOcrClues && allowVisual) {
-            AiLocationSignalExtractors.estimateFromTextAndMetadataClues(
-                context = context,
-                item = item,
-                customPlaces = customPlaces,
-                allowOnlineGeocoder = allowOnlineGeocoder,
-                priorLat = regionalPrior?.first,
-                priorLon = regionalPrior?.second
-            )?.let { signals.add(it) }
+            addIfNotRejected(
+                AiLocationSignalExtractors.estimateFromTextAndMetadataClues(
+                    context = context,
+                    item = item,
+                    customPlaces = customPlaces,
+                    allowOnlineGeocoder = allowOnlineGeocoder,
+                    priorLat = regionalPrior?.first,
+                    priorLon = regionalPrior?.second
+                )
+            )
         }
 
         // Signal 5: People / Social co-occurrence prior
         if (options.enableSocialCooccurrence && allowTemporal && captureTs != null) {
-            AiLocationSignalExtractors.estimateFromSocialCooccurrence(
-                context = context,
-                item = item,
-                targetTimestampMs = captureTs,
-                realGeoByUri = realGeoByUri
-            )?.let { signals.add(it) }
+            addIfNotRejected(
+                AiLocationSignalExtractors.estimateFromSocialCooccurrence(
+                    context = context,
+                    item = item,
+                    targetTimestampMs = captureTs,
+                    realGeoByUri = realGeoByUri
+                )
+            )
         }
 
         // Preliminary offline fusion to decide whether VLM escalation is needed
@@ -592,19 +755,21 @@ object AiLocationEstimationManager {
                         ?: OfflineGeoNamesIndex.nearestPlace(it.latitude, it.longitude)?.displayName
                 }
             onVlmUsed?.invoke()
-            AiVlmGeolocator.estimateWithVlm(
-                context = context,
-                item = item,
-                config = visionConfig,
-                coarsePriorHint = coarseHint,
-                targetTimestampMs = if (allowTemporal) captureTs else null,
-                sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
-                priorLat = preliminary?.latitude ?: regionalPrior?.first,
-                priorLon = preliminary?.longitude ?: regionalPrior?.second
-            )?.let { signals.add(it) }
+            addIfNotRejected(
+                AiVlmGeolocator.estimateWithVlm(
+                    context = context,
+                    item = item,
+                    config = visionConfig,
+                    coarsePriorHint = coarseHint,
+                    targetTimestampMs = if (allowTemporal) captureTs else null,
+                    sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
+                    priorLat = preliminary?.latitude ?: regionalPrior?.first,
+                    priorLon = preliminary?.longitude ?: regionalPrior?.second
+                )
+            )
         }
 
-        return AiLocationFusionEngine.fuse(
+        val fused = AiLocationFusionEngine.fuse(
             mediaUri = item.uri,
             rawSignals = signals,
             minConfidence = options.minConfidenceToKeep,
@@ -612,6 +777,11 @@ object AiLocationEstimationManager {
             sortedAnchors = if (allowTemporal && options.enablePhysicsVerification) realAnchors else emptyList(),
             enablePhysicsVerification = options.enablePhysicsVerification,
             strictPrecisionMode = options.strictPrecisionMode
-        )
+        ) ?: return null
+
+        if (UserConfirmedAnchorStore.isLocationRejected(fused.latitude, fused.longitude, rejections)) {
+            return null
+        }
+        return fused
     }
 }

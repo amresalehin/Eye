@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.metadata.MetadataWriteMode
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -118,9 +120,13 @@ fun ViewerAiLocationEstimateDialog(
     onApplyToExif: (AiLocationEstimate) -> Unit
 ) {
     val context = LocalContext.current
+    val uiScope = rememberCoroutineScope()
     var isLoading by remember(item.uri) { mutableStateOf(true) }
     var estimate by remember(item.uri) { mutableStateOf<AiLocationEstimate?>(null) }
     var errorMessage by remember(item.uri) { mutableStateOf<String?>(null) }
+    var similarMatches by remember(item.uri) { mutableStateOf<List<Pair<MediaItem, Float>>>(emptyList()) }
+    var isSavedConfirmed by remember(item.uri) { mutableStateOf(false) }
+    var isPropagating by remember(item.uri) { mutableStateOf(false) }
 
     LaunchedEffect(item.uri) {
         isLoading = true
@@ -253,6 +259,23 @@ fun ViewerAiLocationEstimateDialog(
                             }
                         }
 
+                        if (isSavedConfirmed && similarMatches.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Saved as verified anchor · ${similarMatches.size} other unlocated photo${if (similarMatches.size == 1) "" else "s"} visually match this spot.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+
                         if (est.distinctSources.isNotEmpty() || est.physicsAuditNotes.isNotEmpty() || est.clues.isNotEmpty()) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -326,29 +349,85 @@ fun ViewerAiLocationEstimateDialog(
         confirmButton = {
             val est = estimate
             if (est != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onApplyToExif(est) }) {
-                        Text("Write EXIF")
-                    }
+                if (isSavedConfirmed && similarMatches.isNotEmpty()) {
                     Surface(
-                        onClick = { onApplyToMap(est) },
+                        onClick = {
+                            if (!isPropagating) {
+                                isPropagating = true
+                                uiScope.launch {
+                                    AiLocationEstimationManager.propagateConfirmedLocationToMatches(
+                                        context = context,
+                                        seedEstimate = est,
+                                        matchedItems = similarMatches.map { it.first }
+                                    )
+                                    isPropagating = false
+                                    onDismiss()
+                                }
+                            }
+                        },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.inverseSurface
                     ) {
                         Text(
-                            text = "Save",
+                            text = if (isPropagating) "Applying…" else "Apply to ${similarMatches.size} similar",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.inverseOnSurface,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         )
                     }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = { onApplyToExif(est) }) {
+                            Text("EXIF")
+                        }
+                        Surface(
+                            onClick = {
+                                uiScope.launch {
+                                    val matches = AiLocationEstimationManager.confirmEstimateAndFindSimilarMatches(
+                                        context = context,
+                                        estimate = est
+                                    )
+                                    onApplyToMap(est)
+                                    if (matches.isNotEmpty()) {
+                                        similarMatches = matches
+                                        isSavedConfirmed = true
+                                    } else {
+                                        onDismiss()
+                                    }
+                                }
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.inverseSurface
+                        ) {
+                            Text(
+                                text = "Confirm",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
+            val est = estimate
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (est != null && !isSavedConfirmed) {
+                    TextButton(
+                        onClick = {
+                            AiLocationEstimationManager.rejectEstimate(context, est)
+                            onDismiss()
+                        }
+                    ) {
+                        Text("Wrong")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(if (isSavedConfirmed) "Done" else "Close")
+                }
             }
         }
     )

@@ -99,10 +99,10 @@ object AiVlmGeolocator {
     ): String = buildString {
         appendLine("You are a forensic OSINT visual geolocation analyst. Perform a strict two-stage analysis:")
         appendLine("Stage 1 — Extract objective visual evidence:")
-        appendLine("- Recognizable landmarks, monuments, skylines, bridges, mountains, transit lines, or venues")
-        appendLine("- Visible text on street signs, storefronts, scripts/alphabets, phone area codes, postal codes, domain TLDs")
-        appendLine("- Road markings, bollards, utility poles, license plate format, driving side, architectural style")
-        appendLine("- Vegetation, biome, soil, terrain, and outdoor lighting condition (daylight, golden_hour, twilight, night, or indoor)")
+        appendLine("- Outdoor clues: recognizable landmarks, monuments, skylines, bridges, mountains, transit lines, street signs, road markings, bollards, utility poles, license plates, driving side, vegetation/biome")
+        appendLine("- Indoor clues: venue signage, restaurant menus/tableware, receipts, Wi-Fi placards, noticeboards, museum plaques, electrical outlets/switches, appliance/fan brands, book/packaging scripts, and any exterior landmarks or sky visible through windows")
+        appendLine("- Text & identifiers: storefront names, scripts/alphabets, phone STD/area codes, postal/PIN codes, domain TLDs")
+        appendLine("- Lighting condition: daylight, golden_hour, twilight, night, or indoor")
         appendLine("Stage 2 — Emit up to 3 ranked location hypotheses (most likely first). Never fabricate precision: if only city-level is supported, set accuracyMeters >= 4000.")
         appendLine()
         if (ocrSnippet.isNotBlank()) {

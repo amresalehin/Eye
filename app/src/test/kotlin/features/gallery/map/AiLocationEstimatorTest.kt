@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.osmdroid.util.GeoPoint
 import org.robolectric.RobolectricTestRunner
 import java.util.Calendar
 import java.util.TimeZone
@@ -493,5 +494,109 @@ class AiLocationEstimatorTest {
         val tightZoom = computeZoomForRadiusMeters(50.0)
         val cityZoom = computeZoomForRadiusMeters(5_000.0)
         assertTrue("Tight CEP95 should zoom closer than city-level CEP95", tightZoom > cityZoom)
+    }
+
+    @Test
+    fun buildingEntryExitDwellBracketsLongIndoorStay() {
+        val t0 = 1_760_000_000_000L
+        // Entry at t0 - 2.5h and exit at t0 + 2.5h (5-hour indoor museum/cafe stay within ~100 m, exceeding normal 2h maxGapMs)
+        val anchors = listOf(
+            AiLocationSignalExtractors.RealAnchorRecord("entry", t0 - 9_000_000L, 22.5448, 88.3426, 20.0),
+            AiLocationSignalExtractors.RealAnchorRecord("exit", t0 + 9_000_000L, 22.5455, 88.3432, 20.0)
+        )
+        val signal = AiLocationSignalExtractors.estimateFromTemporalAnchors(
+            targetTimestampMs = t0,
+            sortedAnchors = anchors
+        )
+        assertNotNull("4-hour building entry-exit stay within 250 m should be bracketed", signal)
+        assertEquals(LocationEvidenceSource.TEMPORAL_ANCHOR, signal!!.source)
+        assertTrue(signal.clues.any { it.contains("Building dwell", ignoreCase = true) })
+        assertTrue("Building dwell accuracy should stay within building footprint", signal.accuracyMeters <= 250.0)
+    }
+
+    @Test
+    fun userConfirmedAnchorPromotesIntoVerifiedVprPool() {
+        val t0 = 1_760_000_000_000L
+        val confirmedItem = fakeMedia(uri = "content://media/confirmed/1", dateTakenMillis = t0)
+        val unconfirmedItem = fakeMedia(uri = "content://media/unconfirmed/2", dateTakenMillis = t0 + 60_000L)
+
+        val cache = mapOf(
+            unconfirmedItem.uri to PhotoMapLocationCache.CachedLocation(
+                point = GeoPoint(22.5500, 88.3500),
+                source = "estimated_vlm",
+                accuracyMeters = 100.0
+            )
+        )
+        val confirmedRecords = listOf(
+            UserConfirmedAnchorStore.ConfirmedAnchorRecord(
+                mediaUri = confirmedItem.uri,
+                latitude = 22.5448,
+                longitude = 88.3426,
+                accuracyMeters = 35.0,
+                placeName = "Flurys, Park Street",
+                sourceKey = "vlm",
+                confirmedAtMillis = t0
+            )
+        )
+
+        val anchors = AiLocationSignalExtractors.buildRealAnchors(
+            mediaItems = listOf(confirmedItem, unconfirmedItem),
+            cachedLocations = cache,
+            confirmedAnchors = confirmedRecords
+        )
+        assertEquals(1, anchors.size)
+        assertEquals(confirmedItem.uri, anchors.first().mediaUri)
+        assertEquals(22.5448, anchors.first().latitude, 0.0001)
+        assertEquals(88.3426, anchors.first().longitude, 0.0001)
+    }
+
+    @Test
+    fun sameSpotVisualMatcherFindsUnlocatedMatchesAndSkipsScreenshots() {
+        val seedVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(1f, 0f, 0f, 0f)))
+        val matchVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0.96f, 0.28f, 0f, 0f)))
+        val unrelatedVec = SemanticVectorMath.quantizeInt8(SemanticVectorMath.l2Normalize(floatArrayOf(0f, 1f, 0f, 0f)))
+
+        val matchingPhoto = fakeMedia(uri = "content://media/match/1", name = "IMG_MATCH.jpg")
+        val unrelatedPhoto = fakeMedia(uri = "content://media/other/2", name = "IMG_OTHER.jpg")
+        val screenshot = fakeMedia(
+            uri = "content://media/screen/3",
+            name = "Screenshot_20261010.png",
+            relativePath = "Pictures/Screenshots/"
+        )
+
+        val vectors = mapOf(
+            "content://media/seed/0" to seedVec,
+            matchingPhoto.uri to matchVec,
+            unrelatedPhoto.uri to unrelatedVec,
+            screenshot.uri to matchVec
+        )
+
+        val matches = AiLocationSignalExtractors.findVisuallyMatchingUnlocatedPhotos(
+            seedUri = "content://media/seed/0",
+            allVectors = vectors,
+            unlocatedItems = listOf(matchingPhoto, unrelatedPhoto, screenshot),
+            minSimilarity = 0.82f
+        )
+        assertEquals(1, matches.size)
+        assertEquals(matchingPhoto.uri, matches.first().first.uri)
+        assertTrue(matches.first().second >= 0.82f)
+    }
+
+    @Test
+    fun rejectedLocationGuardSuppressesWrongPlaceRadius() {
+        val rejections = listOf(
+            UserConfirmedAnchorStore.RejectedLocationRecord(
+                mediaUri = "content://media/target/1",
+                latitude = 22.5448,
+                longitude = 88.3426,
+                suppressRadiusMeters = 1_500.0,
+                rejectedAtMillis = 1_760_000_000_000L
+            )
+        )
+
+        // ~450 m away: must be suppressed
+        assertTrue(UserConfirmedAnchorStore.isLocationRejected(22.5480, 88.3450, rejections))
+        // ~6 km away: must be allowed
+        assertFalse(UserConfirmedAnchorStore.isLocationRejected(22.6000, 88.3500, rejections))
     }
 }

@@ -143,9 +143,12 @@ object AiLocationSignalExtractors {
         mediaItems: Collection<MediaItem>,
         cachedLocations: Map<String, PhotoMapLocationCache.CachedLocation>,
         filterMultipathSpikes: Boolean = true,
-        cameraSignatureByUri: Map<String, String> = emptyMap()
+        cameraSignatureByUri: Map<String, String> = emptyMap(),
+        confirmedAnchors: List<UserConfirmedAnchorStore.ConfirmedAnchorRecord> = emptyList()
     ): List<RealAnchorRecord> {
-        val anchors = ArrayList<RealAnchorRecord>()
+        val anchorsByUri = LinkedHashMap<String, RealAnchorRecord>()
+        val mediaByUri = mediaItems.associateBy { it.uri }
+
         for (item in mediaItems) {
             val cached = cachedLocations[item.uri] ?: continue
             if (cached.isEstimated) continue
@@ -154,23 +157,68 @@ object AiLocationSignalExtractors {
             if (point.latitude == 0.0 && point.longitude == 0.0) continue
             val ts = TrajectoryLocationEstimator.resolveCaptureTimestampMs(item, allowFileTimeFallback = false)
                 ?: continue
-            anchors.add(
-                RealAnchorRecord(
-                    mediaUri = item.uri,
-                    timestampMs = ts,
-                    latitude = point.latitude,
-                    longitude = point.longitude,
-                    accuracyMeters = cached.accuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: 18.0,
-                    cameraSignature = cameraSignatureByUri[item.uri]
-                )
+            anchorsByUri[item.uri] = RealAnchorRecord(
+                mediaUri = item.uri,
+                timestampMs = ts,
+                latitude = point.latitude,
+                longitude = point.longitude,
+                accuracyMeters = cached.accuracyMeters?.takeIf { it.isFinite() && it > 0.0 } ?: 18.0,
+                cameraSignature = cameraSignatureByUri[item.uri]
             )
         }
-        anchors.sortBy { it.timestampMs }
+
+        // Promote user-confirmed ground-truth anchors (indoor & outdoor) into the verified anchor pool
+        for (conf in confirmedAnchors) {
+            if (anchorsByUri.containsKey(conf.mediaUri)) continue
+            if (!CustomMapPlace.isValidCoordinate(conf.latitude, conf.longitude)) continue
+            if (conf.latitude == 0.0 && conf.longitude == 0.0) continue
+            val item = mediaByUri[conf.mediaUri]
+            val ts = item?.let { TrajectoryLocationEstimator.resolveCaptureTimestampMs(it, allowFileTimeFallback = true) }
+                ?: conf.confirmedAtMillis
+            anchorsByUri[conf.mediaUri] = RealAnchorRecord(
+                mediaUri = conf.mediaUri,
+                timestampMs = ts,
+                latitude = conf.latitude,
+                longitude = conf.longitude,
+                accuracyMeters = conf.accuracyMeters.coerceIn(12.0, 1_500.0),
+                cameraSignature = cameraSignatureByUri[conf.mediaUri]
+            )
+        }
+
+        val anchors = anchorsByUri.values.sortedBy { it.timestampMs }
         return if (filterMultipathSpikes) {
             GeoPhysicsVerifier.filterMultipathSpikes(anchors)
         } else {
             anchors
         }
+    }
+
+    /**
+     * Finds unlocated photos in [unlocatedItems] that visually match a newly confirmed photo [seedUri]
+     * above [minSimilarity] cosine similarity (indoor or outdoor), enabling one-tap propagation.
+     */
+    fun findVisuallyMatchingUnlocatedPhotos(
+        seedUri: String,
+        allVectors: Map<String, QuantizedVector>,
+        unlocatedItems: List<MediaItem>,
+        minSimilarity: Float = 0.82f,
+        maxResults: Int = 50
+    ): List<Pair<MediaItem, Float>> {
+        val seedVec = allVectors[seedUri] ?: return emptyList()
+        val hits = ArrayList<Pair<MediaItem, Float>>()
+        for (item in unlocatedItems) {
+            if (item.uri == seedUri) continue
+            val elig = classifyEligibility(item)
+            if (!elig.eligibleForVisualAndVlm) continue
+            val vec = allVectors[item.uri] ?: continue
+            if (vec.dim != seedVec.dim) continue
+            val sim = SemanticVectorMath.dotProductQuantized(seedVec, vec)
+            if (sim >= minSimilarity) {
+                hits.add(item to sim)
+            }
+        }
+        hits.sortByDescending { it.second }
+        return hits.take(maxResults)
     }
 
     /**
@@ -232,6 +280,55 @@ object AiLocationSignalExtractors {
 
         val prevGapMs = prev?.let { targetTimestampMs - it.timestampMs }?.takeIf { it in 0..maxGapMs }
         val nextGapMs = next?.let { it.timestampMs - targetTimestampMs }?.takeIf { it in 0..maxGapMs }
+
+        // Extended Building Entry-Exit Dwell Envelope: if GPS dies upon entering a building and resumes
+        // at the same footprint (<= 250 m) up to 6 hours later, bracket the entire indoor dwell accurately.
+        val maxDwellMs = max(maxGapMs, 360L * 60_000L)
+        if (prev != null && next != null && (prevGapMs == null || nextGapMs == null)) {
+            val dwellPrevMs = targetTimestampMs - prev.timestampMs
+            val dwellNextMs = next.timestampMs - targetTimestampMs
+            if (dwellPrevMs in 0..maxDwellMs && dwellNextMs in 0..maxDwellMs && (dwellPrevMs + dwellNextMs) <= maxDwellMs) {
+                val dwellDistM = CustomMapPlace.haversineMeters(
+                    prev.latitude, prev.longitude, next.latitude, next.longitude
+                )
+                if (dwellDistM <= 250.0) {
+                    val alpha = (dwellPrevMs.toDouble() / (dwellPrevMs + dwellNextMs).coerceAtLeast(1L).toDouble())
+                        .coerceIn(0.0, 1.0)
+                    val lat = prev.latitude + alpha * (next.latitude - prev.latitude)
+                    val lon = interpolateLongitude(prev.longitude, next.longitude, alpha)
+                    val sameCam = !targetCameraSignature.isNullOrBlank() &&
+                        (prev.cameraSignature == targetCameraSignature || next.cameraSignature == targetCameraSignature)
+                    val diffCam = !targetCameraSignature.isNullOrBlank() &&
+                        !prev.cameraSignature.isNullOrBlank() && prev.cameraSignature != targetCameraSignature &&
+                        !next.cameraSignature.isNullOrBlank() && next.cameraSignature != targetCameraSignature
+                    val acc = ((max(prev.accuracyMeters, next.accuracyMeters) + dwellDistM * 0.35 + 35.0) *
+                        (if (sameCam) 0.9 else if (diffCam) 1.35 else 1.0)).coerceIn(25.0, 300.0)
+                    val totalHours = (dwellPrevMs + dwellNextMs) / 3_600_000.0
+                    val conf = (0.86 * exp(-totalHours / 14.0) + (if (sameCam) 0.04 else if (diffCam) -0.10 else 0.0))
+                        .toFloat()
+                        .coerceIn(0.55f, 0.90f)
+                    val matchedPlace = customPlaces.firstOrNull { it.contains(lat, lon) }
+                    return LocationSignalCandidate(
+                        latitude = lat,
+                        longitude = lon,
+                        accuracyMeters = acc,
+                        confidence = if (matchedPlace != null) min(0.94f, conf + 0.04f) else conf,
+                        source = if (matchedPlace != null) LocationEvidenceSource.CUSTOM_PLACE_MATCH else LocationEvidenceSource.TEMPORAL_ANCHOR,
+                        placeName = matchedPlace?.name,
+                        reasoning = buildString {
+                            append("Inside building dwell between entry & exit photos (")
+                            append(String.format(Locale.US, "%.1f hr", totalHours))
+                            append(" stay, ")
+                            append(formatDistance(dwellDistM))
+                            append(" apart)")
+                            if (matchedPlace != null) append(" · ${matchedPlace.name}")
+                        },
+                        clues = listOfNotNull("Building dwell", if (sameCam) "Same camera" else null, matchedPlace?.name),
+                        supportingMediaUris = listOf(prev.mediaUri, next.mediaUri)
+                    )
+                }
+            }
+        }
 
         if (prevGapMs == null && nextGapMs == null) return null
 
@@ -347,7 +444,7 @@ object AiLocationSignalExtractors {
         }
 
         // Case B: One-sided anchor (only prev OR only next within window)
-        val anchor = if (prevGapMs != null) prev!! else next!!
+        val anchor = (if (prevGapMs != null) prev else next) ?: return null
         val gapSec = (prevGapMs ?: nextGapMs!!) / 1000.0
         val camMatch = cameraMatchState(anchor)
 

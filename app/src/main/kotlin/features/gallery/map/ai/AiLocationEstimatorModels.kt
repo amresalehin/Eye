@@ -316,6 +316,16 @@ object AiLocationSettingsStore {
             .putBoolean("allow_file_time_fallback", options.allowFileTimeFallback)
             .apply()
     }
+
+    fun loadApplyTargetKey(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString("apply_target_key", "MAP_ONLY") ?: "MAP_ONLY"
+    }
+
+    fun saveApplyTargetKey(context: Context, key: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString("apply_target_key", key).apply()
+    }
 }
 
 /**

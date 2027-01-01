@@ -74,6 +74,7 @@ import androidx.compose.material3.TextButton
 import com.amresalehin.emre.gallery.viewer.DetailCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
@@ -102,7 +103,11 @@ import coil.compose.AsyncImage
 import com.amresalehin.emre.core.catalog.MediaItem
 import com.amresalehin.emre.core.media.ThumbnailUtils
 import com.amresalehin.emre.files.explorer.CenteredScrollablePillRow
+import com.amresalehin.emre.gallery.albums.CollectionBackToTopButton
+import com.amresalehin.emre.gallery.home.FastScrollSection
+import com.amresalehin.emre.gallery.home.HomeFastGridScrollbar
 import com.amresalehin.emre.gallery.home.rememberGalleryFlingBehavior
+import androidx.compose.ui.text.style.TextAlign
 import org.osmdroid.util.GeoPoint
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -125,10 +130,11 @@ private enum class AiPrecisionMode(val label: String, val strict: Boolean) {
     BALANCED("Balanced", false)
 }
 
-private enum class AiApplyTarget(val label: String, val writeMode: MetadataWriteMode?) {
+enum class AiApplyTarget(val label: String, val writeMode: MetadataWriteMode?) {
     MAP_ONLY("Map Only", null),
     SIDECAR("Sidecar .xmp", MetadataWriteMode.SIDECAR_ONLY),
-    SMART_AUTO("Smart Auto", MetadataWriteMode.AUTO)
+    SMART_AUTO("Smart Auto", MetadataWriteMode.AUTO),
+    EMBEDDED_ONLY("Embedded Only", MetadataWriteMode.EMBEDDED_ONLY)
 }
 
 /**
@@ -293,6 +299,25 @@ fun PhotoMapAiEstimationTabContent(
     mediaItems: List<MediaItem>,
     estimatedMedia: List<Pair<MediaItem, GeoPoint>> = emptyList(),
     totalEstimatedCount: Int = estimatedMedia.size,
+    unconfirmedEstimatedCount: Int = totalEstimatedCount,
+    filteredBatchEstimates: List<AiLocationEstimate>? = null,
+    excludedItemIds: Set<String> = emptySet(),
+    onToggleReviewItem: (String) -> Unit = {},
+    applyTarget: AiApplyTarget? = null,
+    onSelectApplyTarget: ((AiApplyTarget) -> Unit)? = null,
+    embeddedBlockedReason: String? = null,
+    folderOptions: List<TimelineFolderOption> = emptyList(),
+    selectedFolders: Set<String> = emptySet(),
+    onToggleFolder: (String) -> Unit = {},
+    onSelectAllFolders: () -> Unit = {},
+    onClearFolders: () -> Unit = {},
+    mediaScope: TimelineMediaScope = TimelineMediaScope.ALL,
+    hasMatchedVideos: Boolean = false,
+    onSelectMediaScope: (TimelineMediaScope) -> Unit = {},
+    minVerificationGrade: VerificationGrade? = null,
+    onSelectMinVerificationGrade: (VerificationGrade?) -> Unit = {},
+    maxCep95Meters: Double? = null,
+    onSelectMaxCep95Meters: (Double?) -> Unit = {},
     selectedUris: Set<String> = emptySet(),
     onToggleSelect: (String) -> Unit = {},
     onOpenPhoto: (MediaItem) -> Unit,
@@ -320,15 +345,40 @@ fun PhotoMapAiEstimationTabContent(
     val batchEstimateByUri = remember(batchState.estimates) {
         batchState.estimates.associateBy { it.mediaUri }
     }
-    var applyTarget by remember { mutableStateOf(AiApplyTarget.MAP_ONLY) }
+    var localApplyTarget by remember {
+        mutableStateOf(
+            AiApplyTarget.entries.firstOrNull {
+                it.name == AiLocationSettingsStore.loadApplyTargetKey(context)
+            } ?: AiApplyTarget.MAP_ONLY
+        )
+    }
+    val effectiveApplyTarget = applyTarget ?: localApplyTarget
+    val selectApplyTarget: (AiApplyTarget) -> Unit = { target ->
+        if (onSelectApplyTarget != null) {
+            onSelectApplyTarget(target)
+        } else {
+            localApplyTarget = target
+            AiLocationSettingsStore.saveApplyTargetKey(context, target.name)
+        }
+    }
+
+    val isEmbeddedTarget = effectiveApplyTarget == AiApplyTarget.SMART_AUTO ||
+        effectiveApplyTarget == AiApplyTarget.EMBEDDED_ONLY
+    val isBlockedForTarget = isEmbeddedTarget && !embeddedBlockedReason.isNullOrBlank()
+
+    val applicableEstimates = remember(filteredBatchEstimates, batchState.estimates, excludedItemIds) {
+        val base = filteredBatchEstimates ?: batchState.estimates
+        if (excludedItemIds.isEmpty()) base else base.filterNot { it.mediaUri in excludedItemIds }
+    }
 
     val hasAnyEstimates = totalEstimatedCount > 0 || batchState.estimates.isNotEmpty()
-    val activeCount = if (batchState.estimates.isNotEmpty()) batchState.estimates.size else totalEstimatedCount
+    val hasClearableEstimates = unconfirmedEstimatedCount > 0 || batchState.estimates.isNotEmpty()
+    val activeCount = if (batchState.estimates.isNotEmpty()) applicableEstimates.size else totalEstimatedCount
     val confirmLabel = when {
         batchState.estimates.isEmpty() && totalEstimatedCount > 0 -> "Show $totalEstimatedCount on map"
-        applyTarget == AiApplyTarget.MAP_ONLY -> "Show ${batchState.estimates.size} on map"
-        applyTarget == AiApplyTarget.SIDECAR -> "Write ${batchState.estimates.size} .xmp"
-        else -> "Apply to ${batchState.estimates.size}"
+        effectiveApplyTarget == AiApplyTarget.MAP_ONLY -> "Show ${applicableEstimates.size} on map"
+        effectiveApplyTarget == AiApplyTarget.SIDECAR -> "Write ${applicableEstimates.size} .xmp"
+        else -> "Apply to ${applicableEstimates.size}"
     }
     val clearAllEstimates: () -> Unit = {
         coroutineScope.launch {
@@ -435,15 +485,17 @@ fun PhotoMapAiEstimationTabContent(
                         )
                     }
                     .clickable(onClick = onToggleExpand)
-                    .padding(top = 8.dp, bottom = 6.dp)
+                    .padding(top = 8.dp, bottom = 4.dp)
                     .testTag("photo_map_ai_drawer_handle"),
                 contentAlignment = Alignment.Center
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                    modifier = Modifier.size(width = 36.dp, height = 4.dp)
-                ) {}
+                Box(
+                    modifier = Modifier
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f))
+                )
             }
 
             // Compact Photos | Settings pill toggle matching Timeline
@@ -545,19 +597,36 @@ fun PhotoMapAiEstimationTabContent(
                         grouped.entries.map { it.key to it.value.toList() }
                     }
 
+                    val showAiBackToTop by remember(photosGridState) {
+                        derivedStateOf {
+                            photosGridState.firstVisibleItemIndex > 0 ||
+                                photosGridState.firstVisibleItemScrollOffset > 0
+                        }
+                    }
+                    val aiHeaderOffset = (if (batchState.isRunning || batchState.isApplying) 1 else 0) +
+                        (if (batchState.estimates.isNotEmpty()) 1 else 0)
+                    val aiSections = remember(aiDayGroups, aiHeaderOffset) {
+                        var cursor = aiHeaderOffset
+                        buildList {
+                            aiDayGroups.forEach { (day, entries) ->
+                                add(FastScrollSection(itemIndex = cursor, label = day))
+                                cursor += 1 + entries.size
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyVerticalGrid(
                         flingBehavior = rememberGalleryFlingBehavior(),
                         state = photosGridState,
                         columns = GridCells.Adaptive(minSize = 104.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
+                            .fillMaxSize()
                             .testTag("photo_map_ai_photos_grid"),
                         contentPadding = PaddingValues(
                             start = 12.dp,
                             end = 12.dp,
-                            top = 6.dp,
-                            bottom = if (selectionMode) 88.dp else 12.dp
+                            top = 10.dp,
+                            bottom = if (selectionMode) 88.dp else 10.dp
                         ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -566,7 +635,7 @@ fun PhotoMapAiEstimationTabContent(
                             item(key = "ai_grid_progress_card", span = { GridItemSpan(maxLineSpan) }) {
                                 AiBatchStatusCard(
                                     batchState = batchState,
-                                    hasClearableEstimates = hasAnyEstimates,
+                                    hasClearableEstimates = hasClearableEstimates,
                                     onStart = { AiLocationEstimationManager.startBatchEstimation(context, mediaItems) },
                                     onStop = { AiLocationEstimationManager.cancelBatch(context) },
                                     onClear = clearAllEstimates
@@ -579,10 +648,19 @@ fun PhotoMapAiEstimationTabContent(
                                 AiSeparatedCard(title = "Confirm / Write Metadata") {
                                     FileToolScrollableChoicePillRow(
                                         options = AiApplyTarget.entries,
-                                        selectedOption = applyTarget,
+                                        selectedOption = effectiveApplyTarget,
                                         labelFor = { it.label },
-                                        onSelect = { applyTarget = it }
+                                        onSelect = selectApplyTarget
                                     )
+                                    if (isBlockedForTarget && !embeddedBlockedReason.isNullOrBlank()) {
+                                        Text(
+                                            text = embeddedBlockedReason,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -607,18 +685,18 @@ fun PhotoMapAiEstimationTabContent(
                                                 AiLocationEstimationManager.applyEstimates(
                                                     context = context,
                                                     mediaByUri = mediaByUri,
-                                                    estimates = batchState.estimates,
-                                                    writeToFileMode = applyTarget.writeMode,
+                                                    estimates = applicableEstimates,
+                                                    writeToFileMode = effectiveApplyTarget.writeMode,
                                                     onCompleted = { msg ->
                                                         onRefreshMap()
-                                                        if (applyTarget == AiApplyTarget.MAP_ONLY) {
+                                                        if (effectiveApplyTarget == AiApplyTarget.MAP_ONLY) {
                                                             onShowOnMap()
                                                         }
                                                         onShowMessage(msg)
                                                     }
                                                 )
                                             },
-                                            enabled = !batchState.isApplying && batchState.estimates.isNotEmpty(),
+                                            enabled = !batchState.isApplying && !isBlockedForTarget && applicableEstimates.isNotEmpty(),
                                             shape = CircleShape,
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = MaterialTheme.colorScheme.inverseSurface,
@@ -638,7 +716,7 @@ fun PhotoMapAiEstimationTabContent(
                                                 Text("Applying…")
                                             } else {
                                                 Icon(
-                                                    imageVector = if (applyTarget == AiApplyTarget.MAP_ONLY) {
+                                                    imageVector = if (effectiveApplyTarget == AiApplyTarget.MAP_ONLY) {
                                                         Icons.Outlined.LocationOn
                                                     } else {
                                                         Icons.Outlined.Check
@@ -682,6 +760,7 @@ fun PhotoMapAiEstimationTabContent(
                             }
                             gridItems(entries, key = { it.uri }) { photo ->
                                 val isSelected = photo.uri in selectedUris
+                                val isIncluded = photo.uri !in excludedItemIds
                                 val batchEst = batchEstimateByUri[photo.uri]
                                 Box(
                                     modifier = Modifier
@@ -730,6 +809,7 @@ fun PhotoMapAiEstimationTabContent(
                                         },
                                         contentDescription = photo.name,
                                         contentScale = ContentScale.Crop,
+                                        alpha = if (isIncluded) 1f else 0.42f,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     if (isSelected) {
@@ -784,6 +864,31 @@ fun PhotoMapAiEstimationTabContent(
                                         }
                                     } else if (batchEst != null) {
                                         Surface(
+                                            onClick = { onToggleReviewItem(photo.uri) },
+                                            shape = CircleShape,
+                                            color = if (isIncluded) {
+                                                MaterialTheme.colorScheme.inverseSurface
+                                            } else {
+                                                Color.Black.copy(alpha = 0.45f)
+                                            },
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .size(22.dp)
+                                        ) {
+                                            if (isIncluded) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Surface(
                                             shape = RoundedCornerShape(6.dp),
                                             color = Color.Black.copy(alpha = 0.62f),
                                             modifier = Modifier
@@ -803,24 +908,167 @@ fun PhotoMapAiEstimationTabContent(
                             }
                         }
                     }
+                    HomeFastGridScrollbar(
+                        gridState = photosGridState,
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        sections = aiSections,
+                        previewSections = aiSections
+                    )
+                    CollectionBackToTopButton(
+                        visible = showAiBackToTop && !selectionMode,
+                        onClick = { coroutineScope.launch { photosGridState.scrollToItem(0) } },
+                        bottomPadding = 12.dp
+                    )
+                    }
                 }
             } else {
-                // Separated Settings Cards
+                // Separated Settings Cards (matching Timeline Settings pixel-for-pixel)
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .verticalScroll(settingsScrollState)
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     AiBatchStatusCard(
                         batchState = batchState,
-                        hasClearableEstimates = hasAnyEstimates,
+                        hasClearableEstimates = hasClearableEstimates,
                         onStart = { AiLocationEstimationManager.startBatchEstimation(context, mediaItems) },
                         onStop = { AiLocationEstimationManager.cancelBatch(context) },
                         onClear = clearAllEstimates
                     )
+
+                    AiSeparatedCard(title = "Target") {
+                        FileToolScrollableChoicePillRow(
+                            options = AiApplyTarget.entries,
+                            selectedOption = effectiveApplyTarget,
+                            labelFor = { it.label },
+                            onSelect = selectApplyTarget
+                        )
+                        if (isBlockedForTarget && !embeddedBlockedReason.isNullOrBlank()) {
+                            Text(
+                                text = embeddedBlockedReason,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    if (batchState.estimates.isNotEmpty()) {
+                        AiSeparatedCard(title = "Confidence") {
+                            val gradeOptions: List<VerificationGrade?> = listOf(
+                                null,
+                                VerificationGrade.A_PLUS,
+                                VerificationGrade.A,
+                                VerificationGrade.B,
+                                VerificationGrade.C
+                            )
+                            FileToolScrollableChoicePillRow(
+                                options = gradeOptions,
+                                selectedOption = minVerificationGrade,
+                                labelFor = { grade ->
+                                    when (grade) {
+                                        null -> "Any grade"
+                                        else -> "${grade.badge}+"
+                                    }
+                                },
+                                onSelect = onSelectMinVerificationGrade
+                            )
+                            val radiusOptions: List<Double?> = listOf(null, 50.0, 250.0, 500.0, 1000.0)
+                            FileToolScrollableChoicePillRow(
+                                options = radiusOptions,
+                                selectedOption = radiusOptions.firstOrNull { opt ->
+                                    (opt == null && maxCep95Meters == null) ||
+                                        (opt != null && maxCep95Meters != null && kotlin.math.abs(opt - maxCep95Meters) < 1.0)
+                                },
+                                labelFor = { meters ->
+                                    when {
+                                        meters == null -> "Any radius"
+                                        meters >= 1000.0 -> "±${(meters / 1000.0).toInt()} km"
+                                        else -> "±${meters.toInt()}m"
+                                    }
+                                },
+                                onSelect = onSelectMaxCep95Meters
+                            )
+                        }
+                    }
+
+                    if (folderOptions.isNotEmpty()) {
+                        val allSelected = selectedFolders.size == folderOptions.size
+                        AiSeparatedCard(
+                            title = "Folders (${selectedFolders.size}/${folderOptions.size})",
+                            trailing = {
+                                Text(
+                                    text = if (allSelected) "Clear" else "All",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            if (allSelected) onClearFolders() else onSelectAllFolders()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                            ) {
+                                CenteredScrollablePillRow(
+                                    modifier = Modifier.fillMaxSize(),
+                                    rowModifier = Modifier.fillMaxHeight(),
+                                    spacing = 4.dp,
+                                    contentPadding = PaddingValues(3.dp),
+                                    outlinedRow = false
+                                ) {
+                                    folderOptions.forEach { folder ->
+                                        val isSelected = folder.folderPath in selectedFolders
+                                        Surface(
+                                            onClick = { onToggleFolder(folder.folderPath) },
+                                            shape = CircleShape,
+                                            color = if (isSelected) MaterialTheme.colorScheme.inverseSurface else Color.Transparent,
+                                            modifier = Modifier.fillMaxHeight()
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 12.dp)
+                                            ) {
+                                                Text(
+                                                    text = "${folder.displayName} (${folder.matchedCount})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (isSelected) MaterialTheme.colorScheme.inverseOnSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasMatchedVideos) {
+                        AiSeparatedCard(title = "Scope") {
+                            FileToolScrollableChoicePillRow(
+                                options = TimelineMediaScope.entries,
+                                selectedOption = mediaScope,
+                                labelFor = { it.chipLabel },
+                                onSelect = onSelectMediaScope
+                            )
+                        }
+                    }
 
                     AiSeparatedCard(title = "Precision") {
                         FileToolScrollableChoicePillRow(
@@ -899,16 +1147,7 @@ fun PhotoMapAiEstimationTabContent(
                         )
                     }
 
-                    AiSeparatedCard(title = "Save Target") {
-                        FileToolScrollableChoicePillRow(
-                            options = AiApplyTarget.entries,
-                            selectedOption = applyTarget,
-                            labelFor = { it.label },
-                            onSelect = { applyTarget = it }
-                        )
-                    }
-
-                    if (activeCount > 0 || batchState.isApplying) {
+                    if (activeCount > 0 || hasClearableEstimates || batchState.isApplying) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -916,7 +1155,7 @@ fun PhotoMapAiEstimationTabContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (!batchState.isRunning && !batchState.isApplying) {
+                            if (hasClearableEstimates && !batchState.isRunning && !batchState.isApplying) {
                                 TextButton(
                                     onClick = clearAllEstimates,
                                     modifier = Modifier.testTag("photo_map_ai_clear_button")
@@ -924,57 +1163,56 @@ fun PhotoMapAiEstimationTabContent(
                                     Text("Clear", color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                            Button(
-                                onClick = {
-                                    if (batchState.estimates.isNotEmpty()) {
-                                        AiLocationEstimationManager.applyEstimates(
-                                            context = context,
-                                            mediaByUri = mediaByUri,
-                                            estimates = batchState.estimates,
-                                            writeToFileMode = applyTarget.writeMode,
-                                            onCompleted = { msg ->
-                                                onRefreshMap()
-                                                if (applyTarget == AiApplyTarget.MAP_ONLY) {
-                                                    onShowOnMap()
+                            if (activeCount > 0 || batchState.isApplying) {
+                                Button(
+                                    onClick = {
+                                        if (batchState.estimates.isNotEmpty()) {
+                                            AiLocationEstimationManager.applyEstimates(
+                                                context = context,
+                                                mediaByUri = mediaByUri,
+                                                estimates = applicableEstimates,
+                                                writeToFileMode = effectiveApplyTarget.writeMode,
+                                                onCompleted = { msg ->
+                                                    onRefreshMap()
+                                                    if (effectiveApplyTarget == AiApplyTarget.MAP_ONLY) {
+                                                        onShowOnMap()
+                                                    }
+                                                    onShowMessage(msg)
                                                 }
-                                                onShowMessage(msg)
-                                            }
+                                            )
+                                        } else if (totalEstimatedCount > 0) {
+                                            onShowOnMap()
+                                        }
+                                    },
+                                    enabled = !batchState.isApplying && !batchState.isRunning &&
+                                        !(batchState.estimates.isNotEmpty() && isBlockedForTarget) && activeCount > 0,
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                        contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .testTag("photo_map_ai_apply_button")
+                                ) {
+                                    if (batchState.isApplying) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.inverseOnSurface
                                         )
-                                    } else if (totalEstimatedCount > 0) {
-                                        onShowOnMap()
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Applying…")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(confirmLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                     }
-                                },
-                                enabled = !batchState.isApplying && !batchState.isRunning && activeCount > 0,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .testTag("photo_map_ai_apply_button")
-                            ) {
-                                if (batchState.isApplying) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.inverseOnSurface
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Applying…")
-                                } else {
-                                    Icon(
-                                        imageVector = if (batchState.estimates.isEmpty() || applyTarget == AiApplyTarget.MAP_ONLY) {
-                                            Icons.Outlined.LocationOn
-                                        } else {
-                                            Icons.Outlined.Check
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(confirmLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
                                 }
                             }
                         }

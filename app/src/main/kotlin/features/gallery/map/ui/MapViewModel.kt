@@ -101,6 +101,7 @@ class PhotoMapViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         locatedMedia = located,
                         aiEstimatedMedia = aiLocated,
+                        unconfirmedAiEstimatedCount = snap.aiEstimatedCount,
                         scanProgress = snap.scanProgress,
                         scanTotal = snap.scanTotal,
                         loading = snap.isIndexing

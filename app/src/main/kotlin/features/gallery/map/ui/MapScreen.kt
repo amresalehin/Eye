@@ -983,7 +983,21 @@ fun PhotoMapScreen(
         }
         if (activeEstimates.isNotEmpty()) activeEstimates else mapOnlyEstimatedMedia
     }
-    val aiEstimatedLocatedMedia = remember(aiBatchState.estimates, uiState.aiEstimatedMedia, mediaByUri) {
+    var aiApplyTarget by remember {
+        mutableStateOf(
+            AiApplyTarget.entries.firstOrNull {
+                it.name == AiLocationSettingsStore.loadApplyTargetKey(context)
+            } ?: AiApplyTarget.MAP_ONLY
+        )
+    }
+    var aiExcludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var aiSelectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var aiFoldersInitialized by remember { mutableStateOf(false) }
+    var aiMediaScope by remember { mutableStateOf(TimelineMediaScope.ALL) }
+    var aiMinGrade by remember { mutableStateOf<VerificationGrade?>(null) }
+    var aiMaxCep95Meters by remember { mutableStateOf<Double?>(null) }
+
+    val rawAiEstimatedLocatedMedia = remember(aiBatchState.estimates, uiState.aiEstimatedMedia, mediaByUri) {
         val merged = LinkedHashMap<String, Pair<MediaItem, GeoPoint>>()
         for (est in aiBatchState.estimates) {
             val item = mediaByUri[est.mediaUri] ?: continue
@@ -995,6 +1009,96 @@ fun PhotoMapScreen(
             }
         }
         merged.values.toList()
+    }
+    val aiFolderOptions = remember(rawAiEstimatedLocatedMedia) {
+        if (rawAiEstimatedLocatedMedia.isEmpty()) return@remember emptyList()
+        val counts = LinkedHashMap<String, Int>()
+        rawAiEstimatedLocatedMedia.forEach { (item, _) ->
+            val folder = normalizeTimelineFolder(item.relativePath)
+            counts[folder] = (counts[folder] ?: 0) + 1
+        }
+        counts.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.lowercase() })
+            .map { (path, count) ->
+                TimelineFolderOption(
+                    folderPath = path,
+                    displayName = path,
+                    matchedCount = count
+                )
+            }
+    }
+    LaunchedEffect(aiFolderOptions) {
+        val allPaths = aiFolderOptions.mapTo(LinkedHashSet()) { it.folderPath }
+        if (allPaths.isEmpty()) {
+            aiSelectedFolders = emptySet()
+            aiFoldersInitialized = false
+        } else if (!aiFoldersInitialized) {
+            aiSelectedFolders = allPaths
+            aiFoldersInitialized = true
+        } else {
+            val retained = aiSelectedFolders.intersect(allPaths)
+            aiSelectedFolders = if (retained.isEmpty() && aiSelectedFolders.isNotEmpty()) allPaths else retained
+        }
+    }
+    val aiHasMatchedVideos = remember(rawAiEstimatedLocatedMedia) {
+        rawAiEstimatedLocatedMedia.any { (item, _) -> item.isVideo }
+    }
+    val filteredAiBatchEstimates = remember(
+        aiBatchState.estimates,
+        mediaByUri,
+        aiMinGrade,
+        aiMaxCep95Meters,
+        aiSelectedFolders,
+        aiFolderOptions,
+        aiMediaScope
+    ) {
+        val filterFolders = aiFolderOptions.isNotEmpty()
+        aiBatchState.estimates.filter { est ->
+            val item = mediaByUri[est.mediaUri] ?: return@filter false
+            if (aiMinGrade != null && est.verificationGrade.ordinal > aiMinGrade!!.ordinal) return@filter false
+            if (aiMaxCep95Meters != null && est.cep95Meters > aiMaxCep95Meters!!) return@filter false
+            if (filterFolders && normalizeTimelineFolder(item.relativePath) !in aiSelectedFolders) return@filter false
+            when (aiMediaScope) {
+                TimelineMediaScope.ALL -> true
+                TimelineMediaScope.PHOTOS_ONLY -> !item.isVideo
+                TimelineMediaScope.VIDEOS_ONLY -> item.isVideo
+            }
+        }
+    }
+    val aiBatchEstimateByUri = remember(aiBatchState.estimates) {
+        aiBatchState.estimates.associateBy { it.mediaUri }
+    }
+    val aiEstimatedLocatedMedia = remember(
+        rawAiEstimatedLocatedMedia,
+        aiBatchEstimateByUri,
+        aiMinGrade,
+        aiMaxCep95Meters,
+        aiSelectedFolders,
+        aiFolderOptions,
+        aiMediaScope
+    ) {
+        val filterFolders = aiFolderOptions.isNotEmpty()
+        rawAiEstimatedLocatedMedia.filter { (item, _) ->
+            val batchEst = aiBatchEstimateByUri[item.uri]
+            if (batchEst != null) {
+                if (aiMinGrade != null && batchEst.verificationGrade.ordinal > aiMinGrade!!.ordinal) return@filter false
+                if (aiMaxCep95Meters != null && batchEst.cep95Meters > aiMaxCep95Meters!!) return@filter false
+            }
+            if (filterFolders && normalizeTimelineFolder(item.relativePath) !in aiSelectedFolders) return@filter false
+            when (aiMediaScope) {
+                TimelineMediaScope.ALL -> true
+                TimelineMediaScope.PHOTOS_ONLY -> !item.isVideo
+                TimelineMediaScope.VIDEOS_ONLY -> item.isVideo
+            }
+        }
+    }
+    LaunchedEffect(selectedTab, mapRef, aiBatchState.isRunning) {
+        if (selectedTab == PhotoMapTab.AI_ESTIMATE && !aiBatchState.isRunning) {
+            val pts = aiEstimatedLocatedMedia.map { it.second }
+            if (pts.isNotEmpty()) {
+                mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
+            }
+        }
     }
     val viewportAiEstimatedMedia = remember(aiEstimatedLocatedMedia, uiState.visibleBounds) {
         val bounds = uiState.visibleBounds
@@ -1013,7 +1117,7 @@ fun PhotoMapScreen(
     }
     val mapLocatedMedia = when {
         selectedTab == PhotoMapTab.TIMELINE && placeEditor == null -> timelineEstimatedLocatedMedia
-        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> aiEstimatedLocatedMedia
+        selectedTab == PhotoMapTab.AI_ESTIMATE && placeEditor == null -> if (aiExcludedIds.isEmpty()) aiEstimatedLocatedMedia else aiEstimatedLocatedMedia.filterNot { it.first.uri in aiExcludedIds }
         else -> displayedLocatedMedia
     }
 
@@ -1192,6 +1296,12 @@ fun PhotoMapScreen(
                     onFitTimelineOverlay = {
                         val pts = trajectorySegments.flatMap { seg -> seg.points.map { it.toGeoPoint() } } +
                             timelineEstimatedLocatedMedia.map { it.second }
+                        if (pts.isNotEmpty()) {
+                            mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
+                        }
+                    },
+                    onFitAiOverlay = {
+                        val pts = aiEstimatedLocatedMedia.map { it.second }
                         if (pts.isNotEmpty()) {
                             mapRef?.let { map -> fitPointsToMap(map, pts, animated = true) }
                         }
@@ -1733,10 +1843,54 @@ fun PhotoMapScreen(
                 }
 
                 selectedTab == PhotoMapTab.AI_ESTIMATE -> {
+                    val hasMediaLocPerm = PhotoMapLocationCache.hasMediaLocationPermission(context)
+                    val aiEmbeddedBlockedReason = when {
+                        !hasMediaLocPerm -> "Allow media location"
+                        uiState.loading -> "Indexing GPS…"
+                        else -> null
+                    }
                     PhotoMapAiEstimationTabContent(
                         mediaItems = media,
                         estimatedMedia = viewportAiEstimatedMedia,
                         totalEstimatedCount = aiEstimatedLocatedMedia.size,
+                        unconfirmedEstimatedCount = uiState.unconfirmedAiEstimatedCount,
+                        filteredBatchEstimates = filteredAiBatchEstimates,
+                        excludedItemIds = aiExcludedIds,
+                        onToggleReviewItem = { itemId ->
+                            aiExcludedIds = if (itemId in aiExcludedIds) {
+                                aiExcludedIds - itemId
+                            } else {
+                                aiExcludedIds + itemId
+                            }
+                        },
+                        applyTarget = aiApplyTarget,
+                        onSelectApplyTarget = { target ->
+                            aiApplyTarget = target
+                            AiLocationSettingsStore.saveApplyTargetKey(context, target.name)
+                        },
+                        embeddedBlockedReason = aiEmbeddedBlockedReason,
+                        folderOptions = aiFolderOptions,
+                        selectedFolders = aiSelectedFolders,
+                        onToggleFolder = { folder ->
+                            aiSelectedFolders = if (folder in aiSelectedFolders) {
+                                aiSelectedFolders - folder
+                            } else {
+                                aiSelectedFolders + folder
+                            }
+                        },
+                        onSelectAllFolders = {
+                            aiSelectedFolders = aiFolderOptions.mapTo(LinkedHashSet()) { it.folderPath }
+                        },
+                        onClearFolders = {
+                            aiSelectedFolders = emptySet()
+                        },
+                        mediaScope = aiMediaScope,
+                        hasMatchedVideos = aiHasMatchedVideos,
+                        onSelectMediaScope = { aiMediaScope = it },
+                        minVerificationGrade = aiMinGrade,
+                        onSelectMinVerificationGrade = { aiMinGrade = it },
+                        maxCep95Meters = aiMaxCep95Meters,
+                        onSelectMaxCep95Meters = { aiMaxCep95Meters = it },
                         selectedUris = selectedMediaUris,
                         onToggleSelect = { uri ->
                             selectedMediaUris = if (uri in selectedMediaUris) {

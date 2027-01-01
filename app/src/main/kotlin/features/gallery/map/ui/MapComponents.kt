@@ -147,6 +147,7 @@ fun PhotoMapTopBar(
     hasTimelineBackgroundActivity: Boolean = false,
     hasAiEstimationBackgroundActivity: Boolean = false,
     onFitTimelineOverlay: () -> Unit = {},
+    onFitAiOverlay: () -> Unit = {},
     isEditingCustomPlace: Boolean = false,
     editingPlaceTitle: String = "New place",
     onCancelEditPlace: () -> Unit = {},
@@ -296,17 +297,25 @@ fun PhotoMapTopBar(
             }
 
             val isTimelineFit = !isEditingCustomPlace && selectedTab == PhotoMapTab.TIMELINE
+            val isAiFit = !isEditingCustomPlace && selectedTab == PhotoMapTab.AI_ESTIMATE
             Surface(
                 onClick = when {
                     isEditingCustomPlace -> onFitEditingPlace
                     isTimelineFit -> onFitTimelineOverlay
+                    isAiFit -> onFitAiOverlay
                     else -> onFitAllPhotos
                 },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier
                     .size(36.dp)
-                    .then(if (isTimelineFit) Modifier.testTag("photo_map_timeline_fit_button") else Modifier)
+                    .then(
+                        when {
+                            isTimelineFit -> Modifier.testTag("photo_map_timeline_fit_button")
+                            isAiFit -> Modifier.testTag("photo_map_ai_fit_button")
+                            else -> Modifier
+                        }
+                    )
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -314,6 +323,7 @@ fun PhotoMapTopBar(
                         contentDescription = when {
                             isEditingCustomPlace -> "Fit place radius on map"
                             isTimelineFit -> "Fit timeline on map"
+                            isAiFit -> "Fit AI estimates on map"
                             else -> "Fit all media"
                         },
                         modifier = Modifier.size(18.dp),

@@ -78,8 +78,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -295,6 +297,7 @@ fun PhotoMapAiEstimationTabContent(
     onToggleSelect: (String) -> Unit = {},
     onOpenPhoto: (MediaItem) -> Unit,
     onRefreshMap: () -> Unit,
+    onShowOnMap: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
@@ -306,6 +309,7 @@ fun PhotoMapAiEstimationTabContent(
     val context = LocalContext.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     val selectionMode = selectedUris.isNotEmpty()
     val latestOnSetExpanded = rememberUpdatedState(onSetExpanded)
     val dragThresholdPx = with(density) { 40.dp.toPx() }
@@ -319,6 +323,26 @@ fun PhotoMapAiEstimationTabContent(
     var applyTarget by remember { mutableStateOf(AiApplyTarget.MAP_ONLY) }
 
     val hasAnyEstimates = totalEstimatedCount > 0 || batchState.estimates.isNotEmpty()
+    val activeCount = if (batchState.estimates.isNotEmpty()) batchState.estimates.size else totalEstimatedCount
+    val confirmLabel = when {
+        batchState.estimates.isEmpty() && totalEstimatedCount > 0 -> "Show $totalEstimatedCount on map"
+        applyTarget == AiApplyTarget.MAP_ONLY -> "Show ${batchState.estimates.size} on map"
+        applyTarget == AiApplyTarget.SIDECAR -> "Write ${batchState.estimates.size} .xmp"
+        else -> "Apply to ${batchState.estimates.size}"
+    }
+    val clearAllEstimates: () -> Unit = {
+        coroutineScope.launch {
+            val removed = AiLocationEstimationManager.clearUnconfirmedEstimates(context)
+            onRefreshMap()
+            onShowMessage(
+                if (removed > 0) {
+                    "Cleared $removed AI estimate${if (removed == 1) "" else "s"}"
+                } else {
+                    "No unconfirmed AI estimates to clear"
+                }
+            )
+        }
+    }
     var activeSubTab by remember(hasAnyEstimates) {
         mutableStateOf(if (hasAnyEstimates) AiEstimationSubTab.PHOTOS else AiEstimationSubTab.SETTINGS)
     }
@@ -542,9 +566,10 @@ fun PhotoMapAiEstimationTabContent(
                             item(key = "ai_grid_progress_card", span = { GridItemSpan(maxLineSpan) }) {
                                 AiBatchStatusCard(
                                     batchState = batchState,
+                                    hasClearableEstimates = hasAnyEstimates,
                                     onStart = { AiLocationEstimationManager.startBatchEstimation(context, mediaItems) },
                                     onStop = { AiLocationEstimationManager.cancelBatch(context) },
-                                    onClear = { AiLocationEstimationManager.clearResults() }
+                                    onClear = clearAllEstimates
                                 )
                             }
                         }
@@ -564,7 +589,7 @@ fun PhotoMapAiEstimationTabContent(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         OutlinedButton(
-                                            onClick = { AiLocationEstimationManager.clearResults() },
+                                            onClick = clearAllEstimates,
                                             enabled = !batchState.isRunning && !batchState.isApplying,
                                             shape = CircleShape,
                                             modifier = Modifier.height(40.dp)
@@ -586,6 +611,9 @@ fun PhotoMapAiEstimationTabContent(
                                                     writeToFileMode = applyTarget.writeMode,
                                                     onCompleted = { msg ->
                                                         onRefreshMap()
+                                                        if (applyTarget == AiApplyTarget.MAP_ONLY) {
+                                                            onShowOnMap()
+                                                        }
                                                         onShowMessage(msg)
                                                     }
                                                 )
@@ -607,16 +635,20 @@ fun PhotoMapAiEstimationTabContent(
                                                     color = MaterialTheme.colorScheme.inverseOnSurface
                                                 )
                                                 Spacer(Modifier.width(8.dp))
-                                                Text("Confirming…")
+                                                Text("Applying…")
                                             } else {
                                                 Icon(
-                                                    imageVector = Icons.Outlined.Check,
+                                                    imageVector = if (applyTarget == AiApplyTarget.MAP_ONLY) {
+                                                        Icons.Outlined.LocationOn
+                                                    } else {
+                                                        Icons.Outlined.Check
+                                                    },
                                                     contentDescription = null,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Spacer(Modifier.width(6.dp))
                                                 Text(
-                                                    text = "Confirm ${batchState.estimates.size}",
+                                                    text = confirmLabel,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1
                                                 )
@@ -784,9 +816,10 @@ fun PhotoMapAiEstimationTabContent(
                 ) {
                     AiBatchStatusCard(
                         batchState = batchState,
+                        hasClearableEstimates = hasAnyEstimates,
                         onStart = { AiLocationEstimationManager.startBatchEstimation(context, mediaItems) },
                         onStop = { AiLocationEstimationManager.cancelBatch(context) },
-                        onClear = { AiLocationEstimationManager.clearResults() }
+                        onClear = clearAllEstimates
                     )
 
                     AiSeparatedCard(title = "Precision") {
@@ -875,7 +908,79 @@ fun PhotoMapAiEstimationTabContent(
                         )
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    if (activeCount > 0 || batchState.isApplying) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (!batchState.isRunning && !batchState.isApplying) {
+                                TextButton(
+                                    onClick = clearAllEstimates,
+                                    modifier = Modifier.testTag("photo_map_ai_clear_button")
+                                ) {
+                                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    if (batchState.estimates.isNotEmpty()) {
+                                        AiLocationEstimationManager.applyEstimates(
+                                            context = context,
+                                            mediaByUri = mediaByUri,
+                                            estimates = batchState.estimates,
+                                            writeToFileMode = applyTarget.writeMode,
+                                            onCompleted = { msg ->
+                                                onRefreshMap()
+                                                if (applyTarget == AiApplyTarget.MAP_ONLY) {
+                                                    onShowOnMap()
+                                                }
+                                                onShowMessage(msg)
+                                            }
+                                        )
+                                    } else if (totalEstimatedCount > 0) {
+                                        onShowOnMap()
+                                    }
+                                },
+                                enabled = !batchState.isApplying && !batchState.isRunning && activeCount > 0,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .testTag("photo_map_ai_apply_button")
+                            ) {
+                                if (batchState.isApplying) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.inverseOnSurface
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Applying…")
+                                } else {
+                                    Icon(
+                                        imageVector = if (batchState.estimates.isEmpty() || applyTarget == AiApplyTarget.MAP_ONLY) {
+                                            Icons.Outlined.LocationOn
+                                        } else {
+                                            Icons.Outlined.Check
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(confirmLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                }
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.height(10.dp))
+                    }
                 }
             }
         }
@@ -885,6 +990,7 @@ fun PhotoMapAiEstimationTabContent(
 @Composable
 private fun AiBatchStatusCard(
     batchState: AiLocationBatchState,
+    hasClearableEstimates: Boolean = batchState.estimates.isNotEmpty(),
     onStart: () -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit
@@ -996,7 +1102,7 @@ private fun AiBatchStatusCard(
                         maxLines = 1
                     )
                 }
-                if (batchState.estimates.isNotEmpty()) {
+                if (hasClearableEstimates) {
                     OutlinedButton(
                         onClick = onClear,
                         shape = CircleShape,
@@ -1335,6 +1441,7 @@ fun ViewerAiLocationEstimationCard(
     onConfirmCachedLocation: () -> Unit,
     onRejectCachedLocation: () -> Unit,
     onLocationUpdated: () -> Unit,
+    onOpenMap: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1587,8 +1694,20 @@ fun ViewerAiLocationEstimationCard(
                     } else {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (onOpenMap != null) {
+                                TextButton(
+                                    onClick = onOpenMap,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("viewer_ai_show_on_map_button")
+                                ) {
+                                    Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Show on map", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                             TextButton(
                                 onClick = { isEditingInline = true },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
@@ -1606,11 +1725,21 @@ fun ViewerAiLocationEstimationCard(
                                         onCompleted = onLocationUpdated
                                     )
                                 },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("viewer_ai_clear_button")
                             ) {
-                                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(
+                                    Icons.Outlined.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Dismiss", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    "Clear",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
                     }
@@ -1657,15 +1786,39 @@ fun ViewerAiLocationEstimationCard(
                                 Spacer(Modifier.width(5.dp))
                                 Text("Re-estimate", maxLines = 1)
                             }
-                            IconButton(
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (onOpenMap != null) {
+                                TextButton(
+                                    onClick = onOpenMap,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("viewer_ai_show_on_map_button")
+                                ) {
+                                    Icon(Icons.Outlined.LocationOn, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Show on map", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            TextButton(
                                 onClick = onRejectCachedLocation,
-                                modifier = Modifier.size(36.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("viewer_ai_clear_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Reject estimated location",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Outlined.DeleteSweep,
+                                    contentDescription = "Clear estimated location",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Clear",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error
                                 )
                             }
                         }

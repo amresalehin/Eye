@@ -1747,6 +1747,12 @@ fun PhotoMapScreen(
                         },
                         onOpenPhoto = onOpen,
                         onRefreshMap = { viewModel.loadAndScanMedia(media, forceRescan = false) },
+                        onShowOnMap = {
+                            isDrawerExpanded = false
+                            mapRef?.let { map ->
+                                fitPointsToMap(map, aiEstimatedLocatedMedia.map { it.second }, animated = true)
+                            }
+                        },
                         onShowMessage = { msg ->
                             coroutineScope.launch {
                                 snackbarHostState.showSnackbar(

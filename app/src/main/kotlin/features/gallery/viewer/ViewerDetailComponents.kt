@@ -1270,7 +1270,8 @@ fun OverviewTabContent(
                     onEditLocation = onEditLocation,
                     onConfirmCachedLocation = onConfirmEstimatedLocation,
                     onRejectCachedLocation = onRejectEstimatedLocation,
-                    onLocationUpdated = onLocationUpdated
+                    onLocationUpdated = onLocationUpdated,
+                    onOpenMap = onOpenMap
                 )
             }
         }

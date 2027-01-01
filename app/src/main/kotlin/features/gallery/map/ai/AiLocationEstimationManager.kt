@@ -249,6 +249,7 @@ object AiLocationEstimationManager {
             updateSingleState(uri) { it.copy(isApplying = true, error = null) }
             try {
                 val matches = confirmEstimateAndFindSimilarMatches(appCtx, estimate)
+                PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
                 updateSingleState(uri) {
                     it.copy(
                         isApplying = false,
@@ -314,6 +315,7 @@ object AiLocationEstimationManager {
                 suppressRadiusMeters = maxOf(UserConfirmedAnchorStore.DEFAULT_SUPPRESS_RADIUS_METERS, estimate.cep95Meters)
             )
             PhotoMapLocationCache.getInstance(appCtx).deleteBatch(listOf(mediaUri))
+            PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
             _singleStates.update { it - mediaUri }
             _batchState.update { state ->
                 state.copy(estimates = state.estimates.filterNot { it.mediaUri == mediaUri })
@@ -341,6 +343,7 @@ object AiLocationEstimationManager {
                     source = "user_confirmed_ai_cached",
                     accuracyMeters = acc
                 )
+                PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
                 UserConfirmedAnchorStore.getInstance(appCtx).recordConfirmations(
                     listOf(
                         UserConfirmedAnchorStore.ConfirmedAnchorRecord(
@@ -381,7 +384,11 @@ object AiLocationEstimationManager {
                 )
             }
             cache.deleteBatch(listOf(mediaUri))
+            PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
             _singleStates.update { it - mediaUri }
+            _batchState.update { state ->
+                state.copy(estimates = state.estimates.filterNot { it.mediaUri == mediaUri })
+            }
             onCompleted?.invoke()
         }
     }
@@ -454,23 +461,27 @@ object AiLocationEstimationManager {
     suspend fun clearUnconfirmedEstimates(context: Context): Int = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val cache = PhotoMapLocationCache.getInstance(appCtx)
+        val inMemoryUris = _batchState.value.estimates.map { it.mediaUri }.toSet()
         val estimatedUris = cache.loadAll()
             .filterValues { it.isEstimated }
             .keys
         if (estimatedUris.isNotEmpty()) {
             cache.deleteBatch(estimatedUris)
         }
+        val clearedUris = estimatedUris + inMemoryUris
+        PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
+        _singleStates.update { states -> states - clearedUris }
         _batchState.update {
             it.copy(
                 estimates = emptyList(),
-                statusMessage = if (estimatedUris.isNotEmpty()) {
-                    "Cleared ${estimatedUris.size} unconfirmed AI estimates"
+                statusMessage = if (clearedUris.isNotEmpty()) {
+                    "Cleared ${clearedUris.size} unconfirmed AI estimates"
                 } else {
                     "No unconfirmed AI estimates to clear"
                 }
             )
         }
-        estimatedUris.size
+        clearedUris.size
     }
 
     fun clearResults() {
@@ -1403,6 +1414,7 @@ object AiLocationEstimationManager {
                         )
                     }
                     cache.saveBatch(entries)
+                    PhotoMapBackgroundIndexer.refreshFromCache(appCtx)
                     "Confirmed ${estimates.size} verified location${if (estimates.size == 1) "" else "s"} on map"
                 } else {
                     val converted = estimates.map { it.toEstimatedPhotoLocation() }
